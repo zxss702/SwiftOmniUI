@@ -56,8 +56,7 @@ final class GTKStackView: GTKTravellingLayout {
         let places = StackArithmetic.places(
             of: items, axis: axis, spacing: spacing, padding: padding, in: bounds, direction: direction)
         for (item, place) in zip(items, places) {
-            guard let place else { continue }
-            var place = place
+            guard var place else { continue }
             if axis == .horizontal, item.values.vertical == AxisAlignment.end.rawValue, item.values.verticalGuide == nil {
                 let top = padding.top + item.values.margin.top
                 let bottom = max(top, allocatedBounds.height - padding.bottom - item.values.margin.bottom)
