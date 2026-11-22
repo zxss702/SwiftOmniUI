@@ -82,6 +82,8 @@ final class WinUIScrollView: WinUILayoutView {
     private var watchingPosition = false
     private var waitingForInitialEdge = false
 
+    var initialEdge: Edge? { waitingForInitialEdge ? pinnedEdge : nil }
+
     /// Content and indicators resolve the same remaining region. These are
     /// arithmetic values; native margin writes are committed after layout.
     private var writtenPadding = EdgeInsets(0)
@@ -340,7 +342,19 @@ final class WinUIScrollView: WinUILayoutView {
             case .leading: target.x = direction == .rightToLeft ? standing.reach.x : 0
             case .trailing: target.x = direction == .rightToLeft ? 0 : standing.reach.x
             }
-            if !ScrollArithmetic.differs(standing.offset, target) {
+            let needsMove = ScrollArithmetic.differs(standing.offset, target)
+            if waitingForInitialEdge {
+                let directStack = document.items.first.flatMap { item in
+                    item.isShown ? item.view as? WinUILazyStackView : nil
+                }
+                guard !swiftomniui_winui_scroller_jump_pending(scroller.handle),
+                      directStack?.isInitialWindowPlaced(in: self, beforeMoving: needsMove) ?? true,
+                      scroller.ears.allSatisfy({ ear in
+                          guard let stack = ear.owner as? WinUILazyStackView, stack !== directStack else { return true }
+                          return stack.isInitialWindowPlaced(in: self, beforeMoving: needsMove)
+                      }) else { return }
+            }
+            if !needsMove {
                 positionRequest = nil
                 revealInitialEdge()
             } else if programTarget != target || !swiftomniui_winui_scroller_jump_pending(scroller.handle) {
@@ -377,6 +391,7 @@ final class WinUIScrollView: WinUILayoutView {
         let previous = offset
         offset = standing
         onGeometryChanged?()
+        if waitingForInitialEdge { schedulePositionResolution() }
 
         if let target = programTarget {
             if !ScrollArithmetic.differs(target, standing) {

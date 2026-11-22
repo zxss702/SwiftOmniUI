@@ -70,6 +70,7 @@
     /// The last viewport and geometry asked for. Identical layout notices do
     /// not perform another range lookup or send another render.
     public var window: (span: Range<Double>, revision: Int, perRun: Int, realize: Range<Double>)?
+    public private(set) var windowIncludesNeighbours = true
 
     /// An incremental host stopped at an unmeasured run. Measure it before
     /// expanding the same window; an unchanged 44-point estimate still resumes.
@@ -272,9 +273,11 @@
     public func show(_ span: Range<Double>, perRun: Int = 1, grid: Bool = false, realize: Range<Double>? = nil,
                      measureBeforeExpanding: Bool = false, keeping: Set<String> = [],
                      prefetch: Bool = false, demand: Range<Double>? = nil, unknownRuns: Int = 1,
-                     retaining: Range<Double>? = nil) {
+                     retaining: Range<Double>? = nil, includesNeighbours: Bool = true,
+                     measureFromEnd: Bool = false) {
         let identities = orderedIdentities
         let perRun = max(1, perRun)
+        let prefetch = prefetch && includesNeighbours
         lastPerRun = perRun
         if grid { runs.group(perRun: perRun, items: identities.count) }
         let revision = grid ? runs.revision : extents.revision
@@ -282,10 +285,12 @@
         let keeping = keeping.filter { position(of: $0) != nil }
         guard window?.span != span || window?.revision != revision || window?.perRun != perRun
             || window?.realize != realize || needsMeasurement || retained != keeping
+            || windowIncludesNeighbours != includesNeighbours
             || prefetch && prefetchInvalidated else { return }
         let moved = window?.revision == revision && window?.span != span
         prefetchInvalidated = false
         window = (span, revision, perRun, realize)
+        windowIncludesNeighbours = includesNeighbours
         searches += 1
         let runCount = grid ? runs.count(items: identities.count, perRun: perRun) : identities.count
         let wanted = grid
@@ -310,18 +315,20 @@
             }
         }
         guard let element else { return }
-        let neighbours = max(0, wanted.lowerBound - 1)..<(wanted.upperBound + 1)
-        let demandItems = grid ? runs.items(in: neighbours, count: identities.count)
-            : neighbours.clamped(to: 0..<identities.count)
+        let windowRuns = includesNeighbours
+            ? max(0, wanted.lowerBound - 1)..<(wanted.upperBound + 1) : wanted
+        let demandItems = grid ? runs.items(in: windowRuns, count: identities.count)
+            : windowRuns.clamped(to: 0..<identities.count)
         var lower = demandItems.lowerBound
         var upper = demandItems.upperBound
-        if measureBeforeExpanding, unknownRuns > 1, lower < built.upperBound, built.lowerBound <= lower {
+        if measureBeforeExpanding, includesNeighbours, !measureFromEnd, unknownRuns > 1,
+           lower < built.upperBound, built.lowerBound <= lower {
             // The host has measured dense rows in this same visible window.
             // Keep the unseen rows' geometry at 44, but do not force a series
             // of tiny renders solely because that estimate overstates them.
             upper = max(upper, movedBoundary(built.upperBound, by: unknownRuns, grid: grid))
         }
-        let requestedUpper = upper
+        let requested = lower..<upper
         needsMeasurement = false
         if measureBeforeExpanding, !wanted.isEmpty {
             // The estimate describes scroll room, not permission to build an
@@ -331,15 +338,19 @@
             var remaining = max(1, unknownRuns)
             let first = grid ? runs.location(of: lower).run : lower
             let last = grid ? runs.location(of: upper - 1).run : upper - 1
-            for run in first...last {
+            let forward = !measureFromEnd
+            for run in stride(from: forward ? first : last, through: forward ? last : first,
+                              by: forward ? 1 : -1) {
                 let known = grid ? runs.hasMeasurement(for: run)
                     : extents.hasMeasurement(for: identities[run])
                 if !known {
                     remaining -= 1
                     if remaining > 0 { continue }
-                    let end = grid ? runs.start(of: run + 1, items: identities.count) : run + 1
-                    needsMeasurement = end < upper
-                    upper = end
+                    if forward {
+                        upper = grid ? runs.start(of: run + 1, items: identities.count) : run + 1
+                    } else {
+                        lower = grid ? runs.start(of: run, items: identities.count) : run
+                    }
                     break
                 }
             }
@@ -349,12 +360,15 @@
             for child in element.children {
                 guard case .manual(let identity) = child.id,
                       let place = position(of: child.lazyIdentity ?? identity),
-                      place >= lower, place < requestedUpper else { continue }
-                let end = grid ? runs.start(of: runs.location(of: place).run + 1, items: identities.count) : place + 1
-                upper = max(upper, min(requestedUpper, end))
+                      requested.contains(place) else { continue }
+                let run = grid ? runs.location(of: place).run : place
+                let start = grid ? runs.start(of: run, items: identities.count) : place
+                let end = grid ? runs.start(of: run + 1, items: identities.count) : place + 1
+                lower = min(lower, max(requested.lowerBound, start))
+                upper = max(upper, min(requested.upperBound, end))
             }
-            needsMeasurement = upper < requestedUpper
-            if let retaining, lower < upper {
+            needsMeasurement = lower > requested.lowerBound || upper < requested.upperBound
+            if includesNeighbours, let retaining, lower < upper {
                 // A moving viewport can reach a batch before native measurement
                 // finishes. Fill demand without evicting the rest of that batch
                 // and then rebuilding it as prefetch in the following pass.

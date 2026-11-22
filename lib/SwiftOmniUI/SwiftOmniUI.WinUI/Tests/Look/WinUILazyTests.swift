@@ -597,9 +597,10 @@ final class WinUILazyTests: XCTestCase {
                 host.settle { !scroll.held && !host.runtime.lazyPrefetch.isPending }
                 for _ in 0..<8 { host.step() }
                 let span = try XCTUnwrap(lazy.span)
-                let first = max(0, Int((span.lowerBound / extent).rounded(.down)) - 1) * perRun
-                let last = min(1_000, (Int((span.upperBound / extent).rounded(.up)) + 1) * perRun)
-                XCTAssertEqual(lazy.cells.built, first..<last, "kind \(kind): idle retains only normal neighbours")
+                let neighbours = kind < 2 ? 0 : 1
+                let first = max(0, Int((span.lowerBound / extent).rounded(.down)) - neighbours) * perRun
+                let last = min(1_000, (Int((span.upperBound / extent).rounded(.up)) + neighbours) * perRun)
+                XCTAssertEqual(lazy.cells.built, first..<last, "kind \(kind): idle retains its resting window")
                 for item in lazy.mounted.values {
                     XCTAssertEqual(item.view.laidOutFrame.width, 80, accuracy: 1)
                     XCTAssertEqual(item.view.laidOutFrame.height, 40, accuracy: 1)
@@ -628,7 +629,7 @@ final class WinUILazyTests: XCTestCase {
             }
             path.wrappedValue = [1]
             for _ in 0..<12 { host.step() }
-            XCTAssertEqual(builds.numbers, Set(0..<2))
+            XCTAssertEqual(builds.numbers, [0])
         }
     }
     func testViewportBeforeAttachmentRemainsPendingWithoutInventingGeometry() throws {
@@ -1162,8 +1163,8 @@ final class WinUILazyTests: XCTestCase {
             }
             for _ in 0..<12 { host.step() }
             let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
-            XCTAssertEqual(builds.numbers, Set(0..<3))
-            XCTAssertEqual(lazy.mounted.count, 2)
+            XCTAssertEqual(builds.numbers, Set(0..<2))
+            XCTAssertEqual(lazy.mounted.count, 1)
             XCTAssertEqual(lazy.cells.extents.extent(of: lazy.cells.identities[0]), 0)
             XCTAssertFalse(lazy.cells.needsMeasurement)
             XCTAssertTrue(host.views(WinUITextView.self).contains { $0.text == "Card 1" })
@@ -1211,12 +1212,12 @@ final class WinUILazyTests: XCTestCase {
                 }
                 for _ in 0..<12 { host.step() }
                 let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
-                XCTAssertEqual(builds.numbers, Set(0..<2), "one visible card and its neighbour, without discarded builds")
-                XCTAssertEqual(lazy.mounted.count, 2)
-                XCTAssertEqual(host.views(WinUIPickerView.self).count, 18)
+                XCTAssertEqual(builds.numbers, [0], "only the visible card is built")
+                XCTAssertEqual(lazy.mounted.count, 1)
+                XCTAssertEqual(host.views(WinUIPickerView.self).count, 9)
                 XCTAssertFalse(lazy.cells.needsMeasurement)
                 XCTAssertEqual(lazy.cells.total, 100 * 360, accuracy: 1,
-                               "two measured cards estimate the document without constructing unseen cards")
+                               "the measured card estimates the document extent")
             }
         }
     }

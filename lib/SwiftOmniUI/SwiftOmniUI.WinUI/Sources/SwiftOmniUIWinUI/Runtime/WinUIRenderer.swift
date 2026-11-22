@@ -237,6 +237,7 @@ final class WinUIRenderer {
     /// layout pass can still precede paint (matching GTK's frame-clock layout hook).
     func commitSettledLayout() {
         guard !committingLayout, WinUIView.arranging == 0, WinUIView.measuring == 0 else { return }
+        WinUIDoorbell.commitInitialLayout()
         guard runtime.frames.hasPendingReports else {
             consecutiveLayoutCommits = 0
             return

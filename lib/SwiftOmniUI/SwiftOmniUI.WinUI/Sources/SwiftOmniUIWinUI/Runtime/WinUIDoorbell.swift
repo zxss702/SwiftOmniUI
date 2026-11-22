@@ -26,16 +26,39 @@ enum WinUIDoorbell {
         let works = pending
         pending = []
         for work in works { work() }
+        commitInitialLayout()
     }
 }
 
 extension WinUIDoorbell {
+    /// A stack can use the native allocation as soon as LayoutUpdated fires.
+    /// Keep the ordinary turn as a fallback when the allocation is already set.
+    @MainActor static func afterInitialLayout(_ work: @escaping @MainActor () -> Void) {
+        let needsTurn = initialLayout.isEmpty && pending.isEmpty
+        initialLayout.append(work)
+        if needsTurn { swiftomniui_winui_post_turn() }
+        WinUIRenderer.shared?.runtime.displayCycle.hold()
+    }
+
+    @MainActor static func commitInitialLayout() {
+        guard !committingInitialLayout, !initialLayout.isEmpty,
+              WinUIView.arranging == 0, WinUIView.measuring == 0 else { return }
+        committingInitialLayout = true
+        defer { committingInitialLayout = false }
+        let ready = initialLayout
+        initialLayout = []
+        for work in ready { work() }
+    }
+
+    @MainActor private static var initialLayout: [@MainActor () -> Void] = []
+    @MainActor private static var committingInitialLayout = false
+
     /// Runs `work` in the next turn posted, once the layout pass under way is over: what a pass decides - a split
     /// view's first room - is said once WinUI has finished laying out.
     @MainActor static var workObserver: ((String, Double) -> Void)?
 
     @MainActor static func afterPass(_ work: @escaping @MainActor () -> Void, caller: StaticString = #function) {
-        let needsTurn = pending.isEmpty
+        let needsTurn = pending.isEmpty && initialLayout.isEmpty
         if workObserver != nil {
             pending.append {
                 let start = WinUIFrameClock.monotonic()
@@ -91,7 +114,9 @@ extension WinUIDoorbell {
         requestMetadataTurn()
     }
 
-    @MainActor static var hasPendingWork: Bool { !pending.isEmpty || metadataIndex < metadata.count }
+    @MainActor static var hasPendingWork: Bool {
+        !pending.isEmpty || !initialLayout.isEmpty || metadataIndex < metadata.count
+    }
 
     @MainActor private static var metadata: [(@MainActor () -> Void)?] = []
     @MainActor private static var metadataIndex = 0
