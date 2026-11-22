@@ -19,11 +19,13 @@
         let mode = requested == WindowResizability.automatic.rawValue ? WindowResizability.contentMinSize.rawValue : requested
         guard mode == WindowResizability.contentSize.rawValue || mode == WindowResizability.contentMinSize.rawValue,
               let content, let natural = measure(content, nil) else { return }
-        let small = measure(content, 0) ?? natural
-        let minimum = LayoutSize(width: min(natural.width, small.width), height: min(natural.height, small.height))
         let declared = Self.declared(content, natural: natural, measure: measure)
-        bounds.minimumWidth = max(bounds.minimumWidth ?? 0, declared.minimumWidth ?? minimum.width)
-        bounds.minimumHeight = max(bounds.minimumHeight ?? 0, declared.minimumHeight ?? minimum.height)
+        // A zero-width proposal can reflow every label in the window. Only an
+        // axis without a declared minimum needs that fallback measurement.
+        let small = declared.minimumWidth == nil || declared.minimumHeight == nil
+            ? measure(content, 0) ?? natural : natural
+        bounds.minimumWidth = max(bounds.minimumWidth ?? 0, declared.minimumWidth ?? min(natural.width, small.width))
+        bounds.minimumHeight = max(bounds.minimumHeight ?? 0, declared.minimumHeight ?? min(natural.height, small.height))
         let sized = mode == WindowResizability.contentSize.rawValue
         bounds.maximumWidth = Self.upper(bounds.maximumWidth, sized ? declared.maximumWidth : nil, bounds.minimumWidth)
         bounds.maximumHeight = Self.upper(bounds.maximumHeight, sized ? declared.maximumHeight : nil, bounds.minimumHeight)
@@ -43,7 +45,7 @@
         var node: MountedElement? = content
         var widthSaid = false
         var heightSaid = false
-        while let current = node, let size = measure(current, nil) {
+        while let current = node, let size = current === content ? natural : measure(current, nil) {
             let values = current.layoutValues
             let across = values.margin.left + values.margin.right + max(0, natural.width - size.width)
             let down = values.margin.top + values.margin.bottom + max(0, natural.height - size.height)
@@ -71,11 +73,19 @@
             }
             if widthSaid && heightSaid { break }
             let children = current.arrangedChildren.filter { $0.standsShown && !$0.isDeparting }
-            let occupying = children.filter {
-                guard let size = measure($0, nil) else { return false }
-                return size.width > 0 || size.height > 0
+            if children.count == 1 {
+                node = children.first
+                continue
             }
-            node = children.count == 1 ? children.first : (occupying.count == 1 ? occupying.first : nil)
+            node = nil
+            for child in children {
+                guard let size = measure(child, nil), size.width > 0 || size.height > 0 else { continue }
+                if node != nil {
+                    node = nil
+                    break
+                }
+                node = child
+            }
         }
         return result
     }
