@@ -101,10 +101,17 @@ enum WinUICallbacks {
                 // The relay's own out-parameter, written on the thread that handed it over.
                 nonisolated(unsafe) let size = size
                 MainActor.assumeIsolated {
-                    guard let layout = WinUIView.find(view) as? WinUILayoutView, let size else { return }
+                    guard let measuredView = WinUIView.find(view), let size else { return }
+                    let measured: LayoutSize
                     // Keep the enclosing Arrange visible to structural safety
                     // checks. The measured child has its own phase scope.
-                    let measured = layout.measure(width: width, height: height)
+                    if let layout = measuredView as? WinUILayoutView {
+                        measured = layout.measure(width: width, height: height)
+                    } else if let image = measuredView as? WinUIImageView {
+                        measured = image.measureAsNativeContent(width: width, height: height)
+                    } else {
+                        return
+                    }
                     size[0] = measured.width
                     size[1] = measured.height
                 }

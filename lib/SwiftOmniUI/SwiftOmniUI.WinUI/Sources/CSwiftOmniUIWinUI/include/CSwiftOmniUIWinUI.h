@@ -1300,6 +1300,7 @@ void swiftomniui_winui_set_pictures(char const *folder);
 /// `size` takes the size an SVG declares, in DIPs, and zero for a bitmap, whose size WinUI knows once it has read
 /// it.
 SwiftOmniUIObjectRef swiftomniui_winui_image_make(int64_t view);
+void swiftomniui_winui_image_set_native_content(SwiftOmniUIObjectRef image, bool nativeContent);
 bool swiftomniui_winui_image_set(SwiftOmniUIObjectRef image, char const *const *names, int32_t count, int32_t aspect,
                              double *size);
 

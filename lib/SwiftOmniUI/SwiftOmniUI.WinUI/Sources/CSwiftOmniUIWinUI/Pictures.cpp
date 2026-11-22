@@ -429,8 +429,14 @@ namespace {
         controls::FontIcon symbol{nullptr};
         controls::Viewbox box{nullptr};
         winrt::Windows::Foundation::Size placement{};
+        bool nativeContent = false;
 
-        winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size) {
+        winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size available) {
+            if (nativeContent && callbacks.measure) {
+                double size[2] = {};
+                callbacks.measure(view, available.Width, available.Height, size);
+                return {static_cast<float>(size[0]), static_cast<float>(size[1])};
+            }
             // Swift owns the image's intrinsic size and its frame. A native
             // desired size would enlarge or clip an unresizable image whose
             // frame is smaller than its glyph (for example a disclosure arrow).
@@ -502,6 +508,18 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_image_make(int64_t view) {
     } catch (...) {
         report("making an image");
         return nullptr;
+    }
+}
+
+extern "C" void swiftomniui_winui_image_set_native_content(SwiftOmniUIObjectRef handle, bool nativeContent) {
+    try {
+        auto panel = imageGrid(handle);
+        auto state = imageState(panel);
+        if (state->nativeContent == nativeContent) return;
+        state->nativeContent = nativeContent;
+        panel.InvalidateMeasure();
+    } catch (...) {
+        report("changing an image's layout owner");
     }
 }
 

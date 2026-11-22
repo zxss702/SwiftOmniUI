@@ -35,9 +35,32 @@ final class WinUIImageView: WinUIView {
     private var loaded: Load?
     // The native FontIcon is reused across source changes and retains its tint.
     private var writtenTint: UInt32?
+    private var measuresAsNativeContent = false
 
     init() {
         super.init(reportsAllocationFromArrange: true) { swiftomniui_winui_image_make($0) }
+    }
+
+    override func nativeParentChanged() {
+        super.nativeParentChanged()
+        let nativeContent = nativeContentOwner != nil
+        guard measuresAsNativeContent != nativeContent else { return }
+        measuresAsNativeContent = nativeContent
+        swiftomniui_winui_image_set_native_content(handle, nativeContent)
+    }
+
+    /// A native button or menu measures a direct image label itself.
+    func measureAsNativeContent(width: Double, height: Double) -> LayoutSize {
+        withNativeMeasure {
+            beganNativeMeasure()
+            let proposal = WinUILayoutView.normalized(ProposedViewSize(
+                width: width.isFinite ? width : nil, height: height.isFinite ? height : nil))
+            return WinUILayoutView.querySize {
+                let item = sourceElement?.winUI.layoutItem ?? WinUILayoutItem(view: self)
+                let size = item.size(offered: proposal)
+                return LayoutSize(width: min(size.width, width), height: min(size.height, height))
+            }
+        }
     }
 
     /// Whether the current content is a platform symbol rather than a file.

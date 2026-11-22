@@ -8,6 +8,33 @@ import CSwiftOmniUIWinUI
 import XCTest
 
 final class WinUIDeferredMenuTests: XCTestCase {
+    func testToolbarMenuGivesASymbolLabelItsOwnRoom() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running {
+                NavigationStack {
+                    ScrollView { Text("Models") }
+                        .navigationTitle("Settings")
+                        .toolbar {
+                            ToolbarItem(placement: .primaryAction) {
+                                Menu { Button("Add model") {} } label: { Image(systemName: "\u{E710}") }
+                            }
+                        }
+                }
+            }
+            let menu = try XCTUnwrap(host.views(WinUIMenuButtonView.self).first)
+            let symbol = try XCTUnwrap(host.views(WinUIImageView.self).first)
+            host.settle { symbol.isAttached && symbol.laidOutFrame.width > 0 }
+            XCTAssertTrue(menu.isToolbarControl)
+            XCTAssertTrue(symbol.isAttached)
+            XCTAssertGreaterThan(symbol.laidOutFrame.width, 0)
+            XCTAssertGreaterThan(symbol.laidOutFrame.height, 0)
+
+            swiftomniui_winui_menu_open_for_testing(menu.handle)
+            host.settle { menu.shown.titles.contains("Add model") }
+            XCTAssertTrue(menu.shown.titles.contains("Add model"))
+        }
+    }
+
     func testNativeOpeningRequestsOneLevelAndPreservesTheFlyout() throws {
         try onUIThread {
             let previous = HostRealizations.current
