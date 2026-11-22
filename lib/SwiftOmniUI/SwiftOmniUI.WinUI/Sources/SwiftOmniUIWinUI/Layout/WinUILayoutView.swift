@@ -628,9 +628,12 @@ class WinUILayoutView: WinUIView {
         return LayoutSize(width: extent(size.width), height: extent(size.height))
     }
 
-    private func planBounds(proposal: ProposedViewSize, natural: LayoutSize) -> Rect {
+    private func planBounds(proposal: ProposedViewSize, natural: @autoclosure () -> LayoutSize) -> Rect {
+        if let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite {
+            return Self.nativeRect(Rect(0, 0, width, height))
+        }
         let values = sourceElement?.winUI.resolvedLayoutValues ?? LayoutValues()
-        let framed = values.sized(natural, offered: proposal.width)
+        let framed = values.sized(natural(), offered: proposal.width)
         return Self.nativeRect(Rect(0, 0, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? framed.width,
                                     proposal.height.flatMap { $0.isFinite ? $0 : nil } ?? framed.height))
     }
@@ -668,12 +671,14 @@ class WinUILayoutView: WinUIView {
 
     private func cachedLayoutPlan(in bounds: Rect) -> LayoutPlan? {
         WinUILayoutUpdates.readLayoutCache(self)
-        let values = sourceElement?.winUI.resolvedLayoutValues ?? LayoutValues()
-        let context = layoutSafeArea(in: bounds)
-        return layoutPlans.first(where: {
-            $0.bounds == bounds && $0.revision == measurementRevision && $0.hierarchy == hierarchyRevision
-                && $0.values == values && $0.safeArea == context && $0.dependencies.allSatisfy({ $0.isCurrent })
-        })
+        // There is at most one plan per rectangle. A fresh drag position is
+        // usually a miss, so avoid resolving the native page's safe area twice.
+        guard let plan = layoutPlans.first(where: { $0.bounds == bounds }),
+              plan.revision == measurementRevision, plan.hierarchy == hierarchyRevision,
+              plan.values == (sourceElement?.winUI.resolvedLayoutValues ?? LayoutValues()),
+              plan.safeArea == layoutSafeArea(in: bounds), plan.dependencies.allSatisfy({ $0.isCurrent })
+        else { return nil }
+        return plan
     }
 
     private func completedLayoutPlan(in bounds: Rect) -> LayoutPlan {

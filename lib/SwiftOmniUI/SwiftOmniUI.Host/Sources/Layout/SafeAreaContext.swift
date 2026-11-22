@@ -49,10 +49,18 @@
 
     /// A child keeps the enclosing proposal's unsafe strips only at edges where
     /// it touches the safe region. A local card cannot acquire a window-wide bar.
-    public func child(in frame: Rect, preservingOutsets: Bool = true) -> Self {
-        let safe = self.safe
+    public func child(in frame: Rect, preservingOutsets: @autoclosure () -> Bool = true) -> Self {
         let frameRight = frame.x + frame.width
         let frameBottom = frame.y + frame.height
+        // Inside an unrestricted parent all three regions become the child's
+        // own rectangle. Keep consumed insets from further up the tree.
+        if bounds == container, bounds == keyboard, frameRight > frame.x, frameBottom > frame.y,
+           frame.width <= bounds.width, frame.height <= bounds.height,
+           frame.x >= bounds.x, frame.y >= bounds.y,
+           frameRight <= bounds.x + bounds.width, frameBottom <= bounds.y + bounds.height {
+            return Self(bounds: Rect(0, 0, frame.width, frame.height), consumed: consumed)
+        }
+        let safe = self.safe
         let left = frame.x <= safe.x ? min(frame.x, bounds.x) : frame.x
         let top = frame.y <= safe.y ? min(frame.y, bounds.y) : frame.y
         let right = frameRight >= safe.x + safe.width
@@ -71,8 +79,11 @@
         let extended = Rect(left, top,
                             max(0, frame.width + outsets.left + outsets.right),
                             max(0, frame.height + outsets.top + outsets.bottom))
-        let used = preservingOutsets ? EdgeInsets(0) : outsets
-        let proposal = preservingOutsets ? extended : frame
+        // Most children have no outside strip. Their result is independent of
+        // whether a nested reader or scroller observes the safe area.
+        let preserve = (outsets != EdgeInsets(0) || extended != frame) && preservingOutsets()
+        let used = preserve ? EdgeInsets(0) : outsets
+        let proposal = preserve ? extended : frame
         // Clip any overlapping axis to `proposal` so parent extent outside the
         // child never leaks `-frame.origin` into `.safeAreaPadding` on an ULP
         // shortfall, while preserving completely disjoint offscreen regions.
