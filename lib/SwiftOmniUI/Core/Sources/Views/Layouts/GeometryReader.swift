@@ -263,6 +263,8 @@ public struct GeometryReader: View, DistributableView {
     /// Size lives in its own state so readers of `proxy.size` alone do not
     /// rebuild when scrolling only moves window coordinates.
     @State private var size: Size? = nil
+    /// Mount once. Subsequent resizes invalidate only content that reads the proxy.
+    @State private var hasAllocation = false
     @State private var report: FrameReport = .zero
 
     /// The named spaces the last report travelled with.
@@ -286,7 +288,7 @@ public struct GeometryReader: View, DistributableView {
     public var body: some View { AnyView(content) }
 
     private var content: any View {
-        let hasSize = size != nil
+        let hasSize = hasAllocation
         let proxy = GeometryProxy(size: _size, report: _report, named: _named, insets: _insets)
         var container = Grid {
             if hasSize { build(proxy) }
@@ -317,6 +319,7 @@ public struct GeometryReader: View, DistributableView {
             withTransaction(transaction) {
                 if sizeChanged { self.size = nextSize }
                 if reportChanged { self.report = report }
+                if !self.hasAllocation { self.hasAllocation = true }
             }
         }
     }

@@ -254,9 +254,7 @@ import XCTest
 
     // MARK: - The container
 
-    /// A GeometryReader's content is built FROM the measurement: zero before the
-    /// first report, the measured frame after - the closure running again
-    /// because the report wrote the reader's own `@State`.
+    /// The first allocation mounts the content with a real proposal.
     func testAReadersContentIsBuiltFromTheMeasurement() {
         let renders = Renders()
 
@@ -272,10 +270,9 @@ import XCTest
 
         let first = renders.render(tree())
 
-        // Before any report the closure was handed a zero rectangle.
         let grid = first.children.first?.children.first
         XCTAssertEqual(grid?.props["isGeometryReader"], .bool(true))
-        XCTAssertEqual(grid?.children.first?.props["text"], .string("0 wide"))
+        XCTAssertTrue(grid?.children.isEmpty == true)
 
         Renderer.shared.clearInvalidation()
         renders.fire(grid?.events?[.layoutFrameChanged] ?? -1, with: payload)
@@ -361,5 +358,21 @@ import XCTest
 
         XCTAssertTrue(Renderer.shared.pendingChanges.isEmpty,
             "a size-only GeometryReader should not schedule a render for pure scroll origin changes")
+    }
+
+    func testAReaderThatIgnoresGeometryBuildsOnceAcrossResizes() {
+        let renders = Renders()
+        let first = renders.render(VStack {
+            GeometryReader { _ in Text("content") }
+        }.node)
+        let handler = first.children.first?.events?[.layoutFrameChanged] ?? -1
+        Renderer.shared.clearInvalidation()
+        XCTAssertTrue(renders.fire(handler, with: payload))
+        let mounted = renders.revisit(changed: Renderer.shared.pendingChanges)
+        XCTAssertEqual(mounted.children.first?.children.first?.props["text"], .string("content"))
+
+        Renderer.shared.clearInvalidation()
+        XCTAssertTrue(renders.fire(handler, with: [.numbers([0, 0, 640, 300, 0, 0, 0, 0, 640, 300])]))
+        XCTAssertTrue(Renderer.shared.pendingChanges.isEmpty)
     }
 }
