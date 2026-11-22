@@ -183,14 +183,15 @@ extension PlacedView {
         seats[mount]?.view = view
         seats[mount]?.target = target
         let key = AnimationTarget.placed(mount)
-        let destination = Self.lanes(target)
-        let owned = stated.union(arrangement.presentedLanes)
         var running = animator.animation(for: key)
-
-        if reducesMotion() {
+        // A native resize normally places an already mounted child directly.
+        // Only consult system animation settings or sample geometry for a journey.
+        if (running == nil && arrangement.lanes.isEmpty) || reducesMotion() {
             arrive(view, at: target, mount: mount)
             return
         }
+        let destination = Self.lanes(target)
+        let owned = stated.union(arrangement.presentedLanes)
 
         if let previous = running, !owned.isEmpty {
             // Ownership can change while a placement journey is in flight,
@@ -230,7 +231,7 @@ extension PlacedView {
             return
         }
 
-        if arrangement.followsPresentation, !arrangement.framesRead, anchorOffset == .zero, !reducesMotion() {
+        if arrangement.followsPresentation, !arrangement.framesRead, anchorOffset == .zero {
             guard let running, let previous = seat.target else {
                 arrive(view, at: target, mount: mount)
                 return
@@ -289,7 +290,7 @@ extension PlacedView {
         // Compensate the sampled presentation and bend toward the newly computed place.
         // A measurement-only pass keeps the running law and sampled velocity.
         let refining = (anchorOffset != .zero || arrangement.refines) && running != nil
-            && !arrangement.framesRead && !reducesMotion()
+            && !arrangement.framesRead
         var lanes = arrangement.lanes
         var law = arrangement.law
         if refining, lanes.isEmpty, let running {
