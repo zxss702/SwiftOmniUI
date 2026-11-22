@@ -382,6 +382,62 @@ private struct Holder: View {
         XCTAssertEqual(reader.count, 1, "the same keyed value is not a reason to build the view")
     }
 
+    func testADelayedChildKeepsTheKeyedEnvironmentAcrossBackgroundRebuilds() {
+        struct Panel: View {
+            let reveals: State<Bool>
+            let dims: State<Bool>
+
+            var body: some View {
+                GeometryReader { _ in
+                    VStack {
+                        if reveals.wrappedValue {
+                            TintLabel(builds: Builds())
+                        }
+                    }
+                }
+                .colorScheme(.dark)
+                .background { Color.black.opacity(dims.wrappedValue ? 1 : 0.001) }
+            }
+        }
+
+        struct Page: View {
+            let reveals: State<Bool>
+            let dims: State<Bool>
+
+            var body: some View {
+                Panel(reveals: reveals, dims: dims).environment(\.pageTint, "inner")
+            }
+        }
+
+        let renders = Renders()
+        let reveals = State(wrappedValue: false)
+        let dims = State(wrappedValue: false)
+        let first = renders.render(stack([
+            Page(reveals: reveals, dims: dims).node
+        ], id: "root").environmentValuesWriting(\.pageTint, "outer"))
+
+        func layoutHandler(_ patch: HostPatch) -> Int? {
+            patch.events?[.layoutFrameChanged] ?? patch.children.lazy.compactMap(layoutHandler).first
+        }
+
+        func texts(_ patch: HostPatch) -> [String] {
+            [patch.props["text"]?.string].compactMap { $0 } + patch.children.flatMap(texts)
+        }
+
+        guard let handler = layoutHandler(first) else { return XCTFail("The reader must be mounted") }
+        Renderer.shared.clearInvalidation()
+        dims.wrappedValue = true
+        let dimmed = renders.revisit(changed: changed)
+        let activeHandler = layoutHandler(dimmed) ?? handler
+        Renderer.shared.clearInvalidation()
+        XCTAssertTrue(renders.fire(activeHandler, with: [.numbers([0, 0, 300, 120, 0, 0, 0, 0, 300, 120])]))
+        _ = renders.revisit(changed: changed)
+        Renderer.shared.clearInvalidation()
+        reveals.wrappedValue = true
+        let revealed = renders.revisit(changed: changed)
+        XCTAssertEqual(texts(revealed), ["inner"])
+    }
+
     func testAnOptionalObjectReadsNilWhereNothingProvided() {
         let renders = Renders()
 

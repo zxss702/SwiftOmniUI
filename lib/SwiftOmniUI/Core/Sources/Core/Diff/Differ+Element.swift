@@ -519,7 +519,14 @@ extension Differ {
         let outerLazyRowStack = pass.authored.props[.lazyRowStack]?.numbers
         var shells = seeded
         var current = pass.node
-        var accumulatedEnv = pass.node.environmentValues
+        // A rebuild that starts inside a kept wrapper skips opening it below.
+        // Keep its keyed writes in the result so a later descendant-only walk
+        // can still resolve them, with the rebuilt content's writes nearest.
+        var accumulatedEnv = EnvironmentValues()
+        for (_, shell) in seeded {
+            accumulatedEnv = accumulatedEnv.overlaid(with: shell.environmentValues)
+        }
+        accumulatedEnv = accumulatedEnv.overlaid(with: current.environmentValues)
 
         while true {
             if let index = current.fragmentContentIndex,
