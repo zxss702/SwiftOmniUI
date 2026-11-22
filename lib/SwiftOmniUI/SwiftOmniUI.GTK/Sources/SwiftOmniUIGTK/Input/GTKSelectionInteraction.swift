@@ -12,6 +12,8 @@ import CSwiftOmniUIGTK
     // Borrowed only for identity comparison; the window owns the focused widget.
     private var commandFocus: GTKWidget?
     private var root: GTKWidget?
+    private var popup: GTKWidget?
+    private var popupClosed: gulong = 0
     private var controllers: [OpaquePointer] = []
     private var tick: guint = 0
     private var lastFrame: gint64 = 0
@@ -23,11 +25,12 @@ import CSwiftOmniUIGTK
             MainActor.assumeIsolated { GTKView.find(viewNumber(data))?.selectionInteraction?.attach() }
         }
         unmapped = connectSignal(UnsafeMutableRawPointer(view.widget), "unmap", number: view.number) { _, data in
-            MainActor.assumeIsolated { GTKView.find(viewNumber(data))?.selectionInteraction?.unmap() }
+            MainActor.assumeIsolated { GTKView.find(viewNumber(data))?.selectionInteraction?.disconnect() }
         }
     }
     func dispose() {
         disconnect()
+        watchPopup(nil)
         if let view {
             g_signal_handler_disconnect(view.widget, mapped)
             g_signal_handler_disconnect(view.widget, unmapped)
@@ -54,10 +57,13 @@ import CSwiftOmniUIGTK
         let widget = UnsafeMutablePointer<GtkWidget>(next)
         guard root != widget else { return }
         disconnect(); root = widget; g_object_ref(widget)
+        watchPopup(g_type_check_instance_is_a(widget.of(GTypeInstance.self), gtk_popover_get_type()) != 0 ? widget : nil)
         let click = gtk_gesture_click_new()!
         gtk_gesture_single_set_button(click, guint(GDK_BUTTON_PRIMARY))
         gtk_event_controller_set_propagation_phase(click, GTK_PHASE_CAPTURE)
-        connectSignal(UnsafeMutableRawPointer(click), "pressed", number: view.number) { _, _, x, y, data in
+        connectSignal(UnsafeMutableRawPointer(click), "pressed", number: view.number) { gesture, _, x, y, data in
+            if let gesture, let event = gtk_event_controller_get_current_event(OpaquePointer(gesture)),
+               gdk_event_get_event_type(event) == GDK_TOUCH_BEGIN { return }
             MainActor.assumeIsolated { GTKView.find(viewNumber(data))?.selectionInteraction?.pressed(x: x, y: y) }
         }
         let keys = gtk_event_controller_key_new()!
@@ -80,12 +86,24 @@ import CSwiftOmniUIGTK
         }
         controllers = []; root = nil; ownsCommands = false; commandFocus = nil; lastFrame = 0
     }
-    private func unmap() {
-        let clear = active && root.map {
-            g_type_check_instance_is_a($0.of(GTypeInstance.self), gtk_popover_get_type()) != 0
-        } == true
-        disconnect()
-        if clear { send(.windowPointerPressed, []) }
+    private func watchPopup(_ next: GTKWidget?) {
+        // A child being unmapped does not close the popup.
+        guard popup != next else { return }
+        if let popup {
+            g_signal_handler_disconnect(popup, popupClosed)
+            g_object_unref(popup)
+        }
+        popup = next
+        if let next, let view {
+            g_object_ref(next)
+            popupClosed = connectSignal(UnsafeMutableRawPointer(next), "closed", number: view.number) { _, data in
+                MainActor.assumeIsolated {
+                    if let selection = GTKView.find(viewNumber(data))?.selectionInteraction, selection.active {
+                        selection.send(.windowPointerPressed, [])
+                    }
+                }
+            }
+        }
     }
 
     private var focusedWidget: GTKWidget? {
@@ -95,11 +113,14 @@ import CSwiftOmniUIGTK
 
     private func pressed(x: Double, y: Double) {
         guard let root, let view else { return }
+        let hit = gtk_widget_pick(root, x, y, GTK_PICK_DEFAULT)
+        if let hit, g_type_check_instance_is_a(hit.of(GTypeInstance.self), gtk_scrollbar_get_type()) != 0
+            || gtk_widget_get_ancestor(hit, gtk_scrollbar_get_type()) != nil { return }
         var input = graphene_point_t(x: Float(x), y: Float(y)), output = graphene_point_t()
         ownsCommands = gtk_widget_compute_point(root, view.widget, &input, &output) != 0
             && output.x >= 0 && output.y >= 0
             && output.x <= Float(gtk_widget_get_width(view.widget)) && output.y <= Float(gtk_widget_get_height(view.widget))
-        if ownsCommands, let hit = gtk_widget_pick(root, x, y, GTK_PICK_DEFAULT) {
+        if ownsCommands, let hit {
             var current: GTKWidget? = hit
             while let widget = current {
                 if g_type_check_instance_is_a(UnsafeMutablePointer<GTypeInstance>(OpaquePointer(widget)), gtk_editable_get_type()) != 0

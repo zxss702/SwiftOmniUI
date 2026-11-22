@@ -131,6 +131,8 @@ namespace {
             pointer(view, SwiftOmniUIHeardPointerPressed, sender, args);
             auto *entry = listener(view, SwiftOmniUIHearingDrags);
             if (!entry || !args.GetCurrentPoint(sender.as<xaml::UIElement>()).Properties().IsLeftButtonPressed()) return;
+            if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Touch
+                && hasSelectionInteraction(view)) return;
             entry->pointer = args.Pointer().PointerId();
             entry->dragging = false;
             entry->capturing = false;

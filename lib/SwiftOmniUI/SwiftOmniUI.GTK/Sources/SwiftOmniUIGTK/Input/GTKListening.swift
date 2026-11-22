@@ -179,8 +179,14 @@ final class GTKListening {
     }
 
     private func dragBegan(_ gesture: OpaquePointer?) {
-        dragFrom = Self.onWindow(gesture) ?? Point(x: 0, y: 0)
         drag = DragRecognition(distance: dragDistance)
+        if let gesture, let event = gtk_event_controller_get_current_event(gesture),
+           gdk_event_get_event_type(event) == GDK_TOUCH_BEGIN,
+           GTKView.find(number)?.selectionInteraction != nil {
+            gtk_gesture_set_state(gesture, GTK_EVENT_SEQUENCE_DENIED)
+            return
+        }
+        dragFrom = Self.onWindow(gesture) ?? Point(x: 0, y: 0)
         drag.pressed(at: dragFrom)
     }
 

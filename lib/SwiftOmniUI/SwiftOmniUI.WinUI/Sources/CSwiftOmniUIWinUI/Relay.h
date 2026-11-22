@@ -35,6 +35,7 @@ namespace swiftomniui {
     using winrt::Windows::Foundation::IInspectable;
     inline constexpr std::chrono::milliseconds navigationSlideDuration{450};
     winrt::hstring navigationTitleWord(controls::TitleBar const &bar, bool subtitle);
+    bool hasSelectionInteraction(int64_t view);
 
     /// The host's callbacks, set once by run or embed.
     extern SwiftOmniUIWinUICallbacks callbacks;

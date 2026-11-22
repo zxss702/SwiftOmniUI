@@ -19,6 +19,11 @@ namespace {
             if (node.try_as<controls::TextBox>() || node.try_as<controls::RichEditBox>()) return true;
         return false;
     }
+    bool inScrollBar(xaml::DependencyObject node) {
+        for (; node; node = xaml::Media::VisualTreeHelper::GetParent(node))
+            if (node.try_as<controls::Primitives::ScrollBar>()) return true;
+        return false;
+    }
     xaml::UIElement selectionInputRoot(xaml::FrameworkElement const &view) {
         auto xamlRoot = view.XamlRoot();
         if (!xamlRoot) return nullptr;
@@ -35,6 +40,8 @@ namespace {
         int64_t number;
         winrt::weak_ref<xaml::FrameworkElement> element;
         xaml::UIElement root{nullptr};
+        winrt::weak_ref<controls::FlyoutPresenter> popup;
+        xaml::FrameworkElement::Unloaded_revoker popupUnloaded;
         // AddHandler/RemoveHandler take the same boxed delegate instance.
         IInspectable pointer{nullptr};
         winrt::event_token key{}, focus{}, loaded{}, unloaded{}, changed{};
@@ -54,7 +61,7 @@ namespace {
                 if (auto state = weak.lock()) state->attach();
             }));
             unloaded = view.Unloaded(guarded("detaching selection input", [weak](auto const &, auto const &) {
-                if (auto state = weak.lock()) state->unload();
+                if (auto state = weak.lock()) state->disconnect();
             }));
             timer = view.DispatcherQueue().CreateTimer(); timer.Interval(std::chrono::milliseconds(16));
             timer.Tick(guarded("autoscrolling a selection", [weak](auto const &, auto const &) {
@@ -84,24 +91,34 @@ namespace {
             }
             ownsCommands = false;
         }
-        void unload() {
-            const bool clear = active && root.try_as<controls::FlyoutPresenter>();
-            disconnect();
-            if (clear) input(number, 0, 0, 0);
-        }
         void attach() {
             auto view = element.get(); if (!view || !view.IsLoaded()) return;
             auto next = selectionInputRoot(view); if (!next || root == next) return;
             disconnect(); root = next;
             auto weak = weak_from_this();
+            // A descendant can unload while scrolling. Only the presenter
+            // unloading closes the popup and dismisses its selection.
+            auto presenter = root.try_as<controls::FlyoutPresenter>();
+            if (presenter != popup.get()) {
+                popupUnloaded.revoke();
+                popup = winrt::make_weak(presenter);
+                if (presenter) {
+                    popupUnloaded = presenter.Unloaded(winrt::auto_revoke,
+                        guarded("dismissing selection in a closed flyout", [weak](auto const &, auto const &) {
+                            if (auto state = weak.lock(); state && state->active) state->input(state->number, 0, 0, 0);
+                        }));
+                }
+            }
             pointer = winrt::box_value(xaml::Input::PointerEventHandler(guarded("following selection presses", [weak](IInspectable const &, xaml::Input::PointerRoutedEventArgs const &args) {
                 auto state = weak.lock(); if (!state) return;
                 auto view = state->element.get(); if (!view) return;
                 auto position = args.GetCurrentPoint(view);
-                if (!position.Properties().IsLeftButtonPressed()) return;
+                auto target = args.OriginalSource().try_as<xaml::DependencyObject>();
+                if (!position.Properties().IsLeftButtonPressed() || inScrollBar(target)
+                    || args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Touch) return;
                 auto p = position.Position();
                 state->ownsCommands = p.X >= 0 && p.Y >= 0 && p.X <= view.ActualWidth() && p.Y <= view.ActualHeight()
-                    && !editing(args.OriginalSource().try_as<xaml::DependencyObject>());
+                    && !editing(target);
                 state->input(state->number, 0, 0, 0);
             })));
             root.AddHandler(xaml::UIElement::PointerPressedEvent(), pointer, true);
@@ -195,6 +212,11 @@ namespace {
     };
     std::unordered_map<int64_t, std::shared_ptr<Selection>> selections;
 }
+
+bool swiftomniui::hasSelectionInteraction(int64_t view) {
+    return selections.contains(view);
+}
+
 extern "C" void swiftomniui_winui_selection_interaction(SwiftOmniUIObjectRef handle, int64_t view,
     bool active, bool dragging, double x, double y, Input input) {
     try {
