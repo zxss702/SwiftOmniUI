@@ -380,16 +380,27 @@ class GTKView {
     /// Design: docs/design/platforms/gtk/layout.md#where-a-view-stands
     func frameReport() -> [Double]? {
         guard let root = gtk_widget_get_root(widget).map(GTKWidget.init), isLaidOut else { return nil }
-        var safeArea = Rect(
-            x: 0, y: 0,
-            width: Double(gtk_widget_get_width(root)), height: Double(gtk_widget_get_height(root)))
+        let corner = Self.origin(of: widget, in: root)
+        let safeArea: Rect
+        if let local = safeAreaContext?.safe {
+            safeArea = Rect(corner.x + local.x, corner.y + local.y, local.width, local.height)
+        } else {
+            safeArea = nativeSafeArea(in: root)
+        }
+        var frame = placedFrame
+        frame.width = Double(gtk_widget_get_width(widget))
+        frame.height = Double(gtk_widget_get_height(widget))
+        return MountedElement.frameNumbers(place: frame, corner: corner, safeArea: safeArea)
+    }
+
+    private func nativeSafeArea(in root: GTKWidget) -> Rect {
         var ancestor = gtk_widget_get_parent(widget)
         while let each = ancestor {
             if g_type_check_instance_is_a(each.of(GTypeInstance.self), adw_toolbar_view_get_type()) != 0,
                let content = adw_toolbar_view_get_content(each.opaque) {
                 var bounds = graphene_rect_t()
                 if gtk_widget_compute_bounds(content, root, &bounds) != 0 {
-                    safeArea = Rect(
+                    return Rect(
                         x: Double(bounds.origin.x), y: Double(bounds.origin.y),
                         width: Double(bounds.size.width), height: Double(bounds.size.height))
                 }
@@ -397,14 +408,7 @@ class GTKView {
             }
             ancestor = gtk_widget_get_parent(each)
         }
-        let corner = Self.origin(of: widget, in: root)
-        if let local = safeAreaContext?.safe {
-            safeArea = Rect(corner.x + local.x, corner.y + local.y, local.width, local.height)
-        }
-        var frame = placedFrame
-        frame.width = Double(gtk_widget_get_width(widget))
-        frame.height = Double(gtk_widget_get_height(widget))
-        return MountedElement.frameNumbers(place: frame, corner: corner, safeArea: safeArea)
+        return Rect(0, 0, Double(gtk_widget_get_width(root)), Double(gtk_widget_get_height(root)))
     }
 
     /// The widget's frame in its window, in logical pixels; nil in no window.
