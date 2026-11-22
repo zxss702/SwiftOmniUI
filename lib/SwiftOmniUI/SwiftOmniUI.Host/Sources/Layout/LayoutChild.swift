@@ -130,6 +130,27 @@
                                           && safeBarSizingAxes != .vertical && safeBarSizingAxes != .both)))
     }
 
+    /// The result when the frame or the proposal determines both dimensions.
+    /// An intrinsic axis still needs measurement, including height for wrapping text.
+    public func sizeWithoutMeasuring(offered proposal: ProposedViewSize) -> LayoutSize? {
+        let scrollsAcross = (scrollAxes == .horizontal || scrollAxes == .both)
+            && safeBarSizingAxes != .horizontal && safeBarSizingAxes != .both
+        guard width != nil || (proposal.width?.isFinite == true &&
+            (minimumWidth != nil || maximumWidth != nil || scrollsAcross)) else { return nil }
+        if height != nil { return sized(.zero, offered: proposal.width) }
+        guard let proposedHeight = acceptedHeight(proposal.height) else { return nil }
+        return LayoutSize(width: sized(.zero, offered: proposal.width).width, height: proposedHeight)
+    }
+
+    /// A finite vertical proposal accepted by an expanding, scrolling or bounded child.
+    public func acceptedHeight(_ proposal: Double?) -> Double? {
+        guard height == nil, let proposal, proposal.isFinite,
+              expandingAxes == .vertical || expandingAxes == .both ||
+              scrollAxes == .vertical || scrollAxes == .both || minimumHeight != nil || maximumHeight != nil
+        else { return nil }
+        return boundedHeight(proposal)
+    }
+
     /// `proposed`, held within the child's least and most width and the room `available`.
     public func boundedWidth(_ proposed: Double, available: Double? = nil) -> Double {
         Extent.bounded(proposed, minimum: minimumWidth, maximum: maximumWidth, available: available)

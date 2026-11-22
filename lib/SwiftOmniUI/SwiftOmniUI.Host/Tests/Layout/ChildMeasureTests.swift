@@ -7,6 +7,28 @@ import XCTest
 
 /// How a layout measures a child, the same on every host.
 final class ChildMeasureTests: XCTestCase {
+    func testOnlySkipContentMeasurementWhenBothAxesHaveAnAnswer() {
+        var values = LayoutValues()
+        values.maximumWidth = 300
+        let proposal = ProposedViewSize(width: 360, height: 200)
+        XCTAssertNil(values.sizeWithoutMeasuring(offered: proposal), "text still needs its wrapped height")
+        values.height = 90
+        XCTAssertEqual(values.sizeWithoutMeasuring(offered: proposal), LayoutSize(width: 300, height: 90))
+        XCTAssertNil(values.sizeWithoutMeasuring(offered: ProposedViewSize(height: 200)))
+
+        values.height = nil
+        values.width = 120
+        values.expandingAxes = .vertical
+        XCTAssertEqual(values.sizeWithoutMeasuring(offered: proposal), LayoutSize(width: 120, height: 200))
+        XCTAssertNil(values.sizeWithoutMeasuring(offered: ProposedViewSize(width: 360)))
+
+        values = LayoutValues()
+        values.scrollAxes = .both
+        XCTAssertEqual(values.sizeWithoutMeasuring(offered: proposal), LayoutSize(width: 360, height: 200))
+        values.safeBarSizingAxes = .horizontal
+        XCTAssertNil(values.sizeWithoutMeasuring(offered: proposal), "a horizontal bar still measures its thickness")
+    }
+
     /// A stated width is the width a child is measured at, within its bounds; with none, the offer, no wider than
     /// its most width.
     func testAChildIsOfferedItsStatedWidthElseTheOfferWithinItsMost() {

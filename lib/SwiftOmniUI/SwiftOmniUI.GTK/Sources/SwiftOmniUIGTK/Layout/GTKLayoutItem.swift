@@ -30,25 +30,21 @@ struct GTKLayoutItem: LayoutChild {
 
     /// The view's size for the width offered it, margin taken out (`LayoutValues.offer`, `sized`).
     func size(offered width: Double?) -> LayoutSize {
+        if let size = values.sizeWithoutMeasuring(offered: ProposedViewSize(width: width)) { return size }
         let height = values.height.map { values.boundedHeight($0) }
         return values.sized(view.measure(width: values.offer(width), height: height), offered: width)
     }
 
     /// Custom layouts propose both axes, including a Canvas's drawing height.
     func size(offered proposal: ProposedViewSize) -> LayoutSize {
+        if let size = values.sizeWithoutMeasuring(offered: proposal) { return size }
         let height = values.height.map {
             values.boundedHeight($0, available: values.isFrameContent ? nil : proposal.height)
         }
             ?? [proposal.height, values.maximumHeight].compactMap { $0 }.min()
         var sized = values.sized(view.measure(width: values.offer(proposal.width), height: height),
                                  offered: proposal.width)
-        if values.height == nil, let height = proposal.height, height.isFinite {
-            let expands = values.expandingAxes == .vertical || values.expandingAxes == .both
-            let scrolls = values.scrollAxes == .vertical || values.scrollAxes == .both
-            if expands || scrolls || values.minimumHeight != nil || values.maximumHeight != nil {
-                sized.height = values.boundedHeight(height)
-            }
-        }
+        if let height = values.acceptedHeight(proposal.height) { sized.height = height }
         return sized
     }
 

@@ -42,15 +42,8 @@ struct WinUILayoutItem: LayoutChild {
     }
 
     func size(offered proposal: ProposedViewSize) -> LayoutSize {
-        // Intrinsic probes cannot change either axis of an explicit frame.
-        // Querying every nested image/text here only throws away its answer
-        // and changes XAML's active Measure constraint. The parent's native
-        // plan still prepares this subtree at its actual allocation.
-        if WinUILayoutView.queryingSize > 0,
-           let width = values.width, width.isFinite,
-           let height = values.height, height.isFinite {
-            return values.sized(.zero, offered: proposal.width)
-        }
+        // Native preparation still runs at the allocation the parent selects.
+        if WinUILayoutView.queryingSize > 0, let size = values.sizeWithoutMeasuring(offered: proposal) { return size }
         let offer = values.offer(proposal.width)
         let height: Double?
         if let stated = values.height {
@@ -75,13 +68,7 @@ struct WinUILayoutItem: LayoutChild {
             measured = view.measure(width: offer, height: height)
         }
         var sized = values.sized(measured, offered: proposal.width)
-        if values.height == nil, let height = proposal.height, height.isFinite {
-            let expands = values.expandingAxes == .vertical || values.expandingAxes == .both
-            let scrolls = values.scrollAxes == .vertical || values.scrollAxes == .both
-            if expands || scrolls || values.minimumHeight != nil || values.maximumHeight != nil {
-                sized.height = values.boundedHeight(height)
-            }
-        }
+        if let height = values.acceptedHeight(proposal.height) { sized.height = height }
         return sized
     }
 
