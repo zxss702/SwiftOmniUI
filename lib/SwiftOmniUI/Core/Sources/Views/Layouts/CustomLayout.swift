@@ -140,7 +140,7 @@ public struct LayoutSubview: @unchecked Sendable {
     public var priority: Double
 
     /// A subview over the host's adapters.
-    @_spi(Host) public init(
+    public init(
         layoutValues: [ObjectIdentifier: Any],
         priority: Double,
         measureSize: @escaping (ProposedViewSize) -> Size,
@@ -191,7 +191,7 @@ public struct LayoutSubviews: RandomAccessCollection, Sendable {
     public var layoutDirection: LayoutDirection
 
     /// The subviews of a container about to measure or place.
-    @_spi(Host) public init(
+    public init(
         _ elements: [LayoutSubview],
         direction: LayoutDirection = .leftToRight
     ) {
@@ -211,7 +211,7 @@ public struct LayoutSubviews: RandomAccessCollection, Sendable {
 
 /// A layout object as a node carries it: the concrete `Layout` and its
 /// methods with `Cache` opened, the cache made on the first measure.
-@_spi(Host) public final class LayoutBox: @unchecked Sendable {
+public final class LayoutBox: @unchecked Sendable {
     /// `updateCache`, refreshing the cache as children change.
     private let refresh: (LayoutSubviews) -> Void
 
