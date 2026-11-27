@@ -233,6 +233,18 @@ extension LayoutChild {
         size(offered: proposal.width)
     }
 
+    /// Custom layouts use the actual proposed size of an expanding view,
+    /// including shapes with no native intrinsic width. The same size must
+    /// also be used to resolve placement anchors.
+    public func sizeInCustomLayout(offered proposal: ProposedViewSize) -> LayoutSize {
+        var measured = size(offered: proposal)
+        if values.width == nil, let width = proposal.width, width.isFinite,
+           values.expandingAxes == .horizontal || values.expandingAxes == .both {
+            measured.width = values.boundedWidth(width)
+        }
+        return measured
+    }
+
     /// No baseline: a child that keeps silent about one aligns by its edges.
     public var firstBaseline: Double? { nil }
 

@@ -32,7 +32,7 @@ final class WinUICustomLayoutView: WinUITravellingLayout {
         if layoutChanged && !childrenChanged { invalidateMeasurements() }
     }
 
-    /// The items as the layout sees them: measured through `size(offered:)`,
+    /// The items as the layout sees them: measured with their full size proposal,
     /// placed through this view's arrangement, their `.layoutValue` tags and
     /// guides read back over the boundary.
     private func subviews(placing: ((WinUILayoutItem, Rect) -> Void)? = nil) -> LayoutSubviews {
@@ -42,11 +42,11 @@ final class WinUICustomLayoutView: WinUITravellingLayout {
                 layoutValues: item.codeId.map { CoreLink().layoutValues(for: $0) } ?? [:],
                 priority: item.values.priority,
                 measureSize: { proposal in
-                    let measured = item.size(offered: proposal)
+                    let measured = item.sizeInCustomLayout(offered: proposal)
                     return SwiftOmniUICore.Size(width: measured.width, height: measured.height)
                 },
                 measureDimensions: { proposal in
-                    let measured = item.size(offered: proposal)
+                    let measured = item.sizeInCustomLayout(offered: proposal)
                     var guides: [Int32: Double] = [:]
                     if let baseline = item.view.firstTextBaseline(in: measured) { guides[4] = baseline }
                     var explicit: Set<Int32> = []
@@ -63,7 +63,7 @@ final class WinUICustomLayoutView: WinUITravellingLayout {
                         guides: guides, explicitSlots: explicit)
                 },
                 placeView: { position, anchor, proposal in
-                    let measured = item.size(offered: proposal)
+                    let measured = item.sizeInCustomLayout(offered: proposal)
                     placing?(item, Rect(
                         x: position.x - anchor.x * measured.width,
                         y: position.y - anchor.y * measured.height,
