@@ -1274,7 +1274,11 @@ class WinUILazyView: WinUITravellingLayout {
         let waiting = mounted.contains { entry in
             guard !entry.value.departing, let place = cells.position(of: entry.key),
                   cells.built.contains(place) else { return false }
-            return measured[entry.key] == nil
+            // A plan may have probed the new size already. Its row still
+            // needs to publish that size to the extent index before the
+            // offsets (and hence the gaps) are ready.
+            return measurementRows.contains(entry.key)
+                || measured[entry.key] == nil
                 || measuredRevisions[entry.key] != entry.value.view.measurementRevision
                 || measuredContexts[entry.key] != entry.value.view.layoutContextRevision
         }
@@ -1304,14 +1308,7 @@ class WinUILazyView: WinUITravellingLayout {
         // the change it belongs to.
         let ready = canArrangeRows()
         guard ready else {
-            for proposal in preparedLayoutPlan(in: bounds) {
-                guard let view = proposal.view else { continue }
-                // Keep existing rows at their current slots while the native
-                // measurement catches up, but give a newly mounted row its
-                // first slot. Leaving it unplaced makes a sidebar switch
-                // depend on a later scroll notification before it can paint.
-                view.layout(view.placed ?? proposal.place)
-            }
+            placeWhileMeasuring(preparedLayoutPlan(in: bounds))
             retell()
             return
         }
@@ -1357,6 +1354,31 @@ class WinUILazyView: WinUITravellingLayout {
             || cells.needsWindowUpdate || needsRowMeasurements
             || cells.retained != travellingIdentities {
             retell()
+        }
+    }
+
+    /// On an unfinished pass, retained rows still use their old offsets.
+    /// Only use an estimated slot for a new stack row if that slot leaves the
+    /// configured spacing on both sides of the already presented rows.
+    private func placeWhileMeasuring(_ plan: [NativeProposal]) {
+        var pending = (self as? WinUILazyStackView).map {
+            LazyStackPendingSlots(axis: axis, direction: direction, spacing: $0.spacing)
+        }
+        if pending != nil {
+            for entry in mounted.values where !entry.departing && entry.isShown {
+                guard let frame = entry.view.placed else { continue }
+                pending?.retain(frame, margin: entry.values.margin)
+            }
+        }
+        for proposal in plan {
+            guard let view = proposal.view else { continue }
+            if let placed = view.placed {
+                view.layout(placed)
+                continue
+            }
+            if let identity = identitiesByView[view.number], let item = mounted[identity],
+               pending?.reserve(proposal.place, margin: item.values.margin) == false { continue }
+            view.layout(proposal.place)
         }
     }
 
