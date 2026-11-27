@@ -227,7 +227,7 @@ final class WinUIWindowController {
         if item.type == .toolbarSpacer {
             action.spacer = ToolbarSpacerVariant(rawValue: item.value(.variant)?.enumeration ?? 0)
         } else {
-            action.view = item.children.lazy.compactMap(\.presentingElement).first?.winUI.view
+            action.view = item.toolbarItemContent?.winUI.view
         }
         return action
     }

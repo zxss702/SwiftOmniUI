@@ -47,13 +47,31 @@ extension MountedElement {
         return (leading, primary + search, overflow)
     }
 
+    /// A view-backed item stays mounted to observe state even when its body
+    /// produces no view. Use only live descendants when building the toolbar.
+    public var toolbarItemContent: MountedElement? {
+        for child in currentChildren {
+            if child.native.presentsView { return child }
+            if let content = child.toolbarItemContent { return content }
+        }
+        return nil
+    }
+
+    private var hasToolbarPresentation: Bool {
+        if type == .toolbarSpacer { return true }
+        guard type == .toolbarItem else { return false }
+        if toolbarItemContent != nil || handler(.clicked) != nil { return true }
+        if let text = value(.text)?.string, !text.isEmpty { return true }
+        return value(.icon).flatMap(ImageSource.init(propValue:)).map { !$0.isEmpty } ?? false
+    }
+
     /// The toolbar entries under `element` - its `toolbarItems` slots'
     /// children, in tree order, not reaching into a nested arrangement's own.
     private func gatherToolbarItems(under element: MountedElement, into items: inout [MountedElement]) {
         for child in element.children where !child.isDeparting {
             if child.type == .toolbarItems {
                 items.append(contentsOf: child.children.filter {
-                    !$0.isDeparting && ($0.type == .toolbarItem || $0.type == .toolbarSpacer)
+                    !$0.isDeparting && $0.hasToolbarPresentation
                 })
             } else if !NodeType.pageTypes.contains(child.type) {
                 gatherToolbarItems(under: child, into: &items)
