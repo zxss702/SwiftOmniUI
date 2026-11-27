@@ -53,6 +53,37 @@ final class LazyRowReadings {
     }
 }
 
+/// State of a transparent row-source owner, keyed by its structural path in
+/// the lazy container. Its lifetime is the source's, not any mounted row's.
+@MainActor final class LazySourceOwners {
+    private struct Owner {
+        let namespace: Int
+        let boxes: [String: StateBox]
+    }
+    private var previous: [[String]: Owner] = [:]
+    private var next: [[String]: Owner] = [:]
+    private var serial = 0
+
+    func restore(_ source: Node.Stateful, at path: [String]) -> Int {
+        let kept = previous[path]
+        var boxes: [String: StateBox] = [:]
+        for (name, fresh) in source.boxes {
+            if let old = kept?.boxes[name] { fresh.adopt(from: old) }
+            if let scene = Differ.active?.sceneRecord { (fresh as? SceneClaiming)?.claimScene(scene) }
+            boxes[name] = fresh
+        }
+        if kept == nil { serial += 1 }
+        let namespace = kept?.namespace ?? serial
+        next[path] = Owner(namespace: namespace, boxes: boxes)
+        return namespace
+    }
+
+    func finish() {
+        previous = next
+        next = [:]
+    }
+}
+
 extension Node {
     /// Layout modifiers on a transparent group belong to each view it emits.
     /// Keep row sources deferred so padding a ForEach does not build its rows
@@ -117,11 +148,12 @@ extension Node {
         return elements
     }
 
-    /// Opens stateless composed views (such as a `ForEach`-backed wrapper view
-    /// owning no `@State` boxes) only when their body resolves to lazy rows or a
-    /// multi-child fragment, preserving lazy virtualization without eagerly
-    /// materializing `ForEach` row closures.
+    /// Opens transparent composition without materializing the row bodies.
+    /// A stateful wrapper can participate when its body type promises a row
+    /// source. Its own boxes are installed before building the source once.
     @MainActor func unwrappedLazyElements(
+        owners: LazySourceOwners,
+        path: [String],
         scope baseScope: [(key: ObjectIdentifier, object: AnyObject)]? = nil,
         values baseValues: EnvironmentValues? = nil
     ) -> [Element]? {
@@ -133,18 +165,23 @@ extension Node {
             fragment.materialize()
             let curScope = startScope + fragment.environments
             let curValues = startValues.overlaid(with: fragment.environmentValues)
-            return fragment.children.flatMap { raw -> [Element] in
+            return fragment.children.enumerated().flatMap { index, raw -> [Element] in
                 var child = raw
                 for (property, member) in fragment.inheritedMembers { child.inherit(property, member: member) }
                 child.absorbFragmentWrites(of: fragment)
-                return child.unwrappedLazyElements(scope: curScope, values: curValues)
+                return child.unwrappedLazyElements(owners: owners, path: path + ["fragment:\(index)"],
+                                                   scope: curScope, values: curValues)
                     ?? child.asChildren.map { $0 as Element }
             }
         }
         guard type == .composed, !stopsFragmentDistribution,
-              let stateful = self.stateful, stateful.boxes.isEmpty, stateful.scene == nil else {
+              let stateful = self.stateful, stateful.scene == nil else {
             return nil
         }
+        let ownsState = !stateful.boxes.isEmpty
+        guard !ownsState || (stateful.bodyType is any LazyRows.Type && id == nil && session == nil) else { return nil }
+        let ownerPath = path + ["key:\(key ?? "")", "body:\(stateful.viewType)"]
+        let namespace = ownsState ? owners.restore(stateful, at: ownerPath) : nil
         let curScope = startScope + environments
         let curValues = startValues.overlaid(with: environmentValues)
         stateful.resolve(from: curScope, under: curValues)
@@ -154,14 +191,23 @@ extension Node {
         for (property, member) in writes.inheritedMembers { built.inherit(property, member: member) }
         built.absorbFragmentWrites(of: writes)
         if let lazy = built.lazyElements {
-            return lazy.flatMap { element -> [Element] in
-                if element is any LazyRows { return [element] }
+            return lazy.enumerated().flatMap { index, element -> [Element] in
+                if let rows = element as? any LazyRows {
+                    // A replacement owner must not inherit another wrapper's
+                    // rows just because its model IDs compare equal.
+                    if let namespace {
+                        return [LazyKeyed(segment: "$source\(namespace)", rows: rows)]
+                    }
+                    return [rows]
+                }
                 let child = element.node
-                return child.unwrappedLazyElements(scope: curScope, values: curValues) ?? [element]
+                return child.unwrappedLazyElements(owners: owners, path: ownerPath + ["source:\(index)"],
+                                                   scope: curScope, values: curValues) ?? [element]
             }
         }
         if built.type == .composed || built.type == .fragment {
-            return built.unwrappedLazyElements(scope: curScope, values: curValues)
+            return built.unwrappedLazyElements(owners: owners, path: ownerPath,
+                                               scope: curScope, values: curValues)
         }
         return nil
     }

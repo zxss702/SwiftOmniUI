@@ -66,6 +66,31 @@ private struct OwnedLazyRow: View {
     var body: some View { Text("\(context?.prefix ?? "missing"):\(number):\(counter):\(focused)") }
 }
 
+private final class LazySourceProbe {
+    var setValue: ((Int) -> Void)?
+    var builtRows: [Int] = []
+}
+
+private struct StatefulLazySource: View {
+    let items: Range<Int>
+    let probe: LazySourceProbe
+    @State private var value = 0
+
+    init(items: Range<Int>, probe: LazySourceProbe) {
+        self.items = items
+        self.probe = probe
+    }
+
+    var body: some View {
+        let snapshot = value
+        let _ = (probe.setValue = { value = $0 })
+        ForEach(items) { number in
+            probe.builtRows.append(number)
+            return Text("\(number):\(snapshot)")
+        }
+    }
+}
+
 private struct CountedLazyIdentity: Hashable, CustomStringConvertible {
     let value: Int
     let built: Built
@@ -750,6 +775,39 @@ private struct LazyPage: View {
         XCTAssertEqual(stack.lazyRows?.identities, (0..<1_000).map { "0.\($0)" })
         XCTAssertEqual(stack.children.count, 0, "no row is built before the host asks")
         XCTAssertEqual(built.count, 0, "no row's content ran")
+    }
+
+    func testStatefulRowSourceKeepsItsStateAndBuildsOnlyRequestedRows() throws {
+        let probe = LazySourceProbe()
+        let renders = Renders()
+        func page(_ count: Int) -> Node {
+            LazyPage {
+                LazyVStack(spacing: 12) {
+                    StatefulLazySource(items: 0..<count, probe: probe)
+                    Color.clear.frame(height: 128)
+                }
+            }.node
+        }
+
+        let initial = try lazy(.lazyVStack, in: renders.render(page(1_000)))
+        let ids = try XCTUnwrap(initial.lazyRows?.identities)
+        XCTAssertEqual(ids.count, 1_001)
+        XCTAssertTrue(probe.builtRows.isEmpty)
+
+        let shown = try lazy(.lazyVStack, in: realize([ids[4]], in: renders, lazy: initial))
+        XCTAssertEqual(shown.child(ids[4])?.props[.text], .string("4:0"))
+        let setValue = try XCTUnwrap(probe.setValue)
+        setValue(7)
+        let updated = try lazy(.lazyVStack, in: renders.revisit(changed: Renderer.shared.pendingChanges))
+        XCTAssertEqual(updated.child(ids[4])?.props[.text], .string("4:7"))
+
+        let appended = try lazy(.lazyVStack, in: renders.render(page(1_001)))
+        let next = try XCTUnwrap(appended.lazyRows?.identities)
+        XCTAssertEqual(Array(next.prefix(1_000)), Array(ids.prefix(1_000)))
+        XCTAssertEqual(next.last, ids.last, "the footer keeps its identity as items are appended before it")
+        let moved = try lazy(.lazyVStack, in: realize([next[1_000]], in: renders, lazy: appended))
+        XCTAssertEqual(moved.child(next[1_000])?.props[.text], .string("1000:7"))
+        XCTAssertEqual(Set(probe.builtRows), [4, 1_000])
     }
 
     /// A row the window asks for is built as a child of its own, keyed by its

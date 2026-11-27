@@ -55,7 +55,7 @@ extension View {
     /// runs only for composed views.
     /// Design: docs/design/views/composition.md#a-composed-view-is-a-placeholder
     public var node: Node {
-        var node = Node.composed(self, type: ElementTypeNames.qualified(Self.self)) { body.node }
+        var node = Node.composed(self, type: ElementTypeNames.qualified(Self.self), bodyType: Body.self) { body.node }
         if self is any FragmentDistributionBarrier { node.stopsFragmentDistribution = true }
         if let clonable = self as? any DistributableView {
             node.setDistributedClone { clonable.freshDistributedCopy().node }
