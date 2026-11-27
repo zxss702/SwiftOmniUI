@@ -432,6 +432,7 @@ extension NodeType {
     static let pointerMoved = ViewContract.pointerMoved.token
     static let pointerPressed = ViewContract.pointerPressed.token
     static let pointerReleased = ViewContract.pointerReleased.token
+    static let scrollDelta = ViewContract.scrollDelta.token
     static let popped = NavigationStackContract.popped.token
     static let pressed = ButtonContract.pressed.token
     static let processTerminated = WebViewContract.processTerminated.token

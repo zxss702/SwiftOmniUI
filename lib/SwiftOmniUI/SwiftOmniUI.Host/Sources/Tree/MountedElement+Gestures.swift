@@ -8,7 +8,7 @@
 /// Design: docs/design/host/runtime.md#what-the-user-does-with-a-finger
 extension MountedElement {
     /// What the element's handlers and channels ask to hear: taps, the pointer, a press dragged, a pinch. A pan asks
-    /// for a press dragged by one pointer; one asking for more is not recognized.
+    /// for a press dragged by one pointer; one asking for more is not recognized. Scroll is heard independently.
     public var hearing: Hearing {
         var hearing: Hearing = []
         if handler(.tapGesture) != nil { hearing.insert(.taps) }
@@ -17,6 +17,7 @@ extension MountedElement {
             || channel(.panXChannel) != nil || channel(.panYChannel) != nil
         if drags, (number(.panTouchCount) ?? 1) == 1 { hearing.insert(.drags) }
         if handler(.pinchUpdated) != nil { hearing.insert(.pinches) }
+        if handler(.scrollDelta) != nil { hearing.insert(.scroll) }
         return hearing
     }
 
@@ -34,6 +35,8 @@ extension MountedElement {
         case .pointer(let event, let point):
             let said: [HostValue] = event == .pointerEntered || event == .pointerExited ? [] : [.numbers([point.x, point.y])]
             send(event, said, in: runtime)
+        case .scroll(let delta):
+            send(.scrollDelta, [.numbers([delta.x, delta.y])], in: runtime)
         case .drag(let phase, let x, let y, let at, let from):
             dragged(phase, x: x, y: y, at: at, from: from, in: runtime)
         case .pinch(let phase, let scale, let at):

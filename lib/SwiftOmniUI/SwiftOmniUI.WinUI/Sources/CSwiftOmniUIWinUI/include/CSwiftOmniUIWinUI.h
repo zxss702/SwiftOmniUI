@@ -39,18 +39,19 @@ typedef enum {
 } SwiftOmniUIOutline;
 
 /// What of the user's input a view listens for, each a bit: taps; the pointer entering, leaving, moving, and its
-/// button going down and up; a press dragged; two fingers pinching.
+/// button going down and up; a press dragged; two fingers pinching; trackpad and wheel scrolling.
 typedef enum {
     SwiftOmniUIHearingTaps = 1,
     SwiftOmniUIHearingPointer = 2,
     SwiftOmniUIHearingDrags = 4,
     SwiftOmniUIHearingPinches = 8,
+    SwiftOmniUIHearingScroll = 16,
 } SwiftOmniUIHearing;
 
 /// What a view heard: a tap, its place in a quick run of taps from 1, 0 for a press assistive technology made; the
 /// pointer at (x, y) DIPs of the view; a pinch's phase, its scale since the last, at (x, y) as shares of the view's
 /// size; a press a drag may become - 0 down, 1 moved, 2 let go, 3 taken away - at (x, y) DIPs of the window's content,
-/// which the host's rule makes a drag.
+/// which the host's rule makes a drag; or scroll movement (x, y) in logical points.
 typedef enum {
     SwiftOmniUIHeardTap,
     SwiftOmniUIHeardPointerEntered,
@@ -60,6 +61,7 @@ typedef enum {
     SwiftOmniUIHeardPointerReleased,
     SwiftOmniUIHeardPinch,
     SwiftOmniUIHeardPress,
+    SwiftOmniUIHeardScroll,
 } SwiftOmniUIHeard;
 
 /// A question for the user: `kind` 0 an alert, 1 a confirmation, 2 a choice of actions, 3 a prompt; its title

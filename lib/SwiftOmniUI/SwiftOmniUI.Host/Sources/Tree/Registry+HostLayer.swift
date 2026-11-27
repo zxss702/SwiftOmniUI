@@ -75,5 +75,6 @@ extension Registry {
         everyElementRaises(ViewContract.pointerMoved)
         everyElementRaises(ViewContract.pointerPressed)
         everyElementRaises(ViewContract.pointerReleased)
+        everyElementRaises(ViewContract.scrollDelta)
     }
 }

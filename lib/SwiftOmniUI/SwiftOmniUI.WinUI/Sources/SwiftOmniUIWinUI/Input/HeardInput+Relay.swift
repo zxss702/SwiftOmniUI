@@ -19,6 +19,7 @@ extension HeardInput {
         case SwiftOmniUIHeardPointerMoved: self = .pointer(.pointerMoved, point)
         case SwiftOmniUIHeardPointerPressed: self = .pointer(.pointerPressed, point)
         case SwiftOmniUIHeardPointerReleased: self = .pointer(.pointerReleased, point)
+        case SwiftOmniUIHeardScroll: self = .scroll(point)
         case SwiftOmniUIHeardPinch:
             guard let phase = GesturePhase(rawValue: phase) else { return nil }
             self = .pinch(phase, scale: scale, at: point)

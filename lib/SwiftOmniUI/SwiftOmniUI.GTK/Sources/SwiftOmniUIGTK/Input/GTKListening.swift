@@ -66,8 +66,25 @@ final class GTKListening {
         case .taps: [makeTaps()]
         case .pointer: makePointer()
         case .drags: [makeDrag()]
-        default: [makePinch()]
+        case .pinches: [makePinch()]
+        case .scroll: [makeScroll()]
+        default: []
         }
+    }
+
+    // MARK: - Scroll
+
+    private func makeScroll() -> OpaquePointer {
+        let scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES)!
+        gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_BUBBLE)
+        connectAnswering(UnsafeMutableRawPointer(scroll), "scroll", number: number) { (controller, x, y, data) -> gboolean in
+            guard let controller, x.isFinite, y.isFinite, x != 0 || y != 0 else { return 0 }
+            let unit = gtk_event_controller_scroll_get_unit(OpaquePointer(controller))
+            let scale: Double = unit == GDK_SCROLL_UNIT_WHEEL ? 40 : 1
+            Self.tell(.scroll(Point(x: x * scale, y: y * scale)), to: viewNumber(data))
+            return 1
+        }
+        return scroll
     }
 
     // MARK: - Taps

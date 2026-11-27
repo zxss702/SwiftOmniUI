@@ -12,6 +12,9 @@
     /// The pointer over the view: the View tier's event, and where it is, in points of the view.
     case pointer(Event, Point)
 
+    /// Scroll movement since the last event, in logical points.
+    case scroll(Point)
+
     /// A press dragged: its phase, how far it has moved since it began, and
     /// where it began and is now, in the view's own coordinates.
     case drag(GesturePhase, x: Double, y: Double, at: Point, from: Point)
@@ -41,8 +44,11 @@
     /// A pinch.
     public static let pinches = Hearing(rawValue: 1 << 3)
 
+    /// Trackpad and wheel scroll deltas.
+    public static let scroll = Hearing(rawValue: 1 << 4)
+
     /// Each kind of input on its own.
-    public static let kinds: [Hearing] = [.taps, .pointer, .drags, .pinches]
+    public static let kinds: [Hearing] = [.taps, .pointer, .drags, .pinches, .scroll]
 }
 
 /// A pinch's steps: each step's scale since the last, of a pinch a toolkit tells as its whole scale.

@@ -186,6 +186,13 @@ becoming modifiers of their own: `.onSwiped(direction: .left)` says what it
 listens for in the same breath as what it does, and there is no
 half-configured recognizer to leave lying about.
 
+`.onScrollDelta(perform:)` consumes trackpad or wheel movement over a view on
+macOS, WinUI and GTK, independently of a press drag. Its `CGSize` carries the
+change in scroll offset in logical points (right/down positive); a discrete
+wheel notch counts as 40 points. Momentum is excluded where the native
+input distinguishes it. Use this for controls that adjust on scroll, not to
+observe a `ScrollView`'s position.
+
 A drag carries text, the portable payload. A native drag session needs its
 payload at once, so the handler that runs as the drag starts cannot decide it.
 

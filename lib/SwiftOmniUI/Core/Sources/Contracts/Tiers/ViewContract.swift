@@ -168,6 +168,9 @@ public enum ViewContract: Contract {
     /// A pointer button came up over the view, where the platform says where.
     public static let pointerReleased = ElementEvent<Self, Point?>("pointerReleased", layer: .native)
 
+    /// A scroll delta in logical points, positive to the right and down.
+    public static let scrollDelta = ElementEvent<Self, Point>("scrollDelta", layer: .native)
+
     /// Which ways a swipe on the view is listened for.
     public static let swipeDirection = ElementProperty<Self, SwipeDirection>(
         "swipeDirection", layer: .structure, cleared: false)
@@ -204,7 +207,7 @@ public enum ViewContract: Contract {
         layoutPriority,
         namedFramesChanged, safeAreaInsetsChanged, padding, panTouchCount,
         panUpdated, panXChannel, panYChannel, pinchUpdated, pointerEntered, pointerExited,
-        pointerMoved, pointerPressed, pointerReleased, pointerStyle,
+        pointerMoved, pointerPressed, pointerReleased, pointerStyle, scrollDelta,
         selectionActive, selectionDragPoint, windowPointerPressed, copyRequested, selectAllRequested, dragScrolled, swipeDirection, swipeThreshold, swiped,
         tag, tapCount, tapGesture, verticalAlignment, verticalContentAlignment, verticalGuide,
     ]

@@ -44,7 +44,7 @@ namespace {
         bool captured = false;
 
         winrt::event_token tapped, doubleTapped, entered, exited, movedToken, pressed, released, lost, canceled,
-            started, delta, completed;
+            started, delta, completed, wheel;
     };
 
     std::unordered_map<int64_t, Listening> listening;
@@ -201,6 +201,17 @@ namespace {
             letGo(view, 3);
             sender.as<xaml::UIElement>().ReleasePointerCapture(args.Pointer());
         }));
+        entry.wheel = element.PointerWheelChanged(guarded("handling PointerWheelChanged",
+            [view](IInspectable const &, input::PointerRoutedEventArgs const &args) {
+            if (!listener(view, SwiftOmniUIHearingScroll)) return;
+            auto properties = args.GetCurrentPoint(nullptr).Properties();
+            // WinUI reports wheel units (120 per notch) even for fractional steps.
+            auto const delta = properties.MouseWheelDelta() * (40.0 / 120.0);
+            if (delta == 0) return;
+            args.Handled(true);
+            bool const horizontal = properties.IsHorizontalMouseWheel();
+            callbacks.heard(view, SwiftOmniUIHeardScroll, 0, horizontal ? delta : 0, horizontal ? 0 : -delta, 0);
+        }));
         entry.started = element.ManipulationStarted(
             guarded("handling ManipulationStarted",
                 [view](IInspectable const &sender, input::ManipulationStartedRoutedEventArgs const &args) {
@@ -231,6 +242,7 @@ namespace {
         element.PointerReleased(entry.released);
         element.PointerCaptureLost(entry.lost);
         element.PointerCanceled(entry.canceled);
+        element.PointerWheelChanged(entry.wheel);
         element.ManipulationStarted(entry.started);
         element.ManipulationDelta(entry.delta);
         element.ManipulationCompleted(entry.completed);

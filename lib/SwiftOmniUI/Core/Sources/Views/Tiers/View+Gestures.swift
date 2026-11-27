@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import Foundation
+
 // The gestures a view hears.
 // Design: docs/design/views/modifiers.md#gestures
 
@@ -186,6 +188,17 @@ extension View {
     @_spi(Host) public func onPinchUpdated(_ handler: @escaping ValueEventHandler<PinchUpdate>) -> ModifiedContent {
         hearing(ViewContract.pinchUpdated) { phase, scale, origin in
             try await handler(PinchUpdate(phase: phase, scale: scale, scaleOrigin: origin))
+        }
+    }
+
+    // MARK: Scroll
+
+    /// Handles trackpad or mouse-wheel scrolling over the view on WinUI and GTK.
+    /// The delta is in logical points, positive to the right and down. A discrete
+    /// wheel step is 40 points. Momentum is excluded where the platform identifies it.
+    public func onScrollDelta(perform action: @escaping (CGSize) -> Void) -> some View {
+        hearing(ViewContract.scrollDelta) { delta in
+            action(CGSize(width: delta.x, height: delta.y))
         }
     }
 

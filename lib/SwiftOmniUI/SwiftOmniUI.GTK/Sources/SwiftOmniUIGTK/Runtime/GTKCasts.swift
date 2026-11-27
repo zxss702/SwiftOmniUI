@@ -30,6 +30,9 @@ typealias GTKPressHandler = @convention(c) (UnsafeMutableRawPointer?, Int32, Dou
 /// A handler handed a point, or how far a drag has come.
 typealias GTKPointHandler = @convention(c) (UnsafeMutableRawPointer?, Double, Double, gpointer?) -> Void
 
+/// A scroll signal's axes and whether the handler consumed the event.
+typealias GTKScrollHandler = @convention(c) (UnsafeMutableRawPointer?, Double, Double, gpointer?) -> gboolean
+
 /// A handler handed one number: a pinch's scale.
 typealias GTKScaleHandler = @convention(c) (UnsafeMutableRawPointer?, Double, gpointer?) -> Void
 
@@ -92,6 +95,11 @@ func connectSignal(_ instance: UnsafeMutableRawPointer, _ signal: String, number
 
 @discardableResult
 func connectSignal(_ instance: UnsafeMutableRawPointer, _ signal: String, number: Int64, _ handler: GTKPointHandler) -> gulong {
+    connect(instance, signal, number, unsafeBitCast(handler, to: GCallback.self))
+}
+
+@discardableResult
+func connectAnswering(_ instance: UnsafeMutableRawPointer, _ signal: String, number: Int64, _ handler: GTKScrollHandler) -> gulong {
     connect(instance, signal, number, unsafeBitCast(handler, to: GCallback.self))
 }
 
