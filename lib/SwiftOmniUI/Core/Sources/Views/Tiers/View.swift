@@ -126,7 +126,7 @@ extension View {
     /// is inside rather than the view itself.
     @_disfavoredOverload
     public func tint(_ value: Color) -> ModifiedContent {
-        setting(TintElementContract.tint.token, value.propValue)
+        revised { $0.writeInherited(TintElementContract.tint, value) }
     }
 
     /// The shadow this view drops - the SwiftUI spelling:
