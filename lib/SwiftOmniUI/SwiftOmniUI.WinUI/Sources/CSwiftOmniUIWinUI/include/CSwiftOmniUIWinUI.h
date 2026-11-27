@@ -1001,8 +1001,10 @@ int32_t swiftomniui_winui_scroller_pending_jump_id(SwiftOmniUIObjectRef scroller
 /// Exercises ScrollPresenter through IScrollController events, with native correlation/completion (tests).
 bool swiftomniui_winui_scroller_request_from_controller(
     SwiftOmniUIObjectRef scroller, bool horizontal, double value, bool relative, bool animated);
-/// Commits the displayed document offset after its virtualized window has been arranged.
+/// Registers or unregisters a native child as a scroll anchor candidate.
 void swiftomniui_winui_scroller_anchor(SwiftOmniUIObjectRef element, bool enabled);
+/// Arrange the presenter with its anchor when row positions change without changing the document extent.
+void swiftomniui_winui_scroller_invalidate_anchor_layout(SwiftOmniUIObjectRef scroller);
 
 /// Where the scroller's view would stand for `descendant` where the anchors say, in DIPs, read into `place`: the
 /// fraction of each across the child and the room, `NAN` for "only where it is not wholly in view". `found` says
@@ -1027,6 +1029,10 @@ typedef enum {
     SwiftOmniUIViewportReady = 1
 } SwiftOmniUIViewportStatus;
 SwiftOmniUIViewportStatus swiftomniui_winui_scroller_viewport(
+    SwiftOmniUIObjectRef scroller, SwiftOmniUIObjectRef descendant, double *viewport);
+
+/// Four DIPs: the presenter's layout viewport, in the descendant's coordinates.
+bool swiftomniui_winui_scroller_anchor_viewport(
     SwiftOmniUIObjectRef scroller, SwiftOmniUIObjectRef descendant, double *viewport);
 
 /// The room the bars floating over the scroller keep from its indicators, in DIPs: each indicator's track is

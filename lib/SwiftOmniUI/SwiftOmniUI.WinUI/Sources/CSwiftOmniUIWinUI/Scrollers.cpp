@@ -626,6 +626,13 @@ extern "C" void swiftomniui_winui_scroller_anchor(SwiftOmniUIObjectRef element, 
     } catch (...) { report("registering a scroll anchor"); }
 }
 
+extern "C" void swiftomniui_winui_scroller_invalidate_anchor_layout(SwiftOmniUIObjectRef handle) {
+    try {
+        auto scroller = borrow<controls::ScrollView>(handle);
+        if (auto presenter = scroller.ScrollPresenter()) presenter.InvalidateArrange();
+    } catch (...) { report("arranging scroll anchors after row measurement"); }
+}
+
 extern "C" void swiftomniui_winui_scroller_place_for(
     SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef descendant, double anchorX, double anchorY,
     int32_t *found, double *place)
@@ -741,6 +748,37 @@ extern "C" void swiftomniui_winui_scroller_insets(
         }
     } catch (...) {
         report("insetting a scroller's bars");
+    }
+}
+
+extern "C" bool swiftomniui_winui_scroller_anchor_viewport(
+    SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef descendant, double *viewport
+) {
+    try {
+        auto scroller = borrow<controls::ScrollView>(handle);
+        auto presenter = scroller.ScrollPresenter();
+        auto element = as<xaml::FrameworkElement>(descendant);
+        auto content = scroller.Content().try_as<xaml::UIElement>();
+        if (!presenter || !element.IsLoaded() || !content || !isDescendantOf(element, content)) return false;
+        auto width = presenter.ViewportWidth(), height = presenter.ViewportHeight();
+        if (width <= 0 || height <= 0) return false;
+        // Match ScrollPresenter's candidate test in document coordinates.
+        // Transforming from the presenter instead would read the visual
+        // viewport, which can lag its logical offset during native inertia.
+        auto zoom = presenter.ZoomFactor();
+        auto rect = content.TransformToVisual(element).TransformBounds({
+            static_cast<float>(presenter.HorizontalOffset() / zoom),
+            static_cast<float>(presenter.VerticalOffset() / zoom),
+            static_cast<float>(width / zoom), static_cast<float>(height / zoom)
+        });
+        double values[]{rect.X, rect.Y, rect.Width, rect.Height};
+        if (!std::all_of(std::begin(values), std::end(values), [](double value) { return std::isfinite(value); }))
+            return false;
+        std::copy(std::begin(values), std::end(values), viewport);
+        return true;
+    } catch (...) {
+        report("reading the layout viewport for a scroll anchor");
+        return false;
     }
 }
 
