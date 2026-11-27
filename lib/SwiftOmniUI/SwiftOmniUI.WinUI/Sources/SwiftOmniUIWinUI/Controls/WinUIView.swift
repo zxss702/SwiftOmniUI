@@ -1254,6 +1254,7 @@ class WinUIView {
     /// The element left the tree: the view lets go of everything that would call back into it. A view that
     /// overrides this lets go of what every view holds first, then of its own.
     func detach() {
+        setFileDrop(false)
         swiftomniui_winui_selection_interaction_clear(number)
         selectionInput = nil
         isDetached = true

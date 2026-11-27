@@ -99,6 +99,11 @@ typedef struct {
     int64_t length;
 } SwiftOmniUIFileDialog;
 
+/// A file drag entering (0), leaving (1), or dropping local paths (2).
+typedef void (*SwiftOmniUIFileDropCallback)(int64_t view, int32_t phase, char const *const *paths,
+                                           int32_t count, double x, double y);
+void swiftomniui_winui_file_drop(SwiftOmniUIObjectRef element, int64_t view, SwiftOmniUIFileDropCallback callback);
+
 /// What the relay calls on the UI thread. Every one is set: the relay calls them unchecked.
 typedef struct {
     /// WinUI stands on the thread: the host's first render.
