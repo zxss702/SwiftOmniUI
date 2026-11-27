@@ -306,7 +306,13 @@ class WinUITextView: WinUIView {
     /// (`LineBreak.lines`).
     func setLines(breaking: LineBreak, maximum: Int?) {
         let lines = breaking.lines(maximum: maximum)
-        let trims = breaking.truncates || breaking.wraps
+        // A negative authored limit is the inherited .lineLimit(nil)
+        // sentinel. MaxLines=0 alone removes the line cap, but does not
+        // remove XAML's separate ellipsis policy for a constrained slot.
+        // With no authored value, retain height-based trimming for ordinary
+        // fixed-height text. An explicit truncating LineBreak still wins.
+        let explicitlyUnlimited = maximum.map { $0 <= 0 } ?? false
+        let trims = breaking.truncates || (breaking.wraps && !explicitlyUnlimited)
         swiftomniui_winui_text_set_lines(
             handle, breaking.wraps, Int32(lines ?? 0), trims)
         discardMeasurementResults()

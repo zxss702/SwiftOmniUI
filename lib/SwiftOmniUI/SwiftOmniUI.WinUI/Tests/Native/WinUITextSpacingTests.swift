@@ -240,4 +240,47 @@ final class WinUITextSpacingTests: XCTestCase {
             XCTAssertEqual(Self.geometry(try XCTUnwrap(labels.last)).lines, 2)
         }
     }
+
+    func testLazyTerminalRowsHaveRoomForTheirWrappedText() throws {
+        try onUIThread {
+            let path = "Sources/Agent/Management/Tools/Terminal/RunTerminalHelper.swift:149:"
+            let rows = [
+                path + "          guard let output = process.standardOutput else { return nil }",
+                path + "          defer { output.closeFile() }",
+            ]
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(rows, id: \.self) { row in
+                            Text(row).backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                        }
+                    }
+                    .font(.system(size: 14).monospaced())
+                    .lineSpacing(8)
+                    .padding(16)
+                }
+                .lineLimit(nil)
+                .frame(width: 370, height: 300)
+            }
+            host.settle { host.views(WinUILabelView.self).filter { rows.contains($0.text) }.count == rows.count }
+            let labels = host.views(WinUILabelView.self).filter { rows.contains($0.text) }
+            XCTAssertEqual(labels.count, rows.count)
+            for label in labels {
+                let wrapped = Self.geometry(label)
+                XCTAssertGreaterThan(wrapped.lines, 1)
+                let last = try XCTUnwrap(wrapped.rects.last)
+                XCTAssertLessThanOrEqual(last.y + last.height, label.laidOutFrame.height + 1,
+                                         "turning off ellipsis must not leave the last wrapped line outside the row")
+                XCTAssertEqual(WinUIStrings.read {
+                    swiftomniui_winui_read(label.handle, "maxLines", $0, $1)
+                }, "0")
+                XCTAssertEqual(WinUIStrings.read {
+                    swiftomniui_winui_read(label.handle, "trimming", $0, $1)
+                }, "0", "an inherited explicit unlimited line count must turn off native ellipsis")
+                XCTAssertEqual(WinUIStrings.read {
+                    swiftomniui_winui_read(label.handle, "isTextTrimmed", $0, $1)
+                }, "0", "the text is allowed to wrap, not to lose the end of the output line")
+            }
+        }
+    }
 }
