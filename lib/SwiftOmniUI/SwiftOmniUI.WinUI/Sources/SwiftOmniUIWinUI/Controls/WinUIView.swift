@@ -970,9 +970,12 @@ class WinUIView {
     func frameReport(safeArea: @autoclosure () -> Rect, frame actualFrame: Rect? = nil,
                      cache: WinUIFrameReportCache? = nil, generation: UInt64 = 0,
                      layoutGeneration: UInt64? = nil) -> [Double] {
+        let inPopover = sourceElement?.enclosing(type: .popover) != nil
         let document = cache?.documentCoordinates(
-            of: self, generation: generation, layoutGeneration: layoutGeneration)
-        let corner = document.flatMap { cache?.rootOrigin(of: $0) } ?? origin
+            of: self, generation: generation, layoutGeneration: layoutGeneration, inPopover: inPopover)
+        // A Flyout is hosted in a separate native visual tree. A document
+        // estimate and a native origin cannot be mixed when resolving anchors.
+        let corner = inPopover ? origin : (document.flatMap { cache?.rootOrigin(of: $0) } ?? origin)
         let local = safeAreaContext?.safe
         let safe = local.map { Rect(corner.x + $0.x, corner.y + $0.y, $0.width, $0.height) } ?? safeArea()
         var frame = placedFrame
@@ -1297,6 +1300,7 @@ final class WinUIFrameReportCache {
     private var generation: UInt64?
     private var layoutGeneration: UInt64?
     private var coordinates: [Int64: Coordinates] = [:]
+    private var popoverCoordinates: [Int64: Coordinates] = [:]
     private var unsupported: Set<Int64> = []
     private var documentMatrices: [Int64: DocumentMatrix] = [:]
     private var transformedDocuments: Set<Int64> = []
@@ -1305,12 +1309,14 @@ final class WinUIFrameReportCache {
     private func resetIfNeeded(generation: UInt64, layoutGeneration: UInt64? = nil) {
         if let layoutGeneration, self.layoutGeneration != layoutGeneration {
             coordinates.removeAll(keepingCapacity: true)
+            popoverCoordinates.removeAll(keepingCapacity: true)
             unsupported.removeAll(keepingCapacity: true)
             safeAreas.removeAll(keepingCapacity: true)
             self.layoutGeneration = layoutGeneration
         }
         if layoutGeneration == nil, self.generation != generation {
             coordinates.removeAll(keepingCapacity: true)
+            popoverCoordinates.removeAll(keepingCapacity: true)
             unsupported.removeAll(keepingCapacity: true)
             safeAreas.removeAll(keepingCapacity: true)
         }
@@ -1320,9 +1326,19 @@ final class WinUIFrameReportCache {
         self.generation = generation
     }
 
-    func documentCoordinates(of view: WinUIView, generation: UInt64, layoutGeneration: UInt64?) -> Coordinates? {
+    func documentCoordinates(of view: WinUIView, generation: UInt64, layoutGeneration: UInt64?,
+                             inPopover: Bool = false) -> Coordinates? {
         resetIfNeeded(generation: generation, layoutGeneration: layoutGeneration)
-        return read(view)
+        if inPopover, let held = popoverCoordinates[view.number] { return held }
+        guard let coordinates = read(view) else { return nil }
+        guard inPopover else { return coordinates }
+        var native = [0.0, 0.0]
+        // Use the actual visual-to-document transform in the Flyout. The
+        // accumulated layout slots may omit native presenter offsets.
+        guard swiftomniui_winui_translation_in(view.handle, coordinates.document.handle, &native) else { return nil }
+        let resolved = Coordinates(document: coordinates.document, offset: Point(native[0], native[1]))
+        popoverCoordinates[view.number] = resolved
+        return resolved
     }
 
     func safeArea(of element: MountedElement, in host: WinUIRenderer, generation: UInt64,

@@ -416,6 +416,7 @@ void swiftomniui_winui_origin(SwiftOmniUIObjectRef element, double *origin);
 // The root transform is translation only; false requires the general transform path.
 bool swiftomniui_winui_translation_to_root(SwiftOmniUIObjectRef element, double *origin);
 bool swiftomniui_winui_matrix_to_root(SwiftOmniUIObjectRef element, double *values);
+bool swiftomniui_winui_translation_in(SwiftOmniUIObjectRef element, SwiftOmniUIObjectRef relativeTo, double *offset);
 
 /// Arrange offsets relative to an actual visual ancestor, excluding presentation transforms.
 /// Returns false if the element has not been attached beneath that ancestor.

@@ -8,6 +8,7 @@
 #include "CompositionClips.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <optional>
 
@@ -170,6 +171,25 @@ extern "C" bool swiftomniui_winui_matrix_to_root(SwiftOmniUIObjectRef handle, do
         values[3] = matrix.M22;
         values[4] = matrix.OffsetX;
         values[5] = matrix.OffsetY;
+        return true;
+    } catch (...) { return false; }
+}
+
+extern "C" bool swiftomniui_winui_translation_in(
+    SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef relativeTo, double *offset
+) {
+    try {
+        auto element = as<xaml::UIElement>(handle);
+        auto reference = as<xaml::UIElement>(relativeTo);
+        auto transform = element.TransformToVisual(reference);
+        auto origin = transform.TransformPoint({0, 0});
+        auto x = transform.TransformPoint({1, 0});
+        auto y = transform.TransformPoint({0, 1});
+        if (!std::isfinite(origin.X) || !std::isfinite(origin.Y) ||
+            std::abs(x.X - origin.X - 1) > 0.001 || std::abs(x.Y - origin.Y) > 0.001 ||
+            std::abs(y.X - origin.X) > 0.001 || std::abs(y.Y - origin.Y - 1) > 0.001) return false;
+        offset[0] = origin.X;
+        offset[1] = origin.Y;
         return true;
     } catch (...) { return false; }
 }
