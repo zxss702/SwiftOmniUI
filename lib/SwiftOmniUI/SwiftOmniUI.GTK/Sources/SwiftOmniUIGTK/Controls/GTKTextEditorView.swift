@@ -11,6 +11,7 @@ import CSwiftOmniUIGTK
 @MainActor
 final class GTKTextEditorView: GTKView, GTKInputView {
     var onTextChanged: ((String) -> Void)?
+    var pasteTextTransform: ((String) -> String?)?
 
     /// Whether the editor takes the height of its words.
     private(set) var growsWithText = false
@@ -47,6 +48,9 @@ final class GTKTextEditorView: GTKView, GTKInputView {
             MainActor.assumeIsolated {
                 (GTKView.find(viewNumber(data)) as? GTKTextEditorView)?.inserting(words, bytes, at: place)
             }
+        }
+        connectSignal(UnsafeMutableRawPointer(editor), "paste-clipboard", number: number) { _, data in
+            MainActor.assumeIsolated { (GTKView.find(viewNumber(data)) as? GTKTextEditorView)?.pasteClipboard() }
         }
     }
 
@@ -154,6 +158,35 @@ final class GTKTextEditorView: GTKView, GTKInputView {
         return height + 2 * Self.margin.down
     }
 
+    private func pasteClipboard() {
+        guard pasteTextTransform != nil, gtk_text_view_get_editable(view) != 0,
+              let clipboard = gtk_widget_get_clipboard(editor) else { return }
+        g_signal_stop_emission_by_name(UnsafeMutableRawPointer(editor), "paste-clipboard")
+        gdk_clipboard_read_text_async(clipboard, nil, { source, result, data in
+            guard let source else { return }
+            let words = gdk_clipboard_read_text_finish(OpaquePointer(source), result, nil)
+            defer { g_free(words) }
+            let text = words.map { String(cString: $0) }
+            let number = viewNumber(data)
+            MainActor.assumeIsolated { (GTKView.find(number) as? GTKTextEditorView)?.finishPaste(text) }
+        }, UnsafeMutableRawPointer(bitPattern: Int(number)))
+    }
+
+    private func finishPaste(_ text: String?) {
+        guard let pasteTextTransform, gtk_text_view_get_editable(view) != 0 else { return }
+        guard let text else {
+            gtk_text_buffer_paste_clipboard(buffer, gtk_widget_get_clipboard(editor), nil, 1)
+            return
+        }
+        let inserted = pasteTextTransform(text) ?? text
+        guard !inserted.isEmpty else { return }
+        gtk_text_buffer_begin_user_action(buffer)
+        gtk_text_buffer_delete_selection(buffer, 1, 1)
+        gtk_text_buffer_insert_interactive_at_cursor(buffer, inserted, -1, 1)
+        gtk_text_buffer_end_user_action(buffer)
+        gtk_text_view_scroll_mark_onscreen(view, gtk_text_buffer_get_insert(buffer))
+    }
+
     /// The words changed: the placeholder shown only while there are none, and the words handed on.
     private func changed() {
         showPlaceholder()
@@ -181,5 +214,6 @@ final class GTKTextEditorView: GTKView, GTKInputView {
     override func detach() {
         super.detach()
         onTextChanged = nil
+        pasteTextTransform = nil
     }
 }

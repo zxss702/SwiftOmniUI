@@ -9,6 +9,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -134,6 +135,9 @@ typedef struct {
 
     /// A field's words changed, all of them handed over in UTF-8.
     void (*textChanged)(int64_t view, char const *utf8);
+
+    /// An opted-in editor's paste. The callback may set a replacement before returning.
+    void (*transformPaste)(int64_t view, char const *utf8, void *replacement);
 
     /// A single-line field's Enter.
     void (*submitted)(int64_t view);
@@ -858,6 +862,11 @@ SwiftOmniUIObjectRef swiftomniui_winui_field_make(int64_t view);
 /// A field's logical style kind: 1 takes the chrome away, 3 unrounds it, the rest the platform's own look.
 void swiftomniui_winui_field_set_style(SwiftOmniUIObjectRef field, int kind);
 SwiftOmniUIObjectRef swiftomniui_winui_editor_make(int64_t view);
+/// Installs/removes a native Paste handler only for an editor with a transform.
+bool swiftomniui_winui_editor_listen_for_paste(SwiftOmniUIObjectRef editor, int64_t view, int64_t *token);
+void swiftomniui_winui_editor_stop_listening_for_paste(SwiftOmniUIObjectRef editor, int64_t token);
+/// Copies the replacement into storage scoped to the transformPaste callback.
+void swiftomniui_winui_editor_set_paste_replacement(void *replacement, char const *utf8, size_t length);
 /// Allocation boundary for the retained TextBox; intrinsic size belongs to SOUI.
 SwiftOmniUIObjectRef swiftomniui_winui_editor_allocation_make(SwiftOmniUIObjectRef editor);
 /// The effective native Height; NaN means XAML still owns automatic sizing.

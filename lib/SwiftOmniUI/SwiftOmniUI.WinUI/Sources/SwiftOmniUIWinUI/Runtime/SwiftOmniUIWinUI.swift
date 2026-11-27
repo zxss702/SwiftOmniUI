@@ -148,6 +148,17 @@ enum WinUICallbacks {
                 let text = utf8.map { String(cString: $0) } ?? ""
                 MainActor.assumeIsolated { (WinUIView.find(view) as? WinUIInputView)?.typed(text) }
             },
+            transformPaste: { view, utf8, destination in
+                guard let utf8, let text = String(validatingUTF8: utf8) else { return }
+                nonisolated(unsafe) let destination = destination
+                MainActor.assumeIsolated {
+                    guard let destination, let editor = WinUIView.find(view) as? WinUITextEditorView,
+                          let replacement = editor.pasteTextTransform?(text) else { return }
+                    replacement.withCString {
+                        swiftomniui_winui_editor_set_paste_replacement(destination, $0, replacement.utf8.count)
+                    }
+                }
+            },
             submitted: { view in
                 MainActor.assumeIsolated { (WinUIView.find(view) as? WinUIInputView)?.onSubmitted?() }
             },

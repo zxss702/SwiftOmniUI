@@ -83,6 +83,11 @@ public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElem
 }
 
 extension TextEditor {
+    /// Apply a named, in-process transform to text pasted into this editor on supporting hosts.
+    public func pasteTextTransform(_ name: String) -> Modified {
+        setValue(TextEditorContract.pasteTextTransform, name)
+    }
+
     /// `growsWithText` from a state, `$x`.
     @_spi(Host) public func growsWithText(_ state: Binding<Bool>) -> Modified {
         plain(.growsWithText, by: state)

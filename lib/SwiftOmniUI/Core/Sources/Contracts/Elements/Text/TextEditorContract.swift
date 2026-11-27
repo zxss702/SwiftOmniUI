@@ -19,6 +19,24 @@ public enum TextEditorContract: ElementContract {
     /// Whether the editor grows as the text does.
     public static let growsWithText = ElementProperty<Self, Bool>("growsWithText", layer: .native)
 
+    /// The name of an optional in-process transform for native text paste.
+    public static let pasteTextTransform = ElementProperty<Self, String>("pasteTextTransform", layer: .provider, travels: false)
+
     /// The element's own members.
-    public static let members: [any ContractMember] = [growsWithText]
+    public static let members: [any ContractMember] = [growsWithText, pasteTextTransform]
+}
+/// Named transforms shared by an app and its in-process text editor host.
+@MainActor
+public enum TextEditorPasteTransforms {
+    private static var transforms: [String: (String) -> String?] = [:]
+
+    /// Register a transform once for the lifetime of the app. Return nil to paste the original text.
+    public static func register(_ name: String, transform: @escaping (String) -> String?) -> String {
+        transforms[name] = transform
+        return name
+    }
+
+    @_spi(Host) public static func resolve(_ name: String) -> ((String) -> String?)? {
+        transforms[name]
+    }
 }

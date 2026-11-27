@@ -108,6 +108,28 @@ namespace {
         }));
     }
 
+    // Paste must return synchronously to leave WinUI's default insertion intact on fallback.
+    std::optional<std::string> clipboardWords() {
+        if (!OpenClipboard(nullptr)) return std::nullopt;
+        struct ClipboardRead {
+            HANDLE locked = nullptr;
+            ~ClipboardRead() {
+                if (locked) GlobalUnlock(locked);
+                CloseClipboard();
+            }
+        } read;
+        auto data = GetClipboardData(CF_UNICODETEXT);
+        if (!data) return std::nullopt;
+        auto count = GlobalSize(data) / sizeof(wchar_t);
+        if (!count) return std::nullopt;
+        auto words = static_cast<wchar_t const *>(GlobalLock(data));
+        if (!words) return std::nullopt;
+        read.locked = data;
+        auto end = std::find(words, words + count, L'\0');
+        if (end == words + count) return std::nullopt;
+        return winrt::to_string(std::wstring_view(words, static_cast<size_t>(end - words)));
+    }
+
     /// The case a text box puts typed letters in for SwiftOmniUI's `TextCase`: upper, lower, or as typed.
     controls::CharacterCasing casing(int32_t textCase) {
         return textCase == 3   ? controls::CharacterCasing::Upper
@@ -226,6 +248,46 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_editor_make(int64_t view) {
     } catch (...) {
         report("making an editor");
         return nullptr;
+    }
+}
+
+extern "C" bool swiftomniui_winui_editor_listen_for_paste(
+    SwiftOmniUIObjectRef handle, int64_t view, int64_t *token
+) {
+    try {
+        auto editor = borrow<controls::TextBox>(handle);
+        *token = editor.Paste(guarded("handling an editor paste",
+            [view](IInspectable const &sender, controls::TextControlPasteEventArgs const &args) {
+                auto editor = sender.as<controls::TextBox>();
+                if (args.Handled() || editor.IsReadOnly() || !editor.IsEnabled()) return;
+                auto utf8 = clipboardWords();
+                if (!utf8) return;
+                std::optional<winrt::hstring> replacement;
+                callbacks.transformPaste(view, utf8->c_str(), &replacement);
+                if (!replacement) return;
+                editor.SelectedText(*replacement);
+                args.Handled(true);
+            })).value;
+        return true;
+    } catch (...) {
+        report("listening for an editor paste");
+        return false;
+    }
+}
+
+extern "C" void swiftomniui_winui_editor_stop_listening_for_paste(SwiftOmniUIObjectRef handle, int64_t token) {
+    try {
+        borrow<controls::TextBox>(handle).Paste(winrt::event_token{token});
+    } catch (...) {
+        report("stopping an editor paste listener");
+    }
+}
+
+extern "C" void swiftomniui_winui_editor_set_paste_replacement(void *replacement, char const *utf8, size_t length) {
+    try {
+        *static_cast<std::optional<winrt::hstring> *>(replacement) = winrt::to_hstring(std::string_view(utf8, length));
+    } catch (...) {
+        report("copying an editor paste replacement");
     }
 }
 
