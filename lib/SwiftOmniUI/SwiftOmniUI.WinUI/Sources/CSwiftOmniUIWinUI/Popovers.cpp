@@ -58,7 +58,17 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_popover_make(int64_t view, Swi
         setters.Append(xaml::Setter(controls::ScrollViewer::VerticalScrollBarVisibilityProperty(),
                                     winrt::box_value(controls::ScrollBarVisibility::Disabled)));
         flyout.FlyoutPresenterStyle(style);
-        flyout.Content(as<xaml::UIElement>(content));
+        auto card = as<xaml::FrameworkElement>(content);
+        flyout.Content(card);
+        // Flyout content is arranged in the popup tree. Commit its layout
+        // feedback just as the window root does, before painting a frame
+        // with a GeometryReader whose content has not yet been realized.
+        card.LayoutUpdated(guarded("committing settled popover layout",
+            [weakCard = winrt::make_weak(card)](IInspectable const &, IInspectable const &) {
+                auto card = weakCard.get();
+                if (!card || !card.IsLoaded() || !card.XamlRoot()) return;
+                if (callbacks.layoutCommitted) callbacks.layoutCommitted();
+            }));
         // The card opening and closing over what it was made beside: the views under it hold their hover while it stands.
         flyout.Opened(guarded("handling a popover's Opened",
             [view](IInspectable const &, IInspectable const &) { callbacks.presented(view, true); }));

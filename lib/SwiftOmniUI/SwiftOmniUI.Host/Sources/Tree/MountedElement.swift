@@ -871,6 +871,9 @@ import CRT
             values.expandingAxes = expandsAcross && expandsDown ? .both : expandsAcross ? .horizontal
                 : expandsDown ? .vertical : .neither
             values.scalesToFit = scalesToFit
+        case .progressBar:
+            // A linear indicator uses the available width but keeps its native height.
+            values.expandingAxes = .horizontal
         case .button, .menuButton:
             // A control that wears a face is laid out as the face asks: the first child is what the native
             // button draws (`GTKElement+Layout.arrangeChildren`, `WinUIElement+Layout.arrangeChildren`), so a

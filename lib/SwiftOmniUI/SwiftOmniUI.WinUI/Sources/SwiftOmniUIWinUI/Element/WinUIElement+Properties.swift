@@ -109,6 +109,7 @@ extension WinUIElement {
         let own = changed.subtracting(taken)
         for property in own {
             switch property {
+            case .allowDrop: view.setFileDrop(value(.allowDrop)?.bool == true)
             case .opacity: view.setOpacity(value(.opacity)?.number ?? 1)
             case .blur: view.setBlur(value(.blur)?.number ?? 0)
             case .blendMode: view.setMultiplyBlend(value(.blendMode)?.enumeration == BlendMode.multiply.rawValue)

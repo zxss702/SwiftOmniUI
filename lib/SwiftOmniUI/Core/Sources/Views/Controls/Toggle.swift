@@ -59,6 +59,7 @@ public struct Toggle: View {
 
     /// The shape written above it with `.toggleStyle`, or automatic.
     @Environment private var style: ToggleStyle
+    @Environment(\.controlLabelsHidden) private var labelsHidden
 
     /// A toggle with its label made by the closure.
     public init(isOn: Binding<Bool>, @ViewBuilder label: () -> any View) {
@@ -132,6 +133,13 @@ public struct Toggle: View {
         return Group {
             if kind == .button {
                 ToggleButton(isOn: isOn, initial: initial, label: label)
+            } else if labelsHidden {
+                let name = separateControlLabelText(label)
+                if kind == .switch {
+                    (isOn.map(Switch.init) ?? Switch(initial)).withControlLabel(name)
+                } else {
+                    (isOn.map(CheckBox.init) ?? CheckBox(initial)).withControlLabel(name)
+                }
             } else if kind == .switch {
                 HStack {
                     label

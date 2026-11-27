@@ -18,7 +18,17 @@ struct IsEnabledKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+struct ControlLabelsHiddenKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    /// Whether a control should omit its separate caption from layout.
+    var controlLabelsHidden: Bool {
+        get { self[ControlLabelsHiddenKey.self] }
+        set { self[ControlLabelsHiddenKey.self] = newValue }
+    }
+
     /// Whether controls in this branch allow user interaction.
     public var isEnabled: Bool {
         get { self[IsEnabledKey.self] }

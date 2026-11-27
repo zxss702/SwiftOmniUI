@@ -20,6 +20,8 @@ public struct ProgressView: View {
     /// The words, or `EmptyView` for the control alone.
     let label: any View
 
+    @Environment(\.controlLabelsHidden) private var labelsHidden
+
     private init(
         progress: Binding<Double>?, value: Double?,
         @ViewBuilder label: () -> any View
@@ -114,17 +116,27 @@ public struct ProgressView: View {
 
     /// The bar or the spinner, under its label where it has one.
     public var body: some View {
-        VStack {
-            label
-            if let progress {
-                ProgressBar().progress(progress)
-            } else if let value {
-                ProgressBar(value)
+        Group {
+            if labelsHidden {
+                indicator.withControlLabel(separateControlLabelText(label))
             } else {
-                ActivityIndicator(true)
+                VStack {
+                    label
+                    indicator
+                }
+                .spacing(6)
             }
         }
-        .spacing(6)
+    }
+
+    @ViewBuilder private var indicator: some View {
+        if let progress {
+            ProgressBar().progress(progress)
+        } else if let value {
+            ProgressBar(value)
+        } else {
+            ActivityIndicator(true)
+        }
     }
 }
 

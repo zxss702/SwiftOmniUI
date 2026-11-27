@@ -89,7 +89,7 @@ extension GTKElement {
         if item.type == .toolbarSpacer {
             action.spacer = ToolbarSpacerVariant(rawValue: item.value(.variant)?.enumeration ?? 0)
         } else {
-            action.view = item.children.lazy.compactMap(\.presentingElement).first?.gtk.view
+            action.view = item.toolbarItemContent?.gtk.view
         }
         return action
     }

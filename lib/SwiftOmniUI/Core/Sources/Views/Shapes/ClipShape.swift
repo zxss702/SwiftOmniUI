@@ -107,8 +107,8 @@ public struct Capsule: Shape, VisualElement, ShapeProperties {
     public var outline: ContainerShape { .capsule }
 }
 
-/// A circle, drawn or cut by - filling the room it is given, a circle where
-/// the room is square:
+/// A circle, drawn or cut by - centered in its room and limited by
+/// its shorter side:
 ///
 ///     Circle().fill(.teal).frame(width: 24, height: 24)
 ///     Image("avatar.png").clipShape(Circle())
@@ -116,9 +116,9 @@ public struct Circle: Shape, VisualElement, ShapeProperties {
     /// The node this control describes.
     public var node: Node
 
-    /// A circle: what an `Ellipse` in a square draws.
+    /// A unit circle scaled uniformly to fit the drawing rectangle.
     public init() {
-        node = Ellipse().node
+        node = Path(ellipseIn: Rect(0, 0, 1, 1)).aspect(.fit).node
     }
 
     /// A circle as wide as the shorter side.

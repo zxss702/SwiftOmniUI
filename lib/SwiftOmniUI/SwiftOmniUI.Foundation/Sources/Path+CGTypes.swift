@@ -9,6 +9,14 @@
 import Foundation
 import SwiftOmniUICore
 
+extension View {
+    /// Places this view's center at `point` in its parent's coordinate space.
+    @_disfavoredOverload
+    public func position(_ point: CGPoint) -> some View {
+        position(Point(point))
+    }
+}
+
 extension Point {
     /// `value`, in device units.
     public init(_ value: CGPoint) {

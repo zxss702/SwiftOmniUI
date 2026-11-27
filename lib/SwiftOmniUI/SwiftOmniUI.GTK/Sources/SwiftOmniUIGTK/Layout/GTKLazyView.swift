@@ -414,6 +414,12 @@ final class GTKLazyStackView: GTKLazyView {
             arrangedExtentsRevision = cells.extents.revision
             arrangedTotal = cells.total
         }
+        var pending = LazyStackPendingSlots(axis: axis, direction: direction, spacing: cells.extents.spacing)
+        if !ready {
+            for item in mounted.values where !item.departing && item.isShown {
+                if let frame = item.view.placed { pending.retain(frame, margin: item.values.margin) }
+            }
+        }
         for (identity, item) in mounted {
             guard !item.departing else { continue }
             let margin = item.values.margin
@@ -454,7 +460,11 @@ final class GTKLazyStackView: GTKLazyView {
             }
             let targetPlace = direction.places(frame, in: bounds)
             guard ready else {
-                item.view.layout(item.view.placed ?? targetPlace)
+                if let retained = item.view.placed {
+                    item.view.layout(retained)
+                } else if pending.reserve(targetPlace, margin: margin) {
+                    item.view.layout(targetPlace)
+                }
                 continue
             }
             var placed = item

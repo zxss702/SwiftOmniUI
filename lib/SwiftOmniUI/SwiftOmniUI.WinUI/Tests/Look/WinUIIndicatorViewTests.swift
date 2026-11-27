@@ -70,6 +70,42 @@ final class WinUIIndicatorViewTests: XCTestCase {
         }
     }
 
+    func testLabeledSettingsRowWithHiddenToggleAndLinearProgress() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Fast")
+                        Toggle(true) { Text("Duplicate fast label") }
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Usage")
+                            Spacer()
+                            Text("Reset time")
+                        }
+                        ProgressView(value: 70, total: 100)
+                            .progressViewStyle(.linear)
+                            .tint(Color("#FF0000"))
+                    }
+                    .frame(width: 200)
+                }
+            }
+            XCTAssertFalse(host.views(WinUILabelView.self).contains { $0.text == "Duplicate fast label" })
+            XCTAssertEqual(host.views(WinUISwitchView.self).count, 1)
+            let bar = try XCTUnwrap(host.views(WinUIProgressBarView.self).first)
+            XCTAssertEqual(bar.progress, 0.7, accuracy: 0.001)
+            XCTAssertEqual(bar.laidOutFrame.width, 200, accuracy: 0.01)
+            XCTAssertGreaterThanOrEqual(bar.laidOutFrame.height, 4)
+            guard bar.laidOutFrame.width >= 180, bar.laidOutFrame.height >= 4 else { return }
+            let y = bar.laidOutFrame.height / 2
+            host.settle { bar.pixels(at: [(20, y)]) == [0xFFFF_0000] }
+            XCTAssertEqual(bar.pixels(at: [(20, y), (180, y)]).map { $0 == 0xFFFF_0000 }, [true, false])
+        }
+    }
+
     /// A bar fills in its tint as far as its work went, and no further; a fraction past the end is the end.
     func testABarFillsInItsTintAsFarAsItsWorkWent() {
         onUIThread {

@@ -119,7 +119,23 @@ public final class LabelStyle: @unchecked Sendable {
     }
 }
 
+/// The words that can still name a control when its separate caption is hidden.
+@MainActor func separateControlLabelText(_ caption: any View) -> String? {
+    let value = unwrappedStatement(caption)
+    let title = (value as? Label).map { unwrappedStatement($0.title) } ?? value
+    return (title as? Text)?.node.props[.text]?.string
+}
+
 extension View {
+    @ViewBuilder
+    func withControlLabel(_ name: String?) -> some View {
+        if let name, !name.isEmpty {
+            accessibilityLabel(name)
+        } else {
+            self
+        }
+    }
+
     /// How every `Label` in this branch arranges its icon against its words:
     ///
     ///     ToolbarRow().labelStyle(.iconOnly)
@@ -127,9 +143,9 @@ extension View {
         environment(style)
     }
 
-    /// Shows only the icon of every `Label` in this branch - the title stays
-    /// its accessibility label.
+    /// Hides separate captions of controls in this branch, keeping the
+    /// control itself visible. Icon labels continue to show only their icon.
     public func labelsHidden() -> ModifiedContent {
-        labelStyle(.iconOnly)
+        labelStyle(.iconOnly).environment(\.controlLabelsHidden, true)
     }
 }
