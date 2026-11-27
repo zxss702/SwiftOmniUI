@@ -27,16 +27,16 @@ $SwiftOmniUIRepository = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $SwiftOmniUIWinUIHost = Join-Path $SwiftOmniUIRepository 'lib\SwiftOmniUI\SwiftOmniUI.WinUI'
 
 # Stable Windows App SDK aggregate release. Its components have independent
-# versions; these pins are the 2.5.1 dependency graph, with a newer stable
+# versions; these pins match the 2.7.0 dependency graph, with a newer stable
 # WebView2 SDK than WinUI's minimum (1.0.3719.77).
-$SwiftOmniUIWindowsAppSDKVersion = '2.5.1'
+$SwiftOmniUIWindowsAppSDKVersion = '2.7.0'
 $SwiftOmniUIPackages = [ordered]@{
     'microsoft.windows.cppwinrt'                   = '3.0.260818.1'
-    'microsoft.windowsappsdk.base'                 = '2.0.4'
-    'microsoft.windowsappsdk.winui'                = '2.3.9'
-    'microsoft.windowsappsdk.foundation'           = '2.3.12'
-    'microsoft.windowsappsdk.interactiveexperiences' = '2.1.9'
-    'microsoft.web.webview2'                       = '1.0.4258.31'
+    'microsoft.windowsappsdk.base'                 = '2.7.0'
+    'microsoft.windowsappsdk.winui'                = '2.7.0'
+    'microsoft.windowsappsdk.foundation'           = '2.7.0'
+    'microsoft.windowsappsdk.interactiveexperiences' = '2.7.0'
+    'microsoft.web.webview2'                       = '1.0.4370.26'
 }
 
 $SwiftOmniUIPackageRoot = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget\packages' }
