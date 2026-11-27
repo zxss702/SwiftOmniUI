@@ -15,7 +15,9 @@ extension Node {
     }
 
     /// A frame encloses the preceding view, keeping its own size and alignment.
-    mutating func wrapPaddedFrame(alignment: Alignment = .center) {
+    mutating func wrapPaddedFrame(
+        alignment: Alignment = .center, fixesWidth: Bool = false, fixesHeight: Bool = false
+    ) {
         var content = self
         let fillsAcross = content.props[.horizontalAlignment]?.enumeration == AxisAlignment.fill.rawValue
         let fillsDown = content.props[.verticalAlignment]?.enumeration == AxisAlignment.fill.rawValue
@@ -32,11 +34,11 @@ extension Node {
             props[property] = content.props.removeValue(forKey: property)
             driven[property] = content.driven.removeValue(forKey: property)
         }
-        if fillsAcross && boundedAcross {
+        if fillsAcross && (boundedAcross || fixesWidth) {
             props.removeValue(forKey: .horizontalAlignment)
             driven.removeValue(forKey: .horizontalAlignment)
         }
-        if fillsDown && boundedDown {
+        if fillsDown && (boundedDown || fixesHeight) {
             props.removeValue(forKey: .verticalAlignment)
             driven.removeValue(forKey: .verticalAlignment)
         }
@@ -59,7 +61,7 @@ extension VisualElementProperties where Self: View {
     /// Widths the view as the state says, the cell it owns padding it first.
     @_spi(Host) public func frame(width: Binding<Double>) -> Modified {
         modified { node in
-            node.wrapPaddedFrame()
+            node.wrapPaddedFrame(fixesWidth: true)
             node.driveJourney(VisualElementContract.width, by: width)
         }
     }
@@ -67,7 +69,7 @@ extension VisualElementProperties where Self: View {
     /// Heights the view as the state says, the cell it owns padding it first.
     @_spi(Host) public func frame(height: Binding<Double>) -> Modified {
         modified { node in
-            node.wrapPaddedFrame()
+            node.wrapPaddedFrame(fixesHeight: true)
             node.driveJourney(VisualElementContract.height, by: height)
         }
     }
@@ -76,7 +78,7 @@ extension VisualElementProperties where Self: View {
     /// inside the cell the frame owns.
     public func frame(width: Double? = nil, height: Double? = nil, alignment: Alignment = .center) -> Modified {
         modified { node in
-            node.wrapPaddedFrame(alignment: alignment)
+            node.wrapPaddedFrame(alignment: alignment, fixesWidth: width != nil, fixesHeight: height != nil)
             if let width { node.write(VisualElementContract.width, width) }
             if let height { node.write(VisualElementContract.height, height) }
             node.write(ViewContract.horizontalContentAlignment, alignment.horizontal.axis)
@@ -589,7 +591,7 @@ extension View {
     ) -> ModifiedContent {
         revised { node in
             node = node.mappingLayoutLeaves {
-                $0.wrapPaddedFrame(alignment: alignment)
+                $0.wrapPaddedFrame(alignment: alignment, fixesWidth: width != nil, fixesHeight: height != nil)
                 if let width { $0.write(VisualElementContract.width, width) }
                 if let height { $0.write(VisualElementContract.height, height) }
                 $0.write(ViewContract.horizontalContentAlignment, alignment.horizontal.axis)
@@ -754,7 +756,7 @@ extension View {
     @_spi(Host) public func frame(width: Binding<Double>) -> ModifiedContent {
         revised { node in
             node = node.mappingLayoutLeaves {
-                $0.wrapPaddedFrame()
+                $0.wrapPaddedFrame(fixesWidth: true)
                 $0.driveJourney(VisualElementContract.width, by: width)
             }
         }
@@ -765,7 +767,7 @@ extension View {
     @_spi(Host) public func frame(height: Binding<Double>) -> ModifiedContent {
         revised { node in
             node = node.mappingLayoutLeaves {
-                $0.wrapPaddedFrame()
+                $0.wrapPaddedFrame(fixesHeight: true)
                 $0.driveJourney(VisualElementContract.height, by: height)
             }
         }
