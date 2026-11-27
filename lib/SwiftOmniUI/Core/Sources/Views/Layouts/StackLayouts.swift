@@ -32,12 +32,10 @@ public struct VStack: StackBase {
     /// A column of whatever the closure describes, in the order written.
     /// The closure is kept and run when the differ describes the stack.
     ///
-    /// Children stand by the host's default - filling the column's width -
-    /// the way `ScrollView` and `List` keep their greed. Where children
-    /// should stand narrower, name it: `VStack(alignment: .leading)`.
+    /// Children are centered across the column unless a child chooses its
+    /// own alignment or fills its available width.
     public init(@ViewBuilder content: @escaping () -> any View) {
-        self.init()
-        node.producer = { content().node.asChildren }
+        self.init(alignment: .center, spacing: nil, content: content)
     }
 
     /// A column whose children stand at `alignment` across its width - a
@@ -52,7 +50,7 @@ public struct VStack: StackBase {
         spacing: Double?,
         @ViewBuilder content: @escaping () -> any View
     ) {
-        self.init(content: content)
+        self.init()
         if let spacing { node.write(StackBaseContract.spacing, spacing) }
         let axis = alignment.axis
         node.producer = {
