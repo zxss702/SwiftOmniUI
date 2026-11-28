@@ -15,10 +15,30 @@ final class WinUITextEditorView: WinUIInputView {
         didSet { if growsWithText != oldValue { invalidateMeasure() } }
     }
 
+    private var pasteToken: Int64?
+    var pasteTextTransform: ((String) -> String?)? {
+        didSet {
+            if pasteTextTransform == nil {
+                if let pasteToken {
+                    swiftomniui_winui_editor_stop_listening_for_paste(handle, pasteToken)
+                    self.pasteToken = nil
+                }
+            } else if pasteToken == nil {
+                var token: Int64 = 0
+                if swiftomniui_winui_editor_listen_for_paste(handle, number, &token) { pasteToken = token }
+            }
+        }
+    }
+
     init() {
         super.init(allocation: { swiftomniui_winui_editor_allocation_make($0) }) {
             number in swiftomniui_winui_editor_make(number)
         }
+    }
+
+    override func detach() {
+        super.detach()
+        pasteTextTransform = nil
     }
 
     /// Hides only the editor's canvas, leaving native editing and the words' look intact.

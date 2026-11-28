@@ -28,6 +28,9 @@ extension GTKRegistrations {
         }, members: { editor in
             editor.applies(inputMembers) { view, values in applyInput(view, values) }
             editor.property(TextEditorContract.growsWithText) { view, grows in view.setGrowsWithText(grows ?? false) }
+        editor.property(TextEditorContract.pasteTextTransform) { view, name in
+            view.pasteTextTransform = name.flatMap { TextEditorPasteTransforms.resolve($0) }
+        }
             editor.property(ScrollContentElementContract.scrollContentBackground) { view, visibility in
                 view.setContentBackground(visibility)
             }
