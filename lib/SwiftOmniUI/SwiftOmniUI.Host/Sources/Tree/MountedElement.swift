@@ -192,17 +192,27 @@ import CRT
         if let generation = patch.lazyRequestGeneration { lazyRequestGeneration = generation }
         if let identity = patch.lazyIdentity { lazyIdentity = identity }
         let previouslyShown = isPagePresented ? shownChildren : []
-        var changed = Set(patch.clearedProperties)
-        changed.formUnion(patch.properties.keys)
+        var changed: Set<Prop>
+        if patch.clearedProperties.isEmpty {
+            changed = Set(patch.properties.keys)
+        } else {
+            changed = Set<Prop>(minimumCapacity: patch.clearedProperties.count + patch.properties.count)
+            changed.formUnion(patch.clearedProperties)
+            changed.formUnion(patch.properties.keys)
+        }
         if case .replace(let replacement) = patch.driven {
             changed.formUnion(driven.keys)
             changed.formUnion(replacement.keys)
         }
 
-        let standing = Dictionary(uniqueKeysWithValues: changed.compactMap { property -> (Prop, HostValue)? in
-            guard patch.transitions[property] != nil else { return nil }
-            return standingValue(property, target: patch.properties[property]).map { (property, $0) }
-        })
+        let standing: [Prop: HostValue] = if patch.transitions.isEmpty {
+            [:]
+        } else {
+            Dictionary(uniqueKeysWithValues: changed.compactMap { property -> (Prop, HostValue)? in
+                guard patch.transitions[property] != nil else { return nil }
+                return standingValue(property, target: patch.properties[property]).map { (property, $0) }
+            })
+        }
 
         // The initializer already exposes this exact property table to the
         // native factory. Rewriting it on first apply only copies its shared
@@ -222,9 +232,11 @@ import CRT
 
         // A value written on its own leaves the key it was found by behind: the lookup key shadowing it lifts,
         // its own standing alone.
-        for (property, keyProp) in Self.keyProperties
-        where patch.properties[property] != nil && patch.properties[keyProp] == nil && properties[keyProp] != nil {
-            properties[keyProp] = nil
+        if !patch.properties.isEmpty {
+            for (property, keyProp) in Self.keyProperties
+            where patch.properties[property] != nil && patch.properties[keyProp] == nil && properties[keyProp] != nil {
+                properties[keyProp] = nil
+            }
         }
 
         if case .replace(let events) = patch.events {

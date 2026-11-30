@@ -50,9 +50,11 @@ extension Differ {
         var byManualId: [String: RenderedNode] = [:]
         var byKey: [String: RenderedNode] = [:]
         var lazyRowsById: [ElementId: RenderedNode] = [:]
+        if keepingLazyRows, !rendered.isEmpty { lazyRowsById.reserveCapacity(rendered.count) }
         // Nodes put in by hand are matched by position among themselves.
         var unkeyed: [RenderedNode] = []
         var used: Set<ElementId> = []
+        if !node.children.isEmpty { used.reserveCapacity(node.children.count) }
         for child in rendered {
             if keepingLazyRows, child.lazyIdentity != nil {
                 // A new row can enter before a retained row in source order.
@@ -83,6 +85,11 @@ extension Differ {
         var children: [RenderedNode] = []
         var patches: [HostPatch] = []
         var claimed: Set<ElementId> = []
+        if !node.children.isEmpty {
+            children.reserveCapacity(node.children.count)
+            patches.reserveCapacity(node.children.count)
+            claimed.reserveCapacity(min(rendered.count, node.children.count))
+        }
         var unkeyedSoFar = 0
         var manualSeen: [String: Int] = [:]
 
