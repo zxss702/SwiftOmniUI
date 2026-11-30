@@ -14,6 +14,10 @@ struct AccessibilityReduceMotionKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+struct LayoutDirectionKey: EnvironmentKey {
+    static var defaultValue: LayoutDirection { StandardEnvironment.locale.layoutDirection }
+}
+
 struct IsEnabledKey: EnvironmentKey {
     static let defaultValue = true
 }
@@ -39,6 +43,12 @@ extension EnvironmentValues {
     public var colorScheme: ColorScheme {
         get { self[ColorSchemeKey.self] }
         set { self[ColorSchemeKey.self] = newValue }
+    }
+
+    /// Layout direction reported by the host, or set by the enclosing branch.
+    public var layoutDirection: LayoutDirection {
+        get { self[LayoutDirectionKey.self] }
+        set { self[LayoutDirectionKey.self] = newValue }
     }
 
     /// Whether the platform asks for less motion.

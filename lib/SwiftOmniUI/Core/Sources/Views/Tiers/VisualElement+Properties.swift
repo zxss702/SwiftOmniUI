@@ -519,7 +519,7 @@ extension View {
     /// right to left, the edge everything starts from.
     @_disfavoredOverload
     public func layoutDirection(_ value: LayoutDirection) -> ModifiedContent {
-        setting(VisualElementContract.layoutDirection, value)
+        environment(\.layoutDirection, value).setting(VisualElementContract.layoutDirection, value)
     }
 
     /// How opaque the view is, from 0 to 1.
