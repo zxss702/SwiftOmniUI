@@ -39,8 +39,9 @@ namespace {
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_popover_make(int64_t view, SwiftOmniUIObjectRef content) {
     try {
         controls::Flyout flyout;
-        // The card is as big as its content says - no room of the platform's own around it, no cap of its width
-        // or height but the window's, no scroller of its own: what the content asks to scroll, it scrolls.
+        flyout.ShouldConstrainToRootBounds(false);
+        // The card sizes to its content without extra platform padding or its own scroller.
+        // The flyout can extend beyond the window bounds.
         xaml::Style style{winrt::xaml_typename<controls::FlyoutPresenter>()};
         auto own = xaml::Application::Current().Resources().TryLookup(winrt::box_value(L"DefaultFlyoutPresenterStyle"));
         if (own) style.BasedOn(own.as<xaml::Style>());
