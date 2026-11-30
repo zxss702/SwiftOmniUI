@@ -149,7 +149,7 @@ enum WinUICallbacks {
                 MainActor.assumeIsolated { (WinUIView.find(view) as? WinUIInputView)?.typed(text) }
             },
             transformPaste: { view, utf8, destination in
-                guard let utf8, let text = String(validatingUTF8: utf8) else { return }
+                guard let utf8, let text = String(validatingCString: utf8) else { return }
                 nonisolated(unsafe) let destination = destination
                 MainActor.assumeIsolated {
                     guard let destination, let editor = WinUIView.find(view) as? WinUITextEditorView,
