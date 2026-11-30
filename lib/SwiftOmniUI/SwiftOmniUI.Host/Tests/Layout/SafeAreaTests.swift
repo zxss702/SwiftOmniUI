@@ -7,6 +7,16 @@ import XCTest
 
 /// Where a page's content stands against the window's safe area.
 final class SafeAreaTests: XCTestCase {
+    func testOverflowDoesNotRecreateConsumedInsets() {
+        let consumed = EdgeInsets(top: 48, leading: 0, bottom: 16, trailing: 0)
+        let scrollDocument = SafeAreaContext(bounds: Rect(0, 0, 448, 900), consumed: consumed)
+        // The lazy row has its actual size before the outer document has grown.
+        let row = scrollDocument.child(in: Rect(0, 850, 448, 700))
+        let table = row.child(in: Rect(0, 180, 448, 520))
+        XCTAssertEqual(table.safe, Rect(0, 0, 448, 520))
+        XCTAssertEqual(table.insets, EdgeInsets(0))
+        XCTAssertEqual(table.consumed, consumed)
+    }
     func testSafeBarScrollerUsesItsContentForThicknessWithoutChangingOrdinaryViewports() {
         var viewport = LayoutValues()
         viewport.scrollAxes = .vertical

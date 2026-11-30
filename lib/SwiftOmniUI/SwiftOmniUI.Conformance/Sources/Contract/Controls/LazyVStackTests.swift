@@ -12,7 +12,7 @@
         [
             Aspects.standsAlone("LazyVStack"),
             Aspects.holds(LazyVStackContract.items, on: "LazyVStack", ["a", "b"], then: ["a", "b", "c"]),
-            Realized.heard(on: "LazyVStack", LazyVStackContract.realizedChanged),
+            Realized.heard(on: "LazyVStack", items: LazyVStackContract.items, LazyVStackContract.realizedChanged),
         ]
     }
 }

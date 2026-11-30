@@ -22,6 +22,51 @@ struct CounterPage: View {
 }
 
 final class WinUIRendererTests: XCTestCase {
+    func testForegroundStandingReachesTheNativePresenterWithoutAChromePatch() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running { Text("Foreground standing probe") }
+            let runtime = host.runtime
+            let element = try XCTUnwrap(runtime.tree.root?.windows.first)
+            let window = try XCTUnwrap(host.window)
+            XCTAssertEqual(host.windows.count, 1, "no other window participates in this state change")
+            _ = try Self.nativeHandle(window, title: "SOUI-standing-\(window.number)")
+            @MainActor func post(_ activated: Bool) {
+                WinUICallbacks.table.windowStateChanged(window.number, false, activated)
+                runtime.pump.turn()
+            }
+            @MainActor func actualTopmost() -> Double {
+                var values = [Double](repeating: 0, count: 13)
+                swiftomniui_winui_window_frame(window.handle, &values)
+                return values[11]
+            }
+
+            // One ordinary mounted window with an authored float trait. The
+            // same callback used by XAML reports activation without involving
+            // another app or changing Windows' foreground permissions.
+            post(true)
+            XCTAssertEqual(runtime.lifecycle.phase, .active)
+            var patch = HostPatch(id: element.id, type: .windowScene)
+            patch.properties = [.floatsOnTop: .bool(true)]
+            element.apply(patch)
+            host.presentRendered()
+            XCTAssertTrue(runtime.lifecycle.floats(element))
+            XCTAssertEqual(actualTopmost(), 1)
+            XCTAssertFalse(runtime.tree.chromeMayChange)
+
+            post(false)
+            XCTAssertEqual(runtime.lifecycle.phase, .inactive)
+            XCTAssertFalse(runtime.lifecycle.floats(element))
+            XCTAssertFalse(runtime.tree.chromeMayChange)
+            XCTAssertEqual(actualTopmost(), 0, "ordinary lifecycle settle releases the topmost window")
+
+            post(true)
+            XCTAssertEqual(runtime.lifecycle.phase, .active)
+            XCTAssertTrue(runtime.lifecycle.floats(element))
+            XCTAssertFalse(runtime.tree.chromeMayChange)
+            XCTAssertEqual(actualTopmost(), 1, "foreground restores the actual presenter trait")
+        }
+    }
+
     func testPendingLayoutWorkRunsOnAFrameWithoutWaitingForADispatcherTurn() {
         onUIThread {
             let host = WinUIRenderer.running { Text("Page") }
@@ -90,7 +135,17 @@ final class WinUIRendererTests: XCTestCase {
     func testEveryCallbackTheRelayMakesIsSet() {
         let fields = Mirror(reflecting: WinUICallbacks.table).children
 
-        XCTAssertEqual(fields.count, 36, "the relay's callbacks changed; this test names how many there are")
+        let expected: Set<String> = [
+            "launched", "turn", "frame", "measure", "arrange", "layoutCommitted", "viewportChanged",
+            "clicked", "toggled", "valueChanged", "textChanged", "transformPaste", "submitted", "scrolling", "scrollPreparing",
+            "scrolled", "held", "chosen", "presented", "environmentChanged", "heard", "answered",
+            "filesChosen", "fileRead", "launchAnswered", "canvasPressed", "picked", "menuChosen", "focused",
+            "windowStateChanged", "windowClosed", "itemCell", "itemHeld", "itemLetGo", "itemsChose", "itemInvoked",
+            "itemsShowing", "urlOpened", "activated", "menuContentRequested", "paneWidthChanged", "isProgramWriting",
+            "windowShortcut",
+        ]
+        XCTAssertEqual(fields.count, expected.count, "the relay must have one field per callback")
+        XCTAssertEqual(Set(fields.compactMap(\.label)), expected, "the relay callback inventory changed")
         for field in fields {
             let value = Mirror(reflecting: field.value)
             XCTAssertFalse(value.displayStyle == .optional && value.children.isEmpty, "\(field.label ?? "?") is not set")
@@ -102,12 +157,24 @@ final class WinUIRendererTests: XCTestCase {
         try onUIThread {
             let host = WinUIRenderer.running { PhasePage() }
             let window = try XCTUnwrap(host.window)
-            let before = host.views(WinUILabelView.self).map(\.text)
+            let title = "SOUI-tree-close-\(GetCurrentProcessId())-\(window.number)"
+            _ = try Self.nativeHandle(window, title: title)
+            let name = Array(title.utf16) + [0]
+            let said = { host.views(WinUILabelView.self).map(\.text) }
+
+            // "Created" is provisional: XAML can still deliver the initial shown/activation event.
+            host.settle { said().first.map { $0.hasSuffix(" activated") || $0.hasSuffix(" deactivated") } == true }
+            let before = said()
+            XCTAssertEqual(before.count, 1)
+            XCTAssertTrue(before.first.map { $0.hasSuffix(" activated") || $0.hasSuffix(" deactivated") } == true,
+                          "the initial native phase must be reported before closing")
 
             window.close()
-            for _ in 0..<10 { host.step() }
-
-            XCTAssertEqual(host.views(WinUILabelView.self).map(\.text), before, "no phase, no going")
+            host.settle { name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) } == nil }
+            XCTAssertNil(name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) },
+                         "the tree really closed the native window")
+            host.step()
+            XCTAssertEqual(said(), before, "this close must not report a new phase or going")
         }
     }
 

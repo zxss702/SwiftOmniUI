@@ -41,30 +41,50 @@ final class WinUINativePreparationTests: XCTestCase {
             root.setItems([WinUILayoutItem(view: child)])
             WinUITestHost.window.show(root)
             defer { WinUITestHost.window.show(nil) }
-            for _ in 0..<8 {
-                swiftomniui_winui_update_layout(root.handle)
-                WinUIDoorbell.commitPending()
-            }
-            let width = root.laidOutFrame.width
-            let height = root.laidOutFrame.height
-            XCTAssertGreaterThan(width, 0)
-            XCTAssertGreaterThan(height, 0)
-            let invalidations = [root.nativeInvalidations, child.nativeInvalidations]
-            let desired = root.desiredSize
 
-            let offeredHeights: [Double?] = [128, nil, 40, nil, 128, height]
+            // Opening the native window schedules attachment and layout.
+            // UpdateLayout alone cannot deliver that first window frame.
+            for _ in 0..<25 {
+                WinUITestHost.pump(0.02)
+                if root.isAttached && root.nativeArrangements > 0 && child.nativeArrangements > 0 { break }
+            }
+            WinUIDoorbell.commitPending()
+            guard root.isAttached, root.nativeArrangements > 0, child.nativeArrangements > 0,
+                  root.laidOutFrame.width > 0, root.laidOutFrame.height > 0 else {
+                return XCTFail("the test-owned window must have delivered a nonzero first allocation")
+            }
+            let rootRoom = root.laidOutFrame
+            let allocations = [rootRoom, child.laidOutFrame, label.laidOutFrame]
+            let initialDesired = root.desiredSize
+            let naturalLabel = label.desiredSize
+            XCTAssertGreaterThan(naturalLabel.height, 0)
+            XCTAssertLessThan(naturalLabel.height, 40, "the short label fits all the finite proposals")
+            let invalidations = [root.nativeInvalidations, child.nativeInvalidations]
+
+            let offeredHeights: [Double?] = [128, nil, 40, nil, 128, rootRoom.height]
             for offeredHeight in offeredHeights {
-                root.prepareMeasure(width: width, height: offeredHeight)
+                root.prepareMeasure(width: rootRoom.width, height: offeredHeight)
+                // The native-owned root returns a finite offered extent, or
+                // the content requirement when height is unbounded.
+                XCTAssertEqual(root.desiredSize, LayoutSize(width: rootRoom.width,
+                                                           height: offeredHeight ?? naturalLabel.height))
+                XCTAssertEqual(child.desiredSize, .zero, "the SOUI parent owns the child's natural allocation")
+                XCTAssertEqual(label.desiredSize, naturalLabel)
+                XCTAssertEqual([root.laidOutFrame, child.laidOutFrame, label.laidOutFrame], allocations,
+                               "measuring another proposal must not commit another allocation")
             }
             XCTAssertEqual([root.nativeInvalidations, child.nativeInvalidations], invalidations,
                            "proposal changes call native Measure without forcing InvalidateMeasure")
-            XCTAssertEqual(root.desiredSize, desired,
-                           "all proposals fit the same unchanged native content")
 
             for _ in 0..<8 {
                 swiftomniui_winui_update_layout(root.handle)
                 WinUIDoorbell.commitPending()
             }
+            // The native window can use different fractional Measure and
+            // Arrange heights. It must restore its own measure, not keep the
+            // last probe's desired size derived from the arranged viewport.
+            XCTAssertEqual(root.desiredSize, initialDesired)
+            XCTAssertEqual([root.laidOutFrame, child.laidOutFrame, label.laidOutFrame], allocations)
             let measures = [root.nativeMeasures, child.nativeMeasures]
             let arrangements = [root.nativeArrangements, child.nativeArrangements]
             for _ in 0..<8 {
@@ -74,6 +94,9 @@ final class WinUINativePreparationTests: XCTestCase {
             XCTAssertEqual([root.nativeMeasures, child.nativeMeasures], measures)
             XCTAssertEqual([root.nativeArrangements, child.nativeArrangements], arrangements,
                            "unchanged native DesiredSize must reach a fixed point")
+            XCTAssertEqual([root.nativeInvalidations, child.nativeInvalidations], invalidations)
+            XCTAssertEqual(root.desiredSize, initialDesired)
+            XCTAssertEqual([root.laidOutFrame, child.laidOutFrame, label.laidOutFrame], allocations)
         }
     }
 
@@ -162,22 +185,30 @@ final class WinUINativePreparationTests: XCTestCase {
             let width = State(wrappedValue: 320.0)
             let words = State(wrappedValue: "Wrapping words must follow the actual width selected by their parent layout.")
             let host = WinUIRenderer.running(reducesMotion: true) {
-                VStack(spacing: 0) {
-                    Text(words.wrappedValue).font(.system(size: 17)).id("words")
-                }.frame(width: width.wrappedValue)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        Text(words.wrappedValue).font(.system(size: 17)).id("words")
+                    }.frame(width: width.wrappedValue).id("width-frame")
+                }
             }
             for _ in 0..<8 { host.step(); host.layOut() }
             let label = try XCTUnwrap(host.view(id: .manual("words")))
+            let frame = try XCTUnwrap(host.view(id: .manual("width-frame")))
             let wide = label.laidOutFrame
-            XCTAssertEqual(wide.width, 320, accuracy: 1)
+            // The frame fixes the proposal, not the text's intrinsic width.
+            XCTAssertEqual(frame.laidOutFrame.width, 320, accuracy: 1)
+            XCTAssertGreaterThan(wide.width, 88)
+            XCTAssertLessThanOrEqual(wide.width, 320)
 
             width.wrappedValue = 88
             for _ in 0..<8 { host.step(); host.layOut() }
+            XCTAssertEqual(frame.laidOutFrame.width, 88, accuracy: 1)
             XCTAssertEqual(label.laidOutFrame.width, 88, accuracy: 1)
             XCTAssertGreaterThan(label.laidOutFrame.height, wide.height)
 
             width.wrappedValue = 320
             for _ in 0..<8 { host.step(); host.layOut() }
+            XCTAssertEqual(frame.laidOutFrame.width, 320, accuracy: 1)
             XCTAssertEqual(label.laidOutFrame.width, wide.width, accuracy: 1)
             XCTAssertEqual(label.laidOutFrame.height, wide.height, accuracy: 1)
             let revision = label.measurementRevision

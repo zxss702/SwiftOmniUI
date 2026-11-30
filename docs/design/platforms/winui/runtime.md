@@ -32,10 +32,10 @@ before WinUI terminates the process. They are not marked handled. Setting
 `SWIFTOMNIUI_LAYOUT_TRACE=1` enables WinUI's high-detail layout-cycle debug
 output for both application and embedded-test startup.
 
-The host pins Windows App SDK **2.5.1** (stable) in
-`.scripts/WinUI/tools.ps1`. Component versions are independent: WinUI **2.3.9**,
-Foundation **2.3.12**, InteractiveExperiences **2.1.9**, and Base **2.0.4** are
-the aggregate release's dependency graph. Only the native components used by
+The host pins Windows App SDK **2.7.0** (stable) in
+`.scripts/WinUI/tools.ps1`. WinUI, Foundation, InteractiveExperiences and Base
+are each pinned to **2.7.0**, matching the aggregate release's dependency
+graph. Only the native components used by
 the host are deployed; the aggregate's AI, ML and other optional engines are
 not required. C++/WinRT inputs, the DirectX interop header and the generated
 servicing version header share one projection stamp, invalidated by either
@@ -60,12 +60,36 @@ uses the native Style's resolved FontSize/FontWeight setters, traversing
 BasedOn before derived setters, cached by the sealed Style identity. No
 hidden visual tree is needed for measuring text or sizing symbols.
 
+### Performance API review for 2.3–2.7
+
+The [stable release notes](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/release-notes/windows-app-sdk-2-0)
+and the 2.7.0 C++/WinRT projection agree on the four public XAML performance
+opt-ins. The relay already enables all four at startup. Other 2.3.1
+improvements, such as the resource-dictionary, theme lookup and type-check
+fast paths, are WinUI implementation changes, not APIs SOUI needs to call.
+The 2.7.0 build also picks up fixes to optimized scrollbar templates and
+to dialog/menu behavior with deferred styles. 2.6's ItemsView recycling and
+WebView2 focus fixes also apply inside the native controls without new calls.
+
+The 2.4 input additions (hardware/OS-dependent haptics and single-finger
+touchpad panning) are not replacements for the SOUI lazy stack's realization
+or scroll anchors. The stable 2.5 and 2.7 public API lists primarily add
+indexing and language-model APIs; these do not optimize the existing host.
+The System Composition Engine remains a limited-access option with
+compatibility caveats; do not enable it as a general performance switch.
+
+To measure the runtime upgrade, compare the same SOUI source and workload
+with 2.5.1 and 2.7.0: app cold start, first painted frame of a dense
+LazyVStack, and frame time/anchor stability during native touchpad inertia.
+Keep the four XAML options constant so the comparison isolates the SDK.
+Passing the Windows suites checks behavior, not a performance gain.
+
 ### Compatibility with the previous 1.8 deployment
 
 The 2026-10-14 upgrade (`8664008b53134260eb206f4fedefa7f51bf32b10`)
 changed both the deployed components and the optional XAML behaviors:
 
-| Input | Previous deployment | Current deployment |
+| Input | 1.8 deployment | 2.5.1 deployment |
 | --- | --- | --- |
 | Windows App SDK | 1.8 | 2.5.1 |
 | WinUI | 1.8.260528001 | 2.3.9 |
@@ -88,8 +112,8 @@ changes in `SplitView_Partial.cpp`, the original SplitView template,
 [optimized SplitView template](https://github.com/microsoft/microsoft-ui-xaml/blob/ba3a8d59e6de4e2b86ca4f61c78bc26ccf129afd/src/controls/dev/SplitView/SplitView_themeresources_perf2026.xaml)
 changes several visual-state updates to setters; its leading inline pane
 keeps the same layout. This comparison does not establish a native SDK
-regression or replace a Windows runtime comparison. The host retains 2.5.1
-and its performance opt-ins while fixing its own initial pane state, first
+regression or replace a Windows runtime comparison. The host retains its
+performance opt-ins while fixing its own initial pane state, first
 display-mode selection, layout/presentation boundaries and content preparation
 ([split views](pages.md#a-split-view)).
 
@@ -394,12 +418,10 @@ the same WinUI package. `.scripts/WinUI/tests/self-contained.tests.ps1`
 contains deployment-only regression fixtures for x64 and ARM64, including
 incremental upgrades and optional WebView payloads.
 
-The optional WebView backend pins WebView2 SDK **1.0.4258.31**. It deploys the
-matching native WinRT component and loader only when linked. It continues to
-use the system's Evergreen WebView2 Runtime; updating the SDK does not install
-or update that browser engine. Microsoft's release requires runtime
-**154.0.4258.31** or later for its full API surface
-([WebView2 SDK release](https://learn.microsoft.com/en-us/microsoft-edge/webview2/release-notes/sdk/1-0-4258-31)).
+The optional WebView backend pins [WebView2 SDK **1.0.4370.26**](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4370.26).
+It deploys the matching native WinRT component and loader only when linked.
+It continues to use the system's Evergreen WebView2 Runtime; updating the SDK
+does not install or update that browser engine.
 In-memory HTML uses the request-source-aware `AddWebResourceRequestedFilter`
 overload for document requests. Replacing a document at the same address
 updates its contents without registering another filter. Shared/service

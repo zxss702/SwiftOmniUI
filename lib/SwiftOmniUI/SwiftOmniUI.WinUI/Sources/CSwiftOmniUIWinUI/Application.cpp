@@ -218,7 +218,10 @@ namespace swiftomniui {
         /// Design: docs/design/platforms/winui/runtime.md#an-application-with-no-xaml
         struct SwiftOmniUIApplication : xaml::ApplicationT<SwiftOmniUIApplication, xaml::Markup::IXamlMetadataProvider> {
             explicit SwiftOmniUIApplication(bool embedded) : embedded(embedded) {
-                DebugSettings().LayoutCycleTracingLevel(xaml::LayoutCycleTracingLevel::High);
+                wchar_t trace[2]{};
+                if (GetEnvironmentVariableW(L"SWIFTOMNIUI_LAYOUT_TRACE", trace, 2) == 1 && trace[0] == L'1') {
+                    DebugSettings().LayoutCycleTracingLevel(xaml::LayoutCycleTracingLevel::High);
+                }
                 UnhandledException(guarded("reporting an unhandled XAML exception",
                     [](IInspectable const &, xaml::UnhandledExceptionEventArgs const &args) {
                         std::fprintf(stderr, "SwiftOmniUI WinUI: unhandled XAML exception 0x%08x: %s\n",

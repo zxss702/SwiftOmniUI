@@ -28,6 +28,12 @@ namespace {
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_switch_make(int64_t view) {
     try {
         controls::ToggleSwitch toggle;
+        // SOUI's Switch is the control alone; Toggle composes its caption
+        // separately. Keep the native track and TogglePattern without
+        // reserving space for the default On/Off state captions.
+        toggle.OnContent(nullptr);
+        toggle.OffContent(nullptr);
+        toggle.MinWidth(0);
         toggle.Toggled(guarded("handling Toggled", [view](IInspectable const &sender, xaml::RoutedEventArgs const &) {
             callbacks.toggled(view, sender.as<controls::ToggleSwitch>().IsOn());
         }));
@@ -55,6 +61,9 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_check_box_make(int64_t view) {
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_radio_make(int64_t view) {
     try {
         controls::RadioButton radio;
+        // The stock 120-DIP minimum exceeds a direct SOUI cell or area allocation.
+        // The native template still measures and draws its selector and caption.
+        radio.MinWidth(0);
         radio.GroupName(L"SwiftOmniUI " + std::to_wstring(view));
         hear(radio, view);
         return detach(radio);

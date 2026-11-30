@@ -34,6 +34,52 @@ final class WinUITextSpacingTests: XCTestCase {
             }
         }
     }
+    func testReadNativeLineBoxAndAdditiveSpacingIndependently() throws {
+        try onUIThread {
+            let label = WinUITextView()
+            label.setTextFont(size: 19.5, attributes: nil, family: nil)
+            label.setText("one\ntwo\nthree")
+            let natural = swiftomniui_winui_text_natural_line_height(label.handle)
+            XCTAssertGreaterThan(natural, 0)
+            @MainActor func read(_ property: String) throws -> Double {
+                var bytes = [CChar](repeating: 0, count: 32)
+                let count = swiftomniui_winui_read(label.handle, property, &bytes, Int32(bytes.count))
+                XCTAssertGreaterThan(count, 0)
+                return try XCTUnwrap(Double(String(decoding: bytes.prefix(Int(count)).map { UInt8(bitPattern: $0) }, as: UTF8.self)))
+            }
+            label.setLineHeight(1)
+            label.prepareMeasure(width: 300)
+            XCTAssertEqual(try read("nativeLineHeightMultiple"), 1)
+            XCTAssertEqual(try read("nativeLineSpacing"), 0)
+            label.setLineHeight(1.5)
+            label.prepareMeasure(width: 300)
+            XCTAssertEqual(try read("nativeLineHeightMultiple"), 1.5)
+            let unspacedHeight = label.desiredSize.height
+            let nativeIdentity = try XCTUnwrap(swiftomniui_winui_active_text_identity(label.handle))
+            defer { swiftomniui_winui_release(nativeIdentity) }
+
+            label.setLineSpacing(4)
+            label.prepareMeasure(width: 300)
+            XCTAssertEqual(try read("nativeLineHeightMultiple"), 1.5)
+            XCTAssertEqual(try read("nativeLineSpacing"), 4)
+            XCTAssertEqual(label.desiredSize.height - unspacedHeight, 8, accuracy: 0.01)
+            do {
+                let active = swiftomniui_winui_active_text_identity(label.handle)
+                defer { swiftomniui_winui_release(active) }
+                XCTAssertEqual(active, nativeIdentity)
+            }
+            label.setText("one")
+            label.prepareMeasure(width: 300)
+            XCTAssertEqual(try read("nativeLineHeightMultiple"), 1.5)
+            XCTAssertEqual(try read("nativeLineSpacing"), 0)
+            do {
+                let active = swiftomniui_winui_active_text_identity(label.handle)
+                defer { swiftomniui_winui_release(active) }
+                XCTAssertEqual(active, nativeIdentity)
+            }
+        }
+    }
+
     func testRepeatedPreparationDoesNotReprobeSpacedParagraph() {
         onUIThread {
             let label = WinUITextView()
@@ -190,6 +236,112 @@ final class WinUITextSpacingTests: XCTestCase {
         }
     }
 
+    func testTextRendererMarkerKeepsNativeWrappedGlyphsAndIdentity() throws {
+        struct Marker: TextRenderer {}
+        try onUIThread {
+            let custom = State(wrappedValue: false)
+            let words = "A long sequence of words wraps into several native text lines."
+            let host = WinUIRenderer.running(reducesMotion: true) { () -> any Page in
+                let label = Text(words)
+                return (custom.wrappedValue ? label.textRenderer(Marker()) : label)
+                    .lineLimit(nil).frame(width: 110)
+            }
+            let label = try XCTUnwrap(host.views(WinUILabelView.self).first)
+            let element = try XCTUnwrap(label.sourceElement)
+            let originalWords = try XCTUnwrap(swiftomniui_winui_active_text_identity(label.handle))
+            defer { swiftomniui_winui_release(originalWords) }
+            host.settle { Self.geometry(label).lines > 1 }
+            let before = Self.geometry(label)
+            let frame = label.laidOutFrame
+            XCTAssertGreaterThan(before.lines, 1)
+            XCTAssertGreaterThan(before.rects.count, 4)
+            XCTAssertEqual(label.text, words)
+            XCTAssertNil(element.value(TextContract.textRenderer.token))
+
+            for enabled in [true, false] {
+                custom.wrappedValue = enabled
+                let marker: String? = enabled ? "custom" : nil
+                host.settle { element.value(TextContract.textRenderer.token)?.string == marker }
+                host.layOut()
+                XCTAssertEqual(element.value(TextContract.textRenderer.token)?.string, marker)
+                XCTAssertTrue(host.views(WinUILabelView.self).first === label)
+                XCTAssertTrue(label.sourceElement === element)
+                let active = swiftomniui_winui_active_text_identity(label.handle)
+                defer { swiftomniui_winui_release(active) }
+                XCTAssertEqual(active, originalWords)
+                XCTAssertEqual(label.text, words)
+                XCTAssertEqual(label.laidOutFrame, frame)
+                XCTAssertEqual(Self.geometry(label).lines, before.lines)
+                XCTAssertEqual(Self.geometry(label).rects, before.rects)
+            }
+        }
+    }
+
+    func testSelectionChangesOnlyTheActiveNativePlainAndRichWords() throws {
+        try onUIThread {
+            let selected = State(wrappedValue: false)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack {
+                    Text("Plain").modified { $0.write(TextContract.selectable, selected.wrappedValue) }
+                    (Text("Rich ") + Text(Image("test_dot.png")) + Text(" words"))
+                        .modified { $0.write(TextContract.selectable, selected.wrappedValue) }
+                    Text("Unaffected")
+                }
+            }
+            let labels = host.views(WinUILabelView.self)
+            XCTAssertEqual(labels.count, 3)
+            let plain = try XCTUnwrap(labels.first { $0.text == "Plain" })
+            let unaffected = try XCTUnwrap(labels.first { $0.text == "Unaffected" })
+            let rich = try XCTUnwrap(labels.first { $0 !== plain && $0 !== unaffected })
+            @MainActor func read(_ label: WinUILabelView, _ name: String) -> String {
+                WinUIStrings.read { swiftomniui_winui_read(label.handle, name, $0, $1) }
+            }
+            @MainActor func nativeRects(_ label: WinUITextView) -> [Rect] {
+                XCTAssertTrue(swiftomniui_winui_is_attached(label.handle))
+                let length = label.text.utf16.count
+                var values = [Double](repeating: 0, count: length * 4)
+                var isNative = false
+                let count = swiftomniui_winui_text_selection_geometry(label.handle, &values, Int32(length), &isNative)
+                XCTAssertEqual(Int(count), length)
+                XCTAssertTrue(isNative, "check the presented XAML carets, not computed fallback geometry")
+                return stride(from: 0, to: values.count, by: 4).map {
+                    Rect(values[$0], values[$0 + 1], values[$0 + 2], values[$0 + 3])
+                }.filter { $0.height > 0 }
+            }
+            host.settle { read(rich, "textSelection") == "rich,0" }
+            let tested = [plain, rich, unaffected]
+            let identities = tested.map { swiftomniui_winui_active_text_identity($0.handle) }
+            defer { for identity in identities { swiftomniui_winui_release(identity) } }
+            XCTAssertEqual(Set(identities).count, 3)
+            XCTAssertTrue(identities.allSatisfy { $0 != nil })
+            let text = tested.map { $0.text }
+            let frames = tested.map { $0.laidOutFrame }
+            let geometry = tested.map { nativeRects($0) }
+            XCTAssertTrue(geometry.allSatisfy { !$0.isEmpty })
+            for value in [false, true, false] {
+                let changed = selected.wrappedValue != value
+                selected.wrappedValue = value
+                let digit = value ? "1" : "0"
+                host.settle { read(plain, "textSelection") == "plain,\(digit)" &&
+                    read(rich, "textSelection") == "rich,\(digit)" }
+                // Changing the native flag invalidates XAML's carets before it
+                // invalidates the outer allocation. Sample after one native layout,
+                // not after waiting for the previous geometry to reappear.
+                if changed { host.layOut() }
+                XCTAssertEqual(tested.map { read($0, "textSelection") }, ["plain,\(digit)", "rich,\(digit)", "plain,0"])
+                for (label, original) in zip(tested, identities) {
+                    let current = swiftomniui_winui_active_text_identity(label.handle)
+                    defer { swiftomniui_winui_release(current) }
+                    XCTAssertEqual(current, original)
+                }
+                XCTAssertEqual(tested.map { $0.text }, text)
+                XCTAssertEqual(tested.map { $0.laidOutFrame }, frames)
+                XCTAssertEqual(tested.map { nativeRects($0) }, geometry)
+                XCTAssertTrue(tested.allSatisfy { label in host.views(WinUILabelView.self).contains { $0 === label } })
+            }
+        }
+    }
+
     func testConcatenatedTextUsesNativeWrapsAndLeavesGapsOutsideSelection() throws {
         try onUIThread {
             let width = State(wrappedValue: 400.0)
@@ -238,6 +390,65 @@ final class WinUITextSpacingTests: XCTestCase {
                 XCTAssertEqual(next.y - first.y - first.height, 24, accuracy: 1)
             }
             XCTAssertEqual(Self.geometry(try XCTUnwrap(labels.last)).lines, 2)
+        }
+    }
+
+    func testSpacedParagraphRespectsAHeightThatCannotFitIt() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                Text("first\nsecond\nthird")
+                    .font(.system(size: 18)).lineSpacing(24)
+                    .frame(width: 300, height: 40)
+            }
+            let label = try XCTUnwrap(host.views(WinUILabelView.self).first)
+            host.settle { Self.geometry(label).lines > 0 }
+            XCTAssertEqual(Self.geometry(label).lines, 1)
+            XCTAssertEqual(WinUIStrings.read {
+                swiftomniui_winui_read(label.handle, "isTextTrimmed", $0, $1)
+            }, "1")
+        }
+    }
+
+    func testLazyTerminalRowsHaveRoomForTheirWrappedText() throws {
+        try onUIThread {
+            let path = "Sources/Agent/Management/Tools/Terminal/RunTerminalHelper.swift:149:"
+            let rows = [
+                path + "          guard let output = process.standardOutput else { return nil }",
+                path + "          defer { output.closeFile() }",
+            ]
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(rows, id: \.self) { row in
+                            Text(row).backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                        }
+                    }
+                    .font(.system(size: 14).monospaced())
+                    .lineSpacing(8)
+                    .padding(16)
+                }
+                .lineLimit(nil)
+                .frame(width: 370, height: 300)
+            }
+            host.settle { host.views(WinUILabelView.self).filter { rows.contains($0.text) }.count == rows.count }
+            let labels = host.views(WinUILabelView.self).filter { rows.contains($0.text) }
+            XCTAssertEqual(labels.count, rows.count)
+            for label in labels {
+                let wrapped = Self.geometry(label)
+                XCTAssertGreaterThan(wrapped.lines, 1)
+                let last = try XCTUnwrap(wrapped.rects.last)
+                XCTAssertLessThanOrEqual(last.y + last.height, label.laidOutFrame.height + 1,
+                                         "turning off ellipsis must not leave the last wrapped line outside the row")
+                XCTAssertEqual(WinUIStrings.read {
+                    swiftomniui_winui_read(label.handle, "maxLines", $0, $1)
+                }, "0")
+                XCTAssertEqual(WinUIStrings.read {
+                    swiftomniui_winui_read(label.handle, "trimming", $0, $1)
+                }, "0", "an inherited explicit unlimited line count must turn off native ellipsis")
+                XCTAssertEqual(WinUIStrings.read {
+                    swiftomniui_winui_read(label.handle, "isTextTrimmed", $0, $1)
+                }, "0", "the text is allowed to wrap, not to lose the end of the output line")
+            }
         }
     }
 }

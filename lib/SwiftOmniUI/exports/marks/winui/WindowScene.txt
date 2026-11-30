@@ -5,6 +5,7 @@ WindowScene.activated: ✅
 WindowScene.alwaysOnTop: ✅
 WindowScene.created: ✅
 WindowScene.deactivated: ✅
+WindowScene.defaultPosition: not realized
 WindowScene.destroying: ✅
 WindowScene.excludesFromCapture: ✅
 WindowScene.floatsOnTop: ✅
@@ -20,6 +21,7 @@ WindowScene.maximumWidth: ✅
 WindowScene.minimumHeight: ✅
 WindowScene.minimumWidth: ✅
 WindowScene.modalPopped: ✅
+WindowScene.resizability: not realized
 WindowScene.resumed: ✅
 WindowScene.screenFrame: ✅
 WindowScene.stopped: ✅

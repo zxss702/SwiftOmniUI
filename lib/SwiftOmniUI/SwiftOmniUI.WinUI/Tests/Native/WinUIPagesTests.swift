@@ -9,6 +9,80 @@ import SwiftOmniUIConformance
 import XCTest
 
 final class WinUIPagesTests: XCTestCase {
+    private struct HandoffPage: View {
+        let events: Received<String>
+        @Environment private var page: PageSession
+
+        var body: some View {
+            let (page, events) = (self.page, self.events)
+            Text("Successor").onChange(of: page.phase) { events.values.append(String(describing: page.phase)) }
+        }
+    }
+
+    func testRetainedPredecessorPhaseCannotMountTheSuccessorPage() throws {
+        try onUIThread {
+            let predecessor = WinUIRenderer.running(reducesMotion: true) { Text("Predecessor") }
+            let oldWindow = try XCTUnwrap(predecessor.windows.first?.element)
+            let baseline = predecessor.runtime.intake.baseline
+            XCTAssertGreaterThan(baseline, 0)
+            // Queue a toolkit transition on the owned predecessor immediately before replacing it.
+            predecessor.runtime.windowStateChanged(oldWindow, minimized: true, activated: false)
+
+            let events = Received<String>()
+            let path = State(wrappedValue: [Int]())
+            let successor = WinUIRenderer.running(reducesMotion: true) {
+                NavigationStack(path.projectedValue) { HandoffPage(events: events) }
+                    destination: { _ in Text("Pushed") }
+            }
+            successor.settle { events.values.count >= 2 }
+            XCTAssertEqual(events.values, ["appearing", "navigatedTo"])
+            XCTAssertEqual(predecessor.runtime.intake.baseline, baseline, "the retained old pump did not consume a successor patch")
+            XCTAssertFalse(predecessor.runtime.tree.root === successor.runtime.tree.root)
+        }
+    }
+
+    func testToolbarSpacerMovesToNativePrimaryRoomAndLeavesItsNeighbors() throws {
+        try onUIThread {
+            let placement = State(wrappedValue: ToolbarItemPlacement.overflow)
+            let show = State(wrappedValue: true)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                Text("Toolbar contents").toolbar {
+                    ToolbarItem(placement: .navigation) { Button("Leading") {} }
+                    ToolbarItem(placement: .primaryAction) { Button("Before") {} }
+                    if show.wrappedValue { ToolbarSpacer(.fixed, placement: placement.wrappedValue) }
+                    ToolbarItem(placement: .primaryAction) { Button("After") {} }
+                    ToolbarItem(placement: .overflow) { Button("Overflow") {} }
+                }
+            }
+            let window = try XCTUnwrap(host.window)
+            let content = try XCTUnwrap(window.content)
+            let siblings = host.views(WinUIButtonView.self)
+            XCTAssertEqual(siblings.count, 4)
+            let handles = siblings.map(\.handle)
+            @MainActor func nativeSurface() -> String {
+                WinUIStrings.read {
+                    swiftomniui_winui_read(window.titleBar.handle, "toolbarSpacerSurface", $0, $1)
+                }
+            }
+            @MainActor func assertSurface(_ expected: String) {
+                host.settle { nativeSurface() == expected }
+                XCTAssertEqual(nativeSurface(), expected)
+                let live = host.views(WinUIButtonView.self)
+                XCTAssertTrue(siblings.allSatisfy { old in live.contains { $0 === old } })
+                XCTAssertEqual(siblings.map(\.handle), handles)
+            }
+            assertSurface("overflow")
+            placement.wrappedValue = .primaryAction
+            assertSurface("primary")
+            window.request(WindowFrame(width: 800))
+            host.settle { abs(content.laidOutFrame.width - 800) < 1 }
+            XCTAssertEqual(content.laidOutFrame.width, 800, accuracy: 1)
+            assertSurface("primary")
+            show.wrappedValue = false
+            assertSurface("none")
+        }
+    }
+
     func testSidebarTogglesKeepLazyStackAndGridVisibleWithoutScrolling() throws {
         try onUIThread {
             for grid in [false, true] {
@@ -72,7 +146,9 @@ final class WinUIPagesTests: XCTestCase {
     func testHiddenWindowToolbarUsesTheFullClientAreaAndRestoresDynamically() throws {
         try onUIThread {
             let visible = State(wrappedValue: false)
-            let background = State(wrappedValue: Color.red)
+            // Use authored sRGB colors; semantic .red and .blue are adaptive
+            // tokens and cannot supply packed ARGB until the host resolves them.
+            let background = State(wrappedValue: Color("#FF0000"))
             let host = WinUIRenderer.running(reducesMotion: true) {
                 HStack(spacing: 0) {
                     Text("Recent").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -87,21 +163,21 @@ final class WinUIPagesTests: XCTestCase {
             let content = try XCTUnwrap(window.content)
             var color: UInt32 = 0
             XCTAssertTrue(swiftomniui_winui_window_background(window.handle, &color))
-            XCTAssertEqual(color, try XCTUnwrap(Color.red.propValue.argb))
+            XCTAssertEqual(color, 0xFFFF0000)
             XCTAssertFalse(window.titleBarStands)
             XCTAssertEqual(window.chromeHeight, 0)
             XCTAssertEqual(content.origin.y, 0, accuracy: 1, "no invisible caption row above the content")
             XCTAssertEqual(content.frame.height, window.contentSize.height, accuracy: 1)
 
             visible.wrappedValue = true
-            background.wrappedValue = .blue
+            background.wrappedValue = Color("#0000FF")
             host.runtime.pump.turn()
             host.layOut()
             XCTAssertTrue(window.titleBarStands)
             XCTAssertGreaterThan(window.chromeHeight, 0)
             XCTAssertEqual(content.origin.y, window.chromeHeight, accuracy: 1)
             XCTAssertTrue(swiftomniui_winui_window_background(window.handle, &color))
-            XCTAssertEqual(color, try XCTUnwrap(Color.blue.propValue.argb))
+            XCTAssertEqual(color, 0xFF0000FF)
 
             visible.wrappedValue = false
             host.runtime.pump.turn()
@@ -113,8 +189,8 @@ final class WinUIPagesTests: XCTestCase {
         }
     }
 
-    /// A detail page beside the open sidebar is laid out in the room beside it, however the sidebar opened: a
-    /// scroller's content there is as wide as the scroller.
+    /// The detail and a row that requests the available width use the room beside the sidebar.
+    /// An ordinary HStack containing only intrinsic content still hugs that content.
     func testADetailBesideTheSidebarTakesTheRoomBesideIt() throws {
         try onUIThread {
             let open = State(wrappedValue: true)
@@ -123,22 +199,49 @@ final class WinUIPagesTests: XCTestCase {
                     TitledPage(title: "Menu")
                 } detail: {
                     ScrollView {
-                        VStack { HStack { Text("row") } }
+                        VStack {
+                            HStack { Text("row") }.id("intrinsic-row")
+                            HStack { Text("row").frame(maxWidth: .infinity) }.id("full-row")
+                        }
                     }
                 }
             }
             let window = try XCTUnwrap(host.window)
+            let split = try XCTUnwrap(host.views(WinUISplitView.self).first)
+            let scroller = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let intrinsic = try XCTUnwrap(host.views(WinUIStackView.self).first {
+                $0.sourceElement?.id == .manual("intrinsic-row")
+            })
+            let row = try XCTUnwrap(host.views(WinUIStackView.self).first {
+                $0.sourceElement?.id == .manual("full-row")
+            })
+            let nativeDetail = scroller.layoutHandle
+            let nativeRow = row.layoutHandle
             window.titleBar.chose(-2)
             host.runtime.pump.turn()
             window.titleBar.chose(-2)
             host.runtime.pump.turn()
             host.layOut()
 
-            let scroller = try XCTUnwrap(host.views(WinUIScrollView.self).first)
-            let row = try XCTUnwrap(host.views(WinUIStackView.self).last)
             XCTAssertTrue(open.wrappedValue)
-            XCTAssertGreaterThan(scroller.frame.width, 0)
-            XCTAssertEqual(row.frame.width, scroller.frame.width, "the row across the scroller's content")
+            XCTAssertTrue(host.views(WinUIScrollView.self).contains { $0 === scroller })
+            XCTAssertTrue(host.views(WinUIStackView.self).contains { $0 === row })
+            XCTAssertEqual(scroller.layoutHandle, nativeDetail)
+            XCTAssertEqual(row.layoutHandle, nativeRow)
+            var detailOrigin = [0.0, 0.0]
+            XCTAssertTrue(swiftomniui_winui_layout_offset(nativeDetail, split.layoutHandle, &detailOrigin))
+            XCTAssertGreaterThan(detailOrigin[0], 0, "the sidebar occupies room beside the detail")
+            @MainActor func actualWidth(_ view: WinUIView) -> Double {
+                var native = [Double](repeating: 0, count: 4)
+                swiftomniui_winui_frame(view.layoutHandle, &native)
+                return native[2]
+            }
+            let detailWidth = actualWidth(scroller)
+            XCTAssertGreaterThan(detailWidth, 0)
+            XCTAssertEqual(detailOrigin[0] + detailWidth, actualWidth(split), accuracy: 1)
+            XCTAssertEqual(actualWidth(row), detailWidth, accuracy: 1)
+            XCTAssertGreaterThan(actualWidth(intrinsic), 0)
+            XCTAssertLessThan(actualWidth(intrinsic), detailWidth)
         }
     }
 

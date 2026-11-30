@@ -15,19 +15,26 @@ struct LayeredBoxes: View {
 
     var body: some View {
         VStack {
-            ZStack {
-                ColorPicker(Color("#FF0000")).frame(width: 10).zIndex(blueInFront ? 0 : 1)
-                ColorPicker(Color("#0000FF")).frame(width: 20).zIndex(blueInFront ? 1 : 0)
-                ColorPicker(Color("#008000")).frame(width: 30).zIndex($green)
+            nativeBox(width: 40, height: 40) {
+                Color("#FF0000").frame(width: 10).zIndex(blueInFront ? 0 : 1)
+                Color("#0000FF").frame(width: 20).zIndex(blueInFront ? 1 : 0)
+                Color("#008000").frame(width: 30).zIndex($green)
             }
-            .frame(width: 40)
-            .frame(height: 40)
             .horizontalAlignment(.start)
 
             Button("Blue").onClicked { blueInFront = true }
             Button("Green").onClicked { green = 5 }
         }
     }
+}
+
+/// Fix the layout itself, rather than wrapping a naturally-sized ZStack
+/// with a separate frame whose painted extent the test is not inspecting.
+@MainActor private func nativeBox<Contents: View>(width: Double, height: Double, @ViewBuilder _ contents: @escaping () -> Contents) -> ZStack {
+    var stack = ZStack { contents() }
+    stack.node.write(VisualElementContract.width, width)
+    stack.node.write(VisualElementContract.height, height)
+    return stack
 }
 
 private let red: UInt32 = 0xFFFF_0000
@@ -44,7 +51,7 @@ final class WinUIZStackViewTests: XCTestCase {
             let host = WinUIRenderer.running(clock: clock) {
                 VStack {
                     PlacedLayout(["back", "front"], id: \.self) { name in
-                        ColorPicker(name == "back" ? Color("#FF0000") : Color("#0000FF"))
+                        name == "back" ? Color("#FF0000") : Color("#0000FF")
                     }
                     .placement(run.projectedValue)
                     .frame(height: 200)
@@ -58,8 +65,9 @@ final class WinUIZStackViewTests: XCTestCase {
                 }
             }
             let layout = try XCTUnwrap(host.views(WinUIZStackView.self).first)
-            let holders = host.views(WinUIGridView.self)
+            let holders = layout.items.map(\.view)
             XCTAssertEqual(holders.count, 2)
+            guard holders.count == 2 else { return }
 
             try XCTUnwrap(host.views(WinUIButtonView.self).first).invoke()
             clock.now = 16
@@ -103,36 +111,32 @@ final class WinUIZStackViewTests: XCTestCase {
         onUIThread {
             let host = WinUIRenderer.running {
                 VStack {
-                    ZStack { ColorPicker(Color("#FF0000")) }
+                    nativeBox(width: 100, height: 80) { Color("#FF0000") }
                         .contentPadding(10)
                         .background(Color("#00FF00"))
                         .stroke(Color("#0000FF"))
                         .strokeWidth(2)
                         .shape(.roundedRectangle(20))
                         .clipsContent(true)
-                        .frame(width: 100)
-                        .frame(height: 80)
                         .horizontalAlignment(.start)
-                    ZStack { ColorPicker(Color("#FF0000")) }
+                    nativeBox(width: 100, height: 80) { Color("#FF0000") }
                         .shape(.roundedRectangle(20))
-                        .frame(width: 100)
-                        .frame(height: 80)
                         .horizontalAlignment(.start)
-                    ZStack { ColorPicker(Color("#FF0000")) }
+                    nativeBox(width: 100, height: 80) { Color("#FF0000") }
                         .shape(.roundedRectangle(20))
                         .clipsContent(true)
-                        .frame(width: 100)
-                        .frame(height: 80)
                         .horizontalAlignment(.start)
                 }
+                .verticalAlignment(.start)
             }
 
             let layouts = host.views(WinUIZStackView.self)
-            let boxes = host.views(WinUIColorBoxView.self)
             XCTAssertEqual(layouts.count, 3)
             guard layouts.count == 3 else { return }
             XCTAssertTrue(layouts[0].frame == (0, 0, 100, 80), "\(layouts[0].frame)")
-            XCTAssertTrue(boxes[0].frame == (10, 10, 80, 60), "\(boxes[0].frame)")
+            let box = layouts[0].items.first?.view
+            XCTAssertNotNil(box)
+            if let box { XCTAssertTrue(box.frame == (10, 10, 80, 60), "\(box.frame)") }
 
             let drawn = layouts[0].pixels(at: [(50, 0.5), (50, 5), (0.5, 0.5), (50, 40)])
             XCTAssertEqual(drawn, [blue, 0xFF00_FF00, 0, red], drawn.map { String($0, radix: 16) }.description)

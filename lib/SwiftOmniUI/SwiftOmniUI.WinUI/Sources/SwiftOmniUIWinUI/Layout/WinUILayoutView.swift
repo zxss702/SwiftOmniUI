@@ -250,6 +250,17 @@ class WinUILayoutView: WinUIView {
         return true
     }
 
+    /// Accepts a lazy child's measured extent publication and invalidates its place.
+    func childExtentDidChange(_ child: WinUILazyView) {
+        // This exact retained child already invalidates the parent explicitly.
+        // An unrelated item refresh must not rediscover its old revision.
+        if let index = items.firstIndex(where: { $0.view === child }),
+           itemMeasurementRevisions.indices.contains(index) {
+            itemMeasurementRevisions[index] = child.parentMeasurementRevision
+        }
+        invalidateMeasurements()
+    }
+
     /// The views the panel holds, in the order it draws them: every child's, unless a layout shows fewer.
     func heldViews() -> [WinUIView] {
         items.map(\.view)
@@ -449,6 +460,13 @@ class WinUILayoutView: WinUIView {
         forgetMeasurements()
     }
 
+    private var nativeProbeGeneration: UInt64 = 0
+
+    func intrinsicNativeProbeChangedPreparation() {
+        nativeProbeGeneration &+= 1
+        forgetNativePreparation()
+    }
+
     func forgetNativePreparation() {
         hasSizing = false
     }
@@ -464,20 +482,30 @@ class WinUILayoutView: WinUIView {
         nativePreparationDepth += 1
         defer { nativePreparationDepth -= 1 }
         super.prepareMeasure(width: width, height: height)
-        if hasNativeProposals,
-           !hasSizing || lastSizingWidth != proposal.width || lastSizingHeight != proposal.height
-            || cachedLayoutPlan(in: planBounds(proposal: proposal, natural: naturalSize(proposal: proposal))) == nil {
-            // An intrinsic probe can change a descendant's last native
-            // proposal without changing this panel's own cached Measure.
-            // Restore its child plan directly instead of forcing another
-            // MeasureOverride and invalidating the native ancestor chain.
-            let previousHeight = measurementHeight
-            measurementHeight = proposal.height
-            defer { measurementHeight = previousHeight }
-            _ = prepareNaturalLayout(proposal: proposal)
-            lastSizingWidth = proposal.width
-            lastSizingHeight = proposal.height
-            hasSizing = true
+        if hasNativeProposals {
+            let needsPrepare: Bool
+            if !hasSizing || lastSizingWidth != proposal.width || lastSizingHeight != proposal.height {
+                needsPrepare = true
+            } else if let w = proposal.width, let h = proposal.height, w.isFinite, h.isFinite {
+                // Both axes are finite: planBounds is Rect(0, 0, w, h) directly
+                // without computing naturalSize across the subtree.
+                needsPrepare = cachedLayoutPlan(in: Rect(0, 0, w, h)) == nil
+            } else {
+                needsPrepare = cachedLayoutPlan(in: planBounds(proposal: proposal, natural: naturalSize(proposal: proposal))) == nil
+            }
+            if needsPrepare {
+                // An intrinsic probe can change a descendant's last native
+                // proposal without changing this panel's own cached Measure.
+                // Restore its child plan directly instead of forcing another
+                // MeasureOverride and invalidating the native ancestor chain.
+                let previousHeight = measurementHeight
+                measurementHeight = proposal.height
+                defer { measurementHeight = previousHeight }
+                _ = prepareNaturalLayout(proposal: proposal)
+                lastSizingWidth = proposal.width
+                lastSizingHeight = proposal.height
+                hasSizing = true
+            }
         }
     }
 
@@ -507,13 +535,16 @@ class WinUILayoutView: WinUIView {
     /// ancestor's Arrange. Global depths continue to protect tree mutations.
     func measure(width: Double, height: Double) -> LayoutSize {
         withNativeMeasure {
-            WinUILayoutUpdates.beganNativeMeasure(self)
             let proposal = Self.normalized(ProposedViewSize(
                 width: width.isFinite ? width : nil, height: height.isFinite ? height : nil))
             // An intrinsic probe from a native control (such as SplitView during
             // WindowContentSizing) must never prepare descendant native layouts
             // at an unconstrained or zero probe width, nor discard real plans.
             if Self.queryingSize > 0 {
+                // Returning from MeasureOverride clears XAML's dirty flag. If
+                // this attached panel still needs a real preparation pass,
+                // re-request it so a probe cannot swallow pending layout work.
+                if !hasSizing, isAttached { requestNativeMeasure() }
                 let size = Self.nativeDesiredSize(naturalSize(proposal: proposal))
                 let values = sourceElement?.winUI.resolvedLayoutValues ?? LayoutValues()
                 let framed = values.sized(size, offered: proposal.width)
@@ -527,6 +558,7 @@ class WinUILayoutView: WinUIView {
                 }
                 return Self.nativeDesiredSize(answer)
             }
+            WinUILayoutUpdates.beganNativeMeasure(self)
             let previousHeight = measurementHeight
             measurementHeight = proposal.height
             defer {
@@ -544,9 +576,9 @@ class WinUILayoutView: WinUIView {
             // to recompute when entered directly by their native owner.
             if nativePreparationDepth == 0 && !retainsArithmeticOnNativeMeasure { forgetMeasurements() }
             _ = boxView?.measure(width: width, height: height)
-            var size: LayoutSize
+            var size: LayoutSize?
             if hasNativeProposals {
-                size = prepareNaturalLayout(proposal: proposal)
+                size = prepareNaturalLayout(proposal: proposal, needsNaturalSize: previous != nil)
             } else {
                 // Lazy/native containers commit their own measurement geometry.
                 let querying = Self.queryingSize
@@ -554,43 +586,50 @@ class WinUILayoutView: WinUIView {
                 size = contentSize(proposal: proposal)
                 Self.queryingSize = querying
             }
-            size = Self.nativeDesiredSize(size)
             lastSizingWidth = proposal.width
             lastSizingHeight = proposal.height
             hasSizing = true
-            if !contentSizeDependsOnHeight || proposal.height == nil { measurements.store(size, offering: proposal.width) }
-            if let previous, previous != size {
-                WinUIView.nativeSizeRevision &+= 1
-                // Native content can change outside a Swift property patch.
-                // Its new answer must reach cached parent arithmetic too;
-                // a global preparation counter alone leaves naturalSize stale
-                // until an unrelated write happens to invalidate that parent.
-                measurementRevision &+= 1
-                placingLayout?.invalidateMeasurements()
+            if let computed = size.map(Self.nativeDesiredSize) {
+                if !contentSizeDependsOnHeight || proposal.height == nil {
+                    measurements.store(computed, offering: proposal.width)
+                }
+                if let previous, previous != computed {
+                    WinUIView.nativeSizeRevision &+= 1
+                    // Native content can change outside a Swift property patch.
+                    // Its new answer must reach cached parent arithmetic too;
+                    // a global preparation counter alone leaves naturalSize stale
+                    // until an unrelated write happens to invalidate that parent.
+                    measurementRevision &+= 1
+                    placingLayout?.invalidateMeasurements()
+                }
+                measured = (proposal, computed)
+                let values = sourceElement?.winUI.resolvedLayoutValues ?? LayoutValues()
+                let framed = values.sized(computed, offered: proposal.width)
+                let answer: LayoutSize
+                if nativeLayoutOwner != nil || rootSafeAreaContext != nil {
+                    // A native page/window has already allocated these finite
+                    // axes. Its DesiredSize must describe that allocation, just
+                    // as its plan does. SOUI parents query naturalSize separately.
+                    // Returning intrinsic extent here lets XAML choose another
+                    // slot and then remeasure the page during its own Arrange.
+                    answer = LayoutSize(width: proposal.width ?? framed.width, height: proposal.height ?? framed.height)
+                } else if hasSwiftAllocation {
+                    // The SOUI parent queries naturalSize itself and owns this
+                    // panel's allocation, including animation samples. Publishing
+                    // its destination as XAML DesiredSize would make ArrangeCore
+                    // enlarge a smaller sample to that destination and clip it.
+                    // Native-owned labels, pages and scroll documents still report
+                    // the size that their actual native owner needs above/below.
+                    answer = .zero
+                } else {
+                    answer = LayoutSize(width: min(framed.width, width), height: min(framed.height, height))
+                }
+                return Self.nativeDesiredSize(answer)
             }
-            measured = (proposal, size)
-            let values = sourceElement?.winUI.resolvedLayoutValues ?? LayoutValues()
-            let framed = values.sized(size, offered: proposal.width)
-            let answer: LayoutSize
             if nativeLayoutOwner != nil || rootSafeAreaContext != nil {
-                // A native page/window has already allocated these finite
-                // axes. Its DesiredSize must describe that allocation, just
-                // as its plan does. SOUI parents query naturalSize separately.
-                // Returning intrinsic extent here lets XAML choose another
-                // slot and then remeasure the page during its own Arrange.
-                answer = LayoutSize(width: proposal.width ?? framed.width, height: proposal.height ?? framed.height)
-            } else if hasSwiftAllocation {
-                // The SOUI parent queries naturalSize itself and owns this
-                // panel's allocation, including animation samples. Publishing
-                // its destination as XAML DesiredSize would make ArrangeCore
-                // enlarge a smaller sample to that destination and clip it.
-                // Native-owned labels, pages and scroll documents still report
-                // the size that their actual native owner needs above/below.
-                answer = .zero
-            } else {
-                answer = LayoutSize(width: min(framed.width, width), height: min(framed.height, height))
+                return Self.nativeDesiredSize(LayoutSize(width: proposal.width ?? 0, height: proposal.height ?? 0))
             }
-            return Self.nativeDesiredSize(answer)
+            return .zero
         }
     }
 
@@ -638,9 +677,42 @@ class WinUILayoutView: WinUIView {
                                     proposal.height.flatMap { $0.isFinite ? $0 : nil } ?? framed.height))
     }
 
+    /// A real finite slot can provide its own measurement answer after the
+    /// existing native preparation. Other layouts size through their ideals.
+    func readingPreparedNativeContentSize(in bounds: Rect) -> (() -> LayoutSize)? { nil }
+
     /// Unspecified axes follow the corrected intrinsic extent. Both a real
     /// MeasureOverride and a cached Measure restore the same completed plan.
-    private func prepareNaturalLayout(proposal: ProposedViewSize) -> LayoutSize {
+    private func prepareNaturalLayout(proposal: ProposedViewSize, needsNaturalSize: Bool = false) -> LayoutSize? {
+        if let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite {
+            let slot = Rect(0, 0, width, height)
+            if let read = readingPreparedNativeContentSize(in: slot) {
+                _ = prepareLayoutPlan(in: slot)
+                return read()
+            }
+            // A finite proposal already fixes the preparation slot. Prepare
+            // children first (with queryingSize == 0) so an intrinsic probe
+            // through a native container like SplitView cannot consume dirty
+            // Measure flags on its detail pages before preparation runs.
+            _ = prepareLayoutPlan(in: slot)
+            // When the MeasureOverride return value does not depend on an
+            // intrinsic size (root/native-owned pages or SOUI-allocated panels
+            // without a prior cached size or wrapping a non-retaining native
+            // template like SplitView), skip the post-preparation naturalSize
+            // probe so we do not re-probe and double-prepare the subtree.
+            if nativeLayoutOwner != nil || rootSafeAreaContext != nil {
+                return nil
+            }
+            if hasSwiftAllocation && (!needsNaturalSize || items.contains(where: { !$0.view.retainsIntrinsicSizeAnswers })) {
+                return nil
+            }
+            let generation = nativeProbeGeneration
+            let current = naturalSize(proposal: proposal)
+            if generation != nativeProbeGeneration {
+                _ = prepareLayoutPlan(in: slot)
+            }
+            return current
+        }
         // GeometryReader's ideal size (10x10) is independent of its content;
         // preparing a subtree (such as ScrollViewReader -> LazyVStack) at an
         // invented 10px width during an unconstrained measure crushes wrapped
@@ -652,10 +724,20 @@ class WinUILayoutView: WinUIView {
             let size = naturalSize(proposal: proposal)
             let bounds = planBounds(proposal: proposal, natural: size)
             _ = prepareLayoutPlan(in: bounds)
+            let generation = nativeProbeGeneration
             let current = naturalSize(proposal: proposal)
-            if planBounds(proposal: proposal, natural: current) == bounds { return current }
+            if planBounds(proposal: proposal, natural: current) == bounds {
+                // A missing intrinsic answer measured the live XAML child.
+                // Restore the chosen constraints before returning Measure.
+                if generation == nativeProbeGeneration { return current }
+            }
         }
-        return naturalSize(proposal: proposal)
+        let generation = nativeProbeGeneration
+        let current = naturalSize(proposal: proposal)
+        if generation != nativeProbeGeneration {
+            _ = prepareLayoutPlan(in: planBounds(proposal: proposal, natural: current))
+        }
+        return current
     }
 
     private func keepLayoutPlan(in bounds: Rect, proposals: [NativeProposal]) {
@@ -763,6 +845,7 @@ class WinUILayoutView: WinUIView {
             Self.sizings += 1
             return Self.nativeDesiredSize(Self.querySize { contentSize(proposal: proposal) })
         }
+        guard retainsIntrinsicSizeAnswers else { return compute() }
         if !contentSizeDependsOnHeight || proposal.height == nil {
             return measurements.size(offering: proposal.width, measure: compute)
         }

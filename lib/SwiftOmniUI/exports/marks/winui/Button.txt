@@ -1,11 +1,16 @@
 # revision 1.1
 Button: ✅
+Button.buttonStyle: ✅
 Button.clicked: ✅
 Button.frameChanged: ✅
-Button.icon: not realized
-Button.iconPosition: not realized
-Button.iconSpacing: not realized
+Button.icon: ✅
+Button.iconPosition: ✅
+Button.iconSpacing: ✅
+Button.isOn: ✅
 Button.lineBreak: not realized
 Button.pressed: ✅
 Button.released: ✅
+Button.role: not realized
+Button.shortcut: ✅
+Button.toggled: ✅
 Text.text: ✅

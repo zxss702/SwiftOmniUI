@@ -139,6 +139,21 @@ import XCTest
             "one view again, and the surviving element's identity answers")
     }
 
+    func testTheAimOfANestedFramedListNamesItsRealChild() throws {
+        let renders = Renders()
+        let target = Aim(ListContract.self)
+        let list = List(0..<5) { Text("\($0)") }.aim(target).frame(width: 300).frame(height: 200)
+        let patch = renders.render(stack([list.node], id: "root"))
+        func lists(in patch: HostPatch) -> [HostPatch] {
+            (patch.type == .list ? [patch] : []) + patch.children.flatMap { lists(in: $0) }
+        }
+        let actual = lists(in: patch)
+        XCTAssertEqual(actual.count, 1)
+        guard case let .auto(number) = try XCTUnwrap(actual.first).id else {
+            return XCTFail("the real List must have its own automatic identity")
+        }
+        XCTAssertEqual(try target.box.target, .number(Double(number)))
+    }
     // MARK: - Composed views
 
     /// Two instances of one composed view are two elements, so each instance's

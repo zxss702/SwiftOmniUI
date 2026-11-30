@@ -64,7 +64,7 @@ extension View {
 }
 
 /// The anchor `.fileImporter` leaves in the tree: the view it was written on,
-/// plus a hook that turns the binding into a `chooseFiles` act and back.
+/// plus a hook that turns the binding into a file dialog request and back.
 struct FileImporterAnchor: View {
     /// The view `.fileImporter` was written on.
     let base: any View
@@ -91,7 +91,13 @@ struct FileImporterAnchor: View {
                 guard shown, !asking else { return }
                 asking = true
                 do {
+                    #if os(Windows)
+                    // WinUI implements openFiles rather than the legacy chooseFiles act.
+                    let fileTypes = types.isEmpty ? [] : [FileType("Files", extensions: types)]
+                    let paths = try await stateUICall(AppContract.openFiles, fileTypes, multiple).map(\.address)
+                    #else
                     let paths = try await stateUICall(AppContract.chooseFiles, multiple, types)
+                    #endif
                     asking = false
                     presented.wrappedValue = false
                     if paths.isEmpty {

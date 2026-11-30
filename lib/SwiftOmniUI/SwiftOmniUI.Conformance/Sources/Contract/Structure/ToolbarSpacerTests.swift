@@ -19,7 +19,33 @@
                 s.expect(s.elements(ofType: ToolbarSpacerContract.nodeType).isEmpty, false,
                          "standing on the page's bar")
             },
-            Aspects.holds(ToolbarSpacerContract.placement, on: "ToolbarSpacer", .overflow, then: .primaryAction),
+            ConformanceCase("ToolbarSpacer.placement.holdsWhatTheTreeGivesAndChanges", proves: [
+                Covered(ToolbarSpacerContract.placement),
+            ], needs: [Covered(ButtonContract.clicked)]) { s in
+                let placement = State(wrappedValue: ToolbarItemPlacement.overflow)
+                s.start {
+                    VStack {
+                        Text("Row").toolbar {
+                            ToolbarItem("Before", placement: .primaryAction) {}
+                            ToolbarSpacer(.fixed, placement: placement.wrappedValue)
+                            ToolbarItem("After", placement: .primaryAction) {}
+                            ToolbarItem("Overflow", placement: .overflow) {}
+                        }
+                        Button("Move spacer").onClicked { placement.wrappedValue = .primaryAction }.id("move")
+                    }
+                }
+                let spacer = try s.element(ofType: ToolbarSpacerContract.nodeType)
+                @MainActor func occupies(_ wanted: ToolbarItemPlacement) throws -> Bool {
+                    if let observed = try s.driver.toolbarSpacerIsInOverflow(spacer) { return observed == (wanted == .overflow) }
+                    return try s.held(ToolbarSpacerContract.placement, on: spacer) == wanted
+                }
+                s.settle { (try? occupies(.overflow)) == true }
+                s.expect(try occupies(.overflow), true, "the spacer belongs to overflow and takes no space between the primary actions")
+                try s.perform(.activate, on: s.element("move"))
+                s.settle { (try? occupies(.primaryAction)) == true }
+                s.expect(try occupies(.primaryAction), true, "the spacer takes native room between the two primary actions")
+                s.expect(try s.element(ofType: ToolbarSpacerContract.nodeType) === spacer, true)
+            },
             Aspects.holds(ToolbarSpacerContract.variant, on: "ToolbarSpacer", .fixed, then: .flexible),
         ]
     }

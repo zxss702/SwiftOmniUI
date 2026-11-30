@@ -11,7 +11,12 @@ import XCTest
 final class WinUIWebViewSDKTests: XCTestCase {
     func testReplacingHtmlAndRefreshingAtOneAddressUsesTheLatestDocument() {
         onUIThread {
+            // Install the same MainActor executor an app uses before scheduling
+            // WebView navigation and JavaScript tasks. Embedding XAML alone
+            // does not install the Swift executor that the test pump drains.
+            _ = WinUIRenderer.running { EmptyView() }
             let window = WinUIWindow()
+            window.request(WindowFrame(width: 480, height: 320))
             let web = WinUIWebView()
             swiftomniui_winui_window_set_content(window.handle, web.element)
             swiftomniui_winui_window_activate(window.handle)
@@ -27,7 +32,10 @@ final class WinUIWebViewSDKTests: XCTestCase {
                 let html = "<html><body>revision \(revision) 中文</body></html>"
                 web.show(.html(html, baseUrl: address))
                 Self.pump { completion != nil }
-                XCTAssertEqual(completion, .success)
+                guard completion == .success else {
+                    XCTFail("navigation must succeed before checking the document: \(String(describing: completion))")
+                    return
+                }
                 XCTAssertEqual(web.read("document"), html)
                 XCTAssertEqual(Self.body(of: web), "revision \(revision) 中文")
 

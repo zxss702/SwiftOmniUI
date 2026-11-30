@@ -163,7 +163,7 @@ final class LazyGeometryTests: XCTestCase {
         XCTAssertEqual(cells.extents.extent(of: "500"), 28)
         cells.show(0..<240)
         XCTAssertEqual(cells.inserting, ["new"])
-        XCTAssertEqual(cells.total, 100_001 * 44 - 16)
+        XCTAssertEqual(cells.total, 100_001 * 44 - 16 + 100_000 * StackArithmetic.automaticSpacing)
         XCTAssertLessThan(cells.extents.storageNodes, 12)
         runtime.tree.apply(HostPatch(id: element.id, type: element.type), complete: false)
         XCTAssertFalse(cells.takeItems(), "viewport updates do not re-adopt the source")

@@ -12,6 +12,7 @@
     /// against what the window already allows.
     public init(
         of window: MountedElement, content: MountedElement?,
+        measureMinimum: ((MountedElement) -> LayoutSize?)? = nil,
         measure: (MountedElement, Double?) -> LayoutSize?
     ) {
         bounds = WindowBounds(of: window)
@@ -20,10 +21,10 @@
         guard mode == WindowResizability.contentSize.rawValue || mode == WindowResizability.contentMinSize.rawValue,
               let content, let natural = measure(content, nil) else { return }
         let declared = Self.declared(content, natural: natural, measure: measure)
-        // A zero-width proposal can reflow every label in the window. Only an
+        // A minimum probe can reflow every label in the window. Only an
         // axis without a declared minimum needs that fallback measurement.
         let small = declared.minimumWidth == nil || declared.minimumHeight == nil
-            ? measure(content, 0) ?? natural : natural
+            ? measureMinimum?(content) ?? measure(content, 0) ?? natural : natural
         bounds.minimumWidth = max(bounds.minimumWidth ?? 0, declared.minimumWidth ?? min(natural.width, small.width))
         bounds.minimumHeight = max(bounds.minimumHeight ?? 0, declared.minimumHeight ?? min(natural.height, small.height))
         let sized = mode == WindowResizability.contentSize.rawValue

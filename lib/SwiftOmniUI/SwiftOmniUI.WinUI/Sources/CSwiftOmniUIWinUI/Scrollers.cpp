@@ -350,11 +350,20 @@ namespace {
     // A delta on a disabled axis finds no listener: it scrolls nothing here and
     // chains nowhere, rather than ending a pan the whole document bounces back
     // from. The live axis chains the way nested scrollers expect.
-    void modes(controls::ScrollView const &scroller, int32_t verticalMode, int32_t horizontalMode) {
+    void modes(controls::ScrollView const &scroller, int32_t verticalMode, int32_t horizontalMode, bool inputDisabled = false) {
         auto vertical = scrollMode(verticalMode);
         auto horizontal = scrollMode(horizontalMode);
-        scroller.VerticalScrollMode(vertical);
-        scroller.HorizontalScrollMode(horizontal);
+        // This controls input only. ContentOrientation preserves the document and direct ScrollTo range.
+        using Mode = controls::ScrollingScrollMode;
+        scroller.VerticalScrollMode(inputDisabled ? Mode::Disabled : vertical);
+        scroller.HorizontalScrollMode(inputDisabled ? Mode::Disabled : horizontal);
+        using Input = controls::ScrollingInputKinds;
+        auto ignored = Input::Touch | Input::Pen | Input::MouseWheel | Input::Keyboard | Input::Gamepad;
+        if (inputDisabled) {
+            scroller.IgnoredInputKinds(ignored);
+        } else if (scroller.IgnoredInputKinds() == ignored) {
+            scroller.ClearValue(controls::ScrollView::IgnoredInputKindsProperty());
+        }
         scroller.VerticalScrollChainMode(vertical == controls::ScrollingScrollMode::Disabled
             ? controls::ScrollingChainMode::Never : controls::ScrollingChainMode::Auto);
         scroller.HorizontalScrollChainMode(horizontal == controls::ScrollingScrollMode::Disabled
@@ -534,9 +543,9 @@ extern "C" void swiftomniui_winui_scroller_set(
 }
 
 extern "C" void swiftomniui_winui_scroller_modes(
-    SwiftOmniUIObjectRef handle, int32_t verticalMode, int32_t horizontalMode) {
+    SwiftOmniUIObjectRef handle, int32_t verticalMode, int32_t horizontalMode, bool inputDisabled) {
     try {
-        modes(borrow<controls::ScrollView>(handle), verticalMode, horizontalMode);
+        modes(borrow<controls::ScrollView>(handle), verticalMode, horizontalMode, inputDisabled);
     } catch (...) {
         report("setting a scroller's modes");
     }
@@ -626,6 +635,13 @@ extern "C" void swiftomniui_winui_scroller_anchor(SwiftOmniUIObjectRef element, 
     } catch (...) { report("registering a scroll anchor"); }
 }
 
+extern "C" void swiftomniui_winui_scroller_invalidate_anchor_layout(SwiftOmniUIObjectRef handle) {
+    try {
+        auto scroller = borrow<controls::ScrollView>(handle);
+        if (auto presenter = scroller.ScrollPresenter()) presenter.InvalidateArrange();
+    } catch (...) { report("arranging scroll anchors after row measurement"); }
+}
+
 extern "C" void swiftomniui_winui_scroller_place_for(
     SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef descendant, double anchorX, double anchorY,
     int32_t *found, double *place)
@@ -668,14 +684,19 @@ extern "C" void swiftomniui_winui_scroller_place_for(
 
         double x = scroller.HorizontalOffset();
         double y = scroller.VerticalOffset();
-        if (scroller.ComputedHorizontalScrollMode() == controls::ScrollingScrollMode::Enabled) {
+        auto orientation = scroller.ContentOrientation();
+        using Orientation = controls::ScrollingContentOrientation;
+        // A reader destination belongs to the content's scrollable dimensions, not to input.
+        if ((orientation == Orientation::Horizontal || orientation == Orientation::Both)
+            && scroller.ScrollableWidth() > 0) {
             x = std::isnan(anchorX)
                 ? nearest(bounds.X - insets.Left, bounds.Width,
                     std::max(0.0, scroller.ViewportWidth() - insets.Left - insets.Right), x)
                 : bounds.X - insets.Left + anchorX * bounds.Width
                     - anchorX * std::max(0.0, scroller.ViewportWidth() - insets.Left - insets.Right);
         }
-        if (scroller.ComputedVerticalScrollMode() == controls::ScrollingScrollMode::Enabled) {
+        if ((orientation == Orientation::Vertical || orientation == Orientation::Both)
+            && scroller.ScrollableHeight() > 0) {
             y = std::isnan(anchorY)
                 ? nearest(bounds.Y - insets.Top, bounds.Height,
                     std::max(0.0, scroller.ViewportHeight() - insets.Top - insets.Bottom), y)
@@ -741,6 +762,37 @@ extern "C" void swiftomniui_winui_scroller_insets(
         }
     } catch (...) {
         report("insetting a scroller's bars");
+    }
+}
+
+extern "C" bool swiftomniui_winui_scroller_anchor_viewport(
+    SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef descendant, double *viewport
+) {
+    try {
+        auto scroller = borrow<controls::ScrollView>(handle);
+        auto presenter = scroller.ScrollPresenter();
+        auto element = as<xaml::FrameworkElement>(descendant);
+        auto content = scroller.Content().try_as<xaml::UIElement>();
+        if (!presenter || !element.IsLoaded() || !content || !isDescendantOf(element, content)) return false;
+        auto width = presenter.ViewportWidth(), height = presenter.ViewportHeight();
+        if (width <= 0 || height <= 0) return false;
+        // Match ScrollPresenter's candidate test in document coordinates.
+        // Transforming from the presenter instead would read the visual
+        // viewport, which can lag its logical offset during native inertia.
+        auto zoom = presenter.ZoomFactor();
+        auto rect = content.TransformToVisual(element).TransformBounds({
+            static_cast<float>(presenter.HorizontalOffset() / zoom),
+            static_cast<float>(presenter.VerticalOffset() / zoom),
+            static_cast<float>(width / zoom), static_cast<float>(height / zoom)
+        });
+        double values[]{rect.X, rect.Y, rect.Width, rect.Height};
+        if (!std::all_of(std::begin(values), std::end(values), [](double value) { return std::isfinite(value); }))
+            return false;
+        std::copy(std::begin(values), std::end(values), viewport);
+        return true;
+    } catch (...) {
+        report("reading the layout viewport for a scroll anchor");
+        return false;
     }
 }
 

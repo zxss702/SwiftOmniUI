@@ -576,11 +576,15 @@ extern "C" double swiftomniui_winui_title_bar_layout_height(SwiftOmniUIObjectRef
         // a declared row height, independent of the commands it contains.
         // Before activation, native Measure can still answer DesiredSize=0;
         // that provisional answer must not determine the window's first size.
-        auto key = winrt::box_value(bar.Content() || bar.LeftHeader() || bar.RightHeader()
-            ? L"TitleBarExpandedHeight" : L"TitleBarCompactHeight");
-        auto value = bar.Resources().TryLookup(key);
-        if (!value) value = xaml::Application::Current().Resources().Lookup(key);
-        return winrt::unbox_value<double>(value);
+        bool expanded = bar.Content() || bar.LeftHeader() || bar.RightHeader();
+        auto key = winrt::box_value(expanded ? L"TitleBarExpandedHeight" : L"TitleBarCompactHeight");
+        auto local = bar.Resources();
+        if (local.HasKey(key)) return winrt::unbox_value<double>(local.Lookup(key));
+        auto resources = xaml::Application::Current().Resources();
+        if (resources.HasKey(key)) return winrt::unbox_value<double>(resources.Lookup(key));
+        // The framework's theme dictionary supplies the default rows even
+        // when it does not expose them in the application dictionary.
+        return expanded ? 48.0 : 32.0;
     } catch (...) {
         report("reading a title bar's declared row height");
         return 0;

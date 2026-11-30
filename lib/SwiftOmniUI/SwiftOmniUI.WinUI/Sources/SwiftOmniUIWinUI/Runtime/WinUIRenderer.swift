@@ -88,6 +88,7 @@ final class WinUIRenderer {
     /// Starts the host: the application rendered whole, then the doorbell for everything after.
     @discardableResult
     static func start() -> WinUIRenderer {
+        shared?.runtime.retireToolkitLifecycle()
         shared?.runtime.tree.root?.leave()
 
         let previous = shared
@@ -133,7 +134,14 @@ final class WinUIRenderer {
         guard let controller = windows.first(where: { $0.window.number == number }), !controller.window.isClosed
         else { return }
         controller.window.closed()
-        if let element = controller.element { runtime.userClosed(element) }
+        // Several native windows can close before the dispatcher runs again.
+        // No render may present one of those peers, including the render caused
+        // by another window's close. Only scene delivery waits for the next turn.
+        guard let element = controller.element else { return }
+        WinUIDoorbell.afterPass { [weak self, weak element] in
+            guard let self, self === Self.shared, let element else { return }
+            self.runtime.userClosed(element)
+        }
     }
 
     /// The platform activated the application with a URL: every `onOpenURL` listener hears it.
@@ -269,6 +277,12 @@ extension WinUIRenderer: TurnPresenter {
             // refreshes the same acrylic twice.
             swiftomniui_winui_material_present_if_needed()
         }
+    }
+
+    func presentWindowStanding() {
+        // Foreground and scene changes can alter effective visibility and
+        // floating traits without changing any of the rendered properties.
+        showWindows(keepingSizing: true)
     }
 
     func perform(_ call: HostActCall) {

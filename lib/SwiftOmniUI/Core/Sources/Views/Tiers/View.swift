@@ -55,7 +55,7 @@ extension View {
     /// runs only for composed views.
     /// Design: docs/design/views/composition.md#a-composed-view-is-a-placeholder
     public var node: Node {
-        var node = Node.composed(self, type: ElementTypeNames.qualified(Self.self)) { body.node }
+        var node = Node.composed(self, type: ElementTypeNames.qualified(Self.self), bodyType: Body.self) { body.node }
         if self is any FragmentDistributionBarrier { node.stopsFragmentDistribution = true }
         if let clonable = self as? any DistributableView {
             node.setDistributedClone { clonable.freshDistributedCopy().node }
@@ -161,7 +161,7 @@ extension View {
     ) -> ModifiedContent {
         revised {
             $0.addHandler(event.token) {
-                guard MemberValues.carried(EventBuffer.current, by: event.name) != nil else { return }
+                guard MemberValues.carried(EventBuffer.voidPayload(for: event.token), by: event.name) != nil else { return }
                 try await handler()
             }
         }
@@ -227,7 +227,7 @@ extension ViewProperties {
     public func padding(_ value: EdgeInsets) -> Modified {
         modified { node in
             if Self.self is any View.Type {
-                node = node.mappingLayoutLeaves {
+                node = node.mappingPaddingLeaves {
                     $0.wrapPadding()
                     $0.props[.contentPadding] = value.propValue
                 }
@@ -276,7 +276,7 @@ extension ViewProperties {
     @_spi(Host) public func padding(_ state: Binding<EdgeInsets>) -> Modified {
         modified { node in
             if Self.self is any View.Type {
-                node = node.mappingLayoutLeaves {
+                node = node.mappingPaddingLeaves {
                     $0.wrapPadding()
                     $0.driveJourney(.contentPadding, by: state)
                 }
@@ -417,7 +417,7 @@ extension View {
     @_disfavoredOverload
     public func padding(_ value: EdgeInsets) -> ModifiedContent {
         revised { node in
-            node = node.mappingLayoutLeaves {
+            node = node.mappingPaddingLeaves {
                 $0.wrapPadding()
                 $0.props[.contentPadding] = value.propValue
             }
@@ -462,7 +462,7 @@ extension View {
     @_disfavoredOverload
     @_spi(Host) public func padding(_ state: Binding<EdgeInsets>) -> ModifiedContent {
         revised { node in
-            node = node.mappingLayoutLeaves {
+            node = node.mappingPaddingLeaves {
                 $0.wrapPadding()
                 $0.driveJourney(.contentPadding, by: state)
             }

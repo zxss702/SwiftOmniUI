@@ -400,6 +400,10 @@ extension Node {
         /// Builds the subtree - after the boxes have adopted their predecessors' storage.
         let build: () -> Node
 
+        /// The composed body's declared type; lazy containers use it to
+        /// recognize deferred sources without trying unrelated stateful bodies.
+        let bodyType: Any.Type
+
         /// The scene this view is, where it is one (SceneRecord.swift).
         let scene: SceneRecord?
 
@@ -629,6 +633,7 @@ extension Node {
         _ view: Any,
         type: String,
         scene: SceneRecord? = nil,
+        bodyType: Any.Type = Never.self,
         build: @escaping () -> Node
     ) -> Node {
         var node = Node(type: .composed)
@@ -639,6 +644,7 @@ extension Node {
             slots: parts.slots,
             inputs: parts.inputs,
             build: build,
+            bodyType: bodyType,
             scene: scene)
         return node
     }

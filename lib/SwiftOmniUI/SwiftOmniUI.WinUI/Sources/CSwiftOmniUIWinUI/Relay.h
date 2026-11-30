@@ -72,6 +72,8 @@ namespace swiftomniui {
     void registerMenuShortcuts(xaml::FrameworkElement const &owner, int64_t view,
                                int32_t const *keys, int32_t const *modifiers,
                                int32_t const *items, int32_t count);
+    /// The installed native routing entry for this exact control, or empty if none.
+    std::string registeredButtonShortcut(controls::Primitives::ToggleButton const &button);
     bool dispatchWindowShortcut(controls::Grid const &windowRoot, int64_t windowNumber,
                                 xaml::Input::KeyRoutedEventArgs const &args);
 
@@ -111,6 +113,9 @@ namespace swiftomniui {
 
     /// A source drawing the application's picture `file` - a bitmap, or an SVG - at its own proportions.
     xaml::Media::ImageSource pictureSource(std::wstring const &file);
+
+    controls::TextBlock buttonPictureCaption(controls::ContentControl const &button);
+    std::string buttonPictureFact(controls::Primitives::ToggleButton const &button, std::string_view what);
 
     /// Gives an AppBar button its label and updates icon-only sizing and tooltip.
     bool setBarButtonCaption(controls::Control const &control, winrt::hstring const &words);

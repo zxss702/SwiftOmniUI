@@ -569,7 +569,7 @@ public struct Node {
             write(ViewContract.tapCount, 1)
         }
         events[.tapGesture] = {
-            let run = Int(EventBuffer.current.first?.number ?? 1)
+            let run = EventBuffer.tapRun ?? 1
             let target: Int?
             if distinct.count <= 1 {
                 target = distinct.first

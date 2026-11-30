@@ -92,10 +92,32 @@ final class WinUIDividerTests: XCTestCase {
     @MainActor private static func assertPainted(_ view: WinUIDividerView, at points: [(Double, Double)]) throws {
         let fill = try Self.fill(of: view), alpha = Double(fill >> 24)
         XCTAssertGreaterThan(alpha, 0, "the default native divider must not become a transparent brush")
-        for pixel in view.pixels(at: points) {
-            XCTAssertEqual(Double(pixel >> 24), alpha, accuracy: 1)
-            for shift in [0, 8, 16] {
-                XCTAssertEqual(Double(pixel >> shift & 0xFF), Double(fill >> shift & 0xFF) * alpha / 255, accuracy: 1)
+        let frame = view.laidOutFrame
+        let horizontal = frame.width > frame.height
+        let thickness = horizontal ? frame.height : frame.width
+        XCTAssertEqual(thickness, 1, accuracy: 0.01)
+        // One DIP can occupy one full pixel and a partial antialiased edge.
+        // Require the full brush somewhere across each cross-section and
+        // check the original sample plus both edges as premultiplied pixels.
+        let count = 3
+        let locations = points.flatMap { point in
+            [0.125, 0.5, 0.875].map { fraction in
+                horizontal ? (point.0, thickness * fraction) : (thickness * fraction, point.1)
+            }
+        }
+        let pixels = view.pixels(at: locations)
+        for start in stride(from: 0, to: pixels.count, by: count) {
+            let section = pixels[start..<(start + count)]
+            let strongest = section.map { $0 >> 24 }.max() ?? 0
+            XCTAssertEqual(Double(strongest), alpha, accuracy: 1, "full native fill at each position along the line")
+            for pixel in section {
+                let coverageAlpha = Double(pixel >> 24)
+                XCTAssertGreaterThan(coverageAlpha, 0, "every sample is inside the allocated one-DIP line")
+                XCTAssertLessThanOrEqual(coverageAlpha, alpha + 1)
+                for shift in [0, 8, 16] {
+                    XCTAssertEqual(Double(pixel >> shift & 0xFF),
+                                   Double(fill >> shift & 0xFF) * coverageAlpha / 255, accuracy: 1)
+                }
             }
         }
     }

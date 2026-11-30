@@ -20,6 +20,11 @@ private struct HoverRowPage: View {
                 .onHover { hovered = $0 }
                 .contextMenu { MenuItem("Open") }
                 .id("hover-row")
+            ZStack { Text("Away") }
+                .frame(width: 200, height: 40)
+                .background(Color.blue)
+                .onHover { _ in }
+                .id("away-row")
         }
         .frame(width: 300)
         .horizontalAlignment(.start)
@@ -83,29 +88,44 @@ private struct HoverMenuOverTheCardPage: View {
 /// every view inside the view it hangs off, and not only that view itself.
 /// Design: docs/design/platforms/winui/input.md#a-popup-over-the-pointer
 final class WinUIHoverHoldTests: XCTestCase {
-    /// A place of the test window's content that is on the row, and one that is past it.
-    private static let onTheRow = Point(x: 5, y: 5)
+    /// A place outside the row for fixtures whose popup only checks an exit.
     private static let pastTheRow = Point(x: 5, y: 400)
 
     /// Runs `body` over the page's row under the pointer with a popup standing over it - entered, the popup open, the
     /// exit WinUI told it - with the pointer's own place answered as `place` while it stands.
     @MainActor
     private static func withARowUnderAPopup(
-        pointerAt place: Point, _ body: @MainActor (MountedElement, WinUIView) throws -> Void
+        pointerRemainsOnRow: Bool, _ body: @MainActor (MountedElement, WinUIView) throws -> Void
     ) throws {
         defer { WinUIHoverHold.pointerPlace = WinUIHoverHold.livePointerPlace }
         let host = WinUIRenderer.running(clock: TestClock()) { HoverRowPage() }
         let element = try XCTUnwrap(host.runtime.tree.root?.first(id: .manual("hover-row")))
         let row = try XCTUnwrap(host.view(id: element.id))
-        // The places below are the window content's, and the page stands at its top left.
-        XCTAssertTrue(
-            swiftomniui_winui_content_reaches(row.handle, Self.onTheRow.x, Self.onTheRow.y),
-            "the row stands at the content's top left")
-        XCTAssertFalse(
-            swiftomniui_winui_content_reaches(row.handle, Self.pastTheRow.x, Self.pastTheRow.y),
-            "the content past the row is not the row")
-        WinUIHoverHold.pointerPlace = { _ in place }
-
+        host.layOut()
+        let away = try XCTUnwrap(host.view(id: .manual("away-row")))
+        // The untransformed rows' native origins are in the same XAML root
+        // coordinate system as the production hover hit test.
+        func center(of view: WinUIView) -> Point {
+            let rect = view.laidOutFrame
+            var localOrigin = [0.0, 0.0]
+            XCTAssertTrue(view.isAttached)
+            XCTAssertTrue(swiftomniui_winui_point_from_root(view.handle, 0, 0, &localOrigin))
+            XCTAssertGreaterThan(rect.width, 0)
+            XCTAssertGreaterThan(rect.height, 0)
+            return Point(x: rect.width / 2 - localOrigin[0], y: rect.height / 2 - localOrigin[1])
+        }
+        let onRow = center(of: row)
+        let pastRow = center(of: away)
+        XCTAssertTrue(swiftomniui_winui_content_reaches(row.handle, onRow.x, onRow.y),
+                      "the live row receives its centre point")
+        XCTAssertTrue(swiftomniui_winui_content_reaches(away.handle, pastRow.x, pastRow.y),
+                      "the away point reaches another row in the same test window")
+        XCTAssertFalse(swiftomniui_winui_content_reaches(row.handle, pastRow.x, pastRow.y),
+                       "the away point does not hit the row")
+        WinUIHoverHold.pointerPlace = { view in
+            guard view === row else { return nil }
+            return pointerRemainsOnRow ? onRow : pastRow
+        }
         row.heard(.pointer(.pointerEntered, .zero))
         XCTAssertEqual(element.value(.background), Color.black.propValue)
         WinUIHoverHold.began(row)
@@ -121,7 +141,7 @@ final class WinUIHoverHoldTests: XCTestCase {
     /// left, so the view keeps what it has.
     func testTheHoverStaysWhenThePopupGoesWithThePointerStillOnTheRow() throws {
         try onUIThread {
-            try Self.withARowUnderAPopup(pointerAt: Self.onTheRow) { element, row in
+            try Self.withARowUnderAPopup(pointerRemainsOnRow: true) { element, row in
                 WinUIHoverHold.ended(row)
                 XCTAssertEqual(element.value(.background), Color.black.propValue)
                 XCTAssertEqual(WinUIHoverHold.holding, 0)
@@ -132,7 +152,7 @@ final class WinUIHoverHoldTests: XCTestCase {
     /// The popup going with the pointer away from the row hands it the exit it was owed.
     func testTheHoverGoesWhenThePopupGoesWithThePointerAway() throws {
         try onUIThread {
-            try Self.withARowUnderAPopup(pointerAt: Self.pastTheRow) { element, row in
+            try Self.withARowUnderAPopup(pointerRemainsOnRow: false) { element, row in
                 WinUIHoverHold.ended(row)
                 XCTAssertEqual(element.value(.background), Color.clear.propValue)
                 XCTAssertEqual(WinUIHoverHold.holding, 0)
@@ -144,7 +164,7 @@ final class WinUIHoverHoldTests: XCTestCase {
     /// when the popup goes.
     func testARowThatLeftTheTreeWhileItsPopupStoodIsLetGoOf() throws {
         try onUIThread {
-            try Self.withARowUnderAPopup(pointerAt: Self.pastTheRow) { _, row in
+            try Self.withARowUnderAPopup(pointerRemainsOnRow: false) { _, row in
                 row.detach()
                 XCTAssertEqual(WinUIHoverHold.holding, 0, "a view that left is owed nothing")
                 WinUIHoverHold.ended(row)
@@ -157,7 +177,7 @@ final class WinUIHoverHoldTests: XCTestCase {
     /// either, so nothing is owed it when the popup goes.
     func testThePointerComingBackDropsWhatWasWithheld() throws {
         try onUIThread {
-            try Self.withARowUnderAPopup(pointerAt: Self.pastTheRow) { element, row in
+            try Self.withARowUnderAPopup(pointerRemainsOnRow: false) { element, row in
                 row.heard(.pointer(.pointerEntered, .zero))
                 XCTAssertEqual(WinUIHoverHold.holding, 0)
                 XCTAssertEqual(element.value(.background), Color.black.propValue)

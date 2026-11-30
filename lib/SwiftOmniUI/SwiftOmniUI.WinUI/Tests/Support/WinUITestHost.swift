@@ -7,12 +7,41 @@ import CSwiftOmniUIWinUI
 @testable import SwiftOmniUIWinUI
 import SwiftOmniUIConformance
 import XCTest
+import WinSDK
 
 /// The test thread as WinUI's: WinUI embedded in it once, since no loop of WinUI's runs a test.
 enum WinUITestHost {
+    /// The sampler rejects pixels not owned by the test window. Keep only
+    /// that process-owned HWND unobscured without stealing keyboard focus.
+    @MainActor static func raiseForPresentedPixels(_ window: WinUIWindow) throws -> () -> Void {
+        let title = "SOUI presented pixels \(GetCurrentProcessId())-\(window.number)"
+        window.setTitle(title)
+        let name = Array(title.utf16) + [0]
+        let found = try XCTUnwrap(name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) })
+        var process: DWORD = 0
+        _ = GetWindowThreadProcessId(found, &process)
+        let handle = try XCTUnwrap(process == GetCurrentProcessId() ? found : nil, "only touch the owned test window")
+        let flags = UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        XCTAssertTrue(SetWindowPos(handle, HWND(bitPattern: -1), 0, 0, 0, 0, flags))
+        return { _ = SetWindowPos(handle, HWND(bitPattern: -2), 0, 0, 0, 0, flags) }
+    }
+
+    /// Only the scoped lifecycle conformance fixture replaces native activation inputs. The toolkit still
+    /// renders and reports the actual visibility of every window, and every other test receives real events.
+    @MainActor static var fixtureWindowPhases: (owner: ObjectIdentifier, windows: Set<Int64>)?
+
     /// Makes the test thread hold WinUI elements, once, the tests' own pictures the application's.
     static func embed() {
         var callbacks = WinUICallbacks.table
+        callbacks.windowStateChanged = { number, minimized, activated in
+            MainActor.assumeIsolated {
+                if let scope = WinUITestHost.fixtureWindowPhases, let owner = WinUIRenderer.shared,
+                   scope.owner == ObjectIdentifier(owner), scope.windows.contains(number) {
+                    return
+                }
+                WinUICallbacks.table.windowStateChanged(number, minimized, activated)
+            }
+        }
         precondition(swiftomniui_winui_embed(&callbacks) == 0, "WinUI could not stand on the test thread")
         swiftomniui_winui_set_pictures(pictures)
     }
@@ -71,10 +100,14 @@ extension WinUIRenderer {
         clock: TestClock? = nil, reducesMotion: Bool = false, room: LayoutSize = WinUITestHost.room,
         application: @escaping @Sendable @MainActor () -> any App
     ) -> WinUIRenderer {
-        stateUIUseApp(application())
-        let renderer = replacing(clock: clock, reducesMotion: reducesMotion)
+        let renderer = replacing(clock: clock, reducesMotion: reducesMotion) {
+            stateUIUseApp(application())
+        }
         renderer.show()
         for controller in renderer.windows {
+            // The test room only fills absent content dimensions. A screen
+            // placement already owns both dimensions in physical pixels.
+            if controller.element?.value(.screenFrame) != nil { continue }
             let asked = controller.element.map { WindowFrame(of: $0) } ?? WindowFrame()
             controller.window.request(WindowFrame(
                 width: asked.width == nil ? room.width : nil, height: asked.height == nil ? room.height : nil))
@@ -101,7 +134,11 @@ extension WinUIRenderer {
     }
 
     /// A host in place of the one before it, which leaves; its window closes.
-    private static func replacing(clock: TestClock?, reducesMotion: Bool) -> WinUIRenderer {
+    private static func replacing(
+        clock: TestClock?, reducesMotion: Bool, publish: () -> Void = {}
+    ) -> WinUIRenderer {
+        shared?.runtime.retireToolkitLifecycle()
+        publish()
         shared?.runtime.tree.root?.leave()
         for controller in (shared?.windows ?? []).reversed() { controller.window.close() }
         WinUITestHost.window.show(nil)

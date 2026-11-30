@@ -19,6 +19,7 @@ namespace swiftomniui {
     bool hasAcrylicScrollerInsets() noexcept;
     void markAcrylicMaterialDirty() noexcept;
     bool takeAcrylicMaterialDirty() noexcept;
+    void scheduleAcrylicMaterialCommit(xaml::FrameworkElement const &element);
     void presentAcrylicScenes();
     std::vector<xaml::FrameworkElement> acrylicWindowRoots();
     bool acrylicSceneIsWindow(std::shared_ptr<AcrylicScene> const &scene);

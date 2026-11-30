@@ -2,3 +2,4 @@
 ProgressBar: ✅
 ProgressBar.frameChanged: ✅
 ProgressBar.progress: ✅
+ProgressBar.progressStyle: ✅

@@ -54,6 +54,10 @@
     /// One display frame at the clock's time, and the layout in it.
     func frame()
 
+    /// A scene-standing spec can supply its own phase inputs to these windows while checking real visibility.
+    /// Drivers that do not mix synthetic and native standing need no special scope.
+    func withFixtureWindowPhases(for windows: [MountedElement], _ check: () throws -> Void) throws
+
     /// Does `act` to `element` as the user does, through its toolkit's own path.
     /// - Throws: `DriverCannot` where this driver has no such path for the element.
     func perform(_ act: UserAct, on element: MountedElement) throws
@@ -94,6 +98,20 @@
     /// Where `element` stands in its window, as the toolkit placed its view - an item in a collection's cell
     /// included.
     func place(of element: MountedElement) throws -> Rect
+
+    /// Whether the native route for the Button matches the given shortcut; nil if not observable.
+    func buttonShortcutMatches(_ shortcut: KeyboardShortcut, on button: MountedElement) throws -> Bool?
+
+    /// Whether the specimen's sole native spacer is in overflow rather than taking primary bar room.
+    /// Nil if the driver does not provide this independent observation.
+    func toolbarSpacerIsInOverflow(_ spacer: MountedElement) throws -> Bool?
+
+    /// Native fill and outline visibility; nil only if the driver does not observe chrome.
+    func buttonChrome(of button: MountedElement) throws -> (fill: Bool, outline: Bool)?
+
+    /// Independently arranged native List viewport and scrolling content, in window coordinates.
+    /// Nil only if the host does not implement a separate content-room observation.
+    func listRoom(of list: MountedElement) throws -> (viewport: Rect, content: Rect)?
 
     /// What the host wrote to its log, a line a message, since it started.
     func logged() throws -> [String]
@@ -162,6 +180,15 @@ extension HostDriver {
     public func place(of element: MountedElement) throws -> Rect {
         throw DriverCannot("read where \(element.type.name) stands")
     }
+
+    public func withFixtureWindowPhases(for windows: [MountedElement], _ check: () throws -> Void) throws {
+        try check()
+    }
+
+    public func buttonShortcutMatches(_ shortcut: KeyboardShortcut, on button: MountedElement) throws -> Bool? { nil }
+    public func toolbarSpacerIsInOverflow(_ spacer: MountedElement) throws -> Bool? { nil }
+    public func buttonChrome(of button: MountedElement) throws -> (fill: Bool, outline: Bool)? { nil }
+    public func listRoom(of list: MountedElement) throws -> (viewport: Rect, content: Rect)? { nil }
 
     public func logged() throws -> [String] {
         throw DriverCannot("read the log")

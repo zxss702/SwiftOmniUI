@@ -80,6 +80,7 @@
                 s.start {
                     SessionPage(beside: [
                         ColorPicker(.red).frame(width: 20).frame(height: 20).horizontalAlignment(.start)
+                            .id("page-padding-child")
                             .onEvent(ViewContract.frameChanged) { frames.values.append($0) },
                         Button("Wider").onClicked { wide.wrappedValue = true }.id("change"),
                     ], key: "\(wide.wrappedValue)") { page, _ in
@@ -88,12 +89,32 @@
                     .horizontalAlignment(.start)
                     .verticalAlignment(.start)
                 }
-                s.settle { frames.values.last.map(FrameReport.inContent)?.first == 10 }
-                s.expect(frames.values.last.map(FrameReport.inContent)?.first, 10, "in from the window by its padding")
+                let page = try s.element(ofType: PageContract.nodeType)
+                let child = try s.element("page-padding-child")
+                guard let window = page.enclosing(type: .windowScene) else { return s.fail("the Page has no window") }
 
+                @MainActor func check(_ padding: Double) throws {
+                    // The child has already consumed the Page's safe-area
+                    // inset. Measure both mounted boxes in window coordinates.
+                    try s.settle {
+                        let outer = try s.place(of: page)
+                        let inner = try s.place(of: child)
+                        return (inner.x - outer.x).rounded() == padding
+                    }
+                    let outer = try s.place(of: page)
+                    let inner = try s.place(of: child)
+                    s.expect((inner.x - outer.x).rounded(), padding, "in from the mounted Page's edge")
+                    s.expect([inner.width.rounded(), inner.height.rounded()], [20, 20])
+                    s.expect(frames.values.last.map(FrameReport.inWindow)?.first, inner.x.rounded(),
+                             "the frame event agrees with the native child")
+                    s.expect(try s.element(ofType: PageContract.nodeType) === page &&
+                             page.enclosing(type: .windowScene) === window, true)
+                    s.expect(try s.element("page-padding-child") === child && child.enclosing(type: .page) === page, true)
+                }
+
+                try check(10)
                 try s.perform(.activate, on: s.element("change"))
-                s.settle { frames.values.last.map(FrameReport.inContent)?.first == 30 }
-                s.expect(frames.values.last.map(FrameReport.inContent)?.first, 30, "and by the padding the tree changed it to")
+                try check(30)
             },
         ]
     }

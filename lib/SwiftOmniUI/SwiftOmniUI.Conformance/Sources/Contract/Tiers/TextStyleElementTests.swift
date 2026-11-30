@@ -25,6 +25,10 @@
     static func on(_ element: String) -> [any Worn] {
         switch element {
         case "Picker": [Write(PickerContract.options, ["Some words"]), Write(PickerContract.selectedIndex, 0)]
+        #if os(Windows)
+        // Tint applies to a native glyph. An empty Image has no brush to read.
+        case "Image": [Write(ImageContract.source, ImageSource.symbol("\u{E8B7}"))]
+        #endif
         case "DatePicker", "TimePicker": []
         default: [Write(TextElementContract.text, "Some words")]
         }

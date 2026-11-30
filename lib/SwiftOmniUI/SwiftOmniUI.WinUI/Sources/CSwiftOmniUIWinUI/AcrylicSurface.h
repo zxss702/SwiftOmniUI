@@ -60,6 +60,9 @@ namespace swiftomniui {
     };
     composition::CompositionEffectBrush viewportBlur(composition::Compositor const &compositor,
         composition::CompositionBrush const &content);
+    // The native compositor's tint targets, distinct from its maintained blur coverage.
+    std::optional<std::pair<float, float>> viewportMaterialTint(xaml::FrameworkElement const &viewport);
+
     bool setViewportMaterial(xaml::FrameworkElement const &viewport, void const *key,
         std::vector<MaterialSection> rects);
 

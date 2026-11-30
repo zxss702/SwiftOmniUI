@@ -99,7 +99,11 @@ import XCTest
 
     private func window(title: String = "Project", subtitle: String = "Conversation", pushed: [Prop: HostValue]? = nil) -> HostPatch {
         var pages = [node("main", .page, children: [node("body", .text)])]
-        if let pushed { pages.append(node("pushed", .page, pushed)) }
+        if let pushed {
+            var patch = node("pushed", .page, pushed)
+            if pushed.isEmpty { patch.clearedProperties = [.title, .subtitle] }
+            pages.append(patch)
+        }
         return node("window", .windowScene, [.title: .string("Window")], children: [
             node("wrapper", .page, children: [node("frame", .vStack, children: [
                 node("split", .navigationSplitView, [

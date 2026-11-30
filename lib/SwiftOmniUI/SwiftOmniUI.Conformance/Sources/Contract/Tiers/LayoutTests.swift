@@ -28,14 +28,18 @@
     static func clipped(_ element: String) -> ConformanceCase {
         ConformanceCase("\(element).cutsWhatItHoldsToItsOutlineWhereItClips", proves: [
             Covered(LayoutContract.clipsContent, on: element),
-        ], needs: [Covered(ButtonContract.clicked)]) { s in
+        ], needs: [Covered(ButtonContract.clicked), Covered(RectangleContract.self)]) { s in
+            // GridRow is a structural marker; it cannot be sampled as a
+            // standalone layout. Do not substitute a VStack for a missing
+            // native surface if a backend declares this case realized.
+            guard element != "GridRow" else { throw DriverCannot("sample a GridRow clipping surface") }
             let clips = State(wrappedValue: false)
             s.start {
                 VStack {
                     ZStack {
-                        Holding.layout(element, clips: clips.wrappedValue, width: 40, height: 40) {
-                            ColorPicker(.red).frame(width: 20).frame(height: 20).horizontalAlignment(.start).verticalAlignment(.start)
-                                .offset(x: 30, y: 30)
+                        Holding.layout(element, clips: clips.wrappedValue, width: 40, height: 40, clippingFixture: true) {
+                            Rectangle().fill(.red).frame(width: 20).frame(height: 20).horizontalAlignment(.start).verticalAlignment(.start)
+                                .offset(x: 24, y: 0).id("clip-ink")
                         }
                     }
                     .frame(width: 100).frame(height: 100).id("room")
@@ -45,13 +49,31 @@
                 .verticalAlignment(.start)
             }
             let room = try s.element("room")
-            try s.settle { try s.shows(.red, on: room, at: Point(45, 45)) }
-            s.expect(try s.color(of: room, at: Point(45, 45)), .red, "past its edge, shown")
+            let layout = try s.element("layout")
+            let ink = try s.element("clip-ink")
+            try s.settle { try s.place(of: ink).width > 0 }
+            let capture = try s.place(of: room)
+            let holder = try s.place(of: layout)
+            let source = try s.place(of: ink)
+            let edge = holder.x + holder.width
+            let left = max(holder.x, source.x)
+            let right = source.x + source.width
+            let top = max(holder.y, source.y)
+            let bottom = min(holder.y + holder.height, source.y + source.height)
+            let straddlesEdge = edge - left > 2 && right - edge > 2 && bottom - top > 2
+            s.expect(straddlesEdge, true, "the visible ink must physically straddle the layout's right edge")
+            guard straddlesEdge else { return }
+            let y = (top + bottom) / 2 - capture.y
+            let inside = Point((left + edge) / 2 - capture.x, y)
+            let outside = Point((edge + right) / 2 - capture.x, y)
+            try s.settle { try s.shows(.red, on: room, at: outside) }
+            s.expect(try s.color(of: room, at: outside), .red, "past its edge, shown")
+            s.expect(try s.color(of: room, at: inside), .red, "inside, shown before clipping")
 
             try s.perform(.activate, on: s.element("change"))
-            try s.settle { try s.color(of: room, at: Point(45, 45)) == nil }
-            s.expect(try s.color(of: room, at: Point(45, 45)), nil, "cut once it clips")
-            s.expect(try s.color(of: room, at: Point(35, 35)), .red, "inside, still shown")
+            try s.settle { try s.color(of: room, at: outside) == nil }
+            s.expect(try s.color(of: room, at: outside), nil, "cut once it clips")
+            s.expect(try s.color(of: room, at: inside), .red, "inside, still shown")
         }
     }
 
@@ -116,7 +138,7 @@
     /// said where it is and then at its room's corner.
     static func layout(
         _ element: String, clips: Bool = false, through: Bool = false, width: Double? = nil, height: Double? = nil,
-        hitShape: ContainerShape = .rectangle,
+        hitShape: ContainerShape = .rectangle, clippingFixture: Bool = false,
         _ content: () -> any View
     ) -> any View {
         let held = content()
@@ -136,6 +158,17 @@
         case "Grid": return dressing.dress(Grid { held })
         case "HStack": return dressing.dress(HStack { held })
         case "ZStack": return dressing.dress(ZStack { held })
+        case "LazyHStack" where clippingFixture: return dressing.dress(ModifiedContent(node: LazyHStack { held }.node))
+        case "LazyVStack" where clippingFixture: return dressing.dress(ModifiedContent(node: LazyVStack { held }.node))
+        case "LazyHGrid" where clippingFixture:
+            return dressing.dress(ModifiedContent(node: LazyHGrid(rows: [GridItem(.fixed(40))]) { held }.node))
+        case "LazyVGrid" where clippingFixture:
+            return dressing.dress(ModifiedContent(node: LazyVGrid(columns: [GridItem(.fixed(40))]) { held }.node))
+        case "Masked" where clippingFixture:
+            return dressing.dress(ZStack { held }.mask {
+                Rectangle().fill(.white).frame(width: 100, height: 100)
+            })
+        case "ScrollView" where clippingFixture: return dressing.dress(ScrollView { held })
         default: return dressing.dress(VStack { held })
         }
     }

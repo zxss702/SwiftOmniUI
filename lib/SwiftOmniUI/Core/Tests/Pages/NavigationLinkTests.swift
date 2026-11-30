@@ -56,24 +56,26 @@ private func stack() -> NavigationStack {
     NavigationStack { Opener() }
 }
 
-/// The element a `tapGesture` handler hangs on, anywhere in the tree.
+/// The native button whose label is this fixture's navigation link.
 private extension HostPatch {
-    var tapped: Int? {
-        subtree.compactMap { $0.events?["tapGesture"] }.first
+    var linkPressed: Int? {
+        subtree.first { element in
+            element.events?["clicked"] != nil
+                && element.subtree.contains { $0.props["text"] == .string("go") }
+        }?.events?["clicked"]
     }
 }
 
 @MainActor final class NavigationLinkTests: XCTestCase {
     // MARK: - What goes out
 
-    /// A link is its label and a push is its press: it draws no chrome of
-    /// its own, so the tree holds the label with a tap gesture on it.
-    func testALinkIsItsLabelAnsweringATap() {
+    /// A link carries its label inside a native button so that keyboard
+    /// and accessibility activation push the same destination as a pointer.
+    func testALinkCarriesItsLabelAndNativePress() {
         let patch = Renders().settled(stack().node)
 
-        let text = patch.subtree.first { $0.props["text"] == .string("go") }
-        XCTAssertNotNil(text?.events?["tapGesture"],
-                        "the label carries the link's push as a tap")
+        XCTAssertTrue(patch.subtree.contains { $0.props["text"] == .string("go") })
+        XCTAssertNotNil(patch.linkPressed, "the native link button carries the push")
     }
 
     /// The push puts the destination page ABOVE the root, keyed like every
@@ -83,13 +85,13 @@ private extension HostPatch {
         let patch = renders.settled(stack().node)
 
         XCTAssertEqual(patch.children.count, 1)
-        let tap = try XCTUnwrap(patch.tapped)
+        let tap = try XCTUnwrap(patch.linkPressed)
 
         XCTAssertTrue(renders.fire(tap))
 
         let next = renders.settled(stack().node)
         XCTAssertEqual(next.children.map { $0.id }, [.manual("root"), .manual("link-0")])
-        XCTAssertEqual(next.children[1].props["title"], .string("Pushed"))
+        XCTAssertEqual(next.children.first { $0.id == .manual("link-0") }?.props["title"], .string("Pushed"))
     }
 
     /// A second link pushed while the first is on the stack stands above it
@@ -98,7 +100,7 @@ private extension HostPatch {
     func testLinksPushInOrder() throws {
         let renders = Renders()
         let patch = renders.settled(stack().node)
-        let tap = try XCTUnwrap(patch.tapped)
+        let tap = try XCTUnwrap(patch.linkPressed)
 
         XCTAssertTrue(renders.fire(tap))
         renders.settled(stack().node)
@@ -118,7 +120,7 @@ private extension HostPatch {
         var patch = renders.settled(stack().node)
         let popped = try XCTUnwrap(patch.events?["popped"])
 
-        XCTAssertTrue(renders.fire(try XCTUnwrap(patch.tapped)))
+        XCTAssertTrue(renders.fire(try XCTUnwrap(patch.linkPressed)))
         patch = renders.settled(stack().node)
         XCTAssertEqual(patch.children.count, 2)
 
@@ -134,10 +136,11 @@ private extension HostPatch {
         let renders = Renders()
         var patch = renders.settled(stack().node)
 
-        XCTAssertTrue(renders.fire(try XCTUnwrap(patch.tapped)))
+        XCTAssertTrue(renders.fire(try XCTUnwrap(patch.linkPressed)))
         patch = renders.settled(stack().node)
 
-        let back = patch.children[1].subtree.first { $0.props["text"] == .string("back") }
+        let pushed = try XCTUnwrap(patch.children.first { $0.id == .manual("link-0") })
+        let back = pushed.subtree.first { $0.props["text"] == .string("back") }
         XCTAssertTrue(renders.fire(back?.events?["clicked"] ?? -1))
 
         let next = renders.settled(stack().node)
@@ -164,7 +167,7 @@ private extension HostPatch {
         let popped = try XCTUnwrap(patch.events?["popped"])
         XCTAssertEqual(patch.children.map { $0.id }, [.manual("root"), .manual("0/1")])
 
-        XCTAssertTrue(renders.fire(try XCTUnwrap(patch.tapped)))
+        XCTAssertTrue(renders.fire(try XCTUnwrap(patch.linkPressed)))
         patch = renders.settled(tree())
         XCTAssertEqual(patch.children.map { $0.id },
                        [.manual("root"), .manual("0/1"), .manual("link-0")])
@@ -180,5 +183,52 @@ private extension HostPatch {
         patch = renders.settled(tree())
         XCTAssertEqual(patch.children.count, 1)
         XCTAssertEqual(path.wrappedValue, [])
+    }
+
+    func testTypedPathRootBuildsSiblingViewsAndUsesAStackDestination() throws {
+        let path = State<[Int]>([])
+        let renders = Renders()
+        let stack = NavigationStack(path: path.projectedValue) {
+            Image("appIcon").resizable().scaledToFit().frame(width: 256, height: 256)
+            Text("Welcome")
+        }
+        let routed = stack.navigationDestination(for: Int.self) { depth in
+            Text("routed \(depth)")
+        }
+
+        var patch = renders.settled(routed.node)
+        let popped = try XCTUnwrap(patch.events?["popped"])
+        let root = try XCTUnwrap(patch.children.first)
+        XCTAssertEqual(patch.children.map { $0.id }, [.manual("root")])
+        XCTAssertTrue(root.subtree.contains { $0.props["source"] == .string("appIcon") })
+        XCTAssertTrue(root.subtree.contains { $0.props["text"] == .string("Welcome") })
+
+        path.wrappedValue = [7]
+        patch = renders.settled(routed.node)
+        XCTAssertEqual(patch.children.map { $0.id }, [.manual("root"), .manual("0/7")])
+        let page = try XCTUnwrap(patch.children.last)
+        XCTAssertTrue(page.subtree.contains { $0.props["text"] == .string("routed 7") })
+        let unmodified = Renders().settled(stack.node)
+        XCTAssertFalse(unmodified.subtree.contains { $0.props["text"] == .string("routed 7") },
+                       "an outer modifier must not change another copy of the stack")
+
+        XCTAssertTrue(renders.fire(popped, with: [.number(0)]))
+        XCTAssertEqual(path.wrappedValue, [])
+        XCTAssertEqual(renders.settled(routed.node).children.map { $0.id }, [.manual("root")])
+    }
+
+    func testTypedPathStillAcceptsAnExplicitPageProducer() {
+        let path = State<[Int]>([9])
+        let root: () -> any Page = {
+            Text("Legacy root").navigationDestination(for: Int.self) { depth in
+                Text("inner \(depth)")
+            }
+        }
+        let stack = NavigationStack(path: path.projectedValue, root: root)
+            .navigationDestination(for: Int.self) { depth in Text("outer \(depth)") }
+        let patch = Renders().settled(stack.node)
+        XCTAssertEqual(patch.children.map { $0.id }, [.manual("root"), .manual("0/9")])
+        XCTAssertTrue(patch.subtree.contains { $0.props["text"] == .string("inner 9") },
+                      "existing root registrations retain precedence")
     }
 }

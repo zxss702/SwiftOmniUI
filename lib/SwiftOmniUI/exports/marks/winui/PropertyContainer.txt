@@ -4,14 +4,22 @@ Button.accessibilityIdentifier: ✅
 Canvas.accessibilityIdentifier: ✅
 CheckBox.accessibilityIdentifier: ✅
 ColorPicker.accessibilityIdentifier: ✅
+CustomLayout.accessibilityIdentifier: ✅
 DatePicker.accessibilityIdentifier: ✅
 Ellipse.accessibilityIdentifier: ✅
 Grid.accessibilityIdentifier: ✅
+GridRow.accessibilityIdentifier: not realized
 HStack.accessibilityIdentifier: ✅
 Image.accessibilityIdentifier: ✅
+LazyHGrid.accessibilityIdentifier: ✅
+LazyHStack.accessibilityIdentifier: ✅
+LazyVGrid.accessibilityIdentifier: ✅
+LazyVStack.accessibilityIdentifier: ✅
 Line.accessibilityIdentifier: ✅
 List.accessibilityIdentifier: ✅
 Map.accessibilityIdentifier: not realized
+Masked.accessibilityIdentifier: ✅
+MenuButton.accessibilityIdentifier: ✅
 MenuItem.accessibilityIdentifier: ✅
 NavigationSplitView.accessibilityIdentifier: ✅
 NavigationStack.accessibilityIdentifier: ✅

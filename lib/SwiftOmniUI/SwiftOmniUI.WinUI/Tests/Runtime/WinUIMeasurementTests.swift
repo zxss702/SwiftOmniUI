@@ -117,18 +117,23 @@ final class WinUIMeasurementTests: XCTestCase {
     func testExistingBackgroundColourChangesDoNotRearrangeContent() {
         onUIThread {
             let panel = CountedMeasureLayout()
-            panel.setBackground(Color.clear.propValue)
+            // An alpha-zero fill deliberately has no painted native box.
+            panel.setBackground(Color("#0000FF").propValue)
             WinUITestHost.window.show(panel)
             defer { WinUITestHost.window.show(nil) }
+            WinUITestHost.pump()
             swiftomniui_winui_update_layout(panel.handle)
+            XCTAssertEqual(panel.pixels(at: [(10, 10)]), [0xFF00_00FF])
             let arrangements = panel.arrangements
             let revision = panel.measurementRevision
             let box = panel.boxView
-            panel.setBackground(Color.black.opacity(0.1).propValue)
+            XCTAssertNotNil(box)
+            panel.setBackground(Color("#FF0000").propValue)
             swiftomniui_winui_update_layout(panel.handle)
             XCTAssertEqual(panel.arrangements, arrangements)
             XCTAssertEqual(panel.measurementRevision, revision)
             XCTAssertTrue(panel.boxView === box)
+            XCTAssertEqual(panel.pixels(at: [(10, 10)]), [0xFFFF_0000])
         }
     }
 
@@ -296,7 +301,9 @@ final class WinUIMeasurementTests: XCTestCase {
             XCTAssertEqual(label.measure(width: 80, height: nil), narrow)
             WinUIView.arranging -= 1
 
-            label.setText("Words that now occupy several lines in the narrow proposal")
+            // A native change at Loaded invalidates XAML's layout but does
+            // not run Swift's property-change path, which clears proposals.
+            swiftomniui_winui_text_set_text(label.handle, "Words that now occupy several lines in the narrow proposal")
             XCTAssertTrue(label.refreshMeasurementsAfterAttachment())
             XCTAssertEqual(label.measurementRevision, revision + 1)
             WinUIView.arranging += 1
@@ -325,42 +332,51 @@ final class WinUIMeasurementTests: XCTestCase {
         }
     }
 
-    func testLoadedTextCallbacksCoalesceAndKeepNativeLabels() throws {
-        try onUIThread {
-            let host = WinUIRenderer.running {
-                VStack {
-                    Text("First").id("first")
-                    Text("Second").id("second")
-                }
-                .frame(width: 120)
+    func testLoadedTextCallbacksCoalesceAndKeepNativeLabels() {
+        onUIThread {
+            let first = WinUILabelView()
+            let second = WinUILabelView()
+            first.setText("First")
+            second.setText("Second")
+            let parent = CountedMeasureLayout()
+            parent.setItems([WinUILayoutItem(view: first), WinUILayoutItem(view: second)])
+            let labels = [first, second]
+            let proposal = 97.0
+            let beforeAttachment = labels.map { label in
+                XCTAssertFalse(label.isAttached)
+                return label.measure(width: proposal, height: 183)
             }
-            for _ in 0..<4 { host.step(); host.layOut() }
-            let first = try XCTUnwrap(host.view(id: .manual("first")) as? WinUILabelView)
-            let second = try XCTUnwrap(host.view(id: .manual("second")) as? WinUILabelView)
-            let stack = try XCTUnwrap(host.views(WinUIStackView.self).first)
-            _ = first.measure(width: 120, height: nil)
-            _ = second.measure(width: 120, height: nil)
-            let before = stack.measurementRevision
 
-            for label in [first, second] {
+            let detachedRevisions = labels.map(\.measurementRevision)
+
+            // Model a native resource/content change at attachment without a
+            // Swift property write, which would discard the proposals.
+            swiftomniui_winui_text_set_text(first.handle, "First label now wraps into several lines")
+            swiftomniui_winui_text_set_text(second.handle, "Second label also wraps into several lines")
+            let window = WinUITestHost.window
+            window.show(parent)
+            defer { window.show(nil) }
+            let before = parent.invalidations
+            WinUITestHost.pump()
+            for label in labels { XCTAssertTrue(label.isAttached) }
+            WinUIDoorbell.turn()
+            XCTAssertEqual(parent.invalidations, before + 1,
+                           "two changed labels invalidate their shared parent once")
+            for index in labels.indices {
+                XCTAssertGreaterThan(labels[index].measurementRevision, detachedRevisions[index])
+                XCTAssertGreaterThan(labels[index].measure(width: proposal, height: 183).height,
+                                     beforeAttachment[index].height)
+            }
+            XCTAssertEqual(parent.attachedChildren.map(ObjectIdentifier.init), labels.map(ObjectIdentifier.init))
+
+            let settled = parent.invalidations
+            for label in labels {
                 label.nativeTextLoaded()
                 label.nativeTextLoaded()
             }
             WinUIDoorbell.turn()
-            XCTAssertEqual(stack.measurementRevision, before,
-                           "a repeated Loaded callback cannot invalidate an unchanged row")
-
-            first.setText("First label now wraps into several lines at this width")
-            second.setText("Second label also wraps into several lines at this width")
-            for label in [first, second] {
-                label.nativeTextLoaded()
-                label.nativeTextLoaded()
-            }
-            WinUIDoorbell.turn()
-            XCTAssertEqual(stack.measurementRevision, before + 1,
-                           "two changed labels invalidate their shared stack once")
-            XCTAssertTrue(host.view(id: .manual("first")) === first)
-            XCTAssertTrue(host.view(id: .manual("second")) === second)
+            XCTAssertEqual(parent.invalidations, settled,
+                           "repeated Loaded callbacks cannot invalidate unchanged labels")
         }
     }
 
@@ -519,19 +535,24 @@ final class WinUIMeasurementTests: XCTestCase {
             XCTAssertLessThan(narrow.width, wide.width)
             let clipped = label.measure(width: 400, height: 1)
             XCTAssertLessThan(clipped.height, wide.height)
+            let rounded = label.measure(width: 399.7142857, height: nil)
+            XCTAssertEqual(rounded, wide)
+            label.prepareMeasure(width: 400, height: nil)
 
             var queried = false
             ancestor.onArrange = { _ in
                 queried = true
                 XCTAssertTrue(ancestor.isNativeArranging)
                 XCTAssertFalse(label.isNativeArranging)
+                let prepared = label.desiredSize
                 XCTAssertEqual(label.measure(width: nil, height: nil), unconstrained)
                 XCTAssertEqual(label.measure(width: 400, height: nil), wide)
                 XCTAssertEqual(label.measure(width: 399.7142857, height: nil), wide,
                                "the exact rounded proposal is measured before this Arrange returns")
                 XCTAssertEqual(label.measure(width: 40, height: nil), narrow)
-                XCTAssertEqual(label.desiredSize, narrow,
-                               "the child commits the final requested proposal during its ancestor's Arrange")
+                // An arithmetic query can use an already measured answer;
+                // it does not replace the prepared native allocation.
+                XCTAssertEqual(label.desiredSize, prepared)
             }
             ancestor.prepareMeasure(width: 500, height: 240)
             swiftomniui_winui_arrange(ancestor.handle, 0, 0, 500, 240)
@@ -666,6 +687,36 @@ final class WinUIMeasurementTests: XCTestCase {
             XCTAssertEqual(trailing.laidOutFrame.width, 40, accuracy: 0.5)
             root.arrange(width: 320, height: 100)
             XCTAssertEqual(trailing.placedFrame.x, 280)
+        }
+    }
+
+    func testHostedStackRestoresNativeWidthAfterNativeTextChanges() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                HStack(spacing: 0) {
+                    Text("Short").font(.system(size: 17)).id("correction-words")
+                    Text("End").frame(width: 40).id("correction-end")
+                }.frame(width: 320, height: 100).id("correction-owner")
+            }
+            for _ in 0..<8 { host.step(); host.layOut() }
+            let owner = try XCTUnwrap(host.view(id: .manual("correction-owner")))
+            let words = try XCTUnwrap(host.view(id: .manual("correction-words")))
+            let end = try XCTUnwrap(host.view(id: .manual("correction-end")))
+            XCTAssertLessThan(words.laidOutFrame.width, 280)
+            let previousHeight = words.laidOutFrame.height
+            let revision = words.measurementRevision
+            // Change native content without marking Swift arithmetic dirty.
+            swiftomniui_winui_text_set_text(words.handle, String(repeating: "Native words changed ", count: 20))
+            XCTAssertEqual(words.measurementRevision, revision)
+            swiftomniui_winui_invalidate_measure(owner.handle)
+            for _ in 0..<8 { host.step(); host.layOut() }
+            XCTAssertTrue(host.view(id: .manual("correction-words")) === words)
+            XCTAssertEqual(words.placedFrame.width, 280, accuracy: 0.5)
+            XCTAssertEqual(words.laidOutFrame.width, 280, accuracy: 0.5)
+            XCTAssertGreaterThan(words.laidOutFrame.height, previousHeight)
+            XCTAssertLessThanOrEqual(words.desiredSize.width, 280.5)
+            XCTAssertEqual(end.laidOutFrame.x, 280, accuracy: 0.5)
+            XCTAssertEqual(end.laidOutFrame.width, 40, accuracy: 0.5)
         }
     }
 

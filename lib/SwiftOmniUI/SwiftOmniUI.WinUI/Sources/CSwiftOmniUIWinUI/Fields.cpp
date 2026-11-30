@@ -179,6 +179,9 @@ EditorLayoutPass::~EditorLayoutPass() {
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_field_make(int64_t view) {
     try {
         controls::TextBox field;
+        // The stock minimum is a useful preferred width, not a limit on a
+        // direct SOUI cell or area. Keep the native input template and height.
+        field.MinWidth(0);
         field.Loaded(guarded("centering a field's words", [](IInspectable const &sender, xaml::RoutedEventArgs const &) {
             centerSingleLine(sender.as<controls::TextBox>());
         }));
@@ -359,6 +362,29 @@ extern "C" bool swiftomniui_winui_editor_intrinsic_height(SwiftOmniUIObjectRef h
     if (!swiftomniui_winui_editor_content_size(handle, std::numeric_limits<double>::infinity(), false, size)) return false;
     *height = size[1];
     return true;
+}
+
+extern "C" bool swiftomniui_winui_editor_text_geometry(SwiftOmniUIObjectRef handle, double *geometry) {
+    try {
+        auto editor = borrow<controls::TextBox>(handle);
+        auto scroll = first<controls::ScrollViewer>(editor);
+        if (!geometry || !scroll || !editor.IsLoaded() || editor.Text().empty()) return false;
+        auto presenter = first<controls::ScrollContentPresenter>(scroll);
+        auto textView = scroll.Content().try_as<xaml::UIElement>();
+        if (!presenter || !textView) return false;
+        auto viewport = presenter.TransformToVisual(editor).TransformBounds(
+            {0, 0, static_cast<float>(presenter.ActualWidth()), static_cast<float>(presenter.ActualHeight())});
+        auto glyph = editor.GetRectFromCharacterIndex(0, false);
+        auto origin = textView.TransformToVisual(editor).TransformPoint({0, 0});
+        double actual[]{viewport.X, viewport.Y, viewport.Width, viewport.Height, origin.X, origin.Y, glyph.Height};
+        if (!std::all_of(std::begin(actual), std::end(actual), [](double each) { return std::isfinite(each); }))
+            return false;
+        std::copy(std::begin(actual), std::end(actual), geometry);
+        return true;
+    } catch (...) {
+        report("reading the editor's native text geometry");
+        return false;
+    }
 }
 
 extern "C" void swiftomniui_winui_editor_set_background_hidden(SwiftOmniUIObjectRef handle, bool hidden) {

@@ -2,6 +2,7 @@
 Grid: ✅
 Grid.columnSpacing: ✅
 Grid.columns: ✅
+Grid.flowColumns: ✅
 Grid.frameChanged: ✅
 Grid.rowSpacing: ✅
 Grid.rows: ✅

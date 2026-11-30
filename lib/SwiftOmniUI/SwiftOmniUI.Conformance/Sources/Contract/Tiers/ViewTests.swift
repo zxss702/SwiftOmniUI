@@ -22,12 +22,115 @@
                 Aspects.holds(ViewContract.verticalContentAlignment, on: element, .start, then: .end),
                 Aspects.holds(ViewContract.coordinateSpaceName, on: element, "space.a", then: "space.b"),
                 Aspects.holds(ViewContract.flex, on: element, 0, then: 1),
-                Aspects.holds(ViewContract.horizontalGuide, on: element, [0, 4], then: [1, 8]),
-                Aspects.holds(ViewContract.verticalGuide, on: element, [0, 4], then: [1, 8]),
-                Aspects.holds(ViewContract.layoutPriority, on: element, 0, then: 1),
+                guideMoves(element, horizontal: true),
+                guideMoves(element, horizontal: false),
+                priorityMoves(element),
                 Aspects.holds(ViewContract.tag, on: element, .name("one"), then: .name("two")),
             ]
         } + [scrolledInAList]
+    }
+
+    /// A guide is the point aligned by the parent, so its native witness is the specimen's placement
+    /// relative to a sibling, not the host's stored slot/offset.
+    static func guideMoves(_ element: String, horizontal: Bool) -> ConformanceCase {
+        let guide = horizontal ? ViewContract.horizontalGuide : ViewContract.verticalGuide
+        let parent = horizontal ? Covered(VStackContract.self) : Covered(HStackContract.self)
+        return ConformanceCase("\(element).\(guide.name).holdsWhatTheTreeGivesAndChanges", proves: [
+            Covered(guide, on: element),
+        ], needs: [Covered(ButtonContract.clicked), Covered(RectangleContract.self), parent]) { s in
+            let index = State(wrappedValue: 0)
+            let center = Double(AxisAlignment.center.rawValue)
+            let start = Double(AxisAlignment.start.rawValue)
+            let stages = [[center, 30.0], [center, 22.0], [center, 38.0], [start, 22.0]]
+            s.start {
+                VStack {
+                    let cross = horizontal ? ViewContract.horizontalAlignment : ViewContract.verticalAlignment
+                    let specimen = Specimens.view(element, [
+                        Write(VisualElementContract.width, horizontal ? 60 : 160),
+                        Write(VisualElementContract.height, 60),
+                        Write(cross, AxisAlignment.center),
+                        Write(guide, stages[index.wrappedValue]),
+                    ])
+                    let reference = Rectangle()
+                        .modified {
+                            $0.write(VisualElementContract.width, horizontal ? 60 : 160)
+                            $0.write(VisualElementContract.height, 60)
+                            $0.write(cross, AxisAlignment.center)
+                        }
+                        .id("guide-reference")
+                    if horizontal {
+                        VStack(alignment: .center, spacing: 0) {
+                            specimen
+                            reference
+                        }.modified { $0.write(VisualElementContract.width, 180) }
+                    } else {
+                        HStack(alignment: .center, spacing: 0) {
+                            specimen
+                            reference
+                        }.modified { $0.write(VisualElementContract.height, 120) }
+                    }
+                    Button("Change").onClicked {
+                        index.wrappedValue = min(index.wrappedValue + 1, stages.count - 1)
+                    }.id("change")
+                }
+            }
+
+            let specimen = try s.specimen(element)
+            let reference = try s.element("guide-reference")
+            @MainActor func difference() throws -> Double {
+                let a = try s.place(of: specimen), b = try s.place(of: reference)
+                return horizontal ? a.x - b.x : a.y - b.y
+            }
+            @MainActor func crossSize(_ mounted: MountedElement) throws -> Double {
+                let frame = try s.place(of: mounted)
+                return horizontal ? frame.width : frame.height
+            }
+            // A native control can have a fixed visual inset inside its layout slot.
+            // Measure the change from the neutral guide rather than assuming that inset is zero.
+            let neutral = try difference()
+            let referencePlace = try s.place(of: reference)
+            let referenceOrigin = horizontal ? referencePlace.x : referencePlace.y
+            let button = try s.element("change")
+            for (stage, expected) in [8.0, -8.0, 0.0].enumerated() {
+                try s.perform(.activate, on: button)
+                try s.settle { abs((try difference()) - neutral - expected) < 0.5 }
+                s.expect(try difference() - neutral, expected, within: 0.5,
+                         "stage \(stage + 1): the active guide moves relative to an untreated sibling")
+                let currentReference = try s.place(of: reference)
+                s.expect(horizontal ? currentReference.x : currentReference.y, referenceOrigin, within: 0.5,
+                         "the untreated sibling keeps its cross-axis origin")
+                s.expect(try crossSize(specimen), 60, within: 0.5, "guide changes placement, not size")
+                s.expect(try crossSize(reference), 60, within: 0.5, "the reference keeps its size")
+                s.expect(try s.specimen(element) === specimen, true, "the original specimen is retained")
+            }
+        }
+    }
+
+    static func priorityMoves(_ element: String) -> ConformanceCase {
+        ConformanceCase("\(element).layoutPriority.holdsWhatTheTreeGivesAndChanges", proves: [
+            Covered(ViewContract.layoutPriority, on: element),
+        ], needs: [Covered(ButtonContract.clicked), Covered(CustomLayoutContract.self)]) { s in
+            let value = State(wrappedValue: 0.0)
+            s.start {
+                VStack {
+                    PriorityObservationLayout {
+                        Specimens.view(element, [Write(ViewContract.layoutPriority, value.wrappedValue)])
+                    }.id("priority-layout")
+                    Button("Change").onClicked { value.wrappedValue = 1 }.id("change")
+                }
+            }
+            let specimen = try s.specimen(element)
+            let layout = try s.element("priority-layout")
+            @MainActor func nativeX() throws -> Double {
+                try s.place(of: specimen).x - s.place(of: layout).x
+            }
+            let initial = try nativeX()
+            s.expect(initial, 0, within: 0.5, "priority zero places the control at the layout origin")
+            try s.perform(.activate, on: s.element("change"))
+            try s.settle { abs((try nativeX()) - initial - 40) < 0.5 }
+            s.expect(try nativeX() - initial, 40, within: 0.5, "priority changes the real allocation")
+            s.expect(try s.specimen(element) === specimen, true, "the original specimen is retained")
+        }
     }
 
     /// A list's scroll moves where an item's view stands in its window, the item's place in its cell kept.
@@ -98,32 +201,56 @@
             Covered(ViewContract.horizontalAlignment, on: element), Covered(ViewContract.verticalAlignment, on: element),
             Covered(ViewContract.frameChanged, on: element),
         ]) { s in
-            let across = Received<[Double]>()
-            let down = Received<[Double]>()
+            let (acrossStart, acrossEnd) = (Received<[Double]>(), Received<[Double]>())
+            let (downStart, downEnd) = (Received<[Double]>(), Received<[Double]>())
+            let (acrossRoom, downRoom) = (Received<[Double]>(), Received<[Double]>())
             s.start {
                 VStack {
-                    VStack {
-                        reporting(element, across, [
+                    // Give the stack itself the cross-axis extent. An outer
+                    // frame would not make its intrinsic child wider.
+                    VStack(spacing: 0) {
+                        reporting(element, acrossStart, [
+                            Write(VisualElementContract.width, 100), Write(VisualElementContract.height, 20),
+                            Write(ViewContract.horizontalAlignment, AxisAlignment.start),
+                        ], id: "across-start")
+                        reporting(element, acrossEnd, [
                             Write(VisualElementContract.width, 100), Write(VisualElementContract.height, 20),
                             Write(ViewContract.horizontalAlignment, AxisAlignment.end),
-                        ], id: "across")
+                        ], id: "across-end")
                     }
-                    .frame(width: 300)
-                    HStack {
-                        reporting(element, down, [
+                    .modified { $0.write(VisualElementContract.width, 300) }
+                    .onEvent(ViewContract.frameChanged) { acrossRoom.values.append($0) }
+                    HStack(spacing: 0) {
+                        reporting(element, downStart, [
+                            Write(VisualElementContract.width, 20), Write(VisualElementContract.height, 40),
+                            Write(ViewContract.verticalAlignment, AxisAlignment.start),
+                        ], id: "down-start")
+                        reporting(element, downEnd, [
                             Write(VisualElementContract.width, 20), Write(VisualElementContract.height, 40),
                             Write(ViewContract.verticalAlignment, AxisAlignment.end),
-                        ], id: "down")
+                        ], id: "down-end")
                     }
-                    .frame(height: 100)
+                    .modified { $0.write(VisualElementContract.height, 100) }
+                    .onEvent(ViewContract.frameChanged) { downRoom.values.append($0) }
                 }
                 .horizontalAlignment(.start)
                 .verticalAlignment(.start)
             }
 
-            s.settle { across.values.last.map(FrameReport.place)?[0] == 200 && down.values.last.map(FrameReport.place)?[1] == 60 }
-            s.expect(across.values.last.map(FrameReport.place)?[0], 200, "at the end of a room 300 wide")
-            s.expect(down.values.last.map(FrameReport.place)?[1], 60, "at the end of a room 100 high")
+            s.settle {
+                acrossRoom.values.last.map(FrameReport.size)?[0] == 300
+                    && downRoom.values.last.map(FrameReport.size)?[1] == 100
+                    && acrossStart.values.last.map(FrameReport.place)?[0] == 0
+                    && acrossEnd.values.last.map(FrameReport.place)?[0] == 200
+                    && downStart.values.last.map(FrameReport.place)?[1] == 0
+                    && downEnd.values.last.map(FrameReport.place)?[1] == 60
+            }
+            s.expect(acrossRoom.values.last.map(FrameReport.size)?[0], 300, "the horizontal parent owns this room")
+            s.expect(downRoom.values.last.map(FrameReport.size)?[1], 100, "the vertical parent owns this room")
+            s.expect(acrossStart.values.last.map(FrameReport.place)?[0], 0, "at the start of a room 300 wide")
+            s.expect(acrossEnd.values.last.map(FrameReport.place)?[0], 200, "at the end of a room 300 wide")
+            s.expect(downStart.values.last.map(FrameReport.place)?[1], 0, "at the start of a room 100 high")
+            s.expect(downEnd.values.last.map(FrameReport.place)?[1], 60, "at the end of a room 100 high")
         }
     }
 
@@ -133,7 +260,7 @@
             Covered(ViewContract.area, on: element), Covered(ViewContract.frameChanged, on: element),
         ], needs: [Covered(ButtonContract.clicked)]) { s in
             let shared = State(wrappedValue: false)
-            let frames = Received<[Double]>()
+            let (frames, rooms) = (Received<[Double]>(), Received<[Double]>())
             s.start {
                 VStack {
                     ZStack {
@@ -142,17 +269,31 @@
                                   ? Area.proportional(0.5, 0.5, 0.5, 0.5) : Area.absolute(10, 20, 30, 40)),
                         ])
                     }
-                    .frame(width: 200).frame(height: 200)
+                    // Fractions use the actual ZStack room, not the size
+                    // of a separate frame wrapping its intrinsically sized content.
+                    .modified {
+                        $0.write(VisualElementContract.width, 200)
+                        $0.write(VisualElementContract.height, 200)
+                    }
+                    .onEvent(ViewContract.frameChanged) { rooms.values.append($0) }
                     Button("Share").onClicked { shared.wrappedValue = true }.id("change")
                 }
                 .horizontalAlignment(.start)
                 .verticalAlignment(.start)
             }
 
-            s.settle { frames.values.last.map(FrameReport.place) == [10, 20, 30, 40] }
+            s.settle {
+                rooms.values.last.map(FrameReport.size) == [200, 200]
+                    && frames.values.last.map(FrameReport.place) == [10, 20, 30, 40]
+            }
+            s.expect(rooms.values.last.map(FrameReport.size), [200, 200], "the ZStack owns the reference room")
             s.expect(frames.values.last.map(FrameReport.place), [10, 20, 30, 40], "in points")
             try s.perform(.activate, on: s.element("change"))
-            s.settle { frames.values.last.map(FrameReport.place) == [100, 100, 100, 100] }
+            s.settle {
+                rooms.values.last.map(FrameReport.size) == [200, 200]
+                    && frames.values.last.map(FrameReport.place) == [100, 100, 100, 100]
+            }
+            s.expect(rooms.values.last.map(FrameReport.size), [200, 200], "changing the area does not resize the room")
             s.expect(frames.values.last.map(FrameReport.place), [100, 100, 100, 100], "its room's lower right quarter")
         }
     }
@@ -483,5 +624,20 @@
         _ element: String, _ frames: Received<[Double]>, _ worn: [any Worn], id: String = "specimen"
     ) -> any View {
         Specimens.view(element, worn + [Hear(ViewContract.frameChanged) { numbers in frames.values.append(numbers) }], id: id)
+    }
+}
+
+private struct PriorityObservationLayout: Layout {
+    typealias Cache = Void
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> Size {
+        Size(width: 320, height: 180)
+    }
+
+    func placeSubviews(in bounds: Rect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        for child in subviews {
+            child.place(at: Point(bounds.x + 40 * child.priority, bounds.y),
+                        proposal: ProposedViewSize(width: 240, height: 160))
+        }
     }
 }

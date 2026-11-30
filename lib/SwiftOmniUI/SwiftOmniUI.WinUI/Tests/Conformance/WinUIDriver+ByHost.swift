@@ -22,7 +22,7 @@ extension WinUIDriver {
     /// the layouts, the drawings, and a web view, whose page says its own.
     static let standsLeftToRight: Set<String> = [
         "ActivityIndicator", "Canvas", "ColorBox", "ColorPicker", "CustomLayout", "Ellipse", "Grid", "HStack",
-        "Image", "LazyHGrid", "LazyHStack", "LazyVGrid", "LazyVStack", "Line", "Path", "Polygon", "Polyline",
+        "Image", "LazyHGrid", "LazyHStack", "LazyVGrid", "LazyVStack", "Line", "Masked", "Path", "Polygon", "Polyline",
         "Rectangle", "ScrollView", "VStack", "WebView", "ZStack",
     ]
 }

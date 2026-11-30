@@ -22,6 +22,17 @@ class WinUITravellingLayout: WinUILayoutView {
     private var pendingPresentationFrame = false
     private var pendingPresentedLanes: AnimationLanes = []
     private var pendingPresentedItems: [UInt64: AnimationLanes] = [:]
+    private var arrangingLanes: AnimationLanes = []
+    private var arrangingItems: [UInt64: AnimationLanes] = [:]
+    private var placingPresentedChild: (view: WinUIView, lanes: AnimationLanes)?
+
+    /// Only the current native call presenting this exact child may confer
+    /// viewport extent ownership. Other branches and later passes do not inherit it.
+    private var presentedByOwner: AnimationLanes {
+        guard let owner = placingLayout as? WinUITravellingLayout,
+              let presented = owner.placingPresentedChild, presented.view === self else { return [] }
+        return presented.lanes
+    }
 
     func followsPresentationFrame(lanes: AnimationLanes = [], sample: Bool = true, item: UInt64? = nil) {
         pendingPresentationFrame = pendingPresentationFrame || sample
@@ -65,15 +76,21 @@ class WinUITravellingLayout: WinUILayoutView {
             || items.contains { !$0.departing && $0.mount != 0 && (places.layoutMotion?.isTravelling(mount: $0.mount) ?? false) }
     }
 
-    func beginArrangement(in bounds: Rect) {
+    func beginArrangement(in bounds: Rect, dependentHeightOf item: WinUILayoutItem? = nil) {
         onConsumeTransition?()
         if let motion = takeArrivalMotion() { places.animation = motion }
         let followsViewport = receivesPresentedRoom
         // Native layout may refine a patch more than once. Only the patch starts
         // a new motion; another arrangement preserves the motion already running.
+        let followsPresentation = takePresentationFrame()
+        arrangingLanes = takePresentedLanes()
+        arrangingItems = takePresentedItems()
+        if let item, followsPresentation, presentedByOwner.contains(.height) {
+            arrangingItems[item.mount, default: []].insert(.height)
+        }
         places.begin(width: bounds.width, animating: !followsViewport, refining: true, height: bounds.height,
-                     followingPresentation: takePresentationFrame(), presentedLanes: takePresentedLanes(),
-                     presentedItems: takePresentedItems(), inheritedStart: inheritedArrangementStart)
+                     followingPresentation: followsPresentation, presentedLanes: arrangingLanes,
+                     presentedItems: arrangingItems, inheritedStart: inheritedArrangementStart)
     }
 
     private var inheritedArrangementStart: Double? {
@@ -98,6 +115,9 @@ class WinUITravellingLayout: WinUILayoutView {
                 layoutMotion?.clearMatchedGeometrySource(for: key, serial: source.serial)
             }
         }
+        let previous = placingPresentedChild
+        placingPresentedChild = (item.view, arrangingLanes.union(arrangingItems[item.mount] ?? []))
+        defer { placingPresentedChild = previous }
         places.place(item.view, mount: item.mount, at: place, values: item.values,
                      fadeIn: item.fadeIn, arrivedFrom: resolvedOrigin)
     }

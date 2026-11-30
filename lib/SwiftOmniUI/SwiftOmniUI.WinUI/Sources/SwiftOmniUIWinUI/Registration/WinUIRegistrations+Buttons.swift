@@ -35,9 +35,12 @@ extension WinUIRegistrations {
         }, members: { button in
             button.applies(TextMembers.members) { view, values in applyText(view, values) }
             button.applies([
-                VisualElementContract.background,
+                ButtonContract.buttonStyle, VisualElementContract.background,
                 BorderElementContract.stroke, BorderElementContract.strokeWidth,
             ]) { view, values in
+                // Apply the native foundation first. Style-only updates must
+                // not erase author-supplied paint on this same control.
+                view.setStyle(values[ButtonContract.buttonStyle])
                 view.setLook(
                     background: values[VisualElementContract.background]?.propValue,
                     stroke: values[BorderElementContract.stroke]?.propValue,
@@ -51,18 +54,20 @@ extension WinUIRegistrations {
             button.property(VisualElementContract.isEnabled) { view, enabled in
                 view.setEnabled(enabled ?? true)
             }
-            button.property(ButtonContract.buttonStyle) { view, style in
-                view.setStyle(style)
-            }
             button.property(ButtonContract.shortcut) { view, shortcut in
                 view.setShortcut(shortcut)
             }
             button.property(ButtonContract.isOn) { view, on in
                 view.setOn(on)
             }
-            button.applies([ButtonContract.icon, ButtonContract.iconWidth, ButtonContract.iconHeight]) { view, values in
+            button.applies([
+                ButtonContract.icon, ButtonContract.iconWidth, ButtonContract.iconHeight,
+                ButtonContract.iconPosition, ButtonContract.iconSpacing, ImageElementContract.aspect,
+            ]) { view, values in
                 view.setIcon(values[ButtonContract.icon], width: values[ButtonContract.iconWidth],
-                             height: values[ButtonContract.iconHeight])
+                             height: values[ButtonContract.iconHeight],
+                             position: values[ButtonContract.iconPosition] ?? .leading,
+                             spacing: values[ButtonContract.iconSpacing], aspect: values[ImageElementContract.aspect] ?? .fit)
             }
             button.raises(ButtonContract.clicked)
             button.raises(ButtonContract.pressed)

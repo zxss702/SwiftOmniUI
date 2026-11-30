@@ -13,6 +13,9 @@ final class WinUISidebarView: WinUIView {
     /// The width from which the pane stands beside the detail, in DIPs: where WinUI's navigation pane expands.
     static let expandsAt = 1008.0
 
+    /// As with the split layout itself, XAML owns the validity of template measurements.
+    override var retainsIntrinsicSizeAnswers: Bool { false }
+
     /// What the view does when its pane opens or closes of WinUI's accord.
     var onPresented: ((Bool) -> Void)?
 

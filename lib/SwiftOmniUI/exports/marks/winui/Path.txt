@@ -2,3 +2,4 @@
 Path: ✅
 Path.data: ✅
 Path.frameChanged: ✅
+Path.pathCommands: ✅

@@ -26,11 +26,31 @@
         case "HStack": return dressing.dress(HStack())
         case "Image": return dressing.dress(Image())
         case "List": return dressing.dress(List(0..<20) { Text("Item \($0)") }.frame(width: 240).frame(height: 160))
-        case "LazyHStack": return dressing.dress(LazyHStack { Text("One"); Text("Two") }.frame(width: 240).frame(height: 160))
-        case "LazyVStack": return dressing.dress(LazyVStack { Text("One"); Text("Two") }.frame(width: 240).frame(height: 160))
+        case "LazyHStack":
+            if dressing.worn.contains(where: { $0 is Write<LazyHStackContract, [String]> }) {
+                return dressing.dress(LazyContractSpecimen<LazyHStackContract>())
+            }
+            return dressing.dress(LazyHStack { Text("One"); Text("Two") }.frame(width: 240).frame(height: 160))
+        case "LazyVStack":
+            if dressing.worn.contains(where: { $0 is Write<LazyVStackContract, [String]> }) {
+                return dressing.dress(LazyContractSpecimen<LazyVStackContract>())
+            }
+            return dressing.dress(LazyVStack { Text("One"); Text("Two") }.frame(width: 240).frame(height: 160))
         case "LazyHGrid":
+            if dressing.worn.contains(where: {
+                $0 is Write<LazyHGridContract, [String]> || $0 is Write<LazyHGridContract, Double>
+                    || $0 is Write<LazyHGridContract, [GridItem]>
+            }) {
+                return dressing.dress(LazyContractSpecimen<LazyHGridContract>())
+            }
             return dressing.dress(LazyHGrid(rows: [GridItem()]) { Text("One"); Text("Two") }.frame(width: 240).frame(height: 160))
         case "LazyVGrid":
+            if dressing.worn.contains(where: {
+                $0 is Write<LazyVGridContract, [String]> || $0 is Write<LazyVGridContract, Double>
+                    || $0 is Write<LazyVGridContract, [GridItem]>
+            }) {
+                return dressing.dress(LazyContractSpecimen<LazyVGridContract>())
+            }
             return dressing.dress(LazyVGrid(columns: [GridItem()]) { Text("One"); Text("Two") }.frame(width: 240).frame(height: 160))
         case "Text": return dressing.dress(Text())
         case "Line": return dressing.dress(Line())
@@ -132,6 +152,12 @@
             .filter { element in element.worn.contains { ObjectIdentifier($0) == ObjectIdentifier(tier) } }
             .map { $0.nodeType.name }
     }
+}
+
+private struct LazyContractSpecimen<Declaration: ElementContract>: StackBase {
+    // The direct host protocol can supply explicit IDs. The public composed
+    // View instead owns a LazyRows source, which intentionally takes precedence.
+    var node = Node(contract: Declaration.self)
 }
 
 /// A page that writes its page's and its window's sessions - a toolbar's items, a title bar - as it is made and

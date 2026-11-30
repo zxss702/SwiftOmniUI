@@ -52,12 +52,12 @@
     public func child(in frame: Rect, preservingOutsets: @autoclosure () -> Bool = true) -> Self {
         let frameRight = frame.x + frame.width
         let frameBottom = frame.y + frame.height
-        // Inside an unrestricted parent all three regions become the child's
-        // own rectangle. Keep consumed insets from further up the tree.
-        if bounds == container, bounds == keyboard, frameRight > frame.x, frameBottom > frame.y,
-           frame.width <= bounds.width, frame.height <= bounds.height,
-           frame.x >= bounds.x, frame.y >= bounds.y,
-           frameRight <= bounds.x + bounds.width, frameBottom <= bounds.y + bounds.height {
+        // An unrestricted parent supplies no unsafe strips, even if a child
+        // extends beyond its last allocation. A lazy document can place a
+        // newly measured row before native layout updates its outer extent.
+        // Intersecting with that stale allocation would turn overflow into
+        // safe-area padding, making the next measurement enlarge the row again.
+        if bounds == container, bounds == keyboard, frame.width > 0, frame.height > 0 {
             return Self(bounds: Rect(0, 0, frame.width, frame.height), consumed: consumed)
         }
         let safe = self.safe

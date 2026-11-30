@@ -558,6 +558,20 @@ namespace {
             invalidate();
         }
 
+        bool enabled() const { return acceptsPress; }
+
+        void setEnabled(bool value) {
+            if (acceptsPress == value) return;
+            if (!value && holding) {
+                // Finish the owned press once, in its last location, before
+                // disabling delivery. CaptureLost must not finish it again.
+                holding = false;
+                ReleasePointerCaptures();
+                tell(2, last);
+            }
+            acceptsPress = value;
+        }
+
     private:
         static constexpr int32_t maxDirectPixels = 8192;
 
@@ -847,7 +861,14 @@ namespace {
         void pressed(IInspectable const &sender, input::PointerRoutedEventArgs const &args) {
             auto element = sender.as<xaml::UIElement>();
             auto at = args.GetCurrentPoint(element);
-            if (holding || !at.Properties().IsLeftButtonPressed() || !element.CapturePointer(args.Pointer())) return;
+            if (!at.Properties().IsLeftButtonPressed()) return;
+            if (!acceptsPress) {
+                // The disabled canvas occupies its hit surface but starts no
+                // gesture and never hands its hit to what is behind it.
+                args.Handled(true);
+                return;
+            }
+            if (holding || !element.CapturePointer(args.Pointer())) return;
             holding = true;
             pointer = args.Pointer().PointerId();
             args.Handled(true);
@@ -917,6 +938,7 @@ namespace {
         float drawnScale = 0;
         uint32_t made = 0;
 
+        bool acceptsPress = true;
         bool holding = false;
         uint32_t pointer = 0;
         Point last{};
@@ -944,6 +966,21 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_canvas_make(int64_t view) {
         report("making a canvas");
         return nullptr;
     }
+}
+
+extern "C" bool swiftomniui_winui_canvas_enabled(SwiftOmniUIObjectRef handle) {
+    try { return canvas(handle)->enabled(); }
+    catch (...) { report("reading whether the canvas takes input"); return false; }
+}
+
+extern "C" bool swiftomniui_winui_canvas_hit_testable(SwiftOmniUIObjectRef handle) {
+    try { return as<xaml::UIElement>(handle).IsHitTestVisible(); }
+    catch (...) { report("reading whether the canvas is hit-testable"); return false; }
+}
+
+extern "C" void swiftomniui_winui_canvas_set_enabled(SwiftOmniUIObjectRef handle, bool enabled) {
+    try { canvas(handle)->setEnabled(enabled); }
+    catch (...) { report("setting whether the canvas takes input"); }
 }
 
 extern "C" void swiftomniui_winui_canvas_draw(

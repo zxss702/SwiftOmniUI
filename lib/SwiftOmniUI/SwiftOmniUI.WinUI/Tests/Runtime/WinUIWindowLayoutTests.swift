@@ -50,6 +50,108 @@ final class WinUIWindowLayoutTests: XCTestCase {
         }
     }
 
+    func testOverlayTraitsAreIndependentLiveNativeWindowProperties() {
+        onUIThread {
+            let window = WinUIWindow()
+            defer { window.close() }
+            window.show(WindowLayoutProbe())
+            for _ in 0..<25 {
+                var frame = [Double](repeating: 0, count: 13)
+                swiftomniui_winui_window_frame(window.handle, &frame)
+                if frame[12] == 1 { break }
+                WinUITestHost.pump(0.02)
+            }
+            var frame = [Double](repeating: 0, count: 13)
+            swiftomniui_winui_window_frame(window.handle, &frame)
+            XCTAssertEqual(frame[12], 1, "read the actual on-screen window")
+
+            @MainActor func read() -> [Int32] {
+                var actual = [Int32](repeating: -1, count: 4)
+                swiftomniui_winui_window_overlay_traits(window.handle, &actual)
+                return actual
+            }
+            XCTAssertEqual(read(), [0, 0, 0, 0])
+            for active in 0..<4 {
+                for enabled in [true, false] {
+                    swiftomniui_winui_window_set_traits(window.handle, true, true, true, false, false,
+                                                        active == 0 && enabled, active == 2 && enabled,
+                                                        active == 1 && enabled, active == 3 && enabled)
+                    var expected = [Int32](repeating: 0, count: 4)
+                    if enabled { expected[active] = 1 }
+                    XCTAssertEqual(read(), expected, "native trait \(active), enabled: \(enabled)")
+                }
+            }
+        }
+    }
+
+    func testPopoverShowsOnTheRequestedSideAndNativeDismissalUpdatesItsBinding() throws {
+        try onUIThread {
+            let open = State(wrappedValue: false)
+            let edge = State(wrappedValue: Edge.top)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack {
+                    Color.clear.frame(width: 110, height: 130)
+                    Button("Anchor").id("popover-anchor")
+                        .popover(isPresented: open.projectedValue, arrowEdge: edge.wrappedValue) {
+                            Text("Native popup").frame(width: 90, height: 32)
+                        }
+                    Color.clear.frame(width: 110, height: 130)
+                }
+            }
+            let anchor = try XCTUnwrap(host.view(id: .manual("popover-anchor")))
+            let card = try XCTUnwrap(host.views(WinUIPopoverView.self).first)
+            XCTAssertFalse(card.showsCard)
+            for side in [Edge.top, .bottom] {
+                edge.wrappedValue = side
+                host.step()
+                open.wrappedValue = true
+                host.settle { card.showsCard && card.isAttached && card.laidOutFrame.height >= 32 }
+                XCTAssertTrue(card.showsCard && card.isAttached)
+                XCTAssertGreaterThanOrEqual(card.laidOutFrame.height, 32)
+                let anchorY = anchor.origin.y
+                let cardY = card.origin.y
+                if side == .top {
+                    XCTAssertLessThanOrEqual(cardY + card.laidOutFrame.height, anchorY + 1,
+                                             "loaded popup lies above the anchor in native coordinates")
+                } else {
+                    XCTAssertGreaterThanOrEqual(cardY, anchorY + anchor.laidOutFrame.height - 1,
+                                                "loaded popup lies below the anchor in native coordinates")
+                }
+                card.dismissAsUser()
+                host.settle { !open.wrappedValue && !card.showsCard }
+                XCTAssertFalse(open.wrappedValue, "the native Closed notification took back the binding")
+                XCTAssertFalse(card.showsCard)
+            }
+        }
+    }
+
+    func testExplicitTranslucencySurvivesTheFirstNativeShow() {
+        onUIThread {
+            let window = WinUIWindow()
+            defer { window.close() }
+            let page = WindowLayoutProbe()
+            @MainActor func read() -> [Double] {
+                var frame = [Double](repeating: 0, count: 13)
+                swiftomniui_winui_window_frame(window.handle, &frame)
+                return frame
+            }
+            @MainActor func setTranslucent(_ translucent: Bool) {
+                swiftomniui_winui_window_set_traits(window.handle, true, true, true, translucent, false,
+                                                    false, false, false, false)
+            }
+            setTranslucent(true)
+            XCTAssertEqual(read()[10], 1, "explicit native backdrop before first show")
+            window.show(page)
+            for _ in 0..<25 where read()[12] == 0 { WinUITestHost.pump(0.02) }
+            XCTAssertEqual(read()[12], 1, "the shell actually showed the window")
+            XCTAssertEqual(read()[10], 1, "first presentation must not replace the explicit Desktop Acrylic")
+            setTranslucent(false)
+            XCTAssertEqual(read()[10], 0)
+            setTranslucent(true)
+            XCTAssertEqual(read()[10], 1)
+        }
+    }
+
     func testFirstAllocationIncludesTheDeclaredChromeBeforeActivation() {
         onUIThread {
             let window = WinUIWindow()
@@ -129,6 +231,40 @@ final class WinUIWindowLayoutTests: XCTestCase {
             for _ in 0..<8 { host.step() }
             XCTAssertLessThan(lazy.cells.built.count, built.count, "the normal viewport pass still follows changed geometry")
             XCTAssertLessThan(lazy.mounted.count, 80)
+        }
+    }
+
+    func testContentGeometryObservationExcludesOnlyTheActualChrome() {
+        onUIThread {
+            let window = WinUIWindow()
+            defer { window.close() }
+            let page = WindowLayoutProbe()
+            window.show(page)
+            let bounds = WindowBounds(minimumWidth: 200, minimumHeight: 180, maximumWidth: 800, maximumHeight: 690)
+            for visible in [true, false, true] {
+                var chrome = WinUIWindowChrome()
+                chrome.showsToolbar = visible
+                window.apply(chrome, tabs: nil)
+                window.boundContent(bounds)
+                window.requestContent(WindowFrame(width: 560, height: 420))
+                WinUITestHost.pump()
+
+                var native = [Double](repeating: 0, count: 13)
+                swiftomniui_winui_window_frame(window.handle, &native)
+                let observed = WinUIDriver.observedWindowFrame(window)
+                let actualChrome = visible ? window.titleBar.laidOutFrame.height : 0
+                if visible { XCTAssertGreaterThan(actualChrome, 0) }
+                XCTAssertEqual(page.laidOutFrame.height, 420, accuracy: 1)
+                XCTAssertEqual(observed[3], page.laidOutFrame.height, accuracy: 1)
+                XCTAssertEqual(native[3] - observed[3], actualChrome, accuracy: 1)
+                XCTAssertEqual(native[5] - observed[5], actualChrome, accuracy: 1)
+                XCTAssertEqual(native[7] - observed[7], actualChrome, accuracy: 1)
+                XCTAssertEqual(observed[5], 180, accuracy: 1)
+                XCTAssertEqual(observed[7], 690, accuracy: 1)
+                for widthOrPosition in [0, 1, 2, 4, 6] {
+                    XCTAssertEqual(observed[widthOrPosition], native[widthOrPosition], accuracy: 0.01)
+                }
+            }
         }
     }
 

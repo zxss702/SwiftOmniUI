@@ -3,14 +3,20 @@
 
 import CSwiftOmniUIWinUI
 @_spi(Host) import SwiftOmniUICore
+@_spi(Host) import SwiftOmniUIHost
 
 /// An ActivityIndicator: WinUI's `ProgressRing`, turning while its work runs.
 @MainActor
 final class WinUIActivityIndicatorView: WinUIView {
     private var diameter = 24.0
+    private var linear = false
 
     init() {
-        super.init { _ in swiftomniui_winui_progress_ring_make() }
+        // The frame belongs to the allocation; the native animation keeps its
+        // control-size diameter inside that room.
+        super.init(allocation: { swiftomniui_winui_progress_ring_allocation_make($0) }) {
+            _ in swiftomniui_winui_progress_ring_make()
+        }
     }
 
     /// Size the native ring itself, so a compact frame does not clip a 24-DIP template.
@@ -27,6 +33,19 @@ final class WinUIActivityIndicatorView: WinUIView {
         self.diameter = diameter
         swiftomniui_winui_progress_ring_set_size(handle, diameter)
         invalidateMeasure()
+    }
+
+    func setProgressStyle(_ style: String?) {
+        let drawsBar = style == "linear" || style == "bar"
+        guard drawsBar != linear, swiftomniui_winui_progress_ring_set_linear(handle, drawsBar, diameter) else { return }
+        linear = drawsBar
+        invalidateMeasure()
+    }
+
+    var nativeProgressStyle: String {
+        guard let bar = swiftomniui_winui_progress_ring_bar(handle, nil) else { return "spinner" }
+        swiftomniui_winui_release(bar)
+        return "bar"
     }
 
     /// Whether it turns.

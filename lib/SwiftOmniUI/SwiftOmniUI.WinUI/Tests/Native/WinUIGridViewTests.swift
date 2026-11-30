@@ -7,6 +7,46 @@
 import XCTest
 
 final class WinUIGridViewTests: XCTestCase {
+    func testGridRowPaddingKeepsBothNativeCellsAndTheFollowingRow() throws {
+        try onUIThread {
+            let amount = State(wrappedValue: 6.0)
+            let host = WinUIRenderer.running {
+                Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow {
+                        ColorPicker(.red).frame(width: 20, height: 10)
+                        ColorPicker(.green).frame(width: 20, height: 10)
+                    }.padding(amount.wrappedValue)
+                    GridRow {
+                        ColorPicker(.blue).frame(width: 20, height: 10)
+                        ColorPicker(.white).frame(width: 20, height: 10)
+                    }
+                }
+            }
+            host.layOut()
+            let boxes = host.views(WinUIColorBoxView.self)
+            XCTAssertEqual(boxes.count, 4)
+            let grid = try XCTUnwrap(host.views(WinUIGridView.self).first)
+            @MainActor func rooms() -> [Rect] {
+                boxes.map { box in
+                    Rect(box.origin.x - grid.origin.x, box.origin.y - grid.origin.y,
+                         box.laidOutFrame.width, box.laidOutFrame.height)
+                }
+            }
+            for (padding, expected) in [
+                (6.0, [Rect(6, 6, 20, 10), Rect(38, 6, 20, 10), Rect(0, 22, 20, 10), Rect(32, 22, 20, 10)]),
+                (10.0, [Rect(10, 10, 20, 10), Rect(50, 10, 20, 10), Rect(0, 30, 20, 10), Rect(40, 30, 20, 10)]),
+                (0.0, [Rect(0, 0, 20, 10), Rect(20, 0, 20, 10), Rect(0, 10, 20, 10), Rect(20, 10, 20, 10)]),
+            ] {
+                amount.wrappedValue = padding
+                host.settle { rooms() == expected }
+                XCTAssertEqual(rooms(), expected, "padding: \(padding)")
+                let after = host.views(WinUIColorBoxView.self)
+                XCTAssertEqual(after.count, 4)
+                XCTAssertTrue(zip(after, boxes).allSatisfy { $0.0 === $0.1 })
+                XCTAssertTrue(host.views(WinUIGridView.self).first === grid)
+            }
+        }
+    }
     @MainActor private static func checkDenseRowFramePlacement() {
         // Placement plans omit hidden children but retain source order. Check
         // lookup-free arrangement across holes and reordered retained views.

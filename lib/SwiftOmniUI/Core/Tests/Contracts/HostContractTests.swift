@@ -726,6 +726,20 @@ import XCTest
         }
     }
 
+    func testNumericColorInitializersPreservePublicUnits() {
+        let (red, green, blue) = (251, 4, 0)
+        XCTAssertEqual(Color(red: red, green: green, blue: blue), Color("#FB0400"),
+                       "typed numeric byte channels default to opaque")
+        XCTAssertEqual(Color(red: 251, green: 4, blue: 0, alpha: 251), Color("#FBFB0400"),
+                       "explicit byte alpha keeps literal arguments in byte units")
+        XCTAssertEqual(Color(red: 0, green: 1, blue: 1), Color("#00FFFF"),
+                       "untyped RGB literals follow the SwiftUI component convention")
+        XCTAssertEqual(Color(red: 0, green: 1, blue: 1, opacity: 0.5), Color("#8000FFFF"))
+        let largerThanInt = UInt64.max
+        XCTAssertEqual(Color(red: largerThanInt, green: 0, blue: 4), Color("#FF0004"),
+                       "typed byte channels are clamped without trapping")
+    }
+
     func testOutlinesShapesAndDrawingSpeakInPlainWords() throws {
         let tokenSource = try SourceTree.text(in: "Tokens.swift")
         let properties = declaredNames(of: "Prop", in: tokenSource)
@@ -734,11 +748,6 @@ import XCTest
         XCTAssertTrue(
             properties.isDisjoint(with: ["strokeThickness", "strokeShape", "strokeDashArray"]),
             "a line's width, a layout's shape or a dash pattern keeps a second name")
-
-        let color = try SourceTree.text(in: "Color.swift")
-        XCTAssertTrue(
-            color.contains("public init(red: Int, green: Int, blue: Int, alpha: Int = 255)"),
-            "a colour from its channels is Color(red:green:blue:alpha:)")
 
         let files = try FileManager.default
             .subpathsOfDirectory(atPath: SourceTree.sources.path)

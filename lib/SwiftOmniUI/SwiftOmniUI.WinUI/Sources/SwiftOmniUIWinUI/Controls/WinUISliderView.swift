@@ -16,6 +16,17 @@ final class WinUISliderView: WinUIValueView {
         super.init { number in swiftomniui_winui_slider_make(number) }
     }
 
+    override func measure(width: Double?, height: Double?) -> LayoutSize {
+        let native = super.measure(width: width, height: height)
+        // WinUI's detached Slider may report only its thumb, with zero
+        // height until its template is loaded. Give the track its offered
+        // width and reserve the native Slider's regular touch row meanwhile.
+        let trackWidth = width.flatMap { $0.isFinite ? $0 : nil } ?? native.width
+        let offeredHeight = height.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
+        let trackHeight = native.height > 0 ? native.height : min(swiftomniui_winui_track_minimum_height(handle, true), max(0, offeredHeight))
+        return LayoutSize(width: max(0, trackWidth), height: trackHeight)
+    }
+
     /// The value the thumb stands at.
     var value: Double { swiftomniui_winui_slider_value(handle) }
 

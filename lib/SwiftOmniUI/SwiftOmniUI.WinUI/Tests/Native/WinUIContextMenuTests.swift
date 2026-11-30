@@ -37,8 +37,10 @@ final class WinUIContextMenuTests: XCTestCase {
     func testAStackOfferingAMenuIsHitWhereItDrawsNothing() throws {
         try onUIThread {
             let host = WinUIRenderer.running { MenuStacksPage() }
-            let stacks = host.views(WinUIStackView.self).filter { $0.menus == "Open" }
+            // The outer frame owns the menu and the full hit area, not the inner HStack.
+            let stacks = host.views(WinUIGridView.self).filter { $0.menus == "Open" }
             XCTAssertEqual(stacks.count, 2)
+            guard stacks.count == 2 else { return }
             XCTAssertTrue(stacks[0].hits(190, 20))
             XCTAssertTrue(stacks[1].hits(190, 20))
 

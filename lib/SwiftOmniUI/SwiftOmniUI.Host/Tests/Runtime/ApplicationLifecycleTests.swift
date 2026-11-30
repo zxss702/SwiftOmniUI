@@ -205,6 +205,43 @@ final class ApplicationLifecycleTests: XCTestCase {
         XCTAssertEqual(window.phase, .activated)
     }
 
+    /// A toolkit can report resumed and activated in one turn, but observers still see both in order.
+    func testPostedRestoreRendersResumedBeforeActivated() throws {
+        try checkPostedRestore(drainBeforePump: false)
+    }
+
+    func testPostedRestoreThroughASeparateJobDrainRendersBothPhases() throws {
+        try checkPostedRestore(drainBeforePump: true)
+    }
+
+    private func checkPostedRestore(drainBeforePump: Bool) throws {
+        let log = WindowPhaseLog()
+        stateUIUseApp(PhasesApplication(log: log))
+        let runtime = HostRuntime.still()
+        runtime.core.connectScene()
+        runtime.pump.turn()
+        defer { HostBoundary.setApplicationPhase(.active) }
+        let element = try XCTUnwrap(runtime.tree.root?.windows.first)
+
+        // Use the ordinary posted settlement, never settlePhases directly: doing so
+        // would hide the fact that the lifecycle callback runs inside the job drain.
+        runtime.windowStateChanged(element, minimized: false, activated: true)
+        runtime.pump.turn()
+        XCTAssertEqual(log.values.last, .activated)
+
+        runtime.windowStateChanged(element, minimized: true, activated: false)
+        runtime.pump.turn()
+        XCTAssertEqual(log.values.last, .stopped)
+
+        let restored = log.values.count
+        runtime.windowStateChanged(element, minimized: false, activated: true)
+        // The host can drain the executor separately from a turn (e.g.
+        // the UI executor's main-queue fallback).
+        if drainBeforePump { _ = runtime.core.runJobs() }
+        runtime.pump.turn()
+        XCTAssertEqual(Array(log.values.dropFirst(restored)), [.resumed, .activated])
+    }
+
     /// A phase settled in the middle of the user's transaction - as a toolkit tells one while the host shows a
     /// window - is heard once it is over.
     func testAPhaseSettledInsideATransactionWaitsForItsEnd() throws {
@@ -264,10 +301,28 @@ final class ApplicationLifecycleTests: XCTestCase {
     }
 }
 
+@MainActor private final class WindowPhaseLog {
+    var values: [WindowPhase] = []
+}
+
 private struct PhasesApplication: App {
-    var body: some Scene { PhasesWindow() }
+    var log: WindowPhaseLog? = nil
+    var body: some Scene { PhasesWindow(log: log) }
 }
 
 private struct PhasesWindow: WindowScene {
-    var page: any Page { Text("phases") }
+    let log: WindowPhaseLog?
+    var page: any Page { PhasesPage(log: log) }
+}
+
+private struct PhasesPage: View {
+    let log: WindowPhaseLog?
+    @Environment private var window: WindowSession
+
+    var body: some View {
+        let log = self.log
+        return Text("phases").onChange(of: window.phase) { _, phase in
+            log?.values.append(phase)
+        }
+    }
 }

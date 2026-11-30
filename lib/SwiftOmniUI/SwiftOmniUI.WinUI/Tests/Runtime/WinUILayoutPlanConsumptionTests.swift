@@ -13,10 +13,16 @@ import XCTest
 private final class PlanConsumptionChild: WinUILayoutView {
     var nativeMeasurements: [ProposedViewSize] = []
     var extent = 40.0
+    private(set) var nativeArrangements = 0
 
     override func measure(width: Double, height: Double) -> LayoutSize {
         nativeMeasurements.append(ProposedViewSize(width: width, height: height))
         return super.measure(width: width, height: height)
+    }
+
+    override func arrange(in bounds: Rect) {
+        nativeArrangements += 1
+        super.arrange(in: bounds)
     }
 
     override func contentSize(width: Double?) -> LayoutSize {
@@ -40,13 +46,25 @@ private final class PresentedLayoutOwner: WinUISingleChildView {
     }
 }
 
+/// Observes the same native Arrange pass that draws the decoration and then
+/// allocates its content, before a later XAML layout can repair the result.
+@MainActor
+private final class PlanConsumptionStack: WinUIZStackView {
+    var afterArrange: ((Rect) -> Void)?
+
+    override func arrange(in bounds: Rect) {
+        super.arrange(in: bounds)
+        afterArrange?(bounds)
+    }
+}
+
 final class WinUILayoutPlanConsumptionTests: XCTestCase {
     func testDrawingAResizedBackgroundDoesNotInterruptTheFollowingNativeAllocation() throws {
         try onUIThread {
             let background = WinUIPathView()
             background.draw(.rectangle([20, 20, 20, 20], transform: nil))
             let content = PlanConsumptionChild()
-            let root = WinUIZStackView()
+            let root = PlanConsumptionStack()
             var fill = WinUILayoutItem(view: background)
             fill.values.isLayoutDecoration = true
             fill.values.horizontal = 3
@@ -55,20 +73,35 @@ final class WinUILayoutPlanConsumptionTests: XCTestCase {
             body.values.horizontal = 3
             body.values.vertical = 3
             root.setItems([fill, body]) // The drawing deliberately precedes content.
-            WinUITestHost.window.show(root)
+            let owner = WinUISingleChildView()
+            var child = WinUILayoutItem(view: root)
+            child.values.width = 300
+            child.values.height = 128
+            owner.setItems([child])
+            WinUITestHost.window.show(owner)
             defer { WinUITestHost.window.show(nil) }
             WinUITestHost.pump()
 
             for width in [320.0, 368, 320, 351.25, 368] {
-                root.prepareMeasure(width: width, height: 128)
-                swiftomniui_winui_arrange(root.handle, 0, 0, width, 128)
-                // Inspect this call, before pumping, UpdateLayout or another
-                // input could consume a measurement dirtied by Path.Data.
-                XCTAssertEqual(background.laidOutFrame.width, width, accuracy: 0.001)
-                XCTAssertEqual(content.allocatedBounds.width, width, accuracy: 0.001)
-                XCTAssertEqual(content.laidOutFrame.width, width, accuracy: 0.001)
-                XCTAssertEqual(content.laidOutFrame.height, 128, accuracy: 0.001)
-                XCTAssertEqual(background.desiredSize, LayoutSize(width: 0, height: 0))
+                var first = true
+                root.afterArrange = { bounds in
+                    guard first else { return }
+                    first = false
+                    // Inspect the first native arrangement itself. Another
+                    // pass could consume a measurement dirtied by Path.Data.
+                    XCTAssertEqual(bounds.width, width, accuracy: 0.001)
+                    XCTAssertEqual(bounds.height, 128, accuracy: 0.001)
+                    XCTAssertEqual(background.laidOutFrame.width, width, accuracy: 0.001)
+                    XCTAssertEqual(content.allocatedBounds.width, width, accuracy: 0.001)
+                    XCTAssertEqual(content.laidOutFrame.width, width, accuracy: 0.001)
+                    XCTAssertEqual(content.laidOutFrame.height, 128, accuracy: 0.001)
+                    XCTAssertEqual(background.desiredSize, LayoutSize(width: 0, height: 0))
+                }
+                child.values.width = width
+                owner.setItems([child])
+                swiftomniui_winui_update_layout(owner.handle)
+                root.afterArrange = nil
+                XCTAssertFalse(first, "the native parent must arrange the child at its new slot")
             }
         }
     }
@@ -144,8 +177,22 @@ final class WinUILayoutPlanConsumptionTests: XCTestCase {
                 let tabs = WinUITabbedView()
                 tabs.setItems([WinUILayoutItem(view: scroll)])
                 tabs.show(["Content"], requested: 0)
-                WinUITestHost.window.show(tabs)
-                defer { WinUITestHost.window.show(nil) }
+                let window = WinUITestHost.window
+                window.show(tabs)
+                defer { window.show(nil) }
+
+                // Native attachment and the first layout are dispatched by
+                // the window, not by a detached child's UpdateLayout call.
+                for _ in 0..<25 {
+                    WinUITestHost.pump(0.02)
+                    if tabs.isAttached && scroll.isAttached && child.isAttached
+                        && child.nativeArrangements > 0 && child.laidOutFrame.width > 0 { break }
+                }
+                guard window.content === tabs, tabs.isAttached, scroll.isAttached, child.isAttached,
+                      child.nativeArrangements > 0 else {
+                    XCTFail("the test window did not deliver a native allocation for extent \(extent)")
+                    continue
+                }
 
                 for _ in 0..<8 {
                     swiftomniui_winui_update_layout(tabs.handle)
@@ -153,7 +200,10 @@ final class WinUILayoutPlanConsumptionTests: XCTestCase {
                 }
                 XCTAssertGreaterThan(child.laidOutFrame.width, 0)
                 XCTAssertEqual(child.laidOutFrame.height, extent, accuracy: 1)
+                let allocations = [tabs.laidOutFrame, scroll.laidOutFrame, child.laidOutFrame]
                 let measurements = child.nativeMeasurements.count
+                XCTAssertGreaterThan(measurements, 0)
+                let arrangements = child.nativeArrangements
                 let sizings = WinUILayoutView.sizings
                 for _ in 0..<4 {
                     swiftomniui_winui_update_layout(tabs.handle)
@@ -161,6 +211,9 @@ final class WinUILayoutPlanConsumptionTests: XCTestCase {
                 }
                 XCTAssertEqual(child.nativeMeasurements.count, measurements,
                                "opening the window must not keep restarting native measurement")
+                XCTAssertEqual(child.nativeArrangements, arrangements,
+                               "an idle tab must not arrange the same scroll content again")
+                XCTAssertEqual([tabs.laidOutFrame, scroll.laidOutFrame, child.laidOutFrame], allocations)
                 XCTAssertEqual(WinUILayoutView.sizings, sizings)
             }
         }

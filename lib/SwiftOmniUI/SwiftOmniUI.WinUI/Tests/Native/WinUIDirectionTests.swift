@@ -43,10 +43,10 @@ final class WinUIDirectionTests: XCTestCase {
         }
     }
 
-    /// A row right to left fills from the right by the host layer's arithmetic alone: WinUI mirrors none of its
-    /// places a second time.
+    /// Within the 40-DIP group centered in the 100-DIP row, the first child
+    /// stands on the right. WinUI must not mirror those places a second time.
     func testARowRightToLeftFillsFromTheRight() throws {
-        let colours = try drawnRightToLeft(at: [(90, 10), (70, 10), (10, 10)]) {
+        let colours = try drawnRightToLeft(at: [(60, 10), (40, 10), (10, 10)]) {
             HStack {
                 Rectangle().fill(Color("#FF0000")).frame(width: 20, height: 20)
                 Rectangle().fill(Color("#0000FF")).frame(width: 20, height: 20)
@@ -58,13 +58,17 @@ final class WinUIDirectionTests: XCTestCase {
 
     /// A picture and a figure in a row right to left are drawn as they are, not mirrored.
     func testADrawingRightToLeftIsNotTurned() throws {
-        let picture = try drawnRightToLeft(at: [(65, 10), (95, 10)]) {
-            HStack { Image("test_halves.svg").frame(width: 40, height: 20) }
+        let picture = try drawnRightToLeft(at: [(35, 10), (65, 10)]) {
+            HStack(spacing: 0) {
+                Image("test_halves.svg").frame(width: 40, height: 20)
+            }
         }
         XCTAssertEqual(picture, [Self.red, Self.blue], "the picture's red half still at its left")
 
-        let figure = try drawnRightToLeft(at: [(95, 15), (65, 15)]) {
-            HStack { Path("M 0 0 L 10 0 L 10 10 Z").fill(Color("#FF0000")).frame(width: 40, height: 40) }
+        let figure = try drawnRightToLeft(at: [(65, 15), (35, 15)]) {
+            HStack(spacing: 0) {
+                Path("M 0 0 L 40 0 L 40 40 Z").fill(Color("#FF0000")).frame(width: 40, height: 40)
+            }
         }
         XCTAssertEqual(figure, [Self.red, 0], "the triangle's corner still at its right")
     }
@@ -77,7 +81,14 @@ final class WinUIDirectionTests: XCTestCase {
             for element in Specimens.wearing(VisualElementContract.self) where !unmade.contains(element) {
                 let host = WinUIRenderer.running { Specimens.page(element) }
                 let specimen = host.runtime.tree.root?.first(id: .manual("specimen"))
-                let view = try XCTUnwrap((specimen?.native as? WinUIElement)?.view, element)
+                // The generic specimen names the outer size frame of a List.
+                // Its actual native item host owns FlowDirection.
+                let view: WinUIView
+                if element == "List" {
+                    view = try XCTUnwrap(host.views(WinUIItemsView.self).first, element)
+                } else {
+                    view = try XCTUnwrap((specimen?.native as? WinUIElement)?.view, element)
+                }
                 XCTAssertEqual(view.directionHolder != nil, !WinUIDriver.standsLeftToRight.contains(element), element)
             }
         }
@@ -89,12 +100,19 @@ final class WinUIDirectionTests: XCTestCase {
     ) throws -> [UInt32] {
         try onUIThread {
             let host = WinUIRenderer.running {
-                VStack { ModifiedContent(node: content().node).frame(width: 100).layoutDirection(.rightToLeft) }
+                VStack {
+                    // Give the RTL row the full slot. A separate fixed-width frame
+                    // centers its natural-sized HStack and does not test right fill.
+                    var row = ModifiedContent(node: content().node)
+                    let _ = row.node.write(VisualElementContract.width, 100)
+                    row.layoutDirection(.rightToLeft)
+                }
                     .horizontalAlignment(.start)
                     .verticalAlignment(.start)
             }
-            let stack = try XCTUnwrap(host.views(WinUIStackView.self).first)
-            host.settle { stack.pixels(at: [points[0]]) != [0] }
+            let stack = try XCTUnwrap(host.views(WinUIStackView.self).last)
+            XCTAssertEqual(stack.laidOutFrame.width, 100, accuracy: 0.5)
+            host.frame()
             return stack.pixels(at: points)
         }
     }

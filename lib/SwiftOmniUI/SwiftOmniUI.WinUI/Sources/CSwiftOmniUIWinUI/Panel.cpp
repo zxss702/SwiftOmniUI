@@ -427,6 +427,19 @@ namespace {
     }
 }
 
+std::optional<std::pair<float, float>> swiftomniui::viewportMaterialTint(xaml::FrameworkElement const &viewport) {
+    using xaml::Media::VisualTreeHelper;
+    auto parent = VisualTreeHelper::GetParent(viewport);
+    if (!parent) return std::nullopt;
+    auto owner = VisualTreeHelper::GetParent(parent).try_as<xaml::FrameworkElement>();
+    if (!owner || winrt::unbox_value_or<winrt::hstring>(owner.Tag(), L"") != L"acrylicViewport") return std::nullopt;
+    auto host = winrt::get_self<HostedViewport>(owner.as<xaml::IFrameworkElementOverrides>());
+    auto const &material = host->material;
+    if (host->control != viewport || !material.output || !material.upper.tint || !material.lower.tint)
+        return std::nullopt;
+    return std::pair{material.upper.tint.Opacity(), material.lower.tint.Opacity()};
+}
+
 bool swiftomniui::setViewportMaterial(xaml::FrameworkElement const &viewport, void const *key,
     std::vector<MaterialSection> rects) {
     auto parent = xaml::Media::VisualTreeHelper::GetParent(viewport);

@@ -6,242 +6,140 @@ ActivityIndicator.pointerExited: ✅
 ActivityIndicator.pointerMoved: ✅
 ActivityIndicator.pointerPressed: ✅
 ActivityIndicator.pointerReleased: ✅
-ActivityIndicator.tapCount: ✅
-ActivityIndicator.tapGesture: ✅
-Button.allowDrop: not realized
-Button.area: ✅
-Button.dragLeave: not realized
-Button.dragOver: not realized
-Button.drop: not realized
-Button.frameChanged: ✅
-Button.panYChannel: ✅
+Button.panTouchCount: ✅
+Button.panUpdated: ✅
+Button.panXChannel: ✅
+Canvas.allowDrop: not realized
+Canvas.area: ✅
+Canvas.dragLeave: not realized
+Canvas.dragOver: not realized
+Canvas.drop: not realized
 Canvas.frameChanged: ✅
-Canvas.gridColumnSpan: ✅
-Canvas.gridRowSpan: ✅
-Canvas.pinchUpdated: ✅
-CheckBox.canDrag: not realized
-CheckBox.dragStarting: not realized
-CheckBox.dragText: not realized
-CheckBox.dropCompleted: not realized
-CheckBox.frameChanged: ✅
-CheckBox.horizontalAlignment: ✅
-CheckBox.panTouchCount: ✅
-CheckBox.panUpdated: ✅
-CheckBox.panXChannel: ✅
-CheckBox.verticalAlignment: ✅
+CheckBox.swipeDirection: ✅
+CheckBox.swipeThreshold: ✅
+CheckBox.swiped: ✅
 ColorPicker.frameChanged: ✅
-ColorPicker.gridColumn: ✅
-ColorPicker.gridRow: ✅
-ColorPicker.swipeDirection: ✅
-ColorPicker.swipeThreshold: ✅
-ColorPicker.swiped: ✅
+ColorPicker.gridColumnSpan: ✅
+ColorPicker.gridRowSpan: ✅
+DatePicker.allowDrop: not realized
+DatePicker.area: ✅
+DatePicker.dragLeave: not realized
+DatePicker.dragOver: not realized
+DatePicker.drop: not realized
 DatePicker.frameChanged: ✅
-DatePicker.padding: ✅
-DatePicker.pointerEntered: ✅
-DatePicker.pointerExited: ✅
-DatePicker.pointerMoved: ✅
-DatePicker.pointerPressed: ✅
-DatePicker.pointerReleased: ✅
-DatePicker.tapCount: ✅
-DatePicker.tapGesture: ✅
-Ellipse.allowDrop: not realized
-Ellipse.area: ✅
-Ellipse.dragLeave: not realized
-Ellipse.dragOver: not realized
-Ellipse.drop: not realized
-Ellipse.frameChanged: ✅
-Ellipse.panYChannel: ✅
+Ellipse.swipeDirection: ✅
+Ellipse.swipeThreshold: ✅
+Ellipse.swiped: ✅
 Grid.frameChanged: ✅
 Grid.gridColumnSpan: ✅
 Grid.gridRowSpan: ✅
-Grid.pinchUpdated: ✅
-HStack.canDrag: not realized
-HStack.dragStarting: not realized
-HStack.dragText: not realized
-HStack.dropCompleted: not realized
-HStack.frameChanged: ✅
-HStack.horizontalAlignment: ✅
 HStack.panTouchCount: ✅
 HStack.panUpdated: ✅
 HStack.panXChannel: ✅
-HStack.verticalAlignment: ✅
+Image.allowDrop: not realized
+Image.area: ✅
+Image.dragLeave: not realized
+Image.dragOver: not realized
+Image.drop: not realized
 Image.frameChanged: ✅
-Image.gridColumn: ✅
-Image.gridRow: ✅
-Image.swipeDirection: ✅
-Image.swipeThreshold: ✅
-Image.swiped: ✅
-List.frameChanged: ✅
-List.padding: ✅
-List.pointerEntered: ✅
-List.pointerExited: ✅
-List.pointerMoved: ✅
-List.pointerPressed: ✅
-List.pointerReleased: ✅
-List.tapCount: ✅
-List.tapGesture: ✅
-Text.allowDrop: not realized
-Text.area: ✅
-Text.dragLeave: not realized
-Text.dragOver: not realized
-Text.drop: not realized
-Text.frameChanged: ✅
-Text.panYChannel: ✅
 Line.frameChanged: ✅
-Line.gridColumnSpan: ✅
-Line.gridRowSpan: ✅
-Line.pinchUpdated: ✅
-Map.canDrag: not realized
-Map.dragStarting: not realized
-Map.dragText: not realized
-Map.dropCompleted: not realized
-Map.frameChanged: not realized
-Map.horizontalAlignment: not realized
+Line.padding: ✅
+Line.pointerEntered: ✅
+Line.pointerExited: ✅
+Line.pointerMoved: ✅
+Line.pointerPressed: ✅
+Line.pointerReleased: ✅
+List.swipeDirection: ✅
+List.swipeThreshold: ✅
+List.swiped: ✅
 Map.panTouchCount: not realized
 Map.panUpdated: not realized
 Map.panXChannel: not realized
-Map.verticalAlignment: not realized
-Path.frameChanged: ✅
-Path.gridColumn: ✅
-Path.gridRow: ✅
 Path.swipeDirection: ✅
 Path.swipeThreshold: ✅
 Path.swiped: ✅
-Picker.frameChanged: ✅
-Picker.padding: ✅
-Picker.pointerEntered: ✅
-Picker.pointerExited: ✅
-Picker.pointerMoved: ✅
-Picker.pointerPressed: ✅
-Picker.pointerReleased: ✅
-Picker.tapCount: ✅
-Picker.tapGesture: ✅
-Polygon.allowDrop: not realized
-Polygon.area: ✅
-Polygon.dragLeave: not realized
-Polygon.dragOver: not realized
-Polygon.drop: not realized
+Picker.swipeDirection: ✅
+Picker.swipeThreshold: ✅
+Picker.swiped: ✅
 Polygon.frameChanged: ✅
-Polygon.panYChannel: ✅
+Polygon.gridColumnSpan: ✅
+Polygon.gridRowSpan: ✅
 Polyline.frameChanged: ✅
-Polyline.gridColumnSpan: ✅
-Polyline.gridRowSpan: ✅
-Polyline.pinchUpdated: ✅
-PositionIndicator.canDrag: not realized
-PositionIndicator.dragStarting: not realized
-PositionIndicator.dragText: not realized
-PositionIndicator.dropCompleted: not realized
-PositionIndicator.frameChanged: not realized
-PositionIndicator.horizontalAlignment: not realized
+Polyline.padding: ✅
+Polyline.pointerEntered: ✅
+Polyline.pointerExited: ✅
+Polyline.pointerMoved: ✅
+Polyline.pointerPressed: ✅
+Polyline.pointerReleased: ✅
 PositionIndicator.panTouchCount: not realized
 PositionIndicator.panUpdated: not realized
 PositionIndicator.panXChannel: not realized
-PositionIndicator.verticalAlignment: not realized
+ProgressBar.allowDrop: not realized
+ProgressBar.area: ✅
+ProgressBar.dragLeave: not realized
+ProgressBar.dragOver: not realized
+ProgressBar.drop: not realized
 ProgressBar.frameChanged: ✅
-ProgressBar.gridColumn: ✅
-ProgressBar.gridRow: ✅
-ProgressBar.swipeDirection: ✅
-ProgressBar.swipeThreshold: ✅
-ProgressBar.swiped: ✅
-RadioButton.frameChanged: ✅
-RadioButton.padding: ✅
-RadioButton.pointerEntered: ✅
-RadioButton.pointerExited: ✅
-RadioButton.pointerMoved: ✅
-RadioButton.pointerPressed: ✅
-RadioButton.pointerReleased: ✅
-RadioButton.tapCount: ✅
-RadioButton.tapGesture: ✅
-Rectangle.allowDrop: not realized
-Rectangle.area: ✅
-Rectangle.dragLeave: not realized
-Rectangle.dragOver: not realized
-Rectangle.drop: not realized
+RadioButton.swipeDirection: ✅
+RadioButton.swipeThreshold: ✅
+RadioButton.swiped: ✅
 Rectangle.frameChanged: ✅
-Rectangle.panYChannel: ✅
+Rectangle.gridColumnSpan: ✅
+Rectangle.gridRowSpan: ✅
 ScrollView.frameChanged: ✅
-ScrollView.gridColumnSpan: ✅
-ScrollView.gridRowSpan: ✅
-ScrollView.pinchUpdated: ✅
-SearchField.canDrag: not realized
-SearchField.dragStarting: not realized
-SearchField.dragText: not realized
-SearchField.dropCompleted: not realized
-SearchField.frameChanged: ✅
-SearchField.horizontalAlignment: ✅
+ScrollView.padding: ✅
+ScrollView.pointerEntered: ✅
+ScrollView.pointerExited: ✅
+ScrollView.pointerMoved: ✅
+ScrollView.pointerPressed: ✅
+ScrollView.pointerReleased: ✅
 SearchField.panTouchCount: ✅
 SearchField.panUpdated: ✅
 SearchField.panXChannel: ✅
-SearchField.verticalAlignment: ✅
+Slider.allowDrop: not realized
+Slider.area: ✅
+Slider.dragLeave: not realized
+Slider.dragOver: not realized
+Slider.drop: not realized
 Slider.frameChanged: ✅
-Slider.gridColumn: ✅
-Slider.gridRow: ✅
-Slider.swipeDirection: ✅
-Slider.swipeThreshold: ✅
-Slider.swiped: ✅
-Stepper.frameChanged: ✅
-Stepper.padding: ✅
-Stepper.pointerEntered: ✅
-Stepper.pointerExited: ✅
-Stepper.pointerMoved: ✅
-Stepper.pointerPressed: ✅
-Stepper.pointerReleased: ✅
-Stepper.tapCount: ✅
-Stepper.tapGesture: ✅
-Switch.allowDrop: not realized
-Switch.area: ✅
-Switch.dragLeave: not realized
-Switch.dragOver: not realized
-Switch.drop: not realized
+Stepper.swipeDirection: ✅
+Stepper.swipeThreshold: ✅
+Stepper.swiped: ✅
 Switch.frameChanged: ✅
-Switch.panYChannel: ✅
+Switch.gridColumnSpan: ✅
+Switch.gridRowSpan: ✅
+Text.frameChanged: ✅
+Text.gridColumnSpan: ✅
+Text.gridRowSpan: ✅
 TextEditor.frameChanged: ✅
-TextEditor.gridColumnSpan: ✅
-TextEditor.gridRowSpan: ✅
-TextEditor.pinchUpdated: ✅
-TextField.canDrag: not realized
-TextField.dragStarting: not realized
-TextField.dragText: not realized
-TextField.dropCompleted: not realized
-TextField.frameChanged: ✅
-TextField.horizontalAlignment: ✅
+TextEditor.padding: ✅
+TextEditor.pointerEntered: ✅
+TextEditor.pointerExited: ✅
+TextEditor.pointerMoved: ✅
+TextEditor.pointerPressed: ✅
+TextEditor.pointerReleased: ✅
 TextField.panTouchCount: ✅
 TextField.panUpdated: ✅
 TextField.panXChannel: ✅
-TextField.verticalAlignment: ✅
+TimePicker.allowDrop: not realized
+TimePicker.area: ✅
+TimePicker.dragLeave: not realized
+TimePicker.dragOver: not realized
+TimePicker.drop: not realized
 TimePicker.frameChanged: ✅
-TimePicker.gridColumn: ✅
-TimePicker.gridRow: ✅
-TimePicker.swipeDirection: ✅
-TimePicker.swipeThreshold: ✅
-TimePicker.swiped: ✅
-TitleBar.frameChanged: not realized
-TitleBar.padding: not realized
-TitleBar.pointerEntered: not realized
-TitleBar.pointerExited: not realized
-TitleBar.pointerMoved: not realized
-TitleBar.pointerPressed: not realized
-TitleBar.pointerReleased: not realized
-TitleBar.tapCount: not realized
-TitleBar.tapGesture: not realized
-VStack.allowDrop: not realized
-VStack.area: ✅
-VStack.dragLeave: not realized
-VStack.dragOver: not realized
-VStack.drop: not realized
+TitleBar.swipeDirection: not realized
+TitleBar.swipeThreshold: not realized
+TitleBar.swiped: not realized
 VStack.frameChanged: ✅
-VStack.panYChannel: ✅
+VStack.gridColumnSpan: ✅
+VStack.gridRowSpan: ✅
 WebView.frameChanged: not realized
-WebView.gridColumnSpan: not realized
-WebView.gridRowSpan: not realized
-WebView.pinchUpdated: not realized
-ZStack.canDrag: not realized
-ZStack.dragStarting: not realized
-ZStack.dragText: not realized
-ZStack.dropCompleted: not realized
-ZStack.frameChanged: ✅
-ZStack.horizontalAlignment: ✅
+WebView.padding: not realized
+WebView.pointerEntered: not realized
+WebView.pointerExited: not realized
+WebView.pointerMoved: not realized
+WebView.pointerPressed: not realized
+WebView.pointerReleased: not realized
 ZStack.panTouchCount: ✅
 ZStack.panUpdated: ✅
 ZStack.panXChannel: ✅
-ZStack.verticalAlignment: ✅

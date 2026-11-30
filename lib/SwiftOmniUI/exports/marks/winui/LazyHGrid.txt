@@ -1,8 +1,8 @@
 # revision 1.1
 LazyHGrid: ✅
-LazyHGrid.columnSpacing: ❌ the driver cannot read columnSpacing of Grid, and says nothing of why
-LazyHGrid.flowRows: ❌ the driver cannot read flowRows of Grid, and says nothing of why
+LazyHGrid.columnSpacing: ✅
+LazyHGrid.flowRows: ✅
 LazyHGrid.frameChanged: ✅
-LazyHGrid.items: ❌ the driver cannot read items of Grid, and says nothing of why
+LazyHGrid.items: ✅
 LazyHGrid.realizedChanged: ✅
-LazyHGrid.rowSpacing: ❌ the driver cannot read rowSpacing of Grid, and says nothing of why
+LazyHGrid.rowSpacing: ✅

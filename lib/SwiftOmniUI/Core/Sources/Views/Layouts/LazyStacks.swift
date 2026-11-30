@@ -217,6 +217,7 @@ struct LazyHStackElement: StackBase {
     }
 
     private var previous: [Segment] = []
+    private let sourceOwners = LazySourceOwners()
     private enum Key: Hashable {
         case row(AnyHashable, occurrence: Int)
         case node(String, occurrence: Int)
@@ -242,20 +243,25 @@ struct LazyHStackElement: StackBase {
         var segments: [Segment] = []
         var children: [Node] = []
 
-        func append(_ element: Element) {
+        func append(_ element: Element, at path: [String]) {
             if let rows = element as? any LazyRows {
                 if !children.isEmpty { segments.append(.nodes(children)); children = [] }
                 segments.append(.rows(rows))
             } else {
                 let described = element.node
-                if let elements = described.unwrappedLazyElements() {
-                    for element in elements { append(element) }
+                if let elements = described.unwrappedLazyElements(owners: sourceOwners, path: path) {
+                    for (index, element) in elements.enumerated() {
+                        append(element, at: path + ["expanded:\(index)"])
+                    }
                 } else {
                     children.append(contentsOf: described.asChildren)
                 }
             }
         }
-        for element in (content as? TupleView)?.lazyElements ?? [content] { append(element) }
+        for (index, element) in ((content as? TupleView)?.lazyElements ?? [content]).enumerated() {
+            append(element, at: ["statement:\(index)"])
+        }
+        sourceOwners.finish()
         if !children.isEmpty { segments.append(.nodes(children)) }
 
         // An unchanged range has a constant-time proof. Other sources compare

@@ -15,8 +15,11 @@ import XCTest
 
 @MainActor private final class NativeMeasurementProbe: WinUILayoutView {
     var reportedHeight = 40.0
+    private(set) var lastContentSize: LayoutSize?
     override func contentSize(width: Double?) -> LayoutSize {
-        LayoutSize(width: width ?? 240, height: reportedHeight)
+        let size = LayoutSize(width: width ?? 240, height: reportedHeight)
+        lastContentSize = size
+        return size
     }
 }
 
@@ -80,14 +83,42 @@ final class WinUIGeometryCommitTests: XCTestCase {
             let child = NativeMeasurementProbe()
             parent.setItems([WinUILayoutItem(view: child)])
             WinUIDoorbell.commitPending()
-            _ = child.measure(width: 240, height: 128)
-            let revisions = [parent.measurementRevision, child.measurementRevision]
-            for height in [40.0, 54, 84, 112, 128, 84, 40] {
-                child.reportedHeight = height
-                _ = child.measure(width: 240, height: 128)
+
+            @MainActor func place(_ height: Double) {
+                let frame = Rect(0, 0, 240, height)
+                child.prepareMeasure(width: frame.width, height: frame.height)
+                parent.withNativeArrange { child.layout(frame) }
                 WinUIDoorbell.commitPending()
+                XCTAssertEqual(child.committedFrame, frame)
+                XCTAssertEqual(child.laidOutFrame.width, frame.width)
+                XCTAssertEqual(child.laidOutFrame.height, frame.height)
+                XCTAssertTrue(child.placingLayout === parent)
+                XCTAssertEqual(child.lastContentSize, LayoutSize(width: 240, height: 40))
+            }
+
+            place(40)
+            let revisions = [parent.measurementRevision, child.measurementRevision]
+            for height in [54.0, 84, 112, 128, 84, 40] {
+                place(height)
                 XCTAssertEqual([parent.measurementRevision, child.measurementRevision], revisions)
             }
+
+            // A real intrinsic edit discovered at the same native proposal
+            // is not a new allocation. Both cached natural sizes must change.
+            child.prepareMeasure(width: 240, height: 128)
+            WinUIDoorbell.commitPending()
+            XCTAssertEqual([parent.measurementRevision, child.measurementRevision], revisions)
+            child.reportedHeight = 84
+            swiftomniui_winui_invalidate_measure(child.layoutHandle)
+            child.prepareMeasure(width: 240, height: 128)
+            WinUIDoorbell.commitPending()
+            XCTAssertEqual(child.lastContentSize, LayoutSize(width: 240, height: 84))
+            let contentChange = revisions.map { $0 + 1 }
+            XCTAssertEqual([parent.measurementRevision, child.measurementRevision], contentChange)
+            XCTAssertEqual(child.committedFrame, Rect(0, 0, 240, 40), "measuring an edit does not commit its allocation")
+            child.prepareMeasure(width: 240, height: 128)
+            WinUIDoorbell.commitPending()
+            XCTAssertEqual([parent.measurementRevision, child.measurementRevision], contentChange)
         }
     }
 }

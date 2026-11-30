@@ -1085,10 +1085,10 @@ import CRT
     ]
 
     private static let enumerationProperties: Set<Prop> = [
-        .aspect, .layoutDirection, .fontAttributes, .fontTextStyle, .fontDesign,
+        .aspect, .buttonStyle, .layoutDirection, .fontAttributes, .fontTextStyle, .fontDesign,
         .horizontalAlignment, .horizontalScrollIndicators,
         .multilineTextAlignment, .textContentType,
-        .lineBreak, .orientation, .submitLabel, .textDecorations, .textCase,
+        .lineBreak, .orientation, .submitLabel, .textDecorations, .textCase, .textFieldStyle,
         .verticalAlignment, .verticalScrollIndicators, .verticalTextAlignment,
     ]
 }

@@ -18,6 +18,22 @@ extension TintElement {
     }
 }
 
+extension ModifiedContent {
+    /// A modifier chain can wrap either a tintable control or a composition.
+    /// Keep a control's explicit tint, and otherwise tint its descendants just
+    /// as the unmodified composition's `.tint` would.
+    public func tint(_ value: Color) -> ModifiedContent {
+        modified { node in
+            let property = TintElementContract.tint
+            if LibraryContracts.wornByType[node.type]?.contains(ObjectIdentifier(TintElementContract.self)) == true {
+                node.write(property, value)
+            } else {
+                node.writeInherited(property, value)
+            }
+        }
+    }
+}
+
 extension TintElement where Self: VisualElement {
     /// `tint` from a state, `$x`: the host animates the property to each new
     /// value, and no view is rebuilt for it.

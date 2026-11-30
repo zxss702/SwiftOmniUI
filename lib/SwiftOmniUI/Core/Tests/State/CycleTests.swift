@@ -259,22 +259,33 @@ private final class Stamped: FollowedState {
 /// until it is told to stop.
 private final class Doorbell: @unchecked Sendable {
     private let stopped = Atomic(false)
+    private let started = DispatchSemaphore(value: 0)
     private let finished = DispatchSemaphore(value: 0)
     let asked = Atomic(0)
 
     init(asking board: CycleBoard) {
-        Thread {
-            while !self.stopped.load(ordering: .relaxed) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var questions = 0
+            while !self.stopped.load(ordering: .acquiring) {
                 _ = board.awake
                 self.asked.add(1, ordering: .relaxed)
+                questions += 1
+                if questions == 1 { self.started.signal() }
+                // Keep the contention test realistic without letting a tight
+                // native mutex poll monopolize the board on Windows.
+                if questions.isMultiple(of: 64) { Thread.sleep(forTimeInterval: 0.001) }
             }
             self.finished.signal()
-        }.start()
+        }
     }
 
-    func stop() {
-        stopped.store(true, ordering: .relaxed)
-        finished.wait()
+    func waitForFirstQuestion() -> Bool {
+        started.wait(timeout: .now() + 5) == .success
+    }
+
+    func stop() -> Bool {
+        stopped.store(true, ordering: .releasing)
+        return finished.wait(timeout: .now() + 5) == .success
     }
 }
 
@@ -989,6 +1000,7 @@ private final class Doorbell: @unchecked Sendable {
         board.cycle(now: 0, reducesMotion: false)
 
         let doorbell = Doorbell(asking: board)
+        XCTAssertTrue(doorbell.waitForFirstQuestion(), "the background doorbell must start")
         var ran = 0
 
         for turn in 1...20_000 {
@@ -996,9 +1008,9 @@ private final class Doorbell: @unchecked Sendable {
             ran += board.cycle(now: Double(turn) * 16, reducesMotion: false).ran
         }
 
-        doorbell.stop()
+        XCTAssertTrue(doorbell.stop(), "the doorbell must leave its native wait after the cycles finish")
 
         XCTAssertEqual(ran, 20_000, "each write woke the engine once")
-        XCTAssertGreaterThan(doorbell.asked.load(ordering: .relaxed), 0, "the doorbell asked while the cycles ran")
+        XCTAssertGreaterThan(doorbell.asked.load(ordering: .relaxed), 1, "the doorbell asked again while the cycles ran")
     }
 }

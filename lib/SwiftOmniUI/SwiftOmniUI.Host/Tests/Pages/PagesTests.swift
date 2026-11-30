@@ -199,7 +199,7 @@ final class PagesTests: XCTestCase {
             self.node(id, .toolbarItem, [
                 .priority: .number(priority),
                 .placement: .enumeration(overflow ? ToolbarItemPlacement.overflow.rawValue : 0),
-            ])
+            ], children: [self.node("button-\(id)", .button, [.text: .string(id)])])
         }
         let runtime = runtime(node("window", .windowScene, children: [
             node("bar", .titleBar, [.background: .string("bar")], children: [
@@ -232,7 +232,8 @@ final class PagesTests: XCTestCase {
     /// own.
     func testTheChromeGathersToolbarSlotsFromTheWholePage() throws {
         let entry = { (id: String, _ placement: ToolbarItemPlacement) in
-            self.node(id, .toolbarItem, [.placement: .enumeration(placement.rawValue)])
+            self.node(id, .toolbarItem, [.placement: .enumeration(placement.rawValue)],
+                      children: [self.node("button-\(id)", .button, [.text: .string(id)])])
         }
         let runtime = runtime(node("window", .windowScene, children: [
             node("stack", .navigationStack, children: [

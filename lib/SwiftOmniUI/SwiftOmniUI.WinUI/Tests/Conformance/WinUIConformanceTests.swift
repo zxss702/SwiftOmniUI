@@ -89,11 +89,17 @@ final class WinUIConformanceTests: XCTestCase {
     func testVisualElement8() { conform(VisualElementTests.self, part: Conformance.Part(8, of: 10)) }
     func testVisualElement9() { conform(VisualElementTests.self, part: Conformance.Part(9, of: 10)) }
     func testVisualElement10() { conform(VisualElementTests.self, part: Conformance.Part(10, of: 10)) }
-    func testView1() { conform(ViewTests.self, part: Conformance.Part(1, of: 5)) }
-    func testView2() { conform(ViewTests.self, part: Conformance.Part(2, of: 5)) }
-    func testView3() { conform(ViewTests.self, part: Conformance.Part(3, of: 5)) }
-    func testView4() { conform(ViewTests.self, part: Conformance.Part(4, of: 5)) }
-    func testView5() { conform(ViewTests.self, part: Conformance.Part(5, of: 5)) }
+    // The View family opens enough windows to need ten separate process slots.
+    func testView1() { conform(ViewTests.self, part: Conformance.Part(1, of: 10)) }
+    func testView2() { conform(ViewTests.self, part: Conformance.Part(2, of: 10)) }
+    func testView3() { conform(ViewTests.self, part: Conformance.Part(3, of: 10)) }
+    func testView4() { conform(ViewTests.self, part: Conformance.Part(4, of: 10)) }
+    func testView5() { conform(ViewTests.self, part: Conformance.Part(5, of: 10)) }
+    func testView6() { conform(ViewTests.self, part: Conformance.Part(6, of: 10)) }
+    func testView7() { conform(ViewTests.self, part: Conformance.Part(7, of: 10)) }
+    func testView8() { conform(ViewTests.self, part: Conformance.Part(8, of: 10)) }
+    func testView9() { conform(ViewTests.self, part: Conformance.Part(9, of: 10)) }
+    func testView10() { conform(ViewTests.self, part: Conformance.Part(10, of: 10)) }
     func testLayout() { conform(LayoutTests.self) }
     func testStackBase() { conform(StackBaseTests.self) }
     func testInputView1() { conform(InputViewTests.self, part: Conformance.Part(1, of: 2)) }

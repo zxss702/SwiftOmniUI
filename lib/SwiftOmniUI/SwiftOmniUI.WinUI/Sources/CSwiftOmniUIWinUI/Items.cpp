@@ -489,6 +489,24 @@ extern "C" void swiftomniui_winui_items_offset(SwiftOmniUIObjectRef handle, doub
     }
 }
 
+extern "C" bool swiftomniui_winui_items_room(SwiftOmniUIObjectRef handle, double *viewport, double *content) {
+    try {
+        auto scroller = borrow<controls::ItemsView>(handle).ScrollView();
+        if (!scroller || !scroller.XamlRoot()) return false;
+        auto repeater = scroller.Content().try_as<controls::ItemsRepeater>();
+        if (!repeater) return false;
+        auto view = scroller.TransformToVisual(nullptr).TransformPoint({0, 0});
+        auto inner = repeater.TransformToVisual(nullptr).TransformPoint({0, 0});
+        viewport[0] = view.X; viewport[1] = view.Y;
+        viewport[2] = scroller.ViewportWidth(); viewport[3] = scroller.ViewportHeight();
+        content[0] = inner.X; content[1] = inner.Y;
+        content[2] = repeater.ActualWidth(); content[3] = repeater.ActualHeight();
+        return viewport[2] > 0 && viewport[3] > 0 && content[2] > 0 && content[3] > 0;
+    } catch (...) {
+        return false;
+    }
+}
+
 extern "C" void swiftomniui_winui_items_name(SwiftOmniUIObjectRef handle, int64_t cell, char const *words) {
     try {
         auto container = cellsOf(borrow<controls::ItemsView>(handle))->holding(cell);

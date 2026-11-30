@@ -96,8 +96,10 @@ final class LampControl: WinUIControl {
         swiftomniui_winui_release(element)
     }
 
-    /// Whether it is lit, as the tree last said.
-    var lit = false
+    /// Whether it is lit, drawn by this application's native element.
+    var lit = false {
+        didSet { swiftomniui_winui_text_set_text(element, lit ? "Lamp lit" : "Lamp unlit") }
+    }
 
     /// How many times the act flashed it.
     var flashes = 0
@@ -258,7 +260,12 @@ final class WinUIInteropTests: XCTestCase {
             XCTAssertTrue(lamp.control.lit, "the registration put the described value on the control")
             XCTAssertTrue(lamp.handle == lamp.control.element, "the view shows the control's own element")
             host.layOut()
+            XCTAssertEqual(WinUIView.words(of: lamp.handle), "Lamp lit",
+                           "the custom property draws on the very native element the host mounted")
+            XCTAssertTrue(lamp.isAttached)
+            XCTAssertGreaterThan(lamp.desiredSize.width, 0, "its own drawing has an intrinsic width")
             XCTAssertGreaterThan(lamp.laidOutFrame.width, 0, "placed in its layout")
+            XCTAssertGreaterThan(lamp.laidOutFrame.height, 0)
         }
     }
 

@@ -9,6 +9,39 @@ import XCTest
 import CSwiftOmniUIWinUI
 
 final class WinUIScrollViewTests: XCTestCase {
+    func testNativeScrollIndicatorsKeepIndependentAxisPolicies() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running {
+                ScrollView([.vertical, .horizontal]) {
+                    Color("#FF0000").frame(width: 1_000, height: 1_000)
+                }.frame(width: 240, height: 240)
+            }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let native = scroll.scroller.handle
+            func indication(_ name: String) throws -> String {
+                let length = swiftomniui_winui_read(native, name, nil, 0)
+                XCTAssertGreaterThan(length, 0)
+                let count = try XCTUnwrap(length > 0 ? Int(length) : nil)
+                var bytes = [CChar](repeating: 0, count: count + 1)
+                _ = swiftomniui_winui_read(native, name, &bytes, Int32(bytes.count))
+                return String(decoding: bytes.prefix(count).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            }
+            for (axis, vertical, horizontal, expectedV, expectedH) in [
+                (Axis.both, ScrollIndicatorVisibility.visible, ScrollIndicatorVisibility.hidden, "visible", "hidden"),
+                (.both, .automatic, .visible, "automatic", "visible"),
+                (.vertical, .visible, .visible, "visible", "hidden"),
+                (.horizontal, .visible, .automatic, "hidden", "automatic"),
+            ] {
+                scroll.apply(orientation: axis, padding: EdgeInsets(0),
+                             verticalBar: vertical, horizontalBar: horizontal, defaultAnchor: nil, offset: nil,
+                             bounce: .automatic, bounceAxes: [.vertical, .horizontal])
+                XCTAssertEqual(try indication("scrollViewVerticalBar"), expectedV)
+                XCTAssertEqual(try indication("scrollViewHorizontalBar"), expectedH)
+                XCTAssertEqual(scroll.scroller.handle, native)
+            }
+        }
+    }
+
     func testBounceConfigurationNeverEnablesAnUnrequestedAxis() throws {
         try onUIThread {
             for axis in [Axis.vertical, .horizontal, .both, .neither] {

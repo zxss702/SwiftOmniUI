@@ -102,6 +102,19 @@ private struct CarriedHandler: @unchecked Sendable {
 enum EventBuffer {
     // Written and read during one dispatch, on the UI thread.
     nonisolated(unsafe) static var current: [PropValue] = []
+
+    /// A tap has no declared payload. Its recognizer additionally carries
+    /// an internal run index through the legacy event buffer so composed
+    /// single/double-tap modifiers can choose the matching action.
+    static var tapRun: Int? {
+        guard current.count == 1, case .number(let value) = current[0],
+              let run = Int(exactly: value), run >= 0 else { return nil }
+        return run
+    }
+
+    static func voidPayload(for event: Event) -> [PropValue] {
+        event == .tapGesture && tapRun != nil ? [] : current
+    }
 }
 
 /// The differ whose handler is running.

@@ -86,7 +86,12 @@ public struct Color: Hashable, Sendable, HostRepresentable {
     /// it is written. A value outside 0-255 is held to the range rather than
     /// refused. This compatibility overload takes typed Int bytes; untyped RGB literals use the
     /// SwiftUI initializer's 0-1 components instead. Hex is also available for constant byte values.
-    @_disfavoredOverload public init(red: Int, green: Int, blue: Int, alpha: Int = 255) {
+    @_disfavoredOverload public init<Channel: BinaryInteger>(red: Channel, green: Channel, blue: Channel) {
+        self.init(red: Int(clamping: red), green: Int(clamping: green), blue: Int(clamping: blue), alpha: 255)
+    }
+
+    /// Byte channels with an explicit byte alpha, also for literal arguments.
+    @_disfavoredOverload public init(red: Int, green: Int, blue: Int, alpha: Int) {
         self.init(Rgba(
             red: Color.channel(red),
             green: Color.channel(green),
@@ -115,7 +120,12 @@ public struct Color: Hashable, Sendable, HostRepresentable {
     /// alpha from 0, invisible, to 1 - the components read in the space named, the colour held in sRGB.
     ///
     ///     Color(.displayP3, red: 0.2314, green: 0.5251, blue: 0.9678)
-    public init(_ colorSpace: RGBColorSpace = .sRGB, red: Double, green: Double, blue: Double, opacity: Double = 1) {
+    public init(red: Double, green: Double, blue: Double, opacity: Double = 1) {
+        self.init(.sRGB, red: red, green: green, blue: blue, opacity: opacity)
+    }
+
+    /// A colour with an explicitly selected RGB coordinate space.
+    public init(_ colorSpace: RGBColorSpace, red: Double, green: Double, blue: Double, opacity: Double = 1) {
         let (r, g, b) = colorSpace.channels(red, green, blue)
         self.init(Rgba(
             red: Color.channel(r), green: Color.channel(g), blue: Color.channel(b), alpha: Color.channel(opacity)))

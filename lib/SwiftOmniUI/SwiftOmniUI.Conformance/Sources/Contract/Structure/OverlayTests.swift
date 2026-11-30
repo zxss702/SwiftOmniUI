@@ -17,12 +17,15 @@
                 let notice = State(wrappedValue: false)
                 s.start { OverlaidPage(notice: notice) }
                 let beneath = try s.element("beneath")
+                // The third button stands below the notice, inside its own native hit area.
+                let beside = Point(20, 12)
+                s.expect(try s.reaches(beneath, at: beside), true, "the page owns the press point before showing the overlay")
 
                 try s.perform(.activate, on: s.element("show"))
                 try s.settle { try s.held(VisualElementContract.isVisible, on: s.element("notice")) == true }
                 let over = try s.element("notice")
                 s.expect(try s.reaches(over, at: Point(40, 10)), true, "the overlay takes a press on it")
-                s.expect(try s.reaches(beneath, at: Point(5, 200)), true, "a press beside it reaches the page")
+                s.expect(try s.reaches(beneath, at: beside), true, "a press beside it reaches the page")
 
                 try s.perform(.activate, on: s.element("hide"))
                 s.settle { (try? s.element("notice")) == nil }
@@ -48,7 +51,7 @@ struct OverlaidPage: View {
         return VStack {
             Button("Show").onClicked { notice.wrappedValue = true }.id("show")
             Button("Hide").onClicked { notice.wrappedValue = false }.id("hide")
-            ColorPicker(.red).frame(height: 300).id("beneath")
+            Button("Beneath").id("beneath")
         }
         .horizontalAlignment(.start)
         .verticalAlignment(.start)

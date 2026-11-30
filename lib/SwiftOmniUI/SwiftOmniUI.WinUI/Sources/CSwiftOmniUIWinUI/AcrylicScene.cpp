@@ -273,6 +273,10 @@ namespace swiftomniui {
         return nullptr;
     }
 
+    void scheduleAcrylicMaterialCommit(Element const &element) {
+        queueMaterialCommit(element);
+    }
+
     void presentAcrylicScenes() {
         // Called by the existing host presentation transaction. Snapshot the
         // scopes because a local marker can rebind to its newly mounted scope.
@@ -460,9 +464,12 @@ namespace swiftomniui {
         }
     }
     AcrylicChromeMode acrylicTitleBarMode(Element const &titleBar) {
-        auto value = titleBar.Resources().TryLookup(winrt::box_value(L"swiftomniuiTitleBarMaterial"));
-        return static_cast<AcrylicChromeMode>(winrt::unbox_value_or<int32_t>(
-            value, static_cast<int32_t>(AcrylicChromeMode::automatic)));
+        auto resources = titleBar.Resources();
+        auto key = winrt::box_value(L"swiftomniuiTitleBarMaterial");
+        // This private value is absent until the host sets an override.
+        // Do not trigger XAML resource resolution for the normal default.
+        if (!resources.HasKey(key)) return AcrylicChromeMode::automatic;
+        return static_cast<AcrylicChromeMode>(winrt::unbox_value<int32_t>(resources.Lookup(key)));
     }
     void setAcrylicTitleBarMode(Element const &titleBar, AcrylicChromeMode mode) {
         if (acrylicTitleBarMode(titleBar) == mode) return;

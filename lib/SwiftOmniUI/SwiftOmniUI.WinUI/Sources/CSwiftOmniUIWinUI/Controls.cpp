@@ -19,6 +19,7 @@
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 
 using namespace swiftomniui;
 namespace primitives = winrt::Microsoft::UI::Xaml::Controls::Primitives;
@@ -307,6 +308,17 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_button_make(int64_t view) {
     }
 }
 
+extern "C" void swiftomniui_winui_button_on_loaded(
+    SwiftOmniUIObjectRef handle, int64_t view, void (*ready)(int64_t)
+) {
+    try {
+        as<primitives::ToggleButton>(handle).Loaded(guarded("refreshing button measurement after attachment",
+            [view, ready](IInspectable const &, xaml::RoutedEventArgs const &) {
+                if (ready) ready(view);
+            }));
+    } catch (...) { report("following a button's native attachment"); }
+}
+
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_toolbar_button_make(int64_t view) {
     try {
         // The bar's own button, WinUI's AppBarToggleButton: momentary until `button_set_on` has it keep a state -
@@ -345,6 +357,10 @@ extern "C" void swiftomniui_winui_button_set_look(
     try {
         auto button = as<primitives::ToggleButton>(handle);
         auto resources = button.Resources();
+        auto styleKey = winrt::box_value(L"SwiftOmniUIButtonStyle");
+        auto style = resources.HasKey(styleKey) ? winrt::unbox_value<int>(resources.Lookup(styleKey)) : 0;
+        auto captionOnly = style == 3 || style == 4;
+        auto hasStyledFill = style == 2 || captionOnly;
         // Under the pointer and pressed, the fill is drawn a little fainter each time, as WinUI's own buttons draw it.
         auto fill = brush(background);
         auto faded = [&](double opacity) {
@@ -352,19 +368,23 @@ extern "C" void swiftomniui_winui_button_set_look(
             if (made) made.Opacity(opacity);
             return made;
         };
-        if (fill) button.Background(fill);
-        else button.ClearValue(controls::Control::BackgroundProperty());
-        keepToggleKeys(resources, L"Background", fill, faded(underPointer), faded(pressed));
+        if (fill || !hasStyledFill) {
+            keepToggleKeys(resources, L"Background", fill, faded(underPointer), faded(pressed));
+            if (fill) button.Background(fill);
+            else button.ClearValue(controls::Control::BackgroundProperty());
+        }
 
         auto outline = strokeWidth > 0 ? brush(stroke) : xaml::Media::Brush{nullptr};
-        if (outline) {
-            button.BorderBrush(outline);
-            button.BorderThickness({strokeWidth, strokeWidth, strokeWidth, strokeWidth});
-        } else {
-            button.ClearValue(controls::Control::BorderBrushProperty());
-            button.ClearValue(controls::Control::BorderThicknessProperty());
+        if (outline || !captionOnly) {
+            keepToggleKeys(resources, L"BorderBrush", outline, outline, outline);
+            if (outline) {
+                button.BorderBrush(outline);
+                button.BorderThickness({strokeWidth, strokeWidth, strokeWidth, strokeWidth});
+            } else {
+                button.ClearValue(controls::Control::BorderBrushProperty());
+                button.ClearValue(controls::Control::BorderThicknessProperty());
+            }
         }
-        keepToggleKeys(resources, L"BorderBrush", outline, outline, outline);
     } catch (...) {
         report("dressing a button");
     }
@@ -378,11 +398,175 @@ extern "C" void swiftomniui_winui_button_set_corner_radius(SwiftOmniUIObjectRef 
     } catch (...) { report("setting a button's corners"); }
 }
 
+namespace {
+    using Automation = xaml::Automation::AutomationProperties;
+    controls::StackPanel pictureFace(controls::ContentControl const &button) {
+        auto panel = button.Content().try_as<controls::StackPanel>();
+        return panel && panel.Tag().try_as<controls::TextBlock>() ? panel : nullptr;
+    }
+    void disownPictureCaption(controls::ContentControl const &button, controls::StackPanel const &panel) {
+        if (panel && Automation::GetLabeledBy(button) == panel.Tag().as<controls::TextBlock>())
+            button.ClearValue(Automation::LabeledByProperty());
+    }
+    xaml::FrameworkElement pictureIn(controls::StackPanel const &panel) {
+        if (panel) {
+            for (auto const &child : panel.Children()) {
+                if (child.try_as<controls::Image>() || child.try_as<controls::FontIcon>())
+                    return child.as<xaml::FrameworkElement>();
+            }
+        }
+        return nullptr;
+    }
+}
+
+controls::TextBlock swiftomniui::buttonPictureCaption(controls::ContentControl const &button) {
+    if (auto panel = pictureFace(button)) return panel.Tag().as<controls::TextBlock>();
+    return nullptr;
+}
+
+std::string swiftomniui::buttonPictureFact(controls::Primitives::ToggleButton const &button, std::string_view what) {
+    auto panel = pictureFace(button);
+    auto picture = pictureIn(panel);
+    if (!picture || !picture.IsLoaded()) return "";
+    auto caption = panel.Tag().as<controls::TextBlock>();
+    if (what == "buttonIcon") {
+        if (auto image = picture.try_as<controls::Image>()) {
+            auto pixels = image.Source().try_as<xaml::Media::Imaging::BitmapSource>();
+            if (pixels && pixels.PixelWidth() > 0 && pixels.PixelHeight() > 0) {
+                // Confirm the resolved asset is the decoded source actually installed, not just a Tag.
+                auto file = winrt::unbox_value_or<winrt::hstring>(image.Tag(), L"");
+                if (!file.empty() && pictureSource(file.c_str()) == image.Source()) return winrt::to_string(file);
+            }
+        }
+        return "";
+    }
+    if (what == "buttonIconImageSize") {
+        if (auto image = picture.try_as<controls::Image>()) {
+            auto pixels = image.Source().try_as<xaml::Media::Imaging::BitmapSource>();
+            if (pixels) return std::to_string(pixels.PixelWidth()) + "," + std::to_string(pixels.PixelHeight());
+        }
+        return "";
+    }
+    if (what == "buttonIconGlyph") {
+        if (auto glyph = picture.try_as<controls::FontIcon>()) return winrt::to_string(glyph.Glyph());
+        return "";
+    }
+    bool windowSpace = what == "buttonIconWindowFrame" || what == "buttonIconCaptionWindowFrame";
+    if (windowSpace || what == "buttonIconFrame" || what == "buttonIconCaptionFrame") {
+        bool pictureFrame = what == "buttonIconFrame" || what == "buttonIconWindowFrame";
+        xaml::FrameworkElement child = pictureFrame ? picture : caption.as<xaml::FrameworkElement>();
+        if (!child.IsLoaded() || child.Visibility() != xaml::Visibility::Visible) return "";
+        xaml::UIElement target = windowSpace ? nullptr : button.as<xaml::UIElement>();
+        auto bounds = child.TransformToVisual(target).TransformBounds(
+            {0, 0, static_cast<float>(child.ActualWidth()), static_cast<float>(child.ActualHeight())});
+        return std::to_string(bounds.X) + "," + std::to_string(bounds.Y) + "," +
+               std::to_string(bounds.Width) + "," + std::to_string(bounds.Height);
+    }
+    if (what == "buttonIconSpacing") return std::to_string(panel.Spacing());
+    if (what == "buttonIconPosition") {
+        auto first = panel.Children().GetAt(0) == picture;
+        if (panel.Orientation() == controls::Orientation::Horizontal) return first ? "0" : "2";
+        return first ? "1" : "3";
+    }
+    return "";
+}
+
+extern "C" void swiftomniui_winui_button_set_picture(
+    SwiftOmniUIObjectRef handle, char const *captionText, char const *symbol, char const *files,
+    double width, double height, int32_t placement, double spacing, int32_t aspect) {
+    try {
+        auto button = as<primitives::ToggleButton>(handle);
+        auto panel = pictureFace(button);
+        auto words = text(captionText);
+        auto file = pictureFile(files);
+        auto old = pictureIn(panel);
+        xaml::FrameworkElement picture{nullptr};
+        double intrinsicWidth = 16, intrinsicHeight = 16;
+        if (!file.empty()) {
+            auto image = old.try_as<controls::Image>();
+            if (!image) image = controls::Image();
+            if (!image.Source() || winrt::unbox_value_or<winrt::hstring>(image.Tag(), L"") != file) {
+                xaml::Media::ImageSource decoded{nullptr};
+                try { decoded = pictureSource(file); }
+                catch (...) { report("decoding a button picture"); }
+                image.Source(decoded);
+                image.Tag(decoded ? winrt::box_value(winrt::hstring(file)) : nullptr);
+            }
+            if (auto bitmap = image.Source().try_as<xaml::Media::Imaging::BitmapSource>()) {
+                intrinsicWidth = bitmap.PixelWidth();
+                intrinsicHeight = bitmap.PixelHeight();
+                image.Stretch(aspect == 1 ? xaml::Media::Stretch::UniformToFill :
+                              aspect == 2 ? xaml::Media::Stretch::Fill :
+                              aspect == 3 ? xaml::Media::Stretch::None : xaml::Media::Stretch::Uniform);
+                picture = image;
+            }
+        } else if (symbol && *symbol) {
+            auto glyph = old.try_as<controls::FontIcon>();
+            if (!glyph) {
+                glyph = controls::FontIcon();
+                glyph.FontFamily(xaml::Media::FontFamily(L"Segoe Fluent Icons"));
+            }
+            glyph.Glyph(text(symbol));
+            picture = glyph;
+        }
+
+        if (!picture) {
+            disownPictureCaption(button, panel);
+            auto current = winrt::unbox_value_or<winrt::hstring>(button.Content(), L"");
+            if (panel || button.Content().try_as<xaml::UIElement>() || current != words)
+                button.Content(winrt::box_value(words));
+            return;
+        }
+        bool authoredWidth = std::isfinite(width) && width >= 0;
+        bool authoredHeight = std::isfinite(height) && height >= 0;
+        if (!authoredWidth)
+            width = authoredHeight && intrinsicHeight > 0 ? height * intrinsicWidth / intrinsicHeight : intrinsicWidth;
+        if (!authoredHeight)
+            height = authoredWidth && intrinsicWidth > 0 ? width * intrinsicHeight / intrinsicWidth : intrinsicHeight;
+        picture.Width(width);
+        picture.Height(height);
+        if (auto glyph = picture.try_as<controls::FontIcon>()) glyph.FontSize(std::max(0.1, std::min(width, height)));
+        picture.HorizontalAlignment(xaml::HorizontalAlignment::Center);
+        picture.VerticalAlignment(xaml::VerticalAlignment::Center);
+        picture.IsHitTestVisible(false);
+
+        if (!panel) {
+            panel = controls::StackPanel();
+            panel.HorizontalAlignment(xaml::HorizontalAlignment::Center);
+            panel.VerticalAlignment(xaml::VerticalAlignment::Center);
+            controls::TextBlock caption;
+            caption.VerticalAlignment(xaml::VerticalAlignment::Center);
+            caption.HorizontalAlignment(xaml::HorizontalAlignment::Center);
+            panel.Tag(caption);
+        }
+        auto caption = panel.Tag().as<controls::TextBlock>();
+        caption.Text(words);
+        caption.Visibility(words.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+        panel.Orientation(placement == 1 || placement == 3 ? controls::Orientation::Vertical : controls::Orientation::Horizontal);
+        panel.Spacing(words.empty() ? 0 : spacing);
+        auto children = panel.Children();
+        bool first = placement == 0 || placement == 1;
+        xaml::UIElement before = first ? picture.as<xaml::UIElement>() : caption.as<xaml::UIElement>();
+        xaml::UIElement after = first ? caption.as<xaml::UIElement>() : picture.as<xaml::UIElement>();
+        if (children.Size() != 2 || children.GetAt(0) != before || children.GetAt(1) != after) {
+            children.Clear();
+            children.Append(before);
+            children.Append(after);
+        }
+        if (button.Content() != panel) button.Content(panel);
+        if (words.empty()) disownPictureCaption(button, panel);
+        else if (!Automation::GetLabeledBy(button)) Automation::SetLabeledBy(button, caption);
+    } catch (...) { report("giving a button its picture face"); }
+}
+
 extern "C" void swiftomniui_winui_button_set_face(SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef content) {
     try {
         auto control = as<controls::ContentControl>(handle);
         auto next = content ? as<xaml::UIElement>(content) : xaml::UIElement{nullptr};
-        if (control.Content() != next) control.Content(next);
+        if (control.Content() != next) {
+            disownPictureCaption(control, pictureFace(control));
+            control.Content(next);
+        }
         control.HorizontalContentAlignment(xaml::HorizontalAlignment::Stretch);
         control.VerticalContentAlignment(xaml::VerticalAlignment::Stretch);
     } catch (...) { report("giving a button its label view"); }
@@ -392,7 +576,12 @@ extern "C" void swiftomniui_winui_set_caption(SwiftOmniUIObjectRef handle, char 
     try {
         auto control = as<controls::ContentControl>(handle);
         auto words = text(utf8);
-        if (!setBarButtonCaption(control, words)) control.Content(winrt::box_value(words));
+        if (setBarButtonCaption(control, words)) return;
+        if (auto panel = pictureFace(control)) {
+            auto caption = panel.Tag().as<controls::TextBlock>();
+            caption.Text(words);
+            caption.Visibility(words.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+        } else control.Content(winrt::box_value(words));
     } catch (...) {
         report("setting a caption");
     }
@@ -421,14 +610,16 @@ extern "C" void swiftomniui_winui_button_set_style(SwiftOmniUIObjectRef handle, 
                 keepToggleKeys(resources, L"Foreground", nothing, nothing, nothing);
             }
             if (previous == 2 || previous == 3 || previous == 4) {
+                // Remove the overrides before ClearValue can reveal the
+                // default style's ThemeResource setters again.
+                keepToggleKeys(resources, L"Background", nothing, nothing, nothing);
+                keepToggleKeys(resources, L"BorderBrush", nothing, nothing, nothing);
                 button.ClearValue(controls::Control::BackgroundProperty());
                 button.ClearValue(controls::Control::BorderBrushProperty());
                 button.ClearValue(controls::Control::BorderThicknessProperty());
                 button.ClearValue(controls::Control::PaddingProperty());
                 button.ClearValue(xaml::FrameworkElement::MinWidthProperty());
                 button.ClearValue(xaml::FrameworkElement::MinHeightProperty());
-                keepToggleKeys(resources, L"Background", nothing, nothing, nothing);
-                keepToggleKeys(resources, L"BorderBrush", nothing, nothing, nothing);
                 for (auto key : {L"ToggleButtonBackgroundDisabled", L"ToggleButtonBackgroundCheckedDisabled",
                                  L"ToggleButtonBackgroundIndeterminateDisabled", L"ToggleButtonBorderBrushDisabled",
                                  L"ToggleButtonBorderBrushCheckedDisabled", L"ToggleButtonBorderBrushIndeterminateDisabled"}) {
@@ -565,6 +756,18 @@ namespace swiftomniui {
             entry.items.push_back({keys[at], modifiers[at], items[at]});
         }
         if (!entry.items.empty()) menuShortcuts.push_back(std::move(entry));
+    }
+
+    std::string registeredButtonShortcut(primitives::ToggleButton const &button) {
+        std::string route;
+        for (auto const &entry : buttonShortcuts) {
+            auto target = entry.button.get();
+            if (!target || target != button) continue;
+            // Reject a stale additional route rather than describing only the newest one.
+            if (!route.empty()) return "multiple";
+            route = std::to_string(entry.key) + "," + std::to_string(entry.modifiers);
+        }
+        return route;
     }
 
     bool dispatchWindowShortcut(controls::Grid const &windowRoot, int64_t windowNumber,

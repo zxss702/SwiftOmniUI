@@ -208,9 +208,21 @@ final class WinUIFractionalAllocationTests: XCTestCase {
     func testFirstFractionalArrangeKeepsNativeDesiredSizeAndPlacesTheCompleteSubtree() {
         onUIThread {
             let tree = FractionalAllocationTree()
+            // This detached tree receives its first XAML arrange directly.
+            // There is no already-chosen top-level window/content allocation.
+            XCTAssertFalse(tree.root.isAttached)
+            XCTAssertTrue(tree.frame.placingLayout === tree.root)
+            XCTAssertEqual(tree.frame.naturalSize(width: 320).height, 800)
             tree.root.prepareMeasure(width: 320, height: 792)
             let counts = tree.counts
-            let desired = tree.frame.desiredSize
+            let rootDesired = tree.root.desiredSize
+            let childDesired = tree.frame.desiredSize
+            XCTAssertEqual(rootDesired.height, 792, "the native caller's measured constraint is real")
+            XCTAssertEqual(childDesired, .zero, "the SOUI owner reads naturalSize, not a native minimum")
+            XCTAssertNil(tree.root.committedFrame)
+            XCTAssertNil(tree.frame.committedFrame)
+            XCTAssertNil(tree.content.committedFrame)
+            XCTAssertNil(tree.text.committedFrame)
             // Reproduce the log's 175% display-scale allocation without
             // depending on the monitor used to run this test.
             let allocatedHeight = Double(Float(792 + 1 / 1.75))
@@ -220,9 +232,11 @@ final class WinUIFractionalAllocationTests: XCTestCase {
             XCTAssertEqual(tree.counts, counts,
                            "Arrange must prepare a SOUI panel's child plan without measuring that panel again")
             XCTAssertEqual(tree.measuresDuringArrange, 0)
-            XCTAssertEqual(tree.frame.desiredSize, desired,
+            XCTAssertEqual(tree.root.desiredSize, rootDesired)
+            XCTAssertEqual(tree.frame.desiredSize, childDesired,
                            "the parent's active Arrange must not replace its child's native measure result")
-            XCTAssertEqual(desired.height, 792)
+            XCTAssertEqual(tree.root.committedFrame?.height, allocatedHeight)
+            XCTAssertEqual(tree.root.laidOutFrame.height, allocatedHeight, accuracy: 0.001)
             let descendants: [WinUIView] = [tree.frame, tree.content, tree.text]
             for view in descendants {
                 XCTAssertEqual(view.laidOutFrame.height, allocatedHeight, accuracy: 0.001,

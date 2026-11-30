@@ -98,8 +98,31 @@ final class WinUICanvasView: WinUIView {
         return made == 1 ? Size(width: measured.0, height: measured.1) : .zero
     }
 
+    override var retainsHitSurfaceWhenDisabled: Bool { true }
+
+    var canvasEnabled: Bool { swiftomniui_winui_canvas_enabled(handle) }
+
+    override func setEnabled(_ enabled: Bool) {
+        swiftomniui_winui_canvas_set_enabled(handle, enabled)
+        super.setEnabled(enabled)
+    }
+
+    private var takesCanvasInput: Bool {
+        canvasEnabled && swiftomniui_winui_canvas_hit_testable(handle)
+    }
+
+    override func heard(_ input: HeardInput) {
+        if case .pointer(let event, _) = input, event == .pointerExited {
+            // Let a previously delivered hover end when its surface stops taking input.
+        } else if !takesCanvasInput {
+            return
+        }
+        super.heard(input)
+    }
+
     /// A press on the canvas at `point`, in its phase: 0 pressed, 1 dragged, 2 released.
     func pressed(phase: Int32, at point: Point) {
+        guard takesCanvasInput else { return }
         switch phase {
         case 0: onPressed?(point)
         case 1: onDragged?(point)

@@ -1,0 +1,99 @@
+# revision 1.1
+ActivityIndicator.pinchUpdated: ✅
+Button.tapCount: ✅
+Button.tapGesture: ✅
+Canvas.canDrag: not realized
+Canvas.dragStarting: not realized
+Canvas.dragText: not realized
+Canvas.dropCompleted: not realized
+Canvas.frameChanged: ✅
+Canvas.horizontalAlignment: ✅
+Canvas.verticalAlignment: ✅
+CheckBox.panYChannel: ✅
+ColorPicker.allowDrop: not realized
+ColorPicker.frameChanged: ✅
+ColorPicker.gridColumn: ✅
+ColorPicker.gridRow: ✅
+DatePicker.canDrag: not realized
+DatePicker.dragStarting: not realized
+DatePicker.dragText: not realized
+DatePicker.dropCompleted: not realized
+DatePicker.frameChanged: ✅
+DatePicker.horizontalAlignment: ✅
+DatePicker.verticalAlignment: ✅
+Ellipse.panYChannel: ✅
+Grid.allowDrop: not realized
+Grid.frameChanged: ✅
+Grid.gridColumn: ✅
+Grid.gridRow: ✅
+HStack.tapCount: ✅
+HStack.tapGesture: ✅
+Image.canDrag: not realized
+Image.dragStarting: not realized
+Image.dragText: not realized
+Image.dropCompleted: not realized
+Image.frameChanged: ✅
+Image.horizontalAlignment: ✅
+Image.verticalAlignment: ✅
+Line.pinchUpdated: ✅
+List.panYChannel: ✅
+Map.tapCount: not realized
+Map.tapGesture: not realized
+Path.panYChannel: ✅
+Picker.panYChannel: ✅
+Polygon.allowDrop: not realized
+Polygon.frameChanged: ✅
+Polygon.gridColumn: ✅
+Polygon.gridRow: ✅
+Polyline.pinchUpdated: ✅
+PositionIndicator.tapCount: not realized
+PositionIndicator.tapGesture: not realized
+ProgressBar.canDrag: not realized
+ProgressBar.dragStarting: not realized
+ProgressBar.dragText: not realized
+ProgressBar.dropCompleted: not realized
+ProgressBar.frameChanged: ✅
+ProgressBar.horizontalAlignment: ✅
+ProgressBar.verticalAlignment: ✅
+RadioButton.panYChannel: ✅
+Rectangle.allowDrop: not realized
+Rectangle.frameChanged: ✅
+Rectangle.gridColumn: ✅
+Rectangle.gridRow: ✅
+ScrollView.pinchUpdated: ✅
+SearchField.tapCount: ✅
+SearchField.tapGesture: ✅
+Slider.canDrag: not realized
+Slider.dragStarting: not realized
+Slider.dragText: not realized
+Slider.dropCompleted: not realized
+Slider.frameChanged: ✅
+Slider.horizontalAlignment: ✅
+Slider.verticalAlignment: ✅
+Stepper.panYChannel: ✅
+Switch.allowDrop: not realized
+Switch.frameChanged: ✅
+Switch.gridColumn: ✅
+Switch.gridRow: ✅
+Text.allowDrop: not realized
+Text.frameChanged: ✅
+Text.gridColumn: ✅
+Text.gridRow: ✅
+TextEditor.pinchUpdated: ✅
+TextField.tapCount: ✅
+TextField.tapGesture: ✅
+TimePicker.canDrag: not realized
+TimePicker.dragStarting: not realized
+TimePicker.dragText: not realized
+TimePicker.dropCompleted: not realized
+TimePicker.frameChanged: ✅
+TimePicker.horizontalAlignment: ✅
+TimePicker.verticalAlignment: ✅
+TitleBar.panYChannel: not realized
+VStack.allowDrop: not realized
+VStack.frameChanged: ✅
+VStack.gridColumn: ✅
+VStack.gridRow: ✅
+WebView.pinchUpdated: not realized
+ZStack.tapCount: ✅
+ZStack.tapGesture: ✅

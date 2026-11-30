@@ -22,7 +22,7 @@ extension ModifiableElement {
         _ handler: @escaping EventHandler
     ) -> Modified {
         addHandler(event) {
-            guard MemberValues.carried(EventBuffer.current, by: event.name) != nil else { return }
+            guard MemberValues.carried(EventBuffer.voidPayload(for: event.token), by: event.name) != nil else { return }
 
             try await handler()
         }

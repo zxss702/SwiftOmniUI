@@ -194,11 +194,17 @@ extension View {
     // MARK: Scroll
 
     /// Handles trackpad or mouse-wheel scrolling over the view on WinUI and GTK.
-    /// The delta is in logical points, positive to the right and down. A discrete
-    /// wheel step is 40 points. Momentum is excluded where the platform identifies it.
+    /// The delta is in logical points. On WinUI the horizontal component is
+    /// negated relative to the native scroll offset; otherwise right and down are
+    /// positive. A discrete wheel step is 40 points. Momentum is excluded where
+    /// the platform identifies it.
     public func onScrollDelta(perform action: @escaping (CGSize) -> Void) -> some View {
         hearing(ViewContract.scrollDelta) { delta in
+            #if os(Windows)
+            action(CGSize(width: -delta.x, height: delta.y))
+            #else
             action(CGSize(width: delta.x, height: delta.y))
+            #endif
         }
     }
 
