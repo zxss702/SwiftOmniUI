@@ -183,10 +183,9 @@ when pushing and from the left when going back. The frame's
 diff pages, uses the same path. Initial presentation and reduced-motion
 navigation use a suppressed transition.
 
-The toolbar updates when the navigation frame accepts the new page. The title
-and subtitle each have their own native `Frame.ContentTransitions`; a word only
-slides when that word changes, and it keeps its previous width while the slide
-finishes. Added and removed commands fade, and retained commands keep their
+The toolbar updates when the navigation frame accepts the new page. Its native
+title and subtitle update without sliding, in columns the system can use to drag
+the window. Added and removed commands fade, and retained commands keep their
 native controls.
 
 The Frame's clipped viewport extends vertically by inherited unsafe
