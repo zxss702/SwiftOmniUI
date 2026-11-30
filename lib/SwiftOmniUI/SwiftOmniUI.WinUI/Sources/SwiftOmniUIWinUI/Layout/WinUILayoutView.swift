@@ -29,7 +29,9 @@ class WinUILayoutView: WinUIView {
     private var hasNativeMeasurement = false
     private var hasNativeArrangement = false
 
-    override var requiresNativeMeasureInvalidation: Bool { hasNativeMeasurement }
+    override var requiresNativeMeasureInvalidation: Bool {
+        isLayoutOnly ? (nearestNativeHost?.requiresNativeMeasureInvalidation ?? false) : hasNativeMeasurement
+    }
 
     override func beganNativeMeasure() {
         // Set this before arithmetic runs: a write made inside the first
@@ -141,6 +143,34 @@ class WinUILayoutView: WinUIView {
         layoutPlans.removeAll(keepingCapacity: true)
     }
 
+    var canRecycleFlattenedLayout: Bool {
+        isLayoutOnly && canRecycleBase && rootSafeAreaContext == nil
+            && !hasPathClip && boxView == nil && heldBox == nil
+            && box.fill == nil && box.stroke == nil && !box.clips
+            && attachedChildren.isEmpty && !hasNativeMeasurement && !hasNativeArrangement
+    }
+
+    func resetLayoutForRecycle() {
+        items.removeAll(keepingCapacity: true)
+        itemMeasurementRevisions.removeAll(keepingCapacity: true)
+        measurements.invalidate()
+        layoutPlans.removeAll(keepingCapacity: true)
+        activeLayoutPlan = nil
+        proposedSizes.removeAll(keepingCapacity: true)
+        lastSizingWidth = nil
+        lastSizingHeight = nil
+        hasSizing = false
+        hadSwiftAllocation = false
+        allocatedBounds = Rect(0, 0, 0, 0)
+        preparingBounds = nil
+        measurementHeight = nil
+        pendingChildren = nil
+        nativeArrangePending = false
+        hasDetachedRecycledChild = false
+        direction = .leftToRight
+        resetLayoutOnlyForPool()
+    }
+
     /// Arithmetic probes do not select the native subtree's layout proposal.
     static var queryingSize = 0
 
@@ -173,10 +203,12 @@ class WinUILayoutView: WinUIView {
     private var clipCommands: [Double]?
     private var clipEvenOdd = false
     private var pathClip: SwiftOmniUIObjectRef?
+    var hasPathClip: Bool { clipCommands != nil || pathClip != nil }
 
     isolated deinit { if let pathClip { swiftomniui_winui_release(pathClip) } }
 
     func setPathClip(_ commands: [Double]?, evenOdd: Bool) {
+        if commands != nil, isLayoutOnly { setLayoutOnly(false) }
         guard commands != clipCommands || evenOdd != clipEvenOdd else { return }
         clipCommands = commands
         clipEvenOdd = evenOdd
@@ -204,6 +236,11 @@ class WinUILayoutView: WinUIView {
     /// The elements the panel holds, in the order it draws them, back to front.
     private(set) var attachedChildren: [WinUIView] = []
     private var heldBox: WinUIShapeView?
+    private var hasDetachedRecycledChild = false
+
+    func noteRecycledChildDetached() {
+        hasDetachedRecycledChild = true
+    }
     private var nativeArrangePending = false
     private(set) var allocatedBounds = Rect(0, 0, 0, 0)
     private var preparingBounds: Rect?
@@ -244,6 +281,7 @@ class WinUILayoutView: WinUIView {
         for item in items where item.view.placingLayout !== self {
             item.view.placingLayout = self
         }
+        if isLayoutOnly, items.contains(where: \.departing) { setLayoutOnly(false) }
         if !sameArrangement { holdChildren() }
         itemMeasurementRevisions = items.map { $0.view.parentMeasurementRevision }
         invalidateMeasurements()
@@ -261,13 +299,57 @@ class WinUILayoutView: WinUIView {
         invalidateMeasurements()
     }
 
+    /// Whether this layout is a plain Swift-arranged panel that can host
+    /// flattened (`isLayoutOnly`) descendant containers by lifting their native
+    /// children into its own XAML Panel at accumulated coordinates.
+    var canHostFlattenedChildren: Bool { false }
+
     /// The views the panel holds, in the order it draws them: every child's, unless a layout shows fewer.
     func heldViews() -> [WinUIView] {
         items.map(\.view)
     }
 
+    override func layoutOnlyChanged() {
+        if isLayoutOnly {
+            if !attachedChildren.isEmpty || heldBox != nil {
+                if WinUIView.arranging == 0, WinUIView.measuring == 0 {
+                    holdNativeChildren([])
+                    let previous = attachedChildren
+                    attachedChildren = []
+                    heldBox = nil
+                    for view in previous { view.nativeParentChanged() }
+                } else {
+                    setChildren([])
+                }
+            }
+        } else {
+            holdChildren()
+        }
+    }
+
+    /// Recursively collects the real native views contributed by `proposed`
+    /// in exact back-to-front drawing order, lifting children out of any
+    /// flattened (`isLayoutOnly`) pure layout containers.
+    private func flattenedNativeViews(from proposed: [WinUIView]) -> [WinUIView] {
+        var result: [WinUIView] = []
+        result.reserveCapacity(proposed.count)
+        for view in proposed {
+            guard allowsNativeSafeBars || view.nativeSafeBarOwner == nil else { continue }
+            if !view.isLayoutOnly {
+                result.append(view)
+            } else if let layout = view as? WinUILayoutView {
+                result.append(contentsOf: layout.flattenedNativeViews(from: layout.heldViews()))
+            }
+        }
+        return result
+    }
+
     /// Holds the views this layout shows now.
     func holdChildren() {
+        if isLayoutOnly {
+            placingLayout?.holdChildren()
+            return
+        }
         setChildren(heldViews())
     }
 
@@ -275,11 +357,12 @@ class WinUILayoutView: WinUIView {
     var allowsNativeSafeBars = false
 
     func setChildren(_ proposed: [WinUIView]) {
-        let views = proposed.filter { !$0.isLayoutOnly && (allowsNativeSafeBars || $0.nativeSafeBarOwner == nil) }
+        let views = isLayoutOnly ? [] : flattenedNativeViews(from: proposed)
         let childrenChanged = views.count != attachedChildren.count || !zip(views, attachedChildren).allSatisfy({ $0 === $1 })
+        let needsNativeSync = hasDetachedRecycledChild
         // Compare before deferring: an unchanged proposal completes no work,
         // and a return to the mounted list cancels an older pending replacement.
-        guard boxView !== heldBox || childrenChanged else {
+        guard boxView !== heldBox || childrenChanged || needsNativeSync else {
             pendingChildren = nil
             return
         }
@@ -292,12 +375,13 @@ class WinUILayoutView: WinUIView {
                 self.childrenCommitPending = false
                 let children = self.pendingChildren
                 self.pendingChildren = nil
-                guard !self.isDetached, let children else { return }
+                guard !self.isDetached, !self.isPooled, let children else { return }
                 self.setChildren(children)
             }
             return
         }
         pendingChildren = nil
+        hasDetachedRecycledChild = false
 
         let handles: [SwiftOmniUIObjectRef?] = (boxView.map { [$0.presentationHandle] } ?? []) + views.map(\.presentationHandle)
         let previous = attachedChildren
@@ -318,18 +402,45 @@ class WinUILayoutView: WinUIView {
             if previous[0] !== views[0] {
                 previous[0].nativeParentChanged()
                 views[0].nativeParentChanged()
+            } else if needsNativeSync {
+                views[0].nativeParentChanged()
             }
         } else {
-            let previousNumbers = Set(previous.map(\.number))
-            let nextNumbers = Set(views.map(\.number))
-            for view in previous where !nextNumbers.contains(view.number) { view.nativeParentChanged() }
-            for view in views where !previousNumbers.contains(view.number) { view.nativeParentChanged() }
+            var prefix = 0
+            let limit = min(previous.count, views.count)
+            while prefix < limit && previous[prefix] === views[prefix] { prefix += 1 }
+            var oldEnd = previous.count
+            var newEnd = views.count
+            while oldEnd > prefix && newEnd > prefix && previous[oldEnd - 1] === views[newEnd - 1] {
+                oldEnd -= 1
+                newEnd -= 1
+            }
+            if prefix == oldEnd && prefix == newEnd {
+                if needsNativeSync {
+                    for view in views { view.nativeParentChanged() }
+                }
+            } else if prefix == oldEnd {
+                for index in prefix..<newEnd { views[index].nativeParentChanged() }
+            } else if prefix == newEnd {
+                for index in prefix..<oldEnd { previous[index].nativeParentChanged() }
+            } else {
+                var previousNumbers = Set<Int64>(minimumCapacity: oldEnd - prefix)
+                for index in prefix..<oldEnd { previousNumbers.insert(previous[index].number) }
+                var nextNumbers = Set<Int64>(minimumCapacity: newEnd - prefix)
+                for index in prefix..<newEnd { nextNumbers.insert(views[index].number) }
+                for index in prefix..<oldEnd where !nextNumbers.contains(previous[index].number) {
+                    previous[index].nativeParentChanged()
+                }
+                for index in prefix..<newEnd where !previousNumbers.contains(views[index].number) {
+                    views[index].nativeParentChanged()
+                }
+            }
         }
         attachedChildren = views
         heldBox = boxView
         // Native content must be attached before its size is queried again.
         // Invalidate on an actual child change, never on a deferred no-op.
-        if childrenChanged { invalidateMeasurements() }
+        if childrenChanged || needsNativeSync { invalidateMeasurements() }
         invalidateArrange()
     }
 
@@ -372,13 +483,18 @@ class WinUILayoutView: WinUIView {
             if boxView?.isEllipse != ellipse { boxView = WinUIShapeView(ellipse: ellipse) }
             boxView?.paint(radius: outline.relay.radius, fill: fill, stroke: stroke, width: width)
         }
+        if (boxView != nil || box.clips), isLayoutOnly { setLayoutOnly(false) }
         // A brush/outline update must preserve the newest structural proposal,
         // including children waiting for the native layout pass to finish.
-        setChildren(pendingChildren ?? attachedChildren)
+        if !isLayoutOnly { setChildren(pendingChildren ?? attachedChildren) }
     }
 
     /// Asks WinUI to arrange the children again: a place in the air lands in the pass it asks for.
     func invalidateArrange() {
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateArrange()
+            return
+        }
         // A new panel already owes XAML its first Arrange. Initial properties
         // and child attachment need no extra queued native invalidation per
         // wrapper in a lazy row. Once Arrange begins, writes can request the
@@ -481,7 +597,9 @@ class WinUILayoutView: WinUIView {
         // here also dirties an ancestor that may currently be arranging us.
         nativePreparationDepth += 1
         defer { nativePreparationDepth -= 1 }
-        super.prepareMeasure(width: width, height: height)
+        if !isLayoutOnly {
+            super.prepareMeasure(width: width, height: height)
+        }
         if hasNativeProposals {
             let needsPrepare: Bool
             if !hasSizing || lastSizingWidth != proposal.width || lastSizingHeight != proposal.height {
@@ -899,6 +1017,32 @@ class WinUILayoutView: WinUIView {
             }
             boxView?.layout(backgroundBounds(in: bounds))
             writeCut(width: width, height: height)
+            arrange(in: room)
+            holdDeparting()
+        }
+    }
+
+    /// Arranges a flattened (`isLayoutOnly`) container directly inside its
+    /// nearest native host's Arrange pass, without any XAML ArrangeOverride.
+    func arrangeFlattened(in bounds: Rect) {
+        let bounds = Self.nativeRect(bounds)
+        withNativeArrange {
+            allocatedBounds = bounds
+            let room = activeArrangementRoom(in: bounds)
+            let previousHeight = measurementHeight
+            measurementHeight = room.height
+            let previousPlan = activeLayoutPlan
+            defer {
+                measurementHeight = previousHeight
+                activeLayoutPlan = previousPlan
+                isArrangingPresentation = false
+            }
+            if hasNativeProposals {
+                activeLayoutPlan = prepareLayoutPlan(in: room, for: .allocation)
+                lastSizingWidth = room.width
+                lastSizingHeight = room.height
+                hasSizing = true
+            }
             arrange(in: room)
             holdDeparting()
         }

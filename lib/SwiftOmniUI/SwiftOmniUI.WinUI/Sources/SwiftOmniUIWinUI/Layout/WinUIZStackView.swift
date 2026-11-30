@@ -9,6 +9,13 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/drawing.md#a-placed-child
 @MainActor
 class WinUIZStackView: WinUITravellingLayout {
+    override var canHostFlattenedChildren: Bool { isLayoutOnly }
+
+    override func layoutOnlyChanged() {
+        super.layoutOnlyChanged()
+        holdInDrawingOrder()
+    }
+
     /// Local insets on every edge own a material behind the bar, above the
     /// scrolling base. Window markers join the shared native material region.
     private var safeAreaBackground: WinUIView?
@@ -141,15 +148,31 @@ class WinUIZStackView: WinUITravellingLayout {
         return proposals
     }
 
-    /// Generic `.background {}` content is a decoration, so it does not take
-    /// part in the base view's size. Its drawing rectangle still follows the
-    /// base into the inherited safe-area strips.
-    private func placesWithBackgroundSafeArea(in bounds: Rect) -> [Rect?] {
+    private func decorationRoom(for item: WinUILayoutItem, in room: Rect) -> Rect? {
+        if item.element?.bool(.backgroundExtendsSafeArea) == true {
+            return layoutSafeArea(in: room).bounds
+        }
+        guard item.values.isLayoutDecoration, let ignores = item.element?.ignoresSafeArea else { return nil }
+        // The base can be placed in the safe allocation while this layer opts
+        // into an inherited strip. Resolve that edge before aligning the layer.
+        let context = layoutSafeArea(in: room)
+        let safe = context.safe
+        let extended = context.ignoring(ignores).safe
+        let x = extended.x < safe.x ? min(room.x, extended.x) : room.x
+        let y = extended.y < safe.y ? min(room.y, extended.y) : room.y
+        let right = extended.x + extended.width
+        let bottom = extended.y + extended.height
+        let maxX = right > safe.x + safe.width ? max(room.x + room.width, right) : room.x + room.width
+        let maxY = bottom > safe.y + safe.height ? max(room.y + room.height, bottom) : room.y + room.height
+        return Rect(x, y, maxX - x, maxY - y)
+    }
+
+    private func placesWithDecorationSafeArea(in bounds: Rect) -> [Rect?] {
         var places = ZStackArithmetic.places(of: items, in: bounds, padding: padding, direction: direction)
-        let extended = layoutSafeArea(in: bounds).bounds
-        for index in items.indices where items[index].element?.bool(.backgroundExtendsSafeArea) == true {
+        for index in items.indices {
+            guard let room = decorationRoom(for: items[index], in: bounds) else { continue }
             places[index] = ZStackArithmetic.places(
-                of: [items[index]], in: bounds, decorationRoom: extended,
+                of: [items[index]], in: bounds, decorationRoom: room,
                 padding: padding, direction: direction).first ?? places[index]
         }
         return places
@@ -182,15 +205,12 @@ class WinUIZStackView: WinUITravellingLayout {
             }
             guard let view = proposal.view, let item = byView[view.number] else { continue }
             let place: Rect
-            if item.element?.bool(.backgroundExtendsSafeArea) == true {
-                let room = useAllocatedDecorations ? allocatedBounds : bounds
+            let room = useAllocatedDecorations ? allocatedBounds : bounds
+            if item.element?.bool(.backgroundExtendsSafeArea) == true
+                || (insetEdge == nil && useAllocatedDecorations && item.values.isLayoutDecoration) {
                 place = ZStackArithmetic.places(
-                    of: [item], in: room, decorationRoom: layoutSafeArea(in: room).bounds,
+                    of: [item], in: room, decorationRoom: decorationRoom(for: item, in: room),
                     padding: padding, direction: direction).first.flatMap { $0 } ?? proposal.place
-            } else if insetEdge == nil, useAllocatedDecorations, item.values.isLayoutDecoration,
-               let decorated = ZStackArithmetic.places(
-                of: [item], in: allocatedBounds, padding: padding, direction: direction).first ?? nil {
-                place = decorated
             } else {
                 // An inset bar's proposal already accounts for the inherited safe edge.
                 place = proposal.place
@@ -251,7 +271,7 @@ class WinUIZStackView: WinUITravellingLayout {
                 return nil
             }
         }
-        return placesWithBackgroundSafeArea(in: bounds)
+        return placesWithDecorationSafeArea(in: bounds)
     }
 
     /// An animated placement still needs the current inset as layout input.
@@ -279,6 +299,10 @@ class WinUIZStackView: WinUITravellingLayout {
     /// Draws the children back to front as the run ranks them, or in their order without one - the order a click
     /// reaches them in too, with nothing moved and nothing laid out again.
     private func holdInDrawingOrder() {
+        if isLayoutOnly {
+            for item in items { item.view.setZIndex(0) }
+            return
+        }
         if sourceElement?.safeAreaInsetEdge != nil {
             // Fixed inset chrome must stay above the scrolling branch even
             // when a lazy file list installs/reorders transition presenters.

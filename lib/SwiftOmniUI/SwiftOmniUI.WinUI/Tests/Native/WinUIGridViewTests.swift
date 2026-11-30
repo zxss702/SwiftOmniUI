@@ -47,6 +47,51 @@ final class WinUIGridViewTests: XCTestCase {
             }
         }
     }
+    func testEqualColumnsAlignButtonRowsWithWeekdayHeaders() throws {
+        try onUIThread {
+            let dayColumns = [[6], Array(0..<7), [0]]
+            let host = WinUIRenderer.running {
+                VStack(alignment: .leading, spacing: 2) {
+                    Grid {
+                        ForEach(0..<7) { column in
+                            Text("W\(column)").frame(maxWidth: .infinity).gridColumn(column)
+                        }
+                    }
+                    .columns(.fill, .fill, .fill, .fill, .fill, .fill, .fill)
+                    ForEach(dayColumns.indices, id: \.self) { row in
+                        Grid {
+                            ForEach(0..<7) { column in
+                                Group {
+                                    if dayColumns[row].contains(column) {
+                                        Button {} label: { Text("\(column)").frame(width: 21, height: 21) }
+                                    } else {
+                                        Color.clear.frame(height: 21).frame(maxWidth: .infinity)
+                                    }
+                                }
+                                .frame(height: 21)
+                                .gridColumn(column)
+                            }
+                        }
+                        .columns(.fill, .fill, .fill, .fill, .fill, .fill, .fill)
+                    }
+                }
+                .buttonStyle(.plain)
+                .frame(width: 210)
+            }
+            host.layOut()
+            let labels = host.views(WinUILabelView.self)
+            XCTAssertEqual(labels.count, 16)
+            guard labels.count == 16 else { return }
+            let centers = labels.map { $0.origin.x + $0.laidOutFrame.width / 2 }
+            for column in 0..<7 {
+                XCTAssertEqual(centers[column] - centers[0], Double(column) * 30, accuracy: 1)
+            }
+            for (day, column) in dayColumns.flatMap({ $0 }).enumerated() {
+                XCTAssertEqual(centers[day + 7], centers[column], accuracy: 1)
+            }
+        }
+    }
+
     @MainActor private static func checkDenseRowFramePlacement() {
         // Placement plans omit hidden children but retain source order. Check
         // lookup-free arrangement across holes and reordered retained views.

@@ -389,59 +389,7 @@
             }
         }
         if prefetch, !measureBeforeExpanding {
-            let visibleSpanRange = requestedRange(in: span, perRun: perRun, grid: grid)
-            var visible = requestedRange(in: demand ?? span, perRun: perRun, grid: grid)
-            // Never burst-build a screenful of UNMEASURED speculative rows beyond
-            // the visible span using the 44-DIP estimate (e.g. 7 tall Markdown
-            // tables = 400ms UI freeze). Only apply when `demand` overlaps `span`
-            // (continuous scroll lookahead), never to a disjoint jump destination.
-            let overlapsSpan = !visibleSpanRange.isEmpty
-                && visible.lowerBound < visibleSpanRange.upperBound
-                && visibleSpanRange.lowerBound < visible.upperBound
-            if physicalPrefetchDirection != nil, !visible.isEmpty, overlapsSpan, visible != visibleSpanRange {
-                let forward = visible.upperBound > visibleSpanRange.upperBound
-                let observed = nearbyMeasuredRunExtent(perRun: perRun, grid: grid, forward: forward,
-                                                       visible: visibleSpanRange)
-                let maxUnknown = observed >= 80 ? 1 : max(1, min(4, Int((max(0, prefetchStepDistance) / observed).rounded(.up))))
-                if visible.upperBound > visibleSpanRange.upperBound {
-                    let firstSpec = grid ? runs.location(of: visibleSpanRange.upperBound).run : visibleSpanRange.upperBound
-                    let lastSpec = grid ? runs.location(of: visible.upperBound - 1).run : visible.upperBound - 1
-                    var remaining = maxUnknown
-                    if firstSpec <= lastSpec {
-                        for run in firstSpec...lastSpec {
-                            let known = grid ? runs.hasMeasurement(for: run)
-                                : extents.hasMeasurement(for: identities[run])
-                            if !known {
-                                remaining -= 1
-                                if remaining == 0 {
-                                    let cap = grid ? runs.start(of: run + 1, items: identities.count) : run + 1
-                                    visible = visible.lowerBound..<min(visible.upperBound, cap)
-                                    break
-                                }
-                            }
-                        }
-                    }
-                }
-                if visible.lowerBound < visibleSpanRange.lowerBound {
-                    let firstSpec = grid ? runs.location(of: visible.lowerBound).run : visible.lowerBound
-                    let lastSpec = grid ? runs.location(of: visibleSpanRange.lowerBound - 1).run : visibleSpanRange.lowerBound - 1
-                    var remaining = maxUnknown
-                    if firstSpec <= lastSpec {
-                        for run in stride(from: lastSpec, through: firstSpec, by: -1) {
-                            let known = grid ? runs.hasMeasurement(for: run)
-                                : extents.hasMeasurement(for: identities[run])
-                            if !known {
-                                remaining -= 1
-                                if remaining == 0 {
-                                    let cap = grid ? runs.start(of: run, items: identities.count) : run
-                                    visible = max(visible.lowerBound, cap)..<visible.upperBound
-                                    break
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            let visible = requestedRange(in: demand ?? span, perRun: perRun, grid: grid)
             let target = !wanted.isEmpty && lower < upper
                 ? prefetchRequestedRange(demand: demand ?? span, target: realize,
                                          perRun: perRun, grid: grid) : 0..<0

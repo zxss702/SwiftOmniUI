@@ -8,6 +8,8 @@
 /// Design: docs/design/host/animation.md#layout-animation
 @MainActor
 class WinUITravellingLayout: WinUILayoutView {
+    override var canHostFlattenedChildren: Bool { true }
+
     /// Where the children travel to their places.
     let places = TravellingPlaces()
 

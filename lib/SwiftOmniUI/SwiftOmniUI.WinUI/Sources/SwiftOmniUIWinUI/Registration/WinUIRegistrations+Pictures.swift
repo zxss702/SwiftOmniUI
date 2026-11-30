@@ -7,7 +7,7 @@
 extension WinUIRegistrations {
     /// A picture from the application's folder, and the box of colour beside it.
     static func pictures(_ registry: Registry<WinUIView>) {
-        registry.add(ImageContract.self, create: { _ in WinUIImageView() }) { image in
+        registry.add(ImageContract.self, create: { _ in WinUIRecyclePool.dequeueImage() }) { image in
             image.applies([
                 ImageContract.source, ImageElementContract.aspect, ImageContract.isResizable,
                 FontElementContract.fontSize, FontElementContract.fontTextStyle,

@@ -25,6 +25,18 @@ final class WinUIStackView: WinUITravellingLayout {
         super.init()
     }
 
+    override var canRecycle: Bool {
+        canRecycleFlattenedLayout && places.layoutMotion == nil
+    }
+
+    override func prepareForRecycle() {
+        super.prepareForRecycle()
+        spacing = nil
+        padding = EdgeInsets(0)
+        onConsumeTransition = nil
+        resetLayoutForRecycle()
+    }
+
     override func heldViews() -> [WinUIView] {
         let views = super.heldViews()
         guard !attachedChildren.isEmpty, items.contains(where: \.departing) else { return views }

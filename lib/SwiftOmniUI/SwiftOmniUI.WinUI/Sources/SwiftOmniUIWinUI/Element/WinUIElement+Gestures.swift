@@ -9,6 +9,7 @@
 extension WinUIElement {
     func configureGestures() {
         guard let view else { return }
+        if element.events.isEmpty && view.hearing.isEmpty { return }
         view.hear(element.hearing) { [weak self] heard in
             guard let self, let host else { return }
             element.hear(heard, in: host.runtime)

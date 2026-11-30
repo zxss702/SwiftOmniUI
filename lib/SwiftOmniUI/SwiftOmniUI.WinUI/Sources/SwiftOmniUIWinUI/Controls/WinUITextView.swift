@@ -64,7 +64,6 @@ class WinUITextView: WinUIView {
     /// resources. Loaded callbacks for one attachment share a pass, while a
     /// later attachment gets a fresh comparison against its current proposals.
     func nativeTextLoaded() {
-        invalidateTextLayout()
         attachmentGeneration &+= 1
         guard !loadedMeasurePending else { return }
         loadedMeasurePending = true
@@ -82,9 +81,14 @@ class WinUITextView: WinUIView {
                       label.sourceElement?.isDeparting != true,
                       label.measuredAttachmentGeneration != label.attachmentGeneration else { continue }
                 label.measuredAttachmentGeneration = label.attachmentGeneration
-                if label.refreshMeasurementsAfterAttachment(includingAttached: label.refreshesAttachedInlineMeasurements),
-                   let layout: WinUIView = label.placingLayout ?? label.nativeContentOwner {
-                    changedLayouts.append(layout)
+                let changed = label.refreshMeasurementsAfterAttachment(includingAttached: label.refreshesAttachedInlineMeasurements)
+                if changed {
+                    label.invalidateTextLayout()
+                    if let layout: WinUIView = label.placingLayout ?? label.nativeContentOwner {
+                        changedLayouts.append(layout)
+                    }
+                } else if label.onTextLayout != nil, label.textLayoutDirty || label.lastTextLayoutSize == nil {
+                    label.requestTextLayout()
                 }
             }
             if !changedLayouts.isEmpty {
@@ -95,7 +99,6 @@ class WinUITextView: WinUIView {
 
     var onTextLayout: ((TextLayoutReport) -> Void)? {
         didSet {
-            if oldValue == nil { prepareTextLayout() }
             requestTextLayout()
         }
     }
@@ -109,6 +112,29 @@ class WinUITextView: WinUIView {
         textLayoutRevision &+= 1
         textLayoutDirty = true
         requestTextLayout()
+    }
+
+    override func prepareForRecycle() {
+        onTextLayout = nil
+        textLayoutPending = false
+        lastTextLayoutSize = nil
+        textLayoutDirty = true
+        textLayoutAwaitingNative = false
+        textLayoutRevision &+= 1
+        loadedMeasurePending = false
+        measuredAttachmentGeneration = -1
+        bound = nil
+        setSelectable(false)
+        setLines(breaking: .wordWrap, maximum: nil)
+        setAlignment(horizontal: .start)
+        setDecorations([])
+        setLineHeight(nil)
+        setLineSpacing(0)
+        setLetterSpacing(0)
+        setTextFont(TextLook())
+        setForeground(nil)
+        setPadding(nil)
+        super.prepareForRecycle()
     }
 
     func prepareTextLayout() {
@@ -141,15 +167,16 @@ class WinUITextView: WinUIView {
         }
     }
 
+    static var hasPendingTextLayouts: Bool { !pendingTextLayouts.isEmpty }
+    static var deferredFrameCommit = false
+
     /// Reads all pending dirty text layouts in one straight pass and publishes
     /// them in a single transaction so preference readers rebuild once per batch.
     private static func flushTextLayouts() {
         let labels = Self.pendingTextLayouts
         Self.pendingTextLayouts.removeAll(keepingCapacity: true)
-        if let frames = WinUIRenderer.shared?.runtime.frames {
-            frames.laidOut()
-            if frames.hasPendingReports { frames.commitLayout() }
-        }
+        let hadDeferredFrame = Self.deferredFrameCommit
+        Self.deferredFrameCommit = false
         var reports: [(WinUITextView, UInt64, TextLayoutReport)] = []
         reports.reserveCapacity(labels.count)
         for held in labels {
@@ -160,12 +187,25 @@ class WinUITextView: WinUIView {
                 reports.append((label, label.textLayoutRevision, report))
             }
         }
-        guard !reports.isEmpty else { return }
+        guard !reports.isEmpty else {
+            if hadDeferredFrame, let host = WinUIRenderer.shared {
+                host.runtime.frames.laidOut()
+                host.commitSettledLayout()
+            }
+            return
+        }
         let publish = {
+            if let frames = WinUIRenderer.shared?.runtime.frames {
+                if hadDeferredFrame { frames.laidOut() }
+                if frames.hasPendingReports { frames.commitLayout() }
+            }
             let start = WinUITextView.textWorkObserver == nil ? 0 : WinUIFrameClock.monotonic()
             for (label, revision, report) in reports {
                 guard !label.isDetached, label.isAttached,
                       revision == label.textLayoutRevision else { continue }
+                if let element = label.sourceElement?.winUI, element.readsFrame {
+                    element.reportFrame()
+                }
                 label.onTextLayout?(report)
             }
             WinUITextView.textWorkObserver?("batch-publish", WinUIFrameClock.monotonic() - start)
@@ -177,13 +217,21 @@ class WinUITextView: WinUIView {
     private static var pendingTextLayouts: [PendingTextLayout] = []
     static var textWorkObserver: ((String, Double) -> Void)?
 
+    private var cachedPlainText: String?
+
+    func invalidateCachedPlainText() {
+        cachedPlainText = nil
+    }
+
     private func readTextLayout() -> TextLayoutReport? {
         guard textLayoutDirty, !isDetached, isAttached, onTextLayout != nil else { return nil }
-        let text = self.text
+        let text = cachedPlainText ?? self.text
         let count = text.utf16.count
+        let currentSize = committedFrame.map { LayoutSize(width: $0.width, height: $0.height) }
+            ?? LayoutSize(width: laidOutFrame.width, height: laidOutFrame.height)
         guard count > 0 else {
             textLayoutDirty = false
-            lastTextLayoutSize = LayoutSize(width: laidOutFrame.width, height: laidOutFrame.height)
+            lastTextLayoutSize = currentSize
             return TextLayoutReport(lines: [])
         }
         var rectangles = [Double](repeating: 0, count: count * 4)
@@ -200,7 +248,7 @@ class WinUITextView: WinUIView {
         // A delayed batch must not replace a newer native report with its estimate.
         textLayoutRevision &+= 1
         textLayoutDirty = false
-        lastTextLayoutSize = LayoutSize(width: laidOutFrame.width, height: laidOutFrame.height)
+        lastTextLayoutSize = currentSize
         var offset = 0, line = 0
         var last: Rect?
         var glyphs: [NativeTextLayout.Glyph] = []
@@ -242,14 +290,21 @@ class WinUITextView: WinUIView {
     }
 
     /// The words shown.
+    private var writtenSelectable = false
+    private var writtenLines = (wraps: true, maxLines: Int32(0), trims: true)
+    private var writtenHorizontalAlignment = TextAlignment.start
+    private var writtenDecorations = (underline: false, strikethrough: false)
+
     func setSelectable(_ selectable: Bool) {
+        guard selectable != writtenSelectable else { return }
+        writtenSelectable = selectable
         swiftomniui_winui_text_set_selectable(handle, selectable)
     }
 
     /// The words shown.
     func setText(_ text: String) {
+        cachedPlainText = text
         swiftomniui_winui_text_set_text(handle, text)
-        prepareTextLayout()
         discardMeasurementResults()
         invalidateTextLayout()
     }
@@ -298,27 +353,34 @@ class WinUITextView: WinUIView {
         let explicitlyUnlimited = maximum.map { $0 <= 0 } ?? false
         let trims = breaking.truncates || (breaking.wraps && !explicitlyUnlimited)
         wrapsWithoutLineLimit = breaking.wraps && explicitlyUnlimited && !trims
-        swiftomniui_winui_text_set_lines(
-            handle, breaking.wraps, Int32(lines ?? 0), trims)
+        let maxLines = Int32(lines ?? 0)
+        guard breaking.wraps != writtenLines.wraps || maxLines != writtenLines.maxLines || trims != writtenLines.trims else { return }
+        writtenLines = (breaking.wraps, maxLines, trims)
+        swiftomniui_winui_text_set_lines(handle, breaking.wraps, maxLines, trims)
         discardMeasurementResults()
         invalidateTextLayout()
     }
 
     /// Where the words stand across the label.
     func setAlignment(horizontal: TextAlignment) {
+        guard horizontal != writtenHorizontalAlignment else { return }
+        writtenHorizontalAlignment = horizontal
         swiftomniui_winui_text_set_alignment(handle, horizontal.rawValue)
         invalidateTextLayout()
     }
 
     /// The space between the letters, in DIPs.
     func setLetterSpacing(_ points: Double) {
+        guard look.letterSpacing != points else { return }
         look.letterSpacing = points
         writeSpacing()
     }
 
     /// The height of a line, as a multiple of the font's own; nil for the font's.
     func setLineHeight(_ multiple: Double?) {
-        look.lineHeight = multiple.flatMap { $0 > 0 ? $0 : nil }
+        let next = multiple.flatMap { $0 > 0 ? $0 : nil }
+        guard look.lineHeight != next else { return }
+        look.lineHeight = next
         writeSpacing()
     }
 
@@ -330,8 +392,11 @@ class WinUITextView: WinUIView {
 
     /// A line under the words, or through them.
     func setDecorations(_ decorations: TextDecorations?) {
-        swiftomniui_winui_text_set_decorations(
-            handle, decorations?.contains(.underline) == true, decorations?.contains(.strikethrough) == true)
+        let underline = decorations?.contains(.underline) == true
+        let strikethrough = decorations?.contains(.strikethrough) == true
+        guard underline != writtenDecorations.underline || strikethrough != writtenDecorations.strikethrough else { return }
+        writtenDecorations = (underline, strikethrough)
+        swiftomniui_winui_text_set_decorations(handle, underline, strikethrough)
     }
 
     /// The words stand at the size the place is bound for, whole, while the place travels.

@@ -73,6 +73,7 @@ struct WinUILazyCrossExtents {
 /// Design: docs/design/host/items.md#the-view-moving
 @MainActor
 class WinUILazyView: WinUITravellingLayout {
+    override var canHostFlattenedChildren: Bool { false }
     /// The direction the children stack in.
     let axis: StackArithmetic.Axis
 
@@ -397,7 +398,11 @@ class WinUILazyView: WinUITravellingLayout {
         }
         let sourceID = cells.element?.lazyRows.map(ObjectIdentifier.init)
         let sourceChanged = !hasMountedSource || mountedSourceID != sourceID
-        let now = Dictionary(items.map { ($0.0, $0.1) }, uniquingKeysWith: { first, _ in first })
+        var now: [String: WinUILayoutItem] = [:]
+        now.reserveCapacity(items.count)
+        for (identity, item) in items where now[identity] == nil {
+            now[identity] = item
+        }
         guard now.keys != mounted.keys || now.contains(where: {
             mounted[$0.key]?.arranges(like: $0.value) != true
         }) else {
@@ -415,7 +420,9 @@ class WinUILazyView: WinUITravellingLayout {
                 preparedRowCosts[identity] = nil
                 identitiesByView.removeValue(forKey: previous.view.number)
                 measurementRows.remove(identity)
-                swiftomniui_winui_scroller_anchor(previous.view.presentationHandle, false)
+                if !previous.view.isLayoutOnly {
+                    swiftomniui_winui_scroller_anchor(previous.view.presentationHandle, false)
+                }
                 if viewportAnchor == identity { viewportAnchor = nil }
                 pendingAnchors.remove(previous.view.number)
                 placedAnchors.remove(previous.view.number)
@@ -441,7 +448,9 @@ class WinUILazyView: WinUITravellingLayout {
             if mounted[item.identity]?.view !== item.item.view
                 || mounted[item.identity]?.departing != item.item.departing {
                 let view = item.item.view
-                swiftomniui_winui_scroller_anchor(view.presentationHandle, false)
+                if !view.isLayoutOnly {
+                    swiftomniui_winui_scroller_anchor(view.presentationHandle, false)
+                }
                 if viewportAnchor == item.identity { viewportAnchor = nil }
                 readyAnchors.remove(view.number)
                 placedAnchors.remove(view.number)
@@ -800,7 +809,7 @@ class WinUILazyView: WinUITravellingLayout {
         while true {
             let built = cells.built
             let before = grid ? cells.runs.revision : cells.extents.revision
-            if neighbours, let incoming, cells.requestedItemsAreCurrent, !needsRowMeasurements,
+            if neighbours, let fillTarget = demand ?? incoming, cells.requestedItemsAreCurrent, !needsRowMeasurements,
                !built.isEmpty {
                 let perRun = cells.window?.perRun ?? 1
                 let count = cells.runs.count(items: cells.orderedIdentities.count, perRun: perRun)
@@ -814,16 +823,14 @@ class WinUILazyView: WinUITravellingLayout {
                 }
                 let head = grid ? cells.runs.offset(of: first, count: count) : cells.offset(of: first)
                 let tail = grid ? cells.runs.offset(of: last + 1, count: count) : cells.offset(of: last + 1)
-                let viewportExtent = incoming.upperBound - incoming.lowerBound
-                let missingBefore = min(viewportExtent, max(0, head - incoming.lowerBound))
-                let missingAfter = min(viewportExtent, max(0, incoming.upperBound - tail))
-                let remaining = min(viewportExtent, missingBefore + missingAfter)
+                let targetExtent = fillTarget.upperBound - fillTarget.lowerBound
+                let missingBefore = min(targetExtent, max(0, head - fillTarget.lowerBound))
+                let missingAfter = min(targetExtent, max(0, fillTarget.upperBound - tail))
+                let remaining = min(targetExtent, missingBefore + missingAfter)
                 let observed = cells.measuredRunExtent(perRun: perRun, grid: grid,
                                                        forward: missingAfter >= missingBefore)
                 // Start with one measured run, then grow only as far as both
-                // nearby measured density and the still-unfilled viewport justify.
-                // This avoids one render/patch per tiny file row without
-                // constructing a provisional screenful of tall unknown cards.
+                // nearby measured density and the still-unfilled target justify.
                 expansionRuns = max(1, min(known, Int((remaining / observed).rounded(.up))))
             }
             let requestStarted = WinUIElement.workObserver == nil ? 0 : WinUIFrameClock.monotonic()
@@ -892,7 +899,7 @@ class WinUILazyView: WinUITravellingLayout {
             // first row or scroll jump exceeding 8ms must not flush one row and
             // leave the remaining visible pane white.
             if neighbours, !completingJump, WinUIFrameClock.monotonic() - loopStarted >= 8,
-               incoming.map({ hasBuiltVisibleWindow(in: $0) }) ?? true {
+               (demand ?? incoming).map({ hasBuiltVisibleWindow(in: $0) }) ?? true {
                 retell()
                 return
             }
@@ -933,29 +940,17 @@ class WinUILazyView: WinUITravellingLayout {
             observationLead: 0, acceleration: scrollAcceleration)
     }
 
-    /// Single definition of the immediate span that must be built and measured
-    /// in this turn before Arrange paints: the live visible viewport, plus the
-    /// immediate leading step while moving (including ScrollAnimationStarting).
+    /// Single definition of the immediate span that must be discovered and
+    /// measured in this frame before Arrange paints: the live visible viewport,
+    /// plus the predicted travel distance while moving.
     private func immediateDemandSpan(in rect: Rect, incoming: Range<Double>? = nil,
                                      realize: Range<Double>? = nil) -> Range<Double>? {
         let visible = incoming ?? windowSpan(in: rect)
         guard let visible else { return nil }
-        guard let direction = motionDirection,
+        guard scrollVelocity != 0, let direction = motionDirection,
               let targetRealize = realize ?? realizationSpan(in: rect) else { return visible }
-        let room = visible.upperBound - visible.lowerBound
-        let step: Double
-        if scrollVelocity != 0 {
-            step = max(abs(scrollVelocity) * displayInterval * 2.0, room * 0.25)
-        } else {
-            let announcedDistance: Double
-            if let scroll = watching, let end = scroll.scroller.finalOffset {
-                let start = scroll.scroller.standing.offset
-                announcedDistance = abs(axis == .vertical ? end.y - start.y : end.x - start.x)
-            } else {
-                announcedDistance = room * 0.5
-            }
-            step = min(room * 0.5, max(room * 0.25, announcedDistance))
-        }
+        let step = abs(predictedTravel)
+        guard step > 0 else { return visible }
         if direction == .plus {
             return visible.lowerBound..<min(targetRealize.upperBound, visible.upperBound + step)
         }
@@ -1283,15 +1278,23 @@ class WinUILazyView: WinUITravellingLayout {
     /// Retain the larger of adjacent samples so a cheap batch cannot immediately
     /// discard the preparation latency measured by the preceding batch.
     private func recordPreparationDuration(_ duration: Double, identities: Set<String>) {
-        latestPreparationDuration = max(duration, previousPreparationDuration)
-        previousPreparationDuration = duration
+        let count = max(1, identities.count)
+        let perRow = duration / Double(count)
+        // A large jump batch constructs dozens of rows at once; attributing
+        // that entire jump duration to every individual row inflates
+        // predictedTravel into a multi-viewport burst on the next scroll frame.
+        // Keep single-row costs (e.g. a heavy table) intact while scaling
+        // multi-row jump bursts down to an incremental batch estimate.
+        let incremental = count <= 4 ? duration : min(duration, perRow * 4)
+        latestPreparationDuration = max(incremental, previousPreparationDuration)
+        previousPreparationDuration = incremental
         // Two cheap paragraph batches must not erase the cost of a table still
         // in this window. The indexed maximum follows mounted rows only; it
         // neither scans all rows per frame nor keeps a historic worst case.
         for identity in identities where mounted[identity] != nil {
-            preparedRowCosts[identity] = duration
+            preparedRowCosts[identity] = perRow
         }
-        watching?.recordLazyPreparation(duration, on: axis)
+        watching?.recordLazyPreparation(incremental, on: axis)
     }
 
     private func observeScroll() {
@@ -1327,9 +1330,7 @@ class WinUILazyView: WinUITravellingLayout {
                 observeScroll()
             }
         }
-        // Replenish one physical frame's travel. A missed callback or a slow
-        // row changes the lead time, not permission to burst-build all of the
-        // distance consumed while that work blocked the dispatcher.
+        // Replenish one physical frame's travel for optional trailing/extra prefetch.
         cells.prefetchStepDistance = abs(scrollVelocity) * displayInterval
         // A native scroll notification records position only. Coalesce row
         // realization outside the ScrollPresenter's callback/layout stack.
@@ -1929,20 +1930,9 @@ final class WinUILazyStackView: WinUILazyView {
 
     override func tellWindow(_ span: Range<Double>, realize: Range<Double>, demand: Range<Double>?,
                              includesNeighbours: Bool, measureFromEnd: Bool) {
-        // Evaluate readiness against the visible `span` (clamped to `demand`),
-        // not the speculative leading edge of `demand`. Otherwise expanding
-        // `demand` during active scrolling flips `prefetch` to false, cancels
-        // LazyPrefetchQueue, and throttles realization to a single unknown row.
-        let visibleCheck: Range<Double>
-        if let demand {
-            let low = max(span.lowerBound, demand.lowerBound)
-            let high = min(span.upperBound, demand.upperBound)
-            visibleCheck = low < high ? low..<high : demand
-        } else {
-            visibleCheck = span
-        }
-        let prefetch = includesNeighbours && hasMountedWindow(in: visibleCheck)
-        cells.show(span, realize: prefetch ? realize : (demand ?? span), measureBeforeExpanding: !prefetch,
+        let targetCheck = demand ?? span
+        let prefetch = includesNeighbours && hasBuiltVisibleWindow(in: targetCheck) && hasMountedWindow(in: span)
+        cells.show(span, realize: prefetch ? realize : targetCheck, measureBeforeExpanding: !prefetch,
                    keeping: travellingIdentities, prefetch: prefetch, demand: demand, unknownRuns: expansionRuns,
                    retaining: includesNeighbours ? realize : nil, includesNeighbours: includesNeighbours,
                    measureFromEnd: measureFromEnd)
@@ -2183,16 +2173,9 @@ final class WinUILazyGridView: WinUILazyView {
 
     override func tellWindow(_ span: Range<Double>, realize: Range<Double>, demand: Range<Double>?,
                              includesNeighbours: Bool, measureFromEnd: Bool) {
-        let visibleCheck: Range<Double>
-        if let demand {
-            let low = max(span.lowerBound, demand.lowerBound)
-            let high = min(span.upperBound, demand.upperBound)
-            visibleCheck = low < high ? low..<high : demand
-        } else {
-            visibleCheck = span
-        }
-        let prefetch = hasMountedWindow(in: visibleCheck)
-        cells.show(span, perRun: perRun, grid: true, realize: prefetch ? realize : (demand ?? span),
+        let targetCheck = demand ?? span
+        let prefetch = hasBuiltVisibleWindow(in: targetCheck) && hasMountedWindow(in: span)
+        cells.show(span, perRun: perRun, grid: true, realize: prefetch ? realize : targetCheck,
                    measureBeforeExpanding: !prefetch, keeping: travellingIdentities,
                    prefetch: prefetch, demand: demand, unknownRuns: expansionRuns, retaining: realize)
     }

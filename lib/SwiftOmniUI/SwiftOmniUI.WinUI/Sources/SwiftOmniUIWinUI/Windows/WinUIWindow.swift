@@ -55,6 +55,8 @@ final class WinUIWindow {
 
     /// Whether the window was closed: what it tells after that is its closing's, and no one's to hear.
     private(set) var isClosed = false
+    /// Native view recycle pool strictly scoped to this window (never shared across windows or Flyout popovers).
+    let recyclePool = WinUIRecyclePool()
 
     init(transparent: Bool = false) {
         handle = swiftomniui_winui_window_make(titleBar.number, transparent)!
@@ -67,6 +69,7 @@ final class WinUIWindow {
     }
 
     isolated deinit {
+        recyclePool.drain()
         if !isClosed { swiftomniui_winui_window_set_safe_area_bars(handle, nil, 0) }
         for host in safeBars { host.releaseBar() }
         swiftomniui_winui_release(handle)
@@ -382,11 +385,13 @@ final class WinUIWindow {
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        recyclePool.drain()
         swiftomniui_winui_window_close(handle)
     }
 
     /// The window closed of WinUI's accord - the user closed it: what it tells after that is no one's to hear.
     func closed() {
         isClosed = true
+        recyclePool.drain()
     }
 }

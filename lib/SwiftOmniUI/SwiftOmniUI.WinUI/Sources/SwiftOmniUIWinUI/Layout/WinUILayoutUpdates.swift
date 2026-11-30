@@ -50,6 +50,14 @@ enum WinUILayoutUpdates {
         return invalidated.insert(view.number).inserted
     }
 
+    static func forget(_ view: WinUIView) {
+        let number = view.number
+        invalidated.remove(number)
+        pending.removeValue(forKey: number)
+        logicalWalks.remove(number)
+        nativeWalks.remove(number)
+    }
+
     /// Arithmetic has observed the preceding writes. A later write in this
     /// batch must invalidate the answer again, even when no XAML Measure ran.
     /// This does not consume or submit a pending native layout request.

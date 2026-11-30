@@ -8,7 +8,7 @@ extension WinUIRegistrations {
     /// A Text: a `TextBlock` in a `Border` - its words, how they break and stand across it and down it, the space
     /// between the letters and the lines, and what it is drawn over.
     static func text(_ registry: Registry<WinUIView>) {
-        registry.add(TextContract.self, create: { _ in WinUILabelView() }) { label in
+        registry.add(TextContract.self, create: { _ in WinUIRecyclePool.dequeueLabel() }) { label in
             label.applies(TextMembers.members) { view, values in applyText(view, values) }
             label.property(TextContract.selectable) { view, selectable in
                 view.setSelectable(selectable ?? false)

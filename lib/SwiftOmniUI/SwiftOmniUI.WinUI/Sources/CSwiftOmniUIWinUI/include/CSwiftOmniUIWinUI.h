@@ -518,6 +518,7 @@ int32_t swiftomniui_winui_navigation_set(
 void swiftomniui_winui_navigation_clear(SwiftOmniUIObjectRef panel);
 /// Extend the vertical clip into inherited unsafe chrome strips, keeping the column's horizontal clip.
 void swiftomniui_winui_navigation_set_vertical_outsets(SwiftOmniUIObjectRef panel, double top, double bottom);
+void swiftomniui_winui_detach_from_parent(SwiftOmniUIObjectRef handle);
 void swiftomniui_winui_panel_set_children(SwiftOmniUIObjectRef panel, SwiftOmniUIObjectRef const *children, int32_t count);
 
 /// A panel that redirects its live XAML source and mask through CompositionMaskBrush.
@@ -1019,6 +1020,11 @@ void swiftomniui_winui_scroller_invalidate_presenter(SwiftOmniUIObjectRef scroll
 /// Native vertical and horizontal ScrollMode values, in that order.
 void swiftomniui_winui_scroller_read_modes(SwiftOmniUIObjectRef scroller, int32_t *modes);
 
+/// Links a scroller (0), its header (1), or its ruler (2) by identity for native composition.
+void swiftomniui_winui_scroll_chrome(SwiftOmniUIObjectRef element, const char *id, int32_t role);
+void swiftomniui_winui_scroller_snap_stride(SwiftOmniUIObjectRef scroller, double x, double y);
+// Test seam: let ScrollPresenter choose a landing with its snap points enabled.
+bool swiftomniui_winui_scroller_request_snapped(SwiftOmniUIObjectRef scroller, double x, double y);
 /// Moves the scroller's view to `x`, `y` DIPs at once; the scroller keeps it within what it can reach, and says where
 /// it stands through `scrolled` once it has moved.
 void swiftomniui_winui_scroller_move(SwiftOmniUIObjectRef scroller, double x, double y, bool animated);

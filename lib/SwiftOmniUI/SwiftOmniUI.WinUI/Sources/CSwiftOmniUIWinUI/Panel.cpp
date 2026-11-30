@@ -120,24 +120,27 @@ namespace {
         return std::nullopt;
     }
 
+    enum class EdgeSyncResult { Unchanged, Synced, Fallback };
+
     // A moving lazy window normally drops children at one edge and adds them at
     // the other. Keep the overlapping projected UIElements attached. Comparing
     // projections here is intentional: their ABI interface pointers need not
     // be identical even when they refer to the same XAML element.
-    bool syncEdgeChildren(controls::Panel const &owner,
-                          winrt::Windows::Foundation::Collections::IVector<xaml::UIElement> const &items,
-                          std::vector<xaml::UIElement> const &held) {
+    EdgeSyncResult syncEdgeChildren(controls::Panel const &owner,
+                                    winrt::Windows::Foundation::Collections::IVector<xaml::UIElement> const &items,
+                                    std::vector<xaml::UIElement> const &held) {
         auto oldCount = items.Size();
         auto newCount = static_cast<uint32_t>(held.size());
         uint32_t prefix = 0;
         while (prefix < oldCount && prefix < newCount && items.GetAt(prefix) == held[prefix]) ++prefix;
+        if (prefix == oldCount && prefix == newCount) return EdgeSyncResult::Unchanged;
         if (prefix == std::min(oldCount, newCount)) {
             while (items.Size() > prefix) items.RemoveAtEnd();
             for (uint32_t index = prefix; index < newCount; ++index) {
                 detachFromForeignPanel(owner, held[index]);
                 items.Append(held[index]);
             }
-            return true;
+            return EdgeSyncResult::Synced;
         }
 
         uint32_t oldStart;
@@ -151,13 +154,13 @@ namespace {
             if (equal) {
                 // A transition can move a retained input to the other edge.
                 // Let the general reorder keep its native subtree attached.
-                if (auto focused = focusedChildIndex(owner); focused && *focused < oldStart) return false;
+                if (auto focused = focusedChildIndex(owner); focused && *focused < oldStart) return EdgeSyncResult::Fallback;
                 for (uint32_t index = 0; index < oldStart; ++index) items.RemoveAt(0);
                 for (uint32_t index = overlap; index < newCount; ++index) {
                     detachFromForeignPanel(owner, held[index]);
                     items.Append(held[index]);
                 }
-                return true;
+                return EdgeSyncResult::Synced;
             }
         }
 
@@ -172,17 +175,17 @@ namespace {
                     if (items.GetAt(index) != held[offset + index]) { equal = false; break; }
                 }
                 if (equal) {
-                    if (auto focused = focusedChildIndex(owner); focused && *focused >= overlap) return false;
+                    if (auto focused = focusedChildIndex(owner); focused && *focused >= overlap) return EdgeSyncResult::Fallback;
                     while (items.Size() > overlap) items.RemoveAtEnd();
                     for (uint32_t index = offset; index > 0; --index) {
                         detachFromForeignPanel(owner, held[index - 1]);
                         items.InsertAt(0, held[index - 1]);
                     }
-                    return true;
+                    return EdgeSyncResult::Synced;
                 }
             }
         }
-        return false;
+        return EdgeSyncResult::Fallback;
     }
 
     void removeUnused(winrt::Windows::Foundation::Collections::IVector<xaml::UIElement> const &items,
@@ -639,6 +642,29 @@ extern "C" void swiftomniui_winui_masked_panel_clear(SwiftOmniUIObjectRef handle
     }
 }
 
+extern "C" void swiftomniui_winui_detach_from_parent(SwiftOmniUIObjectRef handle) {
+    try {
+        if (!handle) return;
+        auto child = as<xaml::UIElement>(handle);
+        auto parent = xaml::Media::VisualTreeHelper::GetParent(child);
+        if (!parent) return;
+        if (auto panel = parent.try_as<controls::Panel>()) {
+            uint32_t index;
+            if (panel.Children().IndexOf(child, index)) panel.Children().RemoveAt(index);
+            return;
+        }
+        if (auto border = parent.try_as<controls::Border>()) {
+            if (border.Child() == child) border.Child(nullptr);
+            return;
+        }
+        if (auto content = parent.try_as<controls::ContentControl>()) {
+            if (auto current = content.Content().try_as<xaml::UIElement>(); current == child) content.Content(nullptr);
+        }
+    } catch (...) {
+        report("detaching a recycled view from its parent");
+    }
+}
+
 extern "C" void swiftomniui_winui_panel_set_children(
     SwiftOmniUIObjectRef panel, SwiftOmniUIObjectRef const *children, int32_t count
 ) {
@@ -648,12 +674,13 @@ extern "C" void swiftomniui_winui_panel_set_children(
         std::vector<xaml::UIElement> held;
         held.reserve(count);
         for (int32_t index = 0; index < count; ++index) held.push_back(as<xaml::UIElement>(children[index]));
-        if (sameChildren(items, held)) return;
         // A lazy window usually changes at its edges. Keep the intersecting
         // UIElements attached, preserving their native state and composition.
         // Only inserted elements can belong to another panel. Querying native
         // parents for the retained window repeats work for every dense row.
-        if (!syncEdgeChildren(owner, items, held)) {
+        auto sync = syncEdgeChildren(owner, items, held);
+        if (sync == EdgeSyncResult::Unchanged) return;
+        if (sync == EdgeSyncResult::Fallback) {
             removeUnused(items, held);
             insertInOrder(items, held, owner);
         }

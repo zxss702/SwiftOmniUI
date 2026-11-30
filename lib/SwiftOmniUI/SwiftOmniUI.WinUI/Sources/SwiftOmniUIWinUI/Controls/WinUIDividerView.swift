@@ -15,7 +15,8 @@ final class WinUIDividerView: WinUIView {
 
     /// The separator takes its allocated room without adding an intrinsic size to the containing stack.
     override func measure(width: Double?, height: Double?) -> LayoutSize {
-        _ = super.measure(width: 0, height: 0)
         return LayoutSize(width: 0, height: 0)
     }
+
+    override func prepareMeasure(width: Double, height: Double? = nil) {}
 }

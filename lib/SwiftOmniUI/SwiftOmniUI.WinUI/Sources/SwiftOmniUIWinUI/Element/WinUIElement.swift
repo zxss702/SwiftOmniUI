@@ -24,6 +24,32 @@ final class WinUIElement: NativeElement {
     /// Whether the view was last given a context menu, and whether its menu changed in this patch.
     var hadContextMenu = false
     var contextMenuChanged = false
+    var scrollGeometryReportPending = false
+    private var isFollowingFrame = false
+    private var subtreeBlocksFlattening = false
+    private var cachedInContextMenu: Bool?
+    private var cachedInPopover: Bool?
+
+    private var isInContextMenu: Bool {
+        if let cached = cachedInContextMenu { return cached }
+        let value = type == .contextMenu || (parent?.isInContextMenu ?? false)
+        cachedInContextMenu = value
+        return value
+    }
+
+    private var isInPopover: Bool {
+        if let cached = cachedInPopover { return cached }
+        let value = type == .popover || (parent?.isInPopover ?? false)
+        cachedInPopover = value
+        return value
+    }
+
+    private func activeRecyclePool() -> WinUIRecyclePool? {
+        guard !isInContextMenu, !isInPopover,
+              let window = host?.controller(of: element)?.window,
+              !window.isClosed else { return nil }
+        return window.recyclePool
+    }
 
     /// Child layout inputs, separate from descendant paint and event changes.
     var layoutItemsDirty = true
@@ -148,7 +174,12 @@ final class WinUIElement: NativeElement {
         defer { Self.workObserver?("make", element.type, WinUIFrameClock.monotonic() - started) }
         self.element = element
         self.host = host
+        let pool = activeRecyclePool()
+        let previousPool = WinUIRecyclePool.current
+        WinUIRecyclePool.current = pool
         view = makeView()
+        WinUIRecyclePool.current = previousPool
+        if let pool, let view { view.owningRecyclePool = pool }
         view?.sourceElement = element
         let transition = element.transition
         let insertionBlur = transition?.insertion.blur ?? 0
@@ -207,13 +238,15 @@ final class WinUIElement: NativeElement {
             // sibling's animation. Width may also reflow height; other layout
             // inputs can affect both axes.
             var presented: Set<Prop> = []
-            for property in changed where Self.layoutInputs.contains(property) {
-                let driven = element.driven[property].map { binding in
-                    binding.mode != .in && (host?.runtime.stateChannels.isActive(state: binding.state) ?? false)
-                } ?? false
-                guard driven || host?.runtime.animator.animation(
-                    for: .described(DescribedKey(mount: element.mount, property: property))) != nil else { continue }
-                presented.insert(property)
+            if !element.driven.isEmpty || host?.runtime.animator.isMoving == true {
+                for property in changed where Self.layoutInputs.contains(property) {
+                    let driven = element.driven[property].map { binding in
+                        binding.mode != .in && (host?.runtime.stateChannels.isActive(state: binding.state) ?? false)
+                    } ?? false
+                    guard driven || host?.runtime.animator.animation(
+                        for: .described(DescribedKey(mount: element.mount, property: property))) != nil else { continue }
+                    presented.insert(property)
+                }
             }
             layoutItemChanged(presentedLanes: Self.geometryLanes(affectedBy: presented))
         }
@@ -233,8 +266,11 @@ final class WinUIElement: NativeElement {
         }
         defer { Self.workObserver?("applied", type, WinUIFrameClock.monotonic() - started) }
         if changed.contains(Prop("hiddenSafeBarBackground")) { refreshSafeBarBackgrounds() }
-        if let view, let host { element.applyDrawnChildren(to: view, through: WinUIRegistrations.registry, in: host.runtime) }
+        if !element.children.isEmpty, let view, let host {
+            element.applyDrawnChildren(to: view, through: WinUIRegistrations.registry, in: host.runtime)
+        }
         configureGestures()
+        updateSubtreeBlocksFlattening()
         if let path = view as? WinUIPathView {
             // A plain Spacer has a retained arithmetic seat but no drawing,
             // input, geometry reader or automation surface. Its XAML node can
@@ -247,12 +283,29 @@ final class WinUIElement: NativeElement {
                 && MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
                 && path.nativeContentOwner == nil && path.nativeLayoutOwner == nil && path.nativeSafeBarOwner == nil
             path.setLayoutOnly(emptySpace)
+        } else if let layout = view as? WinUILayoutView,
+                  layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView {
+            // Pure arithmetic containers with no own drawing, clipping, group
+            // visual effects, input, or geometry-reading stay detached from
+            // XAML; their real native descendants attach directly to the
+            // nearest native host panel at accumulated coordinates.
+            let followsScroll = element.value(GridContract.scrollHeader.token) != nil
+                || element.value(GridContract.scrollRuler.token) != nil
+                || element.value(GridContract.scrollBootstrap.token) != nil
+            layout.setLayoutOnly(!followsScroll && canFlattenLayout(layout))
         }
         if let label = view as? WinUITextView {
-            label.onTextLayout = element.value(TextContract.reportsLayout.token)?.bool == true ? { [weak self] report in
-                guard let self, let host = self.host else { return }
-                self.element.reportTextLayout(report, in: host.runtime)
-            } : nil
+            let reportsLayout = element.value(TextContract.reportsLayout.token)?.bool == true
+            if reportsLayout {
+                if label.onTextLayout == nil {
+                    label.onTextLayout = { [weak self] report in
+                        guard let self, let host = self.host else { return }
+                        self.element.reportTextLayout(report, in: host.runtime)
+                    }
+                }
+            } else if label.onTextLayout != nil {
+                label.onTextLayout = nil
+            }
         }
         view?.setFocusChanged(element.handler(.isFocusedChanged) == nil ? nil : { [weak self] focused in
             self?.send(.isFocusedChanged, [.bool(focused)])
@@ -274,13 +327,16 @@ final class WinUIElement: NativeElement {
            let split = element.parent?.enclosing(type: .navigationSplitView)?.winUI {
             split.arrangeChildren()
         }
-        var declared = element.enclosing(type: .contextMenu)
-        while let owner = declared?.parent?.winUI {
-            owner.contextMenuChanged = true
-            declared = owner.element.parent?.enclosing(type: .contextMenu)
+        if isInContextMenu {
+            var declared = element.enclosing(type: .contextMenu)
+            while let owner = declared?.parent?.winUI {
+                owner.contextMenuChanged = true
+                declared = owner.element.parent?.enclosing(type: .contextMenu)
+            }
         }
         refreshContextMenu()
-        if let view {
+        if let view, readsFrame || isFollowingFrame {
+            isFollowingFrame = readsFrame
             host?.runtime.frames.follow(self, order: view.number, reads: readsFrame)
         }
     }
@@ -323,6 +379,7 @@ final class WinUIElement: NativeElement {
     func departureChanged() {
         if let view {
             if element.isDeparting {
+                if view.isLayoutOnly, view is WinUILayoutView { view.setLayoutOnly(false) }
                 recordMatchedGeometrySourceIfNeeded()
                 var frame = view.placedFrame
                 var ancestor = element.parent
@@ -347,6 +404,55 @@ final class WinUIElement: NativeElement {
         view?.setIgnoresInput(element.isDeparting || element.value(.ignoresInput)?.bool == true)
     }
 
+    private var selfBlocksFlattening: Bool {
+        switch type {
+        case .textEditor, .textField, .button, .menuButton, .checkBox, .picker, .slider,
+             .popover, .contextMenu, .scrollView, .lazyVStack, .lazyHStack, .lazyVGrid, .lazyHGrid:
+            return true
+        default:
+            return element.transition != nil || element.isDeparting || element.handler(.isFocusedChanged) != nil
+        }
+    }
+
+    private func updateSubtreeBlocksFlattening() {
+        var blocks = selfBlocksFlattening
+        if !blocks {
+            for child in element.children {
+                if child.winUI.subtreeBlocksFlattening {
+                    blocks = true
+                    break
+                }
+            }
+        }
+        subtreeBlocksFlattening = blocks
+    }
+
+    private func canFlattenLayout(_ layout: WinUILayoutView) -> Bool {
+        guard let parentLayout = layout.placingLayout ?? (parent?.nearestView as? WinUILayoutView),
+              parentLayout.canHostFlattenedChildren,
+              layout.nativeContentOwner == nil,
+              layout.nativeLayoutOwner == nil,
+              layout.nativeSafeBarOwner == nil,
+              layout.rootSafeAreaContext == nil else { return false }
+        guard layout.boxView == nil, !layout.box.clips, !layout.hasPathClip,
+              layout.isShown, layout.hasIdentityDrawing else { return false }
+        if let zstack = layout as? WinUIZStackView, zstack.placement != nil { return false }
+        guard element.events.isEmpty,
+              element.handler(.isFocusedChanged) == nil,
+              !hadContextMenu, !contextMenuChanged,
+              !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .popover || $0.type == .contextMenu }) == true),
+              !subtreeBlocksFlattening,
+              !element.isDeparting,
+              !element.readsOwnFrame, !element.isGeometryReader, !element.isSafeAreaBoundary,
+              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
+              element.value(.hint) == nil, element.value(.pointerStyle) == nil, element.value(.shadow) == nil,
+              element.driven[.opacity] == nil, element.driven[.blur] == nil,
+              !layout.items.contains(where: \.departing),
+              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else { return false }
+        if case .manual = element.id { return false }
+        return true
+    }
+
     func leave() {
         // MountedElement leaves parents before descendants. Only the root of
         // a removed subtree can change the surviving layout; descendants still
@@ -354,8 +460,21 @@ final class WinUIElement: NativeElement {
         if !element.isDeparting { recordMatchedGeometrySourceIfNeeded() }
         if parent?.hasLeftTree != true { layoutItemChanged() }
         hasLeftTree = true
-        if let view { host?.runtime.frames.follow(self, order: view.number, reads: false) }
-        view?.detach()
+        if let view {
+            if isFollowingFrame {
+                isFollowingFrame = false
+                host?.runtime.frames.follow(self, order: view.number, reads: false)
+            }
+            let hasCustomChrome = element.value(.hint) != nil
+                || element.value(.pointerStyle) != nil
+                || element.value(.allowDrop)?.bool == true
+                || !MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
+            if !element.isDeparting, !hasCustomChrome,
+               let pool = activeRecyclePool(), pool.recycle(view) {
+                return
+            }
+            view.detach()
+        }
     }
 }
 

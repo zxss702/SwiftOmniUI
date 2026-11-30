@@ -49,6 +49,23 @@ final class WinUIGridView: WinUITravellingLayout {
         didSet { if padding != oldValue { invalidateMeasurements() } }
     }
 
+    override var canRecycle: Bool {
+        canRecycleFlattenedLayout && places.layoutMotion == nil
+    }
+
+    override func prepareForRecycle() {
+        super.prepareForRecycle()
+        contentSizedTracks = false
+        rows = []
+        columns = []
+        rowSpacing = 0
+        columnSpacing = 0
+        flowColumns = []
+        padding = EdgeInsets(0)
+        onConsumeTransition = nil
+        resetLayoutForRecycle()
+    }
+
     /// Draws the shade a placed layout lays over its card - the grid's second child - `opacity` opaque.
     /// Design: docs/design/platforms/winui/drawing.md#a-placed-child
     func setShadeOpacity(_ opacity: Double) {

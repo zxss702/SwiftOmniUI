@@ -15,6 +15,7 @@ final class WinUILabelView: WinUITextView {
     private var ownText = ""
     private var runs: [TextRun]?
     private var runsLook: TextLook?
+    private var hasEverUsedRuns = false
 
     var minimumLineHeight: Double {
         guard runs == nil, !ownText.isEmpty else { return 0 }
@@ -27,6 +28,17 @@ final class WinUILabelView: WinUITextView {
         runs?.contains { $0.image != nil || ($0.look.baselineOffset ?? 0) != 0 } == true
     }
 
+    override var canRecycle: Bool {
+        super.canRecycle && runs == nil && !hasEverUsedRuns && writtenBackground == nil
+    }
+
+    override func prepareForRecycle() {
+        ownText = ""
+        runsLook = nil
+        setVerticalAlignment(.start)
+        super.prepareForRecycle()
+    }
+
     override func setText(_ text: String) {
         ownText = text
         if runs == nil { super.setText(text) }
@@ -36,8 +48,13 @@ final class WinUILabelView: WinUITextView {
         runs.map { $0.map { $0.image == nil ? $0.text : "\u{FFFC}" }.joined() } ?? ownText
     }
 
+    private var writtenBackground: HostValue?
+    private var writtenVerticalAlignment = TextAlignment.start
+
     /// What the label is drawn over: a colour, a gradient, or nothing.
     func setBackground(_ value: HostValue?) {
+        guard value != writtenBackground else { return }
+        writtenBackground = value
         let brush = WinUIBrush(value)
         paint("background", followsSize: brush.followsSize) { [handle] size in
             brush.withRelayBrush(over: size) { swiftomniui_winui_text_set_background(handle, $0) }
@@ -46,12 +63,16 @@ final class WinUILabelView: WinUITextView {
 
     /// Where the words stand across the label's height.
     func setVerticalAlignment(_ alignment: TextAlignment) {
+        guard alignment != writtenVerticalAlignment else { return }
+        writtenVerticalAlignment = alignment
         swiftomniui_winui_text_set_vertical(handle, alignment.rawValue)
     }
 
     /// Runs of words shown in place of the label's own (`MountedElement.textRuns`), each in its own look over the
     /// label's; nil shows its own words again.
     func setRuns(_ runs: [TextRun]?) {
+        if runs != nil { hasEverUsedRuns = true }
+        invalidateCachedPlainText()
         let lookChanged = runsLook != look
         guard self.runs != runs || (runs != nil && lookChanged) else { return }
         let paintOnly = !lookChanged && Self.onlyRunPaintChanged(from: self.runs, to: runs)
@@ -60,6 +81,23 @@ final class WinUILabelView: WinUITextView {
         runsLook = look
         guard let runs else {
             super.setText(ownText)
+            invalidateMeasure()
+            return
+        }
+        if runs.count == 1, let single = runs.first,
+           single.image == nil,
+           single.look.color == nil,
+           single.look.background == nil,
+           single.look.size == nil,
+           single.look.attributes.isEmpty,
+           single.look.decorations.isEmpty,
+           single.look.family == nil,
+           single.look.textStyle == nil,
+           single.look.weight == nil,
+           single.look.design == nil,
+           single.look.baselineOffset == nil,
+           single.look.letterSpacing == 0 {
+            super.setText(single.text)
             invalidateMeasure()
             return
         }

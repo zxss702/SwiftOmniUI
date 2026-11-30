@@ -338,4 +338,32 @@ final class WinUIDenseLazyTests: XCTestCase {
             XCTAssertEqual([lazy.cells.requests, lazy.cells.measurements, builds.total], idle)
         }
     }
+
+    /// Replacing a leaf in-place recycles it into the LIFO pool and immediately
+    /// dequeues the same native handle back into the same parent panel. The
+    /// parent must still re-attach it to XAML instead of short-circuiting on
+    /// unchanged `attachedChildren` identity.
+    func testRecycledLabelReenteringSamePanelStaysAttachedAndVisible() throws {
+        try onUIThread {
+            let phase = State(wrappedValue: false)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack(spacing: 4) {
+                    if phase.wrappedValue {
+                        Text("Recycled Second").id("second")
+                    } else {
+                        Text("Recycled First").id("first")
+                    }
+                }.frame(width: 240, height: 80)
+            }
+            host.settle { host.views(WinUILabelView.self).first?.text == "Recycled First" }
+            let before = try XCTUnwrap(host.views(WinUILabelView.self).first)
+            XCTAssertTrue(before.isAttached)
+            phase.wrappedValue = true
+            host.settle { host.views(WinUILabelView.self).first?.text == "Recycled Second" }
+            let after = try XCTUnwrap(host.views(WinUILabelView.self).first)
+            XCTAssertTrue(after.isAttached, "recycled label re-entering its previous parent panel must stay attached in XAML")
+            XCTAssertGreaterThan(after.laidOutFrame.width, 0)
+            XCTAssertGreaterThan(after.laidOutFrame.height, 0)
+        }
+    }
 }

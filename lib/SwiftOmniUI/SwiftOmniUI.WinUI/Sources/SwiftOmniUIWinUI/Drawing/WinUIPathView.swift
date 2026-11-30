@@ -42,6 +42,27 @@ final class WinUIPathView: WinUIView {
         super.init(reportsAllocationFromArrange: true) { number in swiftomniui_winui_path_make(number) }
     }
 
+    override var canRecycle: Bool {
+        canRecycleBase
+    }
+
+    override func prepareForRecycle() {
+        super.prepareForRecycle()
+        if drawsInk {
+            paint(fill: .none, stroke: .none, width: 1, outline: 0, dashes: [], dashOffset: 0,
+                  cap: .flat, join: .miter, miter: 10)
+        } else {
+            strokeWidth = 1.0
+            outlineWidth = 0.0
+            painting = nil
+        }
+        geometry = .rectangle([0, 0, 0, 0], transform: nil)
+        bounds = Rect(x: 0, y: 0, width: 0, height: 0)
+        drawn = nil
+        figure = LayoutSize(width: 0, height: 0)
+        resetLayoutOnlyForPool()
+    }
+
     /// Paints the shape: its outline `width` wide - WinUI holding the width whatever it draws - and its figure
     /// inset by half of `outline`, the outline drawn: none without a colour.
     func paint(
@@ -94,6 +115,8 @@ final class WinUIPathView: WinUIView {
         // layout restore that proposal. Native preparation still runs normally.
         return LayoutSize(width: 0, height: 0)
     }
+
+    override func prepareMeasure(width: Double, height: Double? = nil) {}
 
     override func commitGeometry(in place: Rect) {
         draw(in: place)

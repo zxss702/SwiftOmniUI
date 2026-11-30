@@ -36,13 +36,25 @@ final class WinUIImageView: WinUIView {
     // The native FontIcon is reused across source changes and retains its tint.
     private var writtenTint: UInt32?
     private var measuresAsNativeContent = false
+    private var hasPreparedCurrentSymbol = false
 
     init() {
         super.init(reportsAllocationFromArrange: true) { swiftomniui_winui_image_make($0) }
     }
 
+    override var canRecycle: Bool {
+        super.canRecycle && symbol && aspect == .center && !measuresAsNativeContent
+    }
+
+    override func prepareForRecycle() {
+        picturePlace = nil
+        hasPreparedCurrentSymbol = false
+        super.prepareForRecycle()
+    }
+
     override func nativeParentChanged() {
         super.nativeParentChanged()
+        hasPreparedCurrentSymbol = false
         let nativeContent = nativeContentOwner != nil
         guard measuresAsNativeContent != nativeContent else { return }
         measuresAsNativeContent = nativeContent
@@ -105,6 +117,7 @@ final class WinUIImageView: WinUIView {
         declared = size[0] > 0 && size[1] > 0 ? LayoutSize(width: size[0], height: size[1]) : nil
         writeTint(font.color?.argb)
         picturePlace = nil
+        hasPreparedCurrentSymbol = false
         discardMeasurementResults()
         if let committedFrame { draw(in: committedFrame) }
         placingLayout?.invalidateMeasurements()
@@ -152,7 +165,16 @@ final class WinUIImageView: WinUIView {
             // a glyph's Width/Height there.
             draw(in: Rect(0, 0, width, height))
         }
+        // A centered FontIcon's MeasureOverride ignores available size and
+        // measures the glyph at {em, em}, returning {0, 0}. Once prepared for
+        // the current symbol and attachment, repeating native Measure is a no-op.
+        if symbol, aspect == .center, !measuresAsNativeContent, hasPreparedCurrentSymbol {
+            return
+        }
         super.prepareMeasure(width: width, height: height)
+        if symbol, aspect == .center, !measuresAsNativeContent {
+            hasPreparedCurrentSymbol = true
+        }
     }
 
     /// Places the picture and synchronously supplies any additional SVG pixels

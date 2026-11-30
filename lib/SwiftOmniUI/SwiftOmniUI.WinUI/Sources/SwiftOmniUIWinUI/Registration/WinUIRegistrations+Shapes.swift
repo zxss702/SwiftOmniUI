@@ -8,20 +8,20 @@ extension WinUIRegistrations {
     /// The six shapes: a rectangle and an ellipse filling their room, and a line, a path, a polygon and a polyline
     /// drawn from their own geometry - each filled, outlined and placed as the shape tier says.
     static func shapes(_ registry: Registry<WinUIView>) {
-        registry.add(RectangleContract.self, create: { _ in WinUIPathView() }) { shape in
+        registry.add(RectangleContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
             shape.applies(shapeMembers + [RectangleContract.cornerRadius]) { view, values in
                 paint(view, values)
                 view.draw(.rectangle(
                     BoxArithmetic.clockwise(values[RectangleContract.cornerRadius]), transform: moved(values)))
             }
         }
-        registry.add(EllipseContract.self, create: { _ in WinUIPathView() }) { shape in
+        registry.add(EllipseContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
             shape.applies(shapeMembers) { view, values in
                 paint(view, values)
                 view.draw(.ellipse(transform: moved(values)))
             }
         }
-        registry.add(LineContract.self, create: { _ in WinUIPathView() }) { shape in
+        registry.add(LineContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
             shape.applies(shapeMembers + [LineContract.x1, LineContract.y1, LineContract.x2, LineContract.y2]) {
                 view, values in
                 paint(view, values)
@@ -30,7 +30,7 @@ extension WinUIRegistrations {
                 view.draw(authored([0] + from + [1] + to, evenOdd: false, values))
             }
         }
-        registry.add(PathContract.self, create: { _ in WinUIPathView() }) { shape in
+        registry.add(PathContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
             shape.applies(shapeMembers + [PathContract.data, PathContract.commands]) { view, values in
                 paint(view, values)
                 let geometry: HostPath?
@@ -40,7 +40,7 @@ extension WinUIRegistrations {
                 view.draw(authored(curves.flatMap(\.numbers), evenOdd: (values[ShapeContract.fillRule] ?? .nonzero) == .evenOdd, values, local: true))
             }
         }
-        registry.add(PolygonContract.self, create: { _ in WinUIPathView() }) { shape in
+        registry.add(PolygonContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
             shape.applies(shapeMembers + [PolygonContract.points]) { view, values in
                 paint(view, values)
                 view.draw(authored(
@@ -48,7 +48,7 @@ extension WinUIRegistrations {
                     evenOdd: (values[PolygonContract.fillRule] ?? .evenOdd) == .evenOdd, values))
             }
         }
-        registry.add(PolylineContract.self, create: { _ in WinUIPathView() }) { shape in
+        registry.add(PolylineContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
             shape.applies(shapeMembers + [PolylineContract.points]) { view, values in
                 paint(view, values)
                 view.draw(authored(
