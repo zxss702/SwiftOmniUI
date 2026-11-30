@@ -63,6 +63,7 @@ namespace {
         bool trackingSyncScrollTo = false;
         int32_t syncCompletedCorrelation = -1;
         double pendingX = 0, pendingY = 0;
+        std::array<double, 2> snapStride{};
         std::array<ControllerRequests, 2> controllers;
         std::array<ScrollController, 2> testingControllers{nullptr, nullptr};
     };
@@ -285,6 +286,24 @@ namespace {
         }
     }
 
+    // Count from the document edge, not the recycled tile views. Far alignment
+    // subtracts the presenter viewport from each point, keeping RTL in phase.
+    void applySnapStride(controls::ScrollView const &scroller, ScrollerInsets const &state) {
+        auto presenter = scroller.ScrollPresenter();
+        if (!presenter) return;
+        using namespace controls::Primitives;
+        for (size_t axis = 0; axis < state.snapStride.size(); ++axis) {
+            auto points = axis == 0 ? presenter.HorizontalSnapPoints() : presenter.VerticalSnapPoints();
+            if (points.Size() != 0) points.Clear();
+            double stride = state.snapStride[axis];
+            double extent = axis == 0 ? presenter.ExtentWidth() : presenter.ExtentHeight();
+            if (stride == 0 || extent <= 0) continue;
+            bool alignsFar = stride < 0;
+            points.Append(RepeatedScrollSnapPoint(alignsFar ? extent : 0, std::abs(stride), 0, extent,
+                alignsFar ? ScrollSnapPointsAlignment::Far : ScrollSnapPointsAlignment::Near));
+        }
+    }
+
     void queueInsets(controls::ScrollView const &scroller, std::shared_ptr<ScrollerInsets> const &state) {
         if (state->pending) return;
         state->pending = true;
@@ -295,6 +314,7 @@ namespace {
             if (auto scroller = weak.get()) {
                 watchControllers(scroller, state);
                 applyInsets(scroller, *state);
+                if (state->snapStride != std::array<double, 2>{}) applySnapStride(scroller, *state);
             }
         }))) state->pending = false;
     }
@@ -479,9 +499,10 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_scroller_make(int64_t view) {
             callbacks.scrolling(view, x, y,
                 std::isnan(flight->x) ? x : flight->x, std::isnan(flight->y) ? y : flight->y);
         }));
-        scroller.ExtentChanged(guarded("updating scroll edge material",
+        scroller.ExtentChanged(guarded("updating scroll extent",
             [insets](controls::ScrollView const &scroller, IInspectable const &) {
                 updateAcrylicScroller(scroller, insets->region);
+                if (insets->snapStride != std::array<double, 2>{}) applySnapStride(scroller, *insets);
             }));
         // An animation - inertia's or a move the program animated - names its
         // landing as it starts. That endpoint is metadata, not a visible window.
@@ -548,6 +569,32 @@ extern "C" void swiftomniui_winui_scroller_modes(
         modes(borrow<controls::ScrollView>(handle), verticalMode, horizontalMode, inputDisabled);
     } catch (...) {
         report("setting a scroller's modes");
+    }
+}
+
+extern "C" void swiftomniui_winui_scroller_snap_stride(SwiftOmniUIObjectRef handle, double x, double y) {
+    try {
+        auto scroller = borrow<controls::ScrollView>(handle);
+        auto found = insetStates.find(winrt::get_abi(scroller));
+        if (found == insetStates.end()) return;
+        if (auto state = found->second.lock()) {
+            std::array<double, 2> stride{x, y};
+            if (state->snapStride == stride) return;
+            state->snapStride = stride;
+            applySnapStride(scroller, *state);
+        }
+    } catch (...) {
+        report("setting the scroller's landing grid");
+    }
+}
+
+extern "C" bool swiftomniui_winui_scroller_request_snapped(SwiftOmniUIObjectRef handle, double x, double y) {
+    try {
+        return borrow<controls::ScrollView>(handle).ScrollTo(x, y, controls::ScrollingScrollOptions(
+            controls::ScrollingAnimationMode::Disabled, controls::ScrollingSnapPointsMode::Default)) >= 0;
+    } catch (...) {
+        report("requesting a native snapped destination for testing");
+        return false;
     }
 }
 

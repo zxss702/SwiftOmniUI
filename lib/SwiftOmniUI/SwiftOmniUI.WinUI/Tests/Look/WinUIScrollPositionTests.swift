@@ -223,6 +223,69 @@ final class WinUIScrollPositionTests: XCTestCase {
         }
     }
 
+    func testPointScrollWaitsForDocumentGrowthAndReportsAnInsetRelativeOrigin() throws {
+        try onUIThread {
+            let length = State(wrappedValue: 160.0)
+            let position = State(wrappedValue: ScrollPosition())
+            var offset: CGPoint?
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack {
+                    Button("Grow and jump").onClicked {
+                        length.wrappedValue = 1_200
+                        position.wrappedValue.scrollTo(point: CGPoint(x: 680, y: 540))
+                    }
+                    ScrollView([.horizontal, .vertical]) {
+                        Color.red.frame(width: length.wrappedValue, height: length.wrappedValue)
+                    }
+                    .contentPadding(EdgeInsets(16))
+                    .scrollIndicators(.hidden)
+                    .scrollPosition(position.projectedValue)
+                    .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { _, value in
+                        offset = value
+                    }
+                    .frame(width: 240, height: 240)
+                }
+            }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            host.settle { offset != nil }
+            XCTAssertEqual(offset, CGPoint(x: -16, y: -16))
+            XCTAssertEqual(scroll.scroller.standing.reach.x, 0, accuracy: 0.5)
+
+            try XCTUnwrap(host.views(WinUIButtonView.self).first).invoke()
+            host.settle { (offset?.x ?? 0) >= 663 && (offset?.y ?? 0) >= 523 }
+            XCTAssertEqual(scroll.scroller.standing.offset.x, 680, accuracy: 0.5)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 540, accuracy: 0.5)
+            XCTAssertEqual(offset?.x ?? .nan, 664, accuracy: 0.5)
+            XCTAssertEqual(offset?.y ?? .nan, 524, accuracy: 0.5)
+        }
+    }
+
+    func testOffsetNotificationDoesNotCancelAPointAwaitingResolution() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                ScrollView { Color.red.frame(height: 800) }
+                    .scrollIndicators(.hidden)
+                    .frame(width: 240, height: 200)
+            }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            host.settle { scroll.scroller.standing.reach.y >= 400 }
+            XCTAssertGreaterThanOrEqual(scroll.scroller.standing.reach.y, 400)
+
+            let request = try XCTUnwrap(ScrollPositionRequest(propValue: .values([
+                .string("point"), .nothing, .nothing, .nothing, .number(400), .nothing,
+            ])))
+            scroll.apply(orientation: .vertical, padding: EdgeInsets(0), verticalBar: .hidden,
+                         horizontalBar: .hidden, defaultAnchor: nil, offset: nil,
+                         bounce: .automatic, bounceAxes: .vertical, position: request)
+            // A ViewChanged arriving before the deferred resolver need not be input.
+            scroll.scroller.onScrolled?(Point(0, 30))
+            XCTAssertEqual(scroll.offset.y, 30)
+
+            host.settle { abs(scroll.scroller.standing.offset.y - 400) < 0.5 }
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 400, accuracy: 0.5)
+        }
+    }
+
     func testScrollPositionEdgeBottomWorksInsideViewModifierAndFollowsGrowth() {
         onUIThread {
             struct BottomPinnedModifier: ViewModifier {

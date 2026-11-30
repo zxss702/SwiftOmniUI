@@ -79,6 +79,10 @@ final class WinUIScrollerView: WinUIView {
         swiftomniui_winui_scroller_modes(handle, vertical, horizontal, inputDisabled)
     }
 
+    func setSnapStride(_ stride: Point) {
+        swiftomniui_winui_scroller_snap_stride(handle, stride.x, stride.y)
+    }
+
     private static func bar(_ visibility: ScrollIndicatorVisibility) -> Int32 {
         switch visibility {
         case .visible: 1

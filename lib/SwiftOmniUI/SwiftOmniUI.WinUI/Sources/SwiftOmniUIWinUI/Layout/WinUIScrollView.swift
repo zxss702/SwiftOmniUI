@@ -425,6 +425,14 @@ final class WinUIScrollView: WinUILayoutView {
             scroll(to: id, in: root, anchorX: request.anchor?.x, anchorY: request.anchor?.y)
             return
         }
+        // Point requests can arrive in the same patch as a larger document.
+        // Wait if WinUI would clamp earlier than the current layout would.
+        guard let room = scroller.placed, room.width > 0, room.height > 0 else { return }
+        let content = document.contentSize(width: room.width)
+        if (orientation == .horizontal || orientation == .both), let x = request.x,
+           min(x, max(0, content.width - room.width)) > standing.reach.x + 0.5 { return }
+        if (orientation == .vertical || orientation == .both), let y = request.y,
+           min(y, max(0, content.height - room.height)) > standing.reach.y + 0.5 { return }
         positionRequest = nil
         stopWatchingPosition()
         move(to: Point(x: request.x ?? standing.offset.x, y: request.y ?? standing.offset.y))
@@ -461,6 +469,9 @@ final class WinUIScrollView: WinUILayoutView {
         // Suppress binding feedback, not the native position itself. Layout
         // anchoring can change that position while a tree patch is being applied.
         guard !ProgramWrite.isWriting, !waitingForInitialEdge else { return }
+        // A bare offset change may be layout anchoring. Keep a point request
+        // until the native range is ready; hold and scrollbar requests can supersede it.
+        if let request = positionRequest, request.edge == nil, request.id == nil { return }
         finishDefaultAnchor()
         cancelPosition()
         movement.userMoved(from: previous, to: standing)
@@ -701,8 +712,9 @@ final class WinUIScrollView: WinUILayoutView {
         let content = document.contentPlacedSize
         let insets = document.layoutPadding
         let container = scroller.placed
+        // Native zero is before the inset; ScrollGeometry's zero is at the content itself.
         return [
-            standing.x, standing.y,
+            standing.x - insets.left, standing.y - insets.top,
             content.width, content.height,
             insets.top, insets.left, insets.bottom, insets.right,
             container?.width ?? 0, container?.height ?? 0,

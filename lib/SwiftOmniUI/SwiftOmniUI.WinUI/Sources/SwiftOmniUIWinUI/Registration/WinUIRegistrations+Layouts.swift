@@ -3,24 +3,25 @@
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
+import CSwiftOmniUIWinUI
 
 extension WinUIRegistrations {
     /// The stacks, the grid and the ZStack: the room a layout leaves around and between its children, and the box
     /// it paints.
     static func layouts(_ registry: Registry<WinUIView>) {
-        registry.add(VStackContract.self, create: { _ in WinUIStackView(axis: .vertical) }) { stack in
+        registry.add(VStackContract.self, create: { _ in WinUIRecyclePool.dequeueStack(axis: .vertical) }) { stack in
             stack.applies(stackMembers) { view, values in applyStack(view, values) }
             stack.applies(boxMembers) { view, values in applyBox(view, values) }
             stack.property(VisualElementContract.ignoresInput) { view, ignores in view.setIgnoresInput(ignores ?? false) }
         }
 
-        registry.add(HStackContract.self, create: { _ in WinUIStackView(axis: .horizontal) }) { stack in
+        registry.add(HStackContract.self, create: { _ in WinUIRecyclePool.dequeueStack(axis: .horizontal) }) { stack in
             stack.applies(stackMembers) { view, values in applyStack(view, values) }
             stack.applies(boxMembers) { view, values in applyBox(view, values) }
             stack.property(VisualElementContract.ignoresInput) { view, ignores in view.setIgnoresInput(ignores ?? false) }
         }
 
-        registry.add(GridContract.self, create: { _ in WinUIGridView() }) { grid in
+        registry.add(GridContract.self, create: { _ in WinUIRecyclePool.dequeueGrid() }) { grid in
             grid.applies([
                 GridContract.rows, GridContract.columns, GridContract.contentSizedTracks,
                 GridContract.rowSpacing, GridContract.columnSpacing,
@@ -36,6 +37,17 @@ extension WinUIRegistrations {
                 view.padding = values[PaddingElementContract.contentPadding] ?? EdgeInsets(0)
             }
             grid.applies(boxMembers) { view, values in applyBox(view, values) }
+            grid.applies([GridContract.scrollHeader, GridContract.scrollRuler, GridContract.scrollBootstrap]) { view, values in
+                if let header = values[GridContract.scrollHeader] {
+                    header.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 1) }
+                } else if let ruler = values[GridContract.scrollRuler] {
+                    ruler.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 2) }
+                } else if let bootstrap = values[GridContract.scrollBootstrap] {
+                    bootstrap.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 3) }
+                } else {
+                    swiftomniui_winui_scroll_chrome(view.handle, nil, 0)
+                }
+            }
             grid.property(VisualElementContract.ignoresInput) { view, ignores in view.setIgnoresInput(ignores ?? false) }
         }
 
@@ -79,6 +91,17 @@ extension WinUIRegistrations {
                 view.padding = values[PaddingElementContract.contentPadding] ?? EdgeInsets(0)
             }
             grid.applies(boxMembers) { view, values in applyBox(view, values) }
+            grid.applies([GridContract.scrollHeader, GridContract.scrollRuler, GridContract.scrollBootstrap]) { view, values in
+                if let header = values[GridContract.scrollHeader] {
+                    header.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 1) }
+                } else if let ruler = values[GridContract.scrollRuler] {
+                    ruler.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 2) }
+                } else if let bootstrap = values[GridContract.scrollBootstrap] {
+                    bootstrap.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 3) }
+                } else {
+                    swiftomniui_winui_scroll_chrome(view.handle, nil, 0)
+                }
+            }
             grid.property(VisualElementContract.ignoresInput) { view, ignores in view.setIgnoresInput(ignores ?? false) }
             grid.raises(LazyVGridContract.realizedChanged)
         }
@@ -97,6 +120,17 @@ extension WinUIRegistrations {
                 view.padding = values[PaddingElementContract.contentPadding] ?? EdgeInsets(0)
             }
             grid.applies(boxMembers) { view, values in applyBox(view, values) }
+            grid.applies([GridContract.scrollHeader, GridContract.scrollRuler, GridContract.scrollBootstrap]) { view, values in
+                if let header = values[GridContract.scrollHeader] {
+                    header.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 1) }
+                } else if let ruler = values[GridContract.scrollRuler] {
+                    ruler.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 2) }
+                } else if let bootstrap = values[GridContract.scrollBootstrap] {
+                    bootstrap.withCString { swiftomniui_winui_scroll_chrome(view.handle, $0, 3) }
+                } else {
+                    swiftomniui_winui_scroll_chrome(view.handle, nil, 0)
+                }
+            }
             grid.property(VisualElementContract.ignoresInput) { view, ignores in view.setIgnoresInput(ignores ?? false) }
             grid.raises(LazyHGridContract.realizedChanged)
         }
@@ -152,6 +186,17 @@ extension WinUIRegistrations {
                     width: values[BorderElementContract.strokeWidth],
                     shape: values[BorderElementContract.shape]?.propValue,
                     clips: values[BorderElementContract.shape] != nil)
+            }
+            scroll.property(ScrollViewContract.repeatedSnapStride) { view, stride in
+                view.scroller.setSnapStride(stride ?? Point(x: 0, y: 0))
+            }
+
+            scroll.property(ScrollViewContract.scrollChrome) { view, id in
+                if let id {
+                    id.withCString { swiftomniui_winui_scroll_chrome(view.scroller.handle, $0, 0) }
+                } else {
+                    swiftomniui_winui_scroll_chrome(view.scroller.handle, nil, 0)
+                }
             }
             scroll.raises(ScrollViewContract.scrollGeometryChanged)
             scroll.raises(ScrollViewContract.scrollXChanged)

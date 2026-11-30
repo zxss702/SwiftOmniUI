@@ -10,8 +10,9 @@ extension WinUIElement {
     /// Gives the view its context menu again once the menu changed or went.
     /// Design: docs/design/platforms/winui/pages.md#menus
     func refreshContextMenu() {
-        let menu = children.first { $0.type == .contextMenu }
-        guard contextMenuChanged || (hadContextMenu && menu == nil), let view else { return }
+        guard contextMenuChanged || hadContextMenu, let view else { return }
+        let menu = element.children.first { $0.type == .contextMenu }?.winUI
+        guard contextMenuChanged || (hadContextMenu && menu == nil) else { return }
         contextMenuChanged = false
         hadContextMenu = menu != nil
         view.setContextMenu(WinUIMenu(menu))
@@ -206,12 +207,27 @@ extension WinUIElement {
     private func follow(_ scroll: WinUIScrollView) {
         scroll.onOffsetChanged = { [weak self] old, new in self?.scrolled(from: old, to: new) }
         scroll.onScrollStopped = { [weak self] in self?.send(.scrollStopped, []) }
-        scroll.onGeometryChanged = { [weak self] in
-            guard let self, self.element.events[.scrollGeometryChanged] != nil else { return }
-            self.host?.runtime.frames.laidOut()
+        scroll.onGeometryChanged = { [weak self, weak scroll] in
+            guard let self, let scroll, self.element.events[.scrollGeometryChanged] != nil else { return }
+            self.scheduleScrollGeometryReport(for: scroll)
         }
         scroll.onFramesWanted = { [weak self, weak scroll] in
             if let scroll { self?.host?.runtime.frames.serve(scroll, order: scroll.number) }
+        }
+    }
+
+    private func scheduleScrollGeometryReport(for scroll: WinUIScrollView) {
+        guard !scrollGeometryReportPending else { return }
+        scrollGeometryReportPending = true
+        WinUIDoorbell.afterPass { [weak self, weak scroll] in
+            guard let self else { return }
+            self.scrollGeometryReportPending = false
+            guard let host = self.host, let scroll, !scroll.isDetached,
+                  self.element.events[.scrollGeometryChanged] != nil,
+                  let numbers = scroll.scrollGeometryNumbers else { return }
+            host.runtime.performUserTransaction {
+                self.element.reportScrollGeometry(numbers, in: host.runtime)
+            }
         }
     }
 

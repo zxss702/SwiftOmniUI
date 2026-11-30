@@ -11,6 +11,8 @@ import AppKit
 #endif
 #if canImport(SwiftUI)
 import SwiftUI
+#elseif os(Windows)
+@_spi(Host) import SwiftOmniUICore
 #else
 import SwiftOmniUICore
 #endif
@@ -111,11 +113,22 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
         GeometryReader { geometry in
             let width = max(0, Double(geometry.size.width) - rulerWidth)
             let height = max(0, Double(geometry.size.height) - headerHeight)
+            let destination = position.wrappedValue
+            #if os(Windows)
+            // Publish the destination on the first layout. Until the native
+            // origin reaches it, the compositor keeps this same window pinned.
+            let initial = presented ? nil : clampedPosition(destination, width: width, height: height)
+            let documentBase = initial.map { carrierBase(for: $0) } ?? base
+            let bootstrap = initial.map { physicalPoint(of: $0, base: documentBase, width: width) }
+            let viewport = makeViewport(width: width, height: height, startingAt: initial)
+            #else
+            let documentBase = base
             let viewport = makeViewport(width: width, height: height)
+            #endif
             let carrierWidth = length(for: .horizontal, room: width)
             let carrierHeight = length(for: .vertical, room: height)
-            let dx = Double(viewport.columns.lowerBound - base.x.index) * tileWidth
-            let dy = Double(viewport.rows.lowerBound - base.y.index) * tileHeight
+            let dx = Double(viewport.columns.lowerBound - documentBase.x.index) * tileWidth
+            let dy = Double(viewport.rows.lowerBound - documentBase.y.index) * tileHeight
             let rtl = direction == .rightToLeft
             let cellWidth = axes.contains(.horizontal) ? Double(viewport.columns.count) * tileWidth : width
             let cellHeight = axes.contains(.vertical) ? Double(viewport.rows.count) * tileHeight : height
@@ -145,10 +158,22 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
                 #if os(macOS)
                 InfiniteClipHeader(built: horizontalHeader(viewport), pin: pinned.nativeHeader, extent: cellWidth)
                     .frame(width: width, height: headerHeight)
+                #elseif os(Windows)
+                // Grid members written on a frame are forwarded to its content.
+                Grid {
+                    horizontalHeader(viewport)
+                        .frame(width: cellWidth, height: headerHeight, alignment: .topLeading)
+                }
+                    .modified { if bootstrap == nil { $0.write(GridContract.scrollHeader, pinned.chromeID) } }
+                    // The native Grid moves inside the fixed viewport clip.
+                    .frame(width: cellWidth, height: headerHeight, alignment: .topLeading)
+                    .offset(x: (rtl ? carrierWidth - width - dx : dx) + shift.x - (bootstrap?.x ?? 0))
+                    .frame(width: width, height: headerHeight, alignment: .topLeading)
+                    .clipped()
                 #else
                 InfinitePinnedHeader(built: horizontalHeader(viewport), position: pinned,
                                      x: dx, width: width, height: headerHeight, extent: cellWidth, rtl: rtl,
-                                     measuredX: measured?.x, shiftX: shift.x)
+                                     measuredX: measured.map { Double($0.x) }, shiftX: Double(shift.x))
                 #endif
             }
             VStack(spacing: 0) {
@@ -157,8 +182,8 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
                         .frame(width: cellWidth, height: cellHeight, alignment: .topLeading)
                         .infiniteDocumentDirection(direction)
                     let x = rtl ? carrierWidth - cellWidth - dx : dx + rulerWidth
-                    let visible = presented
                     #if os(macOS)
+                    let visible = presented
                     let grid = CGRect(x: x, y: dy, width: cellWidth, height: cellHeight)
                     let ruler = rulerWidth > 0 ? AnyView(makeRuler(viewport, height: cellHeight)) : nil
                     InfiniteClipDocument(built: documentContent, frame: grid, ruler: ruler,
@@ -166,7 +191,28 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
                                          adjustment: clipAdjustment, resizeOrigin: resizeOrigin,
                                          visible: visible)
                         .frame(width: carrierWidth + rulerWidth, height: carrierHeight)
+                    #elseif os(Windows)
+                    Grid {
+                        Color.clear.frame(width: carrierWidth + rulerWidth, height: carrierHeight)
+                            .overlay(alignment: .topLeading) {
+                                documentContent.offset(x: x + shift.x - (bootstrap?.x ?? 0),
+                                                       y: dy + shift.y - (bootstrap?.y ?? 0))
+                            }
+                            .overlay(alignment: .topLeading) {
+                                if rulerWidth > 0 {
+                                    Grid {
+                                        makeRuler(viewport, height: cellHeight)
+                                    }
+                                        .modified { if bootstrap == nil { $0.write(GridContract.scrollRuler, pinned.chromeID) } }
+                                        .frame(width: rulerWidth, height: cellHeight, alignment: .topLeading)
+                                        .offset(x: rtl ? width : 0, y: dy + shift.y - (bootstrap?.y ?? 0))
+                                }
+                            }
+                            .clipped()
+                    }
+                    .modified { if bootstrap != nil { $0.write(GridContract.scrollBootstrap, pinned.chromeID) } }
                     #else
+                    let visible = presented
                     Color.clear.frame(width: carrierWidth + rulerWidth, height: carrierHeight)
                         .overlay(alignment: .topLeading) {
                             documentContent.offset(x: x + shift.x, y: dy + shift.y).opacity(visible ? 1 : 0)
@@ -175,7 +221,7 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
                             if rulerWidth > 0 {
                                 InfiniteDocumentRuler(built: makeRuler(viewport, height: cellHeight), position: pinned,
                                                      y: dy + shift.y, rtl: rtl, carrierWidth: carrierWidth,
-                                                     measuredX: measured?.x, visibleWidth: width)
+                                                     measuredX: measured.map { Double($0.x) }, visibleWidth: width)
                                     .opacity(visible ? 1 : 0)
                             }
                         }
@@ -207,17 +253,34 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
                     y: snap.contains(.vertical) ? tileHeight : nil,
                     rtl: rtl))
                     .infiniteTopChrome(when: headerHeight > 0) { header }
+                #elseif os(Windows)
+                scroller.setValue(ScrollViewContract.scrollChrome, pinned.chromeID)
+                    .setValue(ScrollViewContract.repeatedSnapStride, Point(
+                        x: axes.contains(.horizontal) && snap.contains(.horizontal) ? (rtl ? -tileWidth : tileWidth) : 0,
+                        y: axes.contains(.vertical) && snap.contains(.vertical) ? tileHeight : 0))
+                    .scrollDisabled(bootstrap != nil)
+                    .infiniteTopChrome(when: headerHeight > 0) { header }
                 #else
                 scroller.infiniteTopChrome(when: headerHeight > 0) { header }
                 #endif
             }
-            .onChange(of: Navigation(layout: layout, destination: position.wrappedValue, resetID: resetID), initial: true) { previous, next in
+            .onChange(of: Navigation(layout: layout, destination: destination, resetID: resetID), initial: true) { previous, next in
                 guard width > 0, height > 0 else {
                     stagedLayout = nil
                     appliedLayout = nil
                     return
                 }
                 let explicit = previous.destination != next.destination || previous.resetID != next.resetID
+                #if os(Windows)
+                if appliedLayout != layout {
+                    let destination = explicit || !presented ? next.destination : resizeDestination(from: appliedLayout)
+                    appliedLayout = layout
+                    // WinUI retains this point request until the native extent can honor it.
+                    navigate(destination, width: width, height: height, force: true)
+                } else if explicit {
+                    navigate(next.destination, width: width, height: height)
+                }
+                #else
                 if appliedLayout == next.layout, stagedLayout == nil {
                     if explicit { navigate(next.destination, width: width, height: height) }
                 } else {
@@ -238,6 +301,7 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
                         appliedLayout = next.layout
                     }
                 }
+                #endif
             }
         }
     }
@@ -262,7 +326,7 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
         return axes.contains(axis) ? max(room, Double(bounds?.count ?? runway) * extent) : room
     }
 
-    private func makeViewport(width: Double, height: Double) -> InfiniteScrollViewport {
+    private func makeViewport(width: Double, height: Double, startingAt position: InfiniteScrollPosition? = nil) -> InfiniteScrollViewport {
         func range(_ index: Int64, stride: Double, room: Double, bounds: Range<Int64>?, axis: Axis.Set) -> Range<Int64> {
             guard axes.contains(axis) else { return 0..<1 }
             let start = max(bounds?.lowerBound ?? Int64.min, index == Int64.min ? index : index - 1)
@@ -270,10 +334,22 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
             let (end, overflow) = index.addingReportingOverflow(count)
             return start..<max(start, min(bounds?.upperBound ?? Int64.max, overflow ? Int64.max : end))
         }
-        return InfiniteScrollViewport(columns: range(tile.x.index, stride: tileWidth, room: width, bounds: columnBounds, axis: .horizontal),
-                                      rows: range(tile.y.index, stride: tileHeight, room: height, bounds: rowBounds, axis: .vertical),
-                                      firstVisibleColumn: tile.x.index, lastVisibleColumn: lastVisibleColumn ?? tile.x.index,
-                                      firstVisibleRow: tile.y.index, width: width, height: height)
+        let first = position?.tile ?? tile
+        let last = position.flatMap { axes.contains(.horizontal) ? lastColumn(at: $0, width: width) : nil }
+            ?? lastVisibleColumn ?? first.x.index
+        return InfiniteScrollViewport(columns: range(first.x.index, stride: tileWidth, room: width, bounds: columnBounds, axis: .horizontal),
+                                      rows: range(first.y.index, stride: tileHeight, room: height, bounds: rowBounds, axis: .vertical),
+                                      firstVisibleColumn: first.x.index, lastVisibleColumn: last,
+                                      firstVisibleRow: first.y.index, width: width, height: height)
+    }
+
+    private func lastColumn(at position: InfiniteScrollPosition, width: Double) -> Int64 {
+        // A half-open viewport ends before the next column on an exact boundary.
+        // Match snapping's half-point tolerance for rounded clip coordinates.
+        let tolerance = snap.contains(.horizontal) ? 0.5 : 0
+        let end = position.x.advanced(by: max(0, width - tolerance), extent: tileWidth)
+        let last = end.offset == 0 && end.index > position.x.index ? end.index - 1 : end.index
+        return columnBounds?.last.map { min(last, $0) } ?? last
     }
 
     @discardableResult
@@ -282,14 +358,9 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
         let tileChanged = tile != nextTile
         if tileChanged { tile = nextTile }
         guard axes.contains(.horizontal) else { return tileChanged }
-        // A half-open viewport ends before the next column on an exact boundary.
-        // Match snapping's half-point tolerance for rounded clip coordinates.
-        let tolerance = snap.contains(.horizontal) ? 0.5 : 0
-        let end = position.x.advanced(by: max(0, width - tolerance), extent: tileWidth)
-        let last = end.offset == 0 && end.index > position.x.index ? end.index - 1 : end.index
-        let bounded = columnBounds?.last.map { min(last, $0) } ?? last
-        let lastChanged = lastVisibleColumn != bounded
-        if lastChanged { lastVisibleColumn = bounded }
+        let last = lastColumn(at: position, width: width)
+        let lastChanged = lastVisibleColumn != last
+        if lastChanged { lastVisibleColumn = last }
         return tileChanged || lastChanged
     }
 
@@ -323,7 +394,7 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
         }
         let position = logicalPoint(point, width: width, height: height)
         pinned.logical = position
-        #if !os(macOS)
+        #if os(Linux)
         if headerHeight > 0 || rulerWidth > 0 {
             let maxX = length(for: .horizontal, room: width) - width
             pinned.x = direction == .rightToLeft ? maxX - actual.x : actual.x
@@ -357,6 +428,12 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
         return InfiniteScrollPosition(x: x, y: y)
     }
 
+    private func carrierBase(for position: InfiniteScrollPosition) -> InfiniteScrollPosition {
+        InfiniteScrollPosition(
+            x: .init(index: axes.contains(.horizontal) ? columnBounds?.lowerBound ?? max(Int64.min + Int64(runway / 2), position.x.index) - Int64(runway / 2) : 0),
+            y: .init(index: axes.contains(.vertical) ? rowBounds?.lowerBound ?? max(Int64.min + Int64(runway / 2), position.y.index) - Int64(runway / 2) : 0))
+    }
+
     private func physicalPoint(of position: InfiniteScrollPosition, base: InfiniteScrollPosition, width: Double) -> CGPoint {
         let x = Double(position.x.index - base.x.index) * tileWidth + position.x.offset
         let y = Double(position.y.index - base.y.index) * tileHeight + position.y.offset
@@ -367,10 +444,7 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
     private func navigate(_ destination: InfiniteScrollPosition, width: Double, height: Double, recentering: Bool = false, force: Bool = false) {
         guard width > 0, height > 0 else { return }
         let position = clampedPosition(destination, width: width, height: height)
-        let (x, y) = (position.x, position.y)
-        let newBase = InfiniteScrollPosition(
-            x: .init(index: axes.contains(.horizontal) ? columnBounds?.lowerBound ?? max(Int64.min + Int64(runway / 2), x.index) - Int64(runway / 2) : 0),
-            y: .init(index: axes.contains(.vertical) ? rowBounds?.lowerBound ?? max(Int64.min + Int64(runway / 2), y.index) - Int64(runway / 2) : 0))
+        let newBase = carrierBase(for: position)
         let point = physicalPoint(of: position, base: newBase, width: width)
         pinned.logical = position
         initialized = true
@@ -407,7 +481,7 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
                 if force { native = ScrollPosition() }
                 native.scrollTo(point: point)
             }
-            #if !os(macOS)
+            #if os(Linux)
             if headerHeight > 0 || rulerWidth > 0 {
                 let physicalX = alreadyThere ? measured?.x ?? point.x : point.x
                 let maxX = max(0, length(for: .horizontal, room: width) - width)
@@ -463,6 +537,8 @@ private func infiniteContentOrigin(_ geometry: ScrollGeometry) -> CGPoint {
 @Observable private final class InfinitePinnedOffset {
     #if os(macOS)
     @ObservationIgnored let nativeHeader = InfiniteClipHeaderPin()
+    #elseif os(Windows)
+    @ObservationIgnored let chromeID = UUID().uuidString
     #else
     var x = 0.0
     #endif
@@ -481,7 +557,9 @@ private func originDifference(_ measured: CGPoint?, _ target: CGPoint?) -> CGPoi
     guard let measured, let target else { return .zero }
     return CGPoint(x: measured.x - target.x, y: measured.y - target.y)
 }
+#endif
 
+#if os(Linux)
 private struct InfinitePinnedHeader<Built: View>: View {
     let built: Built
     let position: InfinitePinnedOffset
