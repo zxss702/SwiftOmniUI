@@ -88,7 +88,10 @@ namespace swiftomniui {
             Preview::SetElementChildVisual(surface, nullptr);
             output = nullptr;
         }
-        if (source) { source.SourceVisual(nullptr); source = nullptr; }
+        for (auto &band : bandSurfaces) {
+            if (band.source) band.source.SourceVisual(nullptr);
+        }
+        bandSurfaces.clear();
         upper = {}; lower = {};
         tints = nullptr; lines = nullptr;
         scrollSource = {};
@@ -141,36 +144,89 @@ namespace swiftomniui {
         auto raw = Preview::GetElementVisual(scroller);
         auto compositor = raw.Compositor();
         if (geometryChanged) {
-            std::vector<double> path;
-            for (auto const &rect : next) appendRect(path, rect);
-            auto blurredClip = materialClip(compositor, path, false);
-            // Regions are disjoint after union. Even-odd fill makes their exact
-            // complement inside the viewport, including holes between separate bars.
-            appendRect(path, {0, 0, extent.x, extent.y});
-            auto sharpClip = materialClip(compositor, path, true);
             if (!output) {
-                auto live = compositor.CreateVisualSurface();
-                live.SourceVisual(raw);
-                live.SourceSize(extent);
-                auto input = compositor.CreateSurfaceBrush(live);
-                input.Stretch(composition::CompositionStretch::None);
-                input.HorizontalAlignmentRatio(0);
-                input.VerticalAlignmentRatio(0);
-                auto sprite = compositor.CreateSpriteVisual();
-                sprite.IsHitTestVisible(false);
-                sprite.Brush(viewportBlur(compositor, input));
-                Preview::SetElementChildVisual(surface, sprite);
-                source = live;
-                output = sprite;
+                output = compositor.CreateContainerVisual();
+                output.IsHitTestVisible(false);
+                Preview::SetElementChildVisual(surface, output);
             }
             if (size != extent) {
-                source.SourceSize(extent);
                 output.Size(extent);
             }
-            output.Clip(blurredClip);
-            // Clip the parent of the source, so the live source retains the glyphs
-            // while the normal sharp pass stops exactly at the material boundary.
-            Preview::GetElementVisual(sharp).Clip(sharpClip);
+            // Capture and blur only the covered bar bands (plus a 3-sigma halo
+            // pad of 12 DIPs so GaussianBlur(4.0) samples the exact same edge
+            // neighborhood) instead of offscreen-rendering the entire viewport
+            // on every 120Hz scroll frame.
+            constexpr float blurPad = 12.0f;
+            auto children = output.Children();
+            while (bandSurfaces.size() > next.size()) {
+                auto &extra = bandSurfaces.back();
+                if (extra.sprite) children.Remove(extra.sprite);
+                if (extra.source) extra.source.SourceVisual(nullptr);
+                bandSurfaces.pop_back();
+            }
+            for (size_t i = 0; i < next.size(); ++i) {
+                auto const &rect = next[i];
+                const float srcX = std::max(0.0f, rect.X - blurPad);
+                const float srcY = std::max(0.0f, rect.Y - blurPad);
+                const float srcR = std::min(extent.x, rect.X + rect.Width + blurPad);
+                const float srcB = std::min(extent.y, rect.Y + rect.Height + blurPad);
+                const float srcW = std::max(1.0f, srcR - srcX);
+                const float srcH = std::max(1.0f, srcB - srcY);
+                if (i == bandSurfaces.size()) {
+                    BandSurface band;
+                    band.source = compositor.CreateVisualSurface();
+                    band.source.SourceVisual(raw);
+                    band.input = compositor.CreateSurfaceBrush(band.source);
+                    band.input.Stretch(composition::CompositionStretch::None);
+                    band.input.HorizontalAlignmentRatio(0);
+                    band.input.VerticalAlignmentRatio(0);
+                    band.sprite = compositor.CreateSpriteVisual();
+                    band.sprite.IsHitTestVisible(false);
+                    band.sprite.Brush(viewportBlur(compositor, band.input));
+                    if (tints) children.InsertBelow(band.sprite, tints);
+                    else children.InsertAtTop(band.sprite);
+                    bandSurfaces.push_back(std::move(band));
+                }
+                auto &band = bandSurfaces[i];
+                band.source.SourceOffset({srcX, srcY});
+                band.source.SourceSize({srcW, srcH});
+                band.input.Offset({srcX - rect.X, srcY - rect.Y});
+                band.sprite.Offset({rect.X, rect.Y, 0.0f});
+                band.sprite.Size({rect.Width, rect.Height});
+            }
+            // Prefer a hardware CompositionInsetClip whenever the covered bars
+            // leave a single rectangular sharp viewport (full-width top/bottom
+            // or full-height left/right bars). Fall back to an even-odd
+            // GeometricClip only for partial-width / non-rectangular cutouts.
+            float clipL = 0.0f, clipT = 0.0f, clipR = extent.x, clipB = extent.y;
+            bool insetOk = true;
+            for (auto const &rect : next) {
+                if (rect.X <= 0.5f && rect.X + rect.Width >= extent.x - 0.5f) {
+                    if (rect.Y <= clipT + 0.5f) clipT = std::max(clipT, rect.Y + rect.Height);
+                    else if (rect.Y + rect.Height >= clipB - 0.5f) clipB = std::min(clipB, rect.Y);
+                    else { insetOk = false; break; }
+                } else if (rect.Y <= 0.5f && rect.Y + rect.Height >= extent.y - 0.5f) {
+                    if (rect.X <= clipL + 0.5f) clipL = std::max(clipL, rect.X + rect.Width);
+                    else if (rect.X + rect.Width >= clipR - 0.5f) clipR = std::min(clipR, rect.X);
+                    else { insetOk = false; break; }
+                } else {
+                    insetOk = false;
+                    break;
+                }
+            }
+            if (insetOk && clipR >= clipL && clipB >= clipT) {
+                Preview::GetElementVisual(sharp).Clip(compositor.CreateInsetClip(
+                    clipL, clipT, std::max(0.0f, extent.x - clipR), std::max(0.0f, extent.y - clipB)));
+            } else {
+                std::vector<double> path;
+                for (auto const &rect : next) appendRect(path, rect);
+                // Regions are disjoint after union. Even-odd fill makes their exact
+                // complement inside the viewport, including holes between separate bars.
+                appendRect(path, {0, 0, extent.x, extent.y});
+                // Clip the parent of the source, so the live source retains the glyphs
+                // while the normal sharp pass stops exactly at the material boundary.
+                Preview::GetElementVisual(sharp).Clip(materialClip(compositor, path, true));
+            }
             displayed = std::move(next);
             size = extent;
         }

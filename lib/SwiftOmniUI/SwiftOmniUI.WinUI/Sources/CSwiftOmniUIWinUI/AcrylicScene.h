@@ -18,6 +18,7 @@ namespace swiftomniui {
     winrt::Windows::Foundation::Rect acrylicVisibleBounds(xaml::FrameworkElement const &element, xaml::FrameworkElement const &root);
     bool hasAcrylicScrollerInsets() noexcept;
     void markAcrylicMaterialDirty() noexcept;
+    bool isAcrylicMaterialDirty() noexcept;
     bool takeAcrylicMaterialDirty() noexcept;
     void scheduleAcrylicMaterialCommit(xaml::FrameworkElement const &element);
     void presentAcrylicScenes();

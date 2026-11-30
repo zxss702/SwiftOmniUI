@@ -8,6 +8,7 @@ namespace swiftomniui {
     struct ChromeMaterialRegion {
         winrt::Windows::Foundation::Rect rect{};
         AcrylicChromeMode mode = AcrylicChromeMode::safeBar;
+        bool operator==(ChromeMaterialRegion const &) const = default;
     };
     // Lives INSIDE the real native column slot. SplitView's template owns its
     // visibility, translation, opacity and moving clip, including the toolbar
@@ -100,6 +101,9 @@ namespace swiftomniui {
     // The window overlay no longer owns column pixels or their animation.
     struct ChromeAcrylic : controls::PanelT<ChromeAcrylic> {
         std::array<winrt::com_ptr<ColumnAcrylic>, 3> columns;
+        std::array<winrt::Windows::Foundation::Numerics::float2, 3> lastColumnSizes{};
+        winrt::Windows::Foundation::Numerics::float2 lastGridSize{};
+        std::vector<ChromeMaterialRegion> lastChrome;
         // Diagnostics are a snapshot only; never use them to draw another union.
         std::vector<winrt::Windows::Foundation::Rect> regions;
         xaml::FrameworkElement::LayoutUpdated_revoker layoutCommitted;
@@ -164,6 +168,7 @@ namespace swiftomniui {
                 auto self = projected.as<xaml::FrameworkElement>();
                 auto grid = xaml::Media::VisualTreeHelper::GetParent(self).try_as<controls::Grid>();
                 if (grid && self.IsLoaded()) {
+                    const auto gridSize = grid.ActualSize();
                     std::vector<ChromeMaterialRegion> chrome;
                     auto append = [&](xaml::FrameworkElement const &element) {
                         if (!element.IsLoaded() || element.Visibility() != xaml::Visibility::Visible) return;
@@ -195,6 +200,25 @@ namespace swiftomniui {
                             for (auto const &bar : stack.Children()) append(bar.as<xaml::FrameworkElement>());
                         } else if (!isLayer(element) && controls::Grid::GetRow(element) < 3) append(element);
                     }
+                    if (afterLayout && !isAcrylicMaterialDirty() && !regions.empty()
+                        && gridSize == lastGridSize && chrome == lastChrome) {
+                        bool columnSizeChanged = false;
+                        for (size_t index = 0; index < columns.size(); ++index) {
+                            auto &column = *columns[index].get();
+                            auto owner = column.nativeOwner.get();
+                            auto currentSize = owner ? owner.ActualSize() : winrt::Windows::Foundation::Numerics::float2{};
+                            if (currentSize != lastColumnSizes[index]) {
+                                columnSizeChanged = true;
+                                break;
+                            }
+                        }
+                        if (!columnSizeChanged) {
+                            committing = false;
+                            return;
+                        }
+                    }
+                    lastGridSize = gridSize;
+                    lastChrome = chrome;
                     const auto sources = acrylicWindowColumns(grid);
                     regions.clear();
                     for (size_t index = 0; index < columns.size(); ++index) {
@@ -204,6 +228,7 @@ namespace swiftomniui {
                         if (!owner && source) owner = projected.as<controls::Panel>(); // standalone NavigationStack
                         if (!owner) { unmount(column); continue; }
                         mount(column, owner);
+                        lastColumnSizes[index] = owner.ActualSize();
                         column.refresh(grid, source, chrome, afterLayout);
                         if (!column.drawing.regions.empty()) {
                             IInspectable surface = column;

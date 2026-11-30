@@ -43,11 +43,16 @@ namespace swiftomniui {
             std::vector<MaterialRect> next, bool upper, bool show, float lineHeight, bool scaleChanged);
     };
     struct ViewportAcrylic {
+        struct BandSurface {
+            composition::CompositionVisualSurface source{nullptr};
+            composition::CompositionSurfaceBrush input{nullptr};
+            composition::SpriteVisual sprite{nullptr};
+        };
         std::map<void const *, std::vector<MaterialSection>> requests;
         std::vector<MaterialRect> displayed;
         winrt::Windows::Foundation::Numerics::float2 size{};
-        composition::CompositionVisualSurface source{nullptr};
-        composition::SpriteVisual output{nullptr};
+        std::vector<BandSurface> bandSurfaces;
+        composition::ContainerVisual output{nullptr};
         composition::LayerVisual tints{nullptr};
         composition::ContainerVisual lines{nullptr};
         AcrylicEdgeOverlay upper, lower;

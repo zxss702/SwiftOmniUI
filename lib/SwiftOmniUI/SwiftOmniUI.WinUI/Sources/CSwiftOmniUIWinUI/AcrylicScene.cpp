@@ -183,6 +183,7 @@ namespace swiftomniui {
     }
 
     void markAcrylicMaterialDirty() noexcept { materialDirty = true; }
+    bool isAcrylicMaterialDirty() noexcept { return materialDirty; }
     bool takeAcrylicMaterialDirty() noexcept {
         const bool was = materialDirty;
         materialDirty = false;
