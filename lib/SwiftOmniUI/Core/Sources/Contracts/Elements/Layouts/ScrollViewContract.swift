@@ -50,6 +50,14 @@ public enum ScrollViewContract: ElementContract {
     public static let scrollOffset = ElementProperty<Self, Point>(
         "scrollOffset", layer: .structure, travels: false)
 
+    /// A repeated native landing grid in DIPs; zero leaves an axis free, a
+    /// negative stride counts from the far edge instead of the near edge.
+    @_spi(Host) public static let repeatedSnapStride = ElementProperty<Self, Point>(
+        "repeatedSnapStride", layer: .native, travels: false)
+
+    /// Links this native scroller with its separately laid-out header and ruler.
+    @_spi(Host) public static let scrollChrome = ElementProperty<Self, String>("scrollChrome", layer: .native, travels: false)
+
     @_spi(Host) public static let positionRequest = ElementProperty<Self, ScrollPositionRequest>(
         "scrollPositionRequest", layer: .native, travels: false)
 
@@ -78,6 +86,6 @@ public enum ScrollViewContract: ElementContract {
     public static let members: [any ContractMember] = [
         defaultScrollAnchor, horizontalScrollIndicators, isScrollDisabled, orientation, scrollBounceAxes,
         scrollBounceBehavior, scrollGeometryChanged, scrollOffset, scrollStopped, scrollTargetBehavior,
-        scrollToDescendant, scrollXChanged, scrollYChanged, verticalScrollIndicators, positionRequest,
+        scrollToDescendant, scrollXChanged, scrollYChanged, verticalScrollIndicators, positionRequest, repeatedSnapStride, scrollChrome,
     ]
 }

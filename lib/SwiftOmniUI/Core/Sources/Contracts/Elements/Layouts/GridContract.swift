@@ -34,6 +34,12 @@ public enum GridContract: ElementContract {
     /// SwiftUI GridRow grids fit their implicit tracks to cell content.
     public static let contentSizedTracks = ElementProperty<Self, Bool>("contentSizedTracks", layer: .stateUI)
 
+    /// Identifies the scroller whose live horizontal motion this frame follows.
+    @_spi(Host) public static let scrollHeader = ElementProperty<Self, String>("scrollHeader", layer: .native, travels: false)
+    /// Identifies the scroller whose live horizontal motion this frame cancels.
+    @_spi(Host) public static let scrollRuler = ElementProperty<Self, String>("scrollRuler", layer: .native, travels: false)
+    @_spi(Host) public static let scrollBootstrap = ElementProperty<Self, String>("scrollBootstrap", layer: .native, travels: false)
+
     /// The element's own members.
-    public static let members: [any ContractMember] = [columnSpacing, columns, flowColumns, rowSpacing, rows, contentSizedTracks]
+    public static let members: [any ContractMember] = [columnSpacing, columns, flowColumns, rowSpacing, rows, contentSizedTracks, scrollHeader, scrollRuler, scrollBootstrap]
 }
