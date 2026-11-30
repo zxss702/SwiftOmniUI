@@ -393,6 +393,11 @@
     @discardableResult
     public static func runJobs() -> Int { stateUIRunJobs() }
 
+    /// Runs host work outside the current job drain, if one is active.
+    @MainActor public static func afterJobs(_ work: @escaping @MainActor @Sendable () -> Void) {
+        UIThreadExecutor.shared.afterJobs(work)
+    }
+
     /// Registers a thread-safe post to the host's UI queue. The callback only
     /// schedules a turn; the UI thread drains jobs and applies changes.
     public static func postTurns(with post: (@Sendable () -> Void)?) {

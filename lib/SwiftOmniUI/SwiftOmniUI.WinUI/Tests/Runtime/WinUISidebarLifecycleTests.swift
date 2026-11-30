@@ -212,25 +212,48 @@ final class WinUISidebarLifecycleTests: XCTestCase {
     }
 
     func testClosingSidebarRestoresDetailAndComposerToTheActualNativeWidth() throws {
+        try checkSidebarComposerWidth(plain: false)
+    }
+
+    func testClosingSidebarRestoresAnOrdinaryComposerSiblingToTheActualNativeWidth() throws {
+        try checkSidebarComposerWidth(plain: true)
+    }
+
+    private func checkSidebarComposerWidth(plain: Bool) throws {
         try onUIThread {
             let shown = State(wrappedValue: true)
             let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
                 NavigationSplitView(shown.projectedValue) {
                     Text("Sidebar").navigationSplitViewColumnWidth(256)
                 } detail: {
-                    ScrollView { Text("Detail").frame(maxWidth: .infinity) }
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if plain {
+                        VStack(spacing: 0) {
+                            ScrollView { Text("Detail").frame(maxWidth: .infinity) }
                             HStack {
                                 Button("Attach") {}.frame(width: 40, height: 40)
                                 TextEditor().frame(height: 128).id("composer")
                                 Button("Send") {}.frame(width: 40, height: 40)
                             }.id("composer-row")
                         }.id("detail")
+                    } else {
+                        ScrollView { Text("Detail").frame(maxWidth: .infinity) }
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                HStack {
+                                    Button("Attach") {}.frame(width: 40, height: 40)
+                                    TextEditor().frame(height: 128).id("composer")
+                                    Button("Send") {}.frame(width: 40, height: 40)
+                                }.id("composer-row")
+                            }.id("detail")
+                    }
                 }
             }
             let detail = try XCTUnwrap(host.view(id: .manual("detail")))
             let composer = try XCTUnwrap(host.view(id: .manual("composer")))
             let row = try XCTUnwrap(host.view(id: .manual("composer-row")))
+            let nativeEditor = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
+            let nativeHandle = nativeEditor.handle
+            let nativeBoundary = nativeEditor.layoutHandle
+            let rowHandle = row.handle
             let fullWidth = try XCTUnwrap(host.window?.content).laidOutFrame.width
             for open in [false, true, false] {
                 shown.wrappedValue = open
@@ -241,6 +264,12 @@ final class WinUISidebarLifecycleTests: XCTestCase {
                 XCTAssertEqual(row.laidOutFrame.width, width, accuracy: 1)
                 XCTAssertGreaterThan(composer.laidOutFrame.width, width - 120)
                 XCTAssertTrue(host.view(id: .manual("composer")) === composer)
+                XCTAssertTrue(host.view(id: .manual("composer-row")) === row)
+                XCTAssertEqual(row.handle, rowHandle)
+                XCTAssertTrue(host.views(WinUITextEditorView.self).first === nativeEditor)
+                XCTAssertEqual(nativeEditor.handle, nativeHandle)
+                XCTAssertEqual(nativeEditor.layoutHandle, nativeBoundary)
+                XCTAssertEqual(nativeEditor.controlFrame.width, composer.laidOutFrame.width, accuracy: 1)
             }
         }
     }
@@ -405,7 +434,15 @@ final class WinUISidebarLifecycleTests: XCTestCase {
             }
             XCTAssertFalse(gapShowsPill())
             XCTAssertEqual(t0Before.frame.y, 0, accuracy: 0.5)
-            XCTAssertEqual(vstackBefore.frame.height, 700, accuracy: 0.5)
+            let sidebar = try XCTUnwrap(host.views(WinUISplitView.self).first?.sidebar)
+            // The configured room is a DIP request. The native SplitView
+            // receives the HWND's pixel-rounded content allocation.
+            let paneHeight = sidebar.laidOutFrame.height
+            XCTAssertGreaterThan(paneHeight, 0)
+            // The sidebar runs behind the native title bar; the root
+            // client content starts below it.
+            XCTAssertEqual(paneHeight, root.laidOutFrame.height + window.chromeHeight, accuracy: 0.5)
+            XCTAssertEqual(vstackBefore.laidOutFrame.height, paneHeight, accuracy: 0.5)
 
             withAnimation(.bouncy) { tab.wrappedValue = 1 }
             host.runtime.pump.turn()
@@ -422,13 +459,14 @@ final class WinUISidebarLifecycleTests: XCTestCase {
                 let t0 = host.view(id: .manual("tab-0"))
                 let t1 = try XCTUnwrap(host.view(id: .manual("tab-1")))
                 let p1 = try XCTUnwrap(host.view(id: .manual("pill-1")))
+                XCTAssertEqual(sidebar.laidOutFrame.height, paneHeight, accuracy: 0.5)
                 if let t0 {
                     XCTAssertEqual(t0.frame.y, 0, accuracy: 0.5, "departing scroll tab must remain aligned under safeAreaInset")
-                    XCTAssertEqual(t0.frame.height, 700, accuracy: 0.5)
+                    XCTAssertEqual(t0.laidOutFrame.height, paneHeight, accuracy: 0.5)
                 }
                 XCTAssertEqual(t1.frame.y, 0, accuracy: 0.5)
-                XCTAssertEqual(t1.frame.height, 700, accuracy: 0.5)
-                XCTAssertEqual(vstackBefore.frame.height, 700, accuracy: 0.5)
+                XCTAssertEqual(t1.laidOutFrame.height, paneHeight, accuracy: 0.5)
+                XCTAssertEqual(vstackBefore.laidOutFrame.height, paneHeight, accuracy: 0.5)
                 t1Opacities.append(t1.opacity)
                 originsX.append(p1.origin.x)
                 if !sampledGap, gapX > p1.origin.x + 4, gapX < p1.origin.x + p1.laidOutFrame.width - 4 {

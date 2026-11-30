@@ -273,18 +273,36 @@ final class WinUIViewportClippingTests: XCTestCase {
                 }
                 .frame(width: width.wrappedValue, height: 220)
                 .clipsContent(true)
+                .id("zero-width-clip")
             }
             let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
             let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            let clip = try XCTUnwrap(host.view(id: .manual("zero-width-clip")))
+            let start = scroll.scroller.standing.offset.y
+            let firstSpan = try XCTUnwrap(lazy.span)
+            let mounted = lazy.mounted.mapValues { $0.view.number }
+            XCTAssertFalse(mounted.isEmpty)
             for expected in [180.0, 0, 180] {
                 width.wrappedValue = expected
                 for _ in 0..<12 { host.step(); host.frame() }
                 var viewport = [Double](repeating: .nan, count: 6)
                 XCTAssertEqual(swiftomniui_winui_scroller_viewport(scroll.scroller.handle, lazy.handle, &viewport),
                                SwiftOmniUIViewportReady)
-                XCTAssertEqual(viewport[2], 260, accuracy: 1)
+                var native = [0.0, 0, 0, 0]
+                swiftomniui_winui_frame(scroll.scroller.handle, &native)
+                XCTAssertEqual(clip.laidOutFrame.width, expected, accuracy: 1)
+                XCTAssertEqual(native[2], expected, accuracy: 1)
+                XCTAssertEqual(viewport[3], native[3], accuracy: 1)
+                let accessible = swiftomniui_winui_reaches(scroll.scroller.handle, 5, 20)
+                XCTAssertEqual(accessible, expected > 0, "a zero-width clip has no reachable surface")
+                // This fixture changes the actual width of the clip's frame.
+                // A native presenter can still have a minimum-width viewport
+                // while the enclosing zero-width surface is not hittable.
+                if expected > 0 { XCTAssertEqual(viewport[2], native[2], accuracy: 1) }
                 XCTAssertFalse(lazy.isWaitingForViewport)
-                XCTAssertNotNil(lazy.span)
+                XCTAssertEqual(lazy.span, firstSpan)
+                XCTAssertEqual(scroll.scroller.standing.offset.y, start, accuracy: 1)
+                XCTAssertEqual(lazy.mounted.mapValues { $0.view.number }, mounted)
                 XCTAssertFalse(lazy.cells.built.isEmpty)
             }
         }

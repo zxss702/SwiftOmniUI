@@ -102,6 +102,91 @@ private struct FirstFrameCanvasPage: View {
 }
 
 final class WinUICanvasViewTests: XCTestCase {
+    @MainActor
+    private final class CanvasInputLog {
+        var phases: [String] = []
+        var taps = 0
+    }
+
+    func testDisabledCanvasConsumesHitsWithoutHandlingThemAndRestoresItsOwnInput() throws {
+        try onUIThread {
+            let disabled = State(wrappedValue: false)
+            let hitTestable = State(wrappedValue: true)
+            let frontLog = CanvasInputLog()
+            let inheritedLog = CanvasInputLog()
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack {
+                    ZStack {
+                        Canvas { Draw.fillColor(.blue); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
+                            .frame(width: 100, height: 40)
+                        Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
+                            .onPressed { frontLog.phases.append("press \($0.x),\($0.y)") }
+                            .onDragged { frontLog.phases.append("drag \($0.x),\($0.y)") }
+                            .onReleased { frontLog.phases.append("release \($0.x),\($0.y)") }
+                            .onTapGesture { frontLog.taps += 1 }
+                            .disabled(disabled.wrappedValue)
+                            .allowsHitTesting(hitTestable.wrappedValue)
+                            .frame(width: 100, height: 40)
+                    }
+                    VStack {
+                        Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
+                            .onPressed { _ in inheritedLog.phases.append("press") }
+                            .disabled(false)
+                            .frame(width: 100, height: 40)
+                    }
+                    .disabled(true)
+                }
+            }
+
+            let canvases = host.views(WinUICanvasView.self)
+            XCTAssertEqual(canvases.count, 3)
+            guard canvases.count == 3 else { return }
+            let back = canvases[0], front = canvases[1], inherited = canvases[2]
+            let frames = canvases.map(\.laidOutFrame)
+            let handles = canvases.map(\.handle)
+            XCTAssertEqual(frames.map(\.width), [100, 100, 100])
+            XCTAssertEqual(frames.map(\.height), [40, 40, 40])
+
+            @MainActor func check(enabled: Bool, hittable: Bool) {
+                XCTAssertEqual(front.canvasEnabled, enabled)
+                XCTAssertEqual(swiftomniui_winui_canvas_hit_testable(front.handle), hittable)
+                XCTAssertEqual(front.reaches(20, 20), hittable)
+                XCTAssertEqual(back.reaches(20, 20), !hittable)
+                XCTAssertTrue(back.canvasEnabled)
+                XCTAssertFalse(inherited.canvasEnabled, "the ancestor's disabled state cannot be overridden")
+                let live = host.views(WinUICanvasView.self)
+                XCTAssertEqual(live.map(\.number), canvases.map(\.number))
+                XCTAssertEqual(live.map(\.handle), handles)
+                XCTAssertEqual(live.map(\.laidOutFrame), frames)
+            }
+
+            @MainActor func relay(allowed: Bool) {
+                let count = frontLog.phases.count
+                let taps = frontLog.taps
+                for phase in Int32(0)...Int32(2) {
+                    WinUICallbacks.table.canvasPressed(front.number, phase, 20 + Double(phase), 20)
+                }
+                front.heard(.tap(run: 1))
+                WinUICallbacks.table.canvasPressed(inherited.number, 0, 20, 20)
+                XCTAssertEqual(Array(frontLog.phases.dropFirst(count)),
+                               allowed ? ["press 20.0,20.0", "drag 21.0,20.0", "release 22.0,20.0"] : [])
+                XCTAssertEqual(frontLog.taps, taps + (allowed ? 1 : 0))
+                XCTAssertEqual(inheritedLog.phases, [])
+            }
+
+            check(enabled: true, hittable: true)
+            relay(allowed: true)
+            for (isDisabled, allowsHit) in [(true, true), (true, false), (false, false), (false, true)] {
+                disabled.wrappedValue = isDisabled
+                hitTestable.wrappedValue = allowsHit
+                host.step()
+                host.frame()
+                check(enabled: !isDisabled, hittable: allowsHit)
+                relay(allowed: !isDisabled && allowsHit)
+            }
+        }
+    }
+
     func testCanvasMultiplyUsesTheUnderlyingPixelsAndTracksDrawingChanges() throws {
         try onUIThread {
             let blend = State(wrappedValue: BlendMode.multiply)
@@ -119,6 +204,8 @@ final class WinUICanvasViewTests: XCTestCase {
                 }.frame(width: 100, height: 40)
             }
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let root = try XCTUnwrap(host.views(WinUIZStackView.self).first)
             let canvas = try XCTUnwrap(host.views(WinUICanvasView.self).first)
             let points: [(Double, Double)] = [(25, 20), (75, 20)]

@@ -41,6 +41,7 @@ final class WinUIHostedViewportTests: XCTestCase {
                 }
             }
             let view = try XCTUnwrap(host.views(WinUIHostedView<ViewportProbeControl>.self).first)
+            let nativeControl = view.control.element
             for height in [40.0, 72, 40] {
                 header.wrappedValue = height
                 for _ in 0..<8 { host.step(); host.frame() }
@@ -52,8 +53,15 @@ final class WinUIHostedViewportTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(actual.bottom, 32)
                 var native = [Double](repeating: 0, count: 4)
                 swiftomniui_winui_frame(view.control.element, &native)
-                XCTAssertEqual(native[0], context.bounds.x, accuracy: 1)
-                XCTAssertEqual(native[1], context.bounds.y, accuracy: 1)
+                // The viewport positions the material presenter; the native
+                // control is laid out locally inside that presenter.
+                var origin = [0.0, 0.0]
+                XCTAssertTrue(swiftomniui_winui_layout_offset(nativeControl, view.layoutHandle, &origin),
+                              "the same native control must remain inside the hosted viewport")
+                XCTAssertTrue(host.views(WinUIHostedView<ViewportProbeControl>.self).first === view)
+                XCTAssertEqual(view.control.element, nativeControl)
+                XCTAssertEqual(origin[0], context.bounds.x, accuracy: 1)
+                XCTAssertEqual(origin[1], context.bounds.y, accuracy: 1)
                 XCTAssertEqual(native[2], context.bounds.width, accuracy: 1)
                 XCTAssertEqual(native[3], context.bounds.height, accuracy: 1)
                 let writes = view.control.insetWrites

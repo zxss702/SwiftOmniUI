@@ -82,7 +82,13 @@ private final class BlackboardPaintProbe: @unchecked Sendable {
     }
 }
 
+private enum BlackboardSelectionID: Hashable {
+    case paragraph(Int)
+    case tableCell(Int, Int, Int)
+}
+
 private struct ParagraphAnchor: Equatable {
+    let id: BlackboardSelectionID
     let bounds: Anchor<Rect>
     let texts: [Text.Layout]
 }
@@ -92,6 +98,12 @@ private struct ParagraphAnchors: PreferenceKey {
     static func reduce(value: inout [ParagraphAnchor], nextValue: () -> [ParagraphAnchor]) {
         value += nextValue()
     }
+}
+
+private struct ParagraphSelection: Equatable {
+    let size: Size
+    let strings: [String]
+    let slices: [Rect]
 }
 
 private struct SelectionInput: Equatable {
@@ -106,6 +118,7 @@ private struct SelectionInput: Equatable {
     var textReports = 0
     var selectionText = ""
     var selectionSlices: [Rect] = []
+    var paragraphs: [BlackboardSelectionID: ParagraphSelection] = [:]
 }
 
 /// Measures the work inside native callbacks, excluding the message pump's intentional wait.
@@ -246,7 +259,7 @@ private struct BlackboardFixture: View {
                                 .background(Color(red: 220, green: 235 - number % 8 * 8, blue: 250))
                                 .backgroundPreferenceValue(Text.LayoutKey.self) { texts in
                                     Color.clear.anchorPreference(key: ParagraphAnchors.self, value: .bounds) {
-                                        [ParagraphAnchor(bounds: $0, texts: texts)]
+                                        [ParagraphAnchor(id: .paragraph(number), bounds: $0, texts: texts)]
                                     }
                                 }
                             }
@@ -264,21 +277,36 @@ private struct BlackboardFixture: View {
                                     }
                                     var strings: [String] = []
                                     var slices: [Rect] = []
+                                    var paragraphs: [BlackboardSelectionID: ParagraphSelection] = [:]
                                     for anchor in anchors {
+                                        let bounds = geometry[anchor.bounds]
+                                        var localStrings: [String] = []
+                                        var localSlices: [Rect] = []
                                         for text in anchor.texts {
                                             let origin = geometry[text.origin]
                                             for line in text {
                                                 for run in line {
                                                     for slice in run {
-                                                        if let string = slice.text { strings.append(string) }
+                                                        if let string = slice.text {
+                                                            strings.append(string)
+                                                            localStrings.append(string)
+                                                        }
                                                         let rect = slice.typographicBounds.rect
                                                         slices.append(Rect(origin.x + rect.x, origin.y + rect.y,
                                                                            rect.width, rect.height))
+                                                        localSlices.append(Rect(origin.x + rect.x - bounds.x,
+                                                                                origin.y + rect.y - bounds.y,
+                                                                                rect.width, rect.height))
                                                     }
                                                 }
                                             }
                                         }
+                                        paragraphs[anchor.id] = ParagraphSelection(
+                                            size: Size(width: bounds.width, height: bounds.height),
+                                            strings: localStrings, slices: localSlices
+                                        )
                                     }
+                                    reports.paragraphs = paragraphs
                                     reports.selectionText = strings.joined()
                                     reports.selectionSlices = slices
                                 }
@@ -310,7 +338,7 @@ private struct BlackboardTable: View {
                              + Text(String(repeating: "表格内容，mixed text\n", count: 1 + (row + column) % 3)))
                                 .backgroundPreferenceValue(Text.LayoutKey.self) { texts in
                                     Color.clear.anchorPreference(key: ParagraphAnchors.self, value: .bounds) {
-                                        [ParagraphAnchor(bounds: $0, texts: texts)]
+                                        [ParagraphAnchor(id: .tableCell(number, row, column), bounds: $0, texts: texts)]
                                     }
                                 }
                                 .padding(8)
@@ -486,14 +514,53 @@ final class WinUIMarkdownScrollTests: XCTestCase {
             XCTAssertGreaterThan(reports.selectionSlices.count, 500,
                                  "selection must consume the laid-out glyphs, not only line counts")
             XCTAssertTrue(reports.selectionText.contains("中文") || reports.selectionText.contains("蓝色"))
-            XCTAssertGreaterThan(lazy.cells.extents.estimate, 150,
-                                 "tall Markdown must not keep a 44-DIP document estimate")
-            XCTAssertGreaterThan(scroll.scroller.standing.reach.y, 8_000,
-                                 "the native scroll range must include estimated unseen paragraphs")
-            for label in host.views(WinUILabelView.self) {
-                if let publish = label.onTextLayout {
-                    label.onTextLayout = { report in reports.textReports += 1; publish(report) }
+            // Offscreen identities have not supplied a view or a measured
+            // paragraph. Their independent provisional extent must not move
+            // because an unrelated native paragraph was measured.
+            let identities = lazy.cells.orderedIdentities
+            XCTAssertEqual(identities.count, 60)
+            let measured = identities.filter { lazy.cells.extents.hasMeasurement(for: $0) }
+            let unknown = identities.filter { !lazy.cells.extents.hasMeasurement(for: $0) }
+            XCTAssertFalse(unknown.isEmpty)
+            var actualHeights: [Double] = []
+            for identity in measured {
+                let row = try XCTUnwrap(lazy.mounted[identity]?.view)
+                let native = row.laidOutFrame
+                XCTAssertTrue(row.isAttached)
+                XCTAssertEqual(native.width, viewport.width - 32)
+                XCTAssertEqual(lazy.cells.extents.extent(of: identity), native.height)
+                actualHeights.append(native.height)
+            }
+            XCTAssertGreaterThan(Set(actualHeights).count, 1, "the fixture must contain heterogeneous measured rows")
+            XCTAssertTrue(unknown.allSatisfy { lazy.cells.extents.extent(of: $0) == 44 })
+            let paragraphExtent = actualHeights.reduce(0, +) + Double(unknown.count) * 44 + 59 * 12
+            let expectedDocument = paragraphExtent + 32 // the authored sixteen-DIP padding at both ends
+            let nativeHeight = scroll.document.laidOutFrame.height
+            // WinUI publishes the native dimensions as single-precision DIPs.
+            let nativeUnit = Double(Float(expectedDocument).ulp)
+            XCTAssertEqual(lazy.cells.total, paragraphExtent, accuracy: nativeUnit)
+            XCTAssertEqual(nativeHeight, expectedDocument, accuracy: nativeUnit)
+            XCTAssertEqual(scroll.scroller.standing.reach.y, nativeHeight - viewport.height, accuracy: nativeUnit)
+            var trackedLabels = Set<Int64>()
+            var publishedByLabel: [Int64: Int] = [:]
+            @MainActor func nativeSelectionInputs() -> [Int64: (owner: String, text: String, width: Double)] {
+                var inputs: [Int64: (owner: String, text: String, width: Double)] = [:]
+                for label in host.views(WinUILabelView.self) {
+                    guard label.isAttached, let publish = label.onTextLayout else { continue }
+                    var row = label.sourceElement
+                    while row?.parent != nil && row?.lazyIdentity == nil { row = row?.parent }
+                    guard let owner = row?.lazyIdentity, lazy.mounted[owner]?.view.isAttached == true else { continue }
+                    let number = label.number
+                    inputs[number] = (owner, label.text, label.laidOutFrame.width)
+                    if trackedLabels.insert(number).inserted {
+                        label.onTextLayout = { report in
+                            reports.textReports += 1
+                            publishedByLabel[number, default: 0] += 1
+                            publish(report)
+                        }
+                    }
                 }
+                return inputs
             }
             print("BLACKBOARD opened rows=\(lazy.mounted.count) extent=\(lazy.cells.total) reach=\(scroll.scroller.standing.reach.y)")
             WinUIScrollWork.finish(phase: "opening")
@@ -548,7 +615,10 @@ final class WinUIMarkdownScrollTests: XCTestCase {
                     XCTFail("the popover was dismissed; offsets after dismissal cannot validate scrolling")
                     return
                 }
-                let previousReports = reports.changes
+                let previousParagraphs = reports.paragraphs
+                let comparingSelection = target == 80 || target == 160
+                let previousInputs = comparingSelection ? nativeSelectionInputs() : [:]
+                let previousPublications = publishedByLabel
                 probe.lock.lock(); probe.phase = target; probe.lock.unlock()
                 swiftomniui_winui_scroller_move(scroll.scroller.handle, 0, target, true)
                 for _ in 0..<32 { host.step() }
@@ -558,9 +628,38 @@ final class WinUIMarkdownScrollTests: XCTestCase {
                                "a requested move is not evidence that scrolling actually happened")
                 XCTAssertFalse(scroll.held)
                 Self.assertPresented(scroll, in: hwnd)
-                if target == 80 || target == 160 {
-                    XCTAssertEqual(reports.changes, previousReports,
-                                   "scrolling unchanged paragraphs must not rebuild selection geometry")
+                if comparingSelection {
+                    // Window membership, absolute frame origins, and document extent
+                    // can all republish the aggregate. Compare actual retained label work.
+                    let currentInputs = nativeSelectionInputs()
+                    let surviving = Set(previousInputs.keys).intersection(currentInputs.keys)
+                    XCTAssertFalse(surviving.isEmpty, "a small scroll must retain native paragraph labels")
+                    for native in surviving {
+                        let old = try XCTUnwrap(previousInputs[native])
+                        let new = try XCTUnwrap(currentInputs[native])
+                        XCTAssertEqual(new.owner, old.owner)
+                        XCTAssertEqual(new.text, old.text)
+                        XCTAssertEqual(new.width, old.width)
+                        XCTAssertEqual(publishedByLabel[native, default: 0], previousPublications[native, default: 0],
+                                       "unchanged native label \(native) in paragraph \(old.owner) must not republish glyph geometry")
+                    }
+                    let retained = Set(previousParagraphs.keys).intersection(reports.paragraphs.keys)
+                    let measured = retained.filter { previousParagraphs[$0]?.slices.isEmpty == false }
+                    XCTAssertFalse(measured.isEmpty, "a small move must retain measured paragraph content")
+                    for number in measured {
+                        let before = try XCTUnwrap(previousParagraphs[number])
+                        let after = try XCTUnwrap(reports.paragraphs[number])
+                        XCTAssertEqual(after.strings, before.strings, "retained paragraph \(number) text")
+                        XCTAssertEqual(after.size.width, before.size.width, accuracy: 0.01)
+                        XCTAssertEqual(after.size.height, before.size.height, accuracy: 0.01)
+                        XCTAssertEqual(after.slices.count, before.slices.count, "retained paragraph \(number) glyph slices")
+                        for (actual, expected) in zip(after.slices, before.slices) {
+                            XCTAssertEqual(actual.x, expected.x, accuracy: 0.01)
+                            XCTAssertEqual(actual.y, expected.y, accuracy: 0.01)
+                            XCTAssertEqual(actual.width, expected.width, accuracy: 0.01)
+                            XCTAssertEqual(actual.height, expected.height, accuracy: 0.01)
+                        }
+                    }
                 }
             }
             let requests = lazy.cells.requests

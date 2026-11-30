@@ -243,6 +243,37 @@ final class WinUILazyTests: XCTestCase {
         }
     }
 
+    func testReplacingQueuedJumpKeepsThePreviousLandingViews() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true) { ExactLazyPage(kind: 0) }
+            for _ in 0..<20 { host.step() }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            giveExactGeometry(lazy, extent: 40, perRun: 1)
+            for _ in 0..<8 { host.step() }
+            scroll.scroller.move(to: Point(0, 2_000))
+            XCTAssertTrue(swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle))
+            let previous = try (50..<56).map { index in
+                let identity = lazy.cells.orderedIdentities[index]
+                return (identity, try XCTUnwrap(lazy.mounted[identity]?.view))
+            }
+            scroll.scroller.move(to: Point(0, 4_000))
+            for (identity, view) in previous {
+                XCTAssertTrue(lazy.mounted[identity]?.view === view,
+                              "the previous native landing may be the next frame to display")
+            }
+            host.settle {
+                !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle)
+                    && abs(scroll.scroller.standing.offset.y - 4_000) < 1
+                    && lazy.span.map { lazy.hasMountedWindow(in: $0) } == true
+            }
+            for _ in 0..<8 { host.step() }
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 4_000, accuracy: 1)
+            XCTAssertTrue(lazy.hasMountedWindow(in: try XCTUnwrap(lazy.span)))
+            for (identity, _) in previous { XCTAssertNil(lazy.mounted[identity]) }
+        }
+    }
+
     func testUnmeasuredPrefetchDoesNotMakeTheVisibleWindowUnready() throws {
         try onUIThread {
             let host = WinUIRenderer.running(reducesMotion: true) { SolidLazyPage(kind: 2) }
@@ -391,10 +422,10 @@ final class WinUILazyTests: XCTestCase {
             if let lazy, !markdown, !files { giveExactGeometry(lazy, extent: horizontal ? 80 : 40, perRun: kind < 2 ? 1 : 4) }
             for _ in 0..<16 { host.step() }
             let window = try XCTUnwrap(host.window)
-            let title = "SOUISolidScroll-\(kind)"
+            let title = "SOUISolidScroll-\(GetCurrentProcessId())-\(window.number)-\(kind)"
             window.setTitle(title)
             let name = Array(title.utf16) + [0]
-            let hwnd = try XCTUnwrap(name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) })
+            let hwnd = try XCTUnwrap(WinUILazyScreenProbe.testWindow(named: name))
             _ = SetForegroundWindow(hwnd)
             XCTAssertTrue(SetWindowPos(hwnd, HWND(bitPattern: -1), files ? 40 : 0, files ? 40 : 0,
                                       0, 0, UINT(SWP_NOSIZE | (files ? 0 : SWP_NOMOVE))))
@@ -412,17 +443,27 @@ final class WinUILazyTests: XCTestCase {
                 return point
             }
             let dc = try XCTUnwrap(GetDC(nil))
-            var initial = points.map { GetPixel(dc, $0.x, $0.y) }
+            var initial = [DWORD?](repeating: nil, count: points.count)
+            var owned = Set<Int>()
             host.settle {
-                initial = points.map { GetPixel(dc, $0.x, $0.y) }
-                return initial.allSatisfy { $0 & 255 > 160 && ($0 >> 8) & 255 < 100 }
+                for (index, point) in points.enumerated() {
+                    guard WinUILazyScreenProbe.owns(hwnd, point: point) else { continue }
+                    owned.insert(index)
+                    if let pixel = WinUILazyScreenProbe.ownedPixel(dc, window: hwnd, point: point) {
+                        initial[index] = pixel
+                    }
+                }
+                return initial.allSatisfy { $0.map { $0 & 255 > 160 && ($0 >> 8) & 255 < 100 } == true }
             }
             _ = ReleaseDC(nil, dc)
-            guard points.allSatisfy({ point in
-                guard let hit = WindowFromPoint(point) else { return false }
-                return GetAncestor(hit, UINT(GA_ROOT)) == hwnd
-            }) else { throw XCTSkip("Another window obscured the desktop pixel fixture") }
-            let colored = initial.allSatisfy { $0 & 255 > 160 && ($0 >> 8) & 255 < 100 }
+            if initial.compactMap({ $0 }).contains(where: { $0 & 255 <= 160 || ($0 >> 8) & 255 >= 100 }) {
+                XCTFail("kind \(kind): owned desktop pixels did not show the expected settled row color: \(initial)")
+                return
+            }
+            guard owned.count == points.count else {
+                throw XCTSkip("The test-owned HWND never covered both desktop probe points (\(owned.count)/\(points.count))")
+            }
+            let colored = initial.allSatisfy { $0.map { $0 & 255 > 160 && ($0 >> 8) & 255 < 100 } == true }
             XCTAssertTrue(colored, "kind \(kind): initial solid rows must be visible; pixels=\(initial), origin=\(origin), frame=\(frame), row=\(row.origin), points=\(points)")
             guard colored else { return }
             if files {
@@ -536,12 +577,40 @@ final class WinUILazyTests: XCTestCase {
         }
     }
 
-    func testMovingLazyWindowsPrefetchOnlyAheadAndReleaseIdleExtras() throws {
+    func testNativeAnimationNoticeWarmsOnlyTheNearbyWindowBeforeTheFirstMove() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true) { SolidLazyPage(kind: 0) }
+            for _ in 0..<24 { host.step() }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            giveExactGeometry(lazy, extent: 40, perRun: 1)
+            for _ in 0..<12 { host.step() }
+            let resting = try XCTUnwrap(lazy.span)
+            let before = lazy.cells.built
+            // Match the animation-start notice: WinUI has announced direction,
+            // but the presenter still shows the same view and velocity is zero.
+            scroll.scroller.onHeld?(true)
+            scroll.scroller.finalOffset = Point(0, 4_000)
+            for ear in scroll.scroller.ears { ear.moved() }
+            defer {
+                scroll.scroller.finalOffset = nil
+                scroll.scroller.onHeld?(false)
+            }
+            host.settle { lazy.cells.built.upperBound > before.upperBound }
+            XCTAssertEqual(lazy.scrollVelocity, 0)
+            XCTAssertEqual(lazy.span, resting, "an endpoint is not the actual viewport")
+            XCTAssertGreaterThan(lazy.cells.built.upperBound, before.upperBound)
+            let limit = Int(((resting.upperBound + 120) / 40).rounded(.up)) + 1
+            XCTAssertLessThanOrEqual(lazy.cells.built.upperBound, limit,
+                                     "warmup remains inside the half-viewport buffer and its neighbour")
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 0, accuracy: 1)
+        }
+    }
+
+    func testMovingLazyWindowsPrefetchHalfAViewportOnBothEdgesAndReleaseIdleExtras() throws {
         try onUIThread {
             for kind in 0..<4 {
-                let host = WinUIRenderer.running(reducesMotion: true) {
-                    ExactLazyPage(kind: kind)
-                }
+                let host = WinUIRenderer.running(reducesMotion: true) { ExactLazyPage(kind: kind) }
                 for _ in 0..<16 { host.step() }
                 let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
                 let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
@@ -552,46 +621,35 @@ final class WinUILazyTests: XCTestCase {
                 let renderedBeforeScroll = swiftomniui_winui_last_rendered_time()
                 swiftomniui_winui_scroller_move(scroll.scroller.handle, horizontal ? 1_000 : 0,
                                               horizontal ? 0 : 1_000, true)
-                var observedAhead = 0.0
-                var calculatedMaximum = 0.0
-                var previousPreparedEnd = lazy.cells.built.upperBound
+                var observedMotion = false
                 for _ in 0..<60 {
                     host.step()
-                    guard let window = lazy.cells.window else { continue }
-                    if scroll.held, lazy.scrollVelocity > 0 {
-                        XCTAssertGreaterThanOrEqual(lazy.cells.built.upperBound, previousPreparedEnd,
-                            "a shorter speed prediction must not destroy prepared incoming rows")
+                    guard scroll.held, lazy.scrollVelocity > 0 else { continue }
+                    observedMotion = true
+                    func rect(_ origin: Double, _ length: Double) -> Rect {
+                        horizontal ? Rect(origin, 0, length, 240) : Rect(0, origin, 480, length)
                     }
-                    previousPreparedEnd = lazy.cells.built.upperBound
-                    let ahead = window.realize.upperBound - window.span.upperBound
-                    observedAhead = max(observedAhead, ahead)
-                    let displayPeriod = host.frameClock.refreshInterval > 0
-                        ? host.frameClock.refreshInterval : lazy.scrollInterval
-                    calculatedMaximum = max(calculatedMaximum,
-                        abs(WinUILazyPrefetch.distance(velocity: lazy.scrollVelocity,
-                            interval: displayPeriod,
-                            readiness: lazy.preparationDuration + displayPeriod,
-                            neighbour: 0, observationLead: lazy.scrollObservationLead, acceleration: lazy.scrollAcceleration)))
-                    XCTAssertGreaterThanOrEqual(window.realize.lowerBound, window.span.lowerBound - 1,
-                                                "kind \(kind): no extra screen behind forward motion")
-                    if lazy.scrollVelocity > 0, let span = lazy.span {
-                        let room = span.upperBound - span.lowerBound
-                        let rect = horizontal ? Rect(span.lowerBound, 0, room, 240)
-                            : Rect(0, span.lowerBound, 480, room)
-                        let predicted = try XCTUnwrap(lazy.realizationSpan(in: rect))
-                        let end = min(1_000 / perRun,
-                            Int((predicted.upperBound / extent).rounded(.up)) + 1)
-                        let distance = WinUILazyPrefetch.distance(velocity: lazy.scrollVelocity,
-                            interval: displayPeriod,
-                            readiness: lazy.preparationDuration + displayPeriod, neighbour: 0,
-                            observationLead: lazy.scrollObservationLead, acceleration: lazy.scrollAcceleration)
-                        XCTAssertGreaterThanOrEqual(Double(end) * extent + 0.02,
-                            min(Double(1_000 / perRun) * extent, span.upperBound + distance),
-                            "row rounding must not shorten the predicted physical coverage")
-                    }
+                    let end = horizontal ? lazy.laidOutFrame.width : lazy.laidOutFrame.height
+                    let mid240 = try XCTUnwrap(lazy.realizationSpan(in: rect(600, 240)))
+                    XCTAssertEqual(mid240.lowerBound, 480)
+                    XCTAssertGreaterThanOrEqual(mid240.upperBound, 960)
+                    XCTAssertLessThanOrEqual(mid240.upperBound, 600 + 240 + 240 * 3)
+                    let mid320 = try XCTUnwrap(lazy.realizationSpan(in: rect(600, 320)))
+                    XCTAssertEqual(mid320.lowerBound, 440)
+                    XCTAssertGreaterThanOrEqual(mid320.upperBound, 1_080)
+                    XCTAssertLessThanOrEqual(mid320.upperBound, 600 + 320 + 320 * 3)
+                    let head = try XCTUnwrap(lazy.realizationSpan(in: rect(0, 240)))
+                    XCTAssertEqual(head.lowerBound, 0)
+                    XCTAssertGreaterThanOrEqual(head.upperBound, 360)
+                    XCTAssertLessThanOrEqual(head.upperBound, 240 + 240 * 3)
+                    XCTAssertEqual(lazy.realizationSpan(in: rect(end - 240, 240)), (end - 360)..<end)
+                    let offscreen = try XCTUnwrap(lazy.realizationSpan(in: rect(-300, 240)))
+                    XCTAssertEqual(offscreen.lowerBound, 0)
+                    XCTAssertGreaterThanOrEqual(offscreen.upperBound, 60,
+                                                "expand before intersecting with an offscreen lazy container")
+                    break
                 }
-                XCTAssertLessThanOrEqual(observedAhead, calculatedMaximum + extent,
-                    "retaining an already prepared whole edge row adds less than one run to the prediction")
+                XCTAssertTrue(observedMotion, "kind \(kind): an animated move must exercise prefetch")
                 XCTAssertGreaterThan(swiftomniui_winui_last_rendered_time(), renderedBeforeScroll,
                                      "preparation latency must observe actual native frame completion")
                 host.settle { !scroll.held && !host.runtime.lazyPrefetch.isPending }
@@ -608,6 +666,31 @@ final class WinUILazyTests: XCTestCase {
                 let work = [lazy.cells.requests, lazy.cells.measurements]
                 for _ in 0..<8 { host.step() }
                 XCTAssertEqual([lazy.cells.requests, lazy.cells.measurements], work, "stationary kind \(kind)")
+            }
+        }
+    }
+
+    func testPhysicalPrefetchFinishesTheOtherEdgeAfterThePreferredEdge() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true) { ExactLazyPage(kind: 0) }
+            for _ in 0..<24 { host.step() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            giveExactGeometry(lazy, extent: 40, perRun: 1)
+            for _ in 0..<16 { host.step() }
+            let span = 400.0..<640.0, target = 280.0..<760.0
+            lazy.cells.prefetchReady = { true }
+            lazy.cells.prefetchStepDistance = 160
+            for direction: FloatingPointSign in [.plus, .minus] {
+                lazy.cells.show(span)
+                host.renderIfNeeded()
+                XCTAssertEqual(lazy.cells.built, 9..<17)
+                lazy.cells.physicalPrefetchDirection = direction
+                lazy.cells.show(span, realize: target, prefetch: true, demand: span)
+                host.runtime.lazyPrefetch.drain { host.renderIfNeeded() }
+                XCTAssertEqual(lazy.cells.built, direction == .plus ? 9..<20 : 6..<17)
+                host.runtime.lazyPrefetch.drain { host.renderIfNeeded() }
+                XCTAssertEqual(lazy.cells.built, 6..<20)
+                lazy.cells.physicalPrefetchDirection = nil
             }
         }
     }
@@ -722,6 +805,11 @@ final class WinUILazyTests: XCTestCase {
             let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
             let document = try XCTUnwrap(lazy.placingLayout as? WinUIScrollDocument)
             let row = try XCTUnwrap(host.view(id: .manual("row-0")))
+            let label = try XCTUnwrap(host.views(WinUILabelView.self).first { $0.text == "short" })
+            let nativeRow = row.layoutHandle
+            let nativeLabel = label.handle
+            let originalHeight = row.laidOutFrame.height
+            XCTAssertEqual(originalHeight, 28, accuracy: 0.01)
             let extent = lazy.cells.total
             let revision = document.measurementRevision
 
@@ -735,6 +823,12 @@ final class WinUILazyTests: XCTestCase {
             XCTAssertEqual(document.measurementRevision, revision,
                            "a fixed-width stack's visible widest row does not change its returned size")
             XCTAssertTrue(host.view(id: .manual("row-0")) === row)
+            XCTAssertEqual(row.layoutHandle, nativeRow)
+            XCTAssertEqual(label.handle, nativeLabel)
+            XCTAssertTrue(host.views(WinUILabelView.self).contains { $0 === label })
+            XCTAssertTrue(label.placingLayout === row)
+            XCTAssertEqual(label.text, words.wrappedValue)
+            XCTAssertEqual(row.laidOutFrame.height, originalHeight)
 
             height.wrappedValue = 76
             host.runtime.pump.turn()
@@ -1095,6 +1189,14 @@ final class WinUILazyTests: XCTestCase {
     }
 
     func testCollapseBlurTransitionKeepsDepartingPresenterArrangedAndMovesSuffixRows() throws {
+        try checkCollapseBlurSuffixDisplacement(premeasure: false)
+    }
+
+    func testCollapseBlurTransitionStartsUnrealizedSuffixAtItsPreviouslyMeasuredOffset() throws {
+        try checkCollapseBlurSuffixDisplacement(premeasure: true)
+    }
+
+    private func checkCollapseBlurSuffixDisplacement(premeasure: Bool) throws {
         try onUIThread {
             let expanded = Array(0..<2) + Array(1_000..<1_025) + Array(2..<60)
             let collapsed = Array(0..<60)
@@ -1117,7 +1219,32 @@ final class WinUILazyTests: XCTestCase {
             let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
             let departingIdentity = lazy.cells.orderedIdentities[2]
             let suffixIdentity = lazy.cells.orderedIdentities[30]
+            if premeasure {
+                let scroller = try XCTUnwrap(host.views(WinUIScrollView.self).first).scroller
+                for y in stride(from: 180.0, through: 1260.0, by: 180.0) {
+                    scroller.move(to: Point(0, y))
+                    for _ in 0..<12 { host.step(); host.frame() }
+                }
+                scroller.move(to: Point(0, 0))
+                for _ in 0..<12 { host.step(); host.frame() }
+                XCTAssertEqual(scroller.standing.offset.y, 0, accuracy: 1)
+            }
             XCTAssertNil(lazy.mounted[suffixIdentity], "suffix row 5 must start unmounted outside the expanded window")
+            // A row with no old native presenter starts from the old document's
+            // layout estimate. An authored frame on an unbuilt row cannot have
+            // contributed its real height. Visiting the old rows first changes
+            // that origin, even though the suffix presenter is recycled again.
+            let predecessors = lazy.cells.orderedIdentities.prefix(30)
+            let measuredCount = predecessors.filter { lazy.cells.extents.hasMeasurement(for: $0) }.count
+            if premeasure {
+                XCTAssertEqual(measuredCount, 30)
+            } else {
+                XCTAssertGreaterThan(measuredCount, 0)
+                XCTAssertLessThan(measuredCount, 30)
+            }
+            let oldY = Double(measuredCount * 28 + (30 - measuredCount) * 44)
+            XCTAssertEqual(lazy.cells.offset(of: 30), oldY, accuracy: 0.001)
+            let finalY = 140.0
             let departingItem = try XCTUnwrap(lazy.mounted[departingIdentity])
             XCTAssertEqual(departingItem.view.presentationHandle, departingItem.view.handle)
 
@@ -1130,17 +1257,24 @@ final class WinUILazyTests: XCTestCase {
                               "collapsing a settled row with .blur prepares its BlurPresenter")
             let suffixView = try XCTUnwrap(lazy.mounted[suffixIdentity]?.view)
 
-            clock.now = began + 100
-            for _ in 0..<4 { host.frame(); host.step() }
-            XCTAssertEqual(departingItem.view.drawnOpacity, 0.5, accuracy: 0.05)
-            XCTAssertGreaterThan(departingItem.view.laidOutFrame.width, 0)
-            XCTAssertEqual(departingItem.view.laidOutFrame.height, 28, accuracy: 1)
-            XCTAssertEqual(suffixView.placedFrame.y, 490, accuracy: 2,
-                           "newly materialized suffix row must travel from its pre-collapse position (840 -> 140)")
+            XCTAssertEqual(suffixView.placedFrame.y, oldY, accuracy: 1)
+            for elapsed in [50.0, 100.0, 150.0] {
+                clock.now = began + elapsed
+                for _ in 0..<4 { host.frame(); host.step() }
+                XCTAssertTrue(lazy.mounted[suffixIdentity]?.view === suffixView)
+                XCTAssertEqual(suffixView.placedFrame.y, oldY + (finalY - oldY) * elapsed / 200,
+                               accuracy: 2, "the same native row travels from its old lazy-document origin")
+                if elapsed == 100 {
+                    XCTAssertEqual(departingItem.view.drawnOpacity, 0.5, accuracy: 0.05)
+                    XCTAssertGreaterThan(departingItem.view.laidOutFrame.width, 0)
+                    XCTAssertEqual(departingItem.view.laidOutFrame.height, 28, accuracy: 1)
+                }
+            }
 
             clock.now = began + 200
             for _ in 0..<12 { host.step(); host.frame() }
-            XCTAssertEqual(suffixView.placedFrame.y, 140, accuracy: 1)
+            XCTAssertTrue(lazy.mounted[suffixIdentity]?.view === suffixView)
+            XCTAssertEqual(suffixView.placedFrame.y, finalY, accuracy: 1)
         }
     }
 
@@ -1216,8 +1350,11 @@ final class WinUILazyTests: XCTestCase {
                 XCTAssertEqual(lazy.mounted.count, 1)
                 XCTAssertEqual(host.views(WinUIPickerView.self).count, 9)
                 XCTAssertFalse(lazy.cells.needsMeasurement)
-                XCTAssertEqual(lazy.cells.total, 100 * 360, accuracy: 1,
-                               "the measured card estimates the document extent")
+                let first = try XCTUnwrap(lazy.cells.orderedIdentities.first)
+                XCTAssertEqual(lazy.cells.extents.extent(of: first), 360, accuracy: 1,
+                               "the realized card must replace its own provisional extent")
+                XCTAssertGreaterThan(lazy.cells.total, 360,
+                                     "the document still accounts for unseen cards without realizing them")
             }
         }
     }
@@ -1322,6 +1459,169 @@ final class WinUILazyTests: XCTestCase {
         }
     }
 
+    func testChangingTheHeightOfAMountedRowKeepsTheLastNativeViewAtTheBottom() throws {
+        try onUIThread {
+            let height = State(wrappedValue: 40.0)
+            let count = State(wrappedValue: 30)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(0..<count.wrappedValue) { number in
+                            Text("Row \(number)").frame(width: 80, height: number == 28 ? height.wrappedValue : 40)
+                        }
+                    }
+                }.frame(width: 240, height: 240)
+            }
+            for _ in 0..<16 { host.step() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            giveExactGeometry(lazy, extent: 40, perRun: 1)
+            for _ in 0..<12 { host.step() }
+            let target = scroll.scroller.standing.reach.y
+            XCTAssertGreaterThan(target, 240)
+            scroll.scroller.move(to: Point(0, target))
+            host.settle {
+                abs(scroll.scroller.standing.offset.y - target) < 1
+                    && !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle)
+            }
+            for _ in 0..<8 { host.step(); host.frame() }
+            let anchorID = lazy.cells.orderedIdentities[29]
+            let loadingID = lazy.cells.orderedIdentities[28]
+            let anchor = try XCTUnwrap(lazy.mounted[anchorID]?.view)
+            let loading = try XCTUnwrap(lazy.mounted[loadingID]?.view)
+            @MainActor func nativeViewport() throws -> Rect {
+                if case .ready(let rect) = scroll.scroller.viewport(of: lazy), rect.height > 0 { return rect }
+                return try XCTUnwrap(nil as Rect?, "need a stable native viewport")
+            }
+            let before = try nativeViewport()
+            let oldEnd = anchor.laidOutFrame.y + anchor.laidOutFrame.height
+            let oldRelative = oldEnd - (before.y + before.height)
+            @MainActor func isNominated(_ view: WinUIView) -> Bool {
+                var value = [CChar](repeating: 0, count: 2)
+                XCTAssertEqual(swiftomniui_winui_read(view.presentationHandle, "scrollAnchorCandidate", &value, 2), 1)
+                return value[0] == 49
+            }
+            XCTAssertTrue(anchor.isAttached && loading.isAttached)
+            XCTAssertTrue(isNominated(anchor))
+            XCTAssertEqual(oldRelative, 0, accuracy: 1, "anchor is the actual bottom row")
+            XCTAssertGreaterThan(loading.laidOutFrame.y, before.y, "the row that changes is already visible")
+            XCTAssertEqual(loading.laidOutFrame.height, 40, accuracy: 1)
+            let oldTotal = lazy.cells.total
+            for value in [72.0, 40.0] {
+                withAnimation(nil) { height.wrappedValue = value }
+                var missed = 0
+                for _ in 0..<16 {
+                    host.step(); host.frame()
+                    if !isNominated(anchor) { missed += 1 }
+                }
+                XCTAssertEqual(missed, 0, "the same last native view stays nominated through each layout")
+                let expectedChange = value - 40
+                let viewport = try nativeViewport()
+                let bounds = anchor.laidOutFrame
+                XCTAssertTrue(lazy.mounted[anchorID]?.view === anchor && anchor.isAttached)
+                XCTAssertTrue(lazy.mounted[loadingID]?.view === loading && loading.isAttached)
+                XCTAssertEqual(loading.laidOutFrame.height, value, accuracy: 1,
+                               "new height must actually reach the same mounted native view")
+                XCTAssertEqual(lazy.cells.total, oldTotal + expectedChange, accuracy: 1)
+                XCTAssertEqual(bounds.y + bounds.height, oldEnd + expectedChange, accuracy: 1)
+                XCTAssertEqual(bounds.y + bounds.height - (viewport.y + viewport.height), oldRelative,
+                               accuracy: 1, "retain the last native view's screen position when a mounted row resizes")
+            }
+            let away = scroll.scroller.standing.reach.y - 24
+            scroll.scroller.move(to: Point(0, away))
+            host.settle { abs(scroll.scroller.standing.offset.y - away) < 1
+                && !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) }
+            host.frame()
+            let near = try nativeViewport()
+            XCTAssertEqual(scroll.scroller.standing.offset.y, away, accuracy: 1)
+            XCTAssertLessThan(anchor.laidOutFrame.y, near.y + near.height, "the old tail still overlaps the viewport")
+            XCTAssertFalse(isNominated(anchor), "real motion away from the end must release the tail")
+            let first = try XCTUnwrap(lazy.cells.orderedIdentities.lazy.compactMap { lazy.mounted[$0]?.view }.first { row in
+                let frame = row.laidOutFrame
+                return row.isAttached && frame.height > 0 && frame.y < near.y + near.height && frame.y + frame.height > near.y
+            })
+            XCTAssertTrue(isNominated(first))
+
+            count.wrappedValue = 31
+            host.settle { lazy.cells.orderedIdentities.count == 31 && scroll.scroller.standing.reach.y >= target + 40 }
+            let end = scroll.scroller.standing.reach.y
+            scroll.scroller.move(to: Point(0, end))
+            host.settle { abs(scroll.scroller.standing.offset.y - end) < 1
+                && !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) }
+            host.frame()
+            let newTail = try XCTUnwrap(lazy.cells.orderedIdentities.last.flatMap { lazy.mounted[$0]?.view })
+            XCTAssertEqual(scroll.scroller.standing.offset.y, scroll.scroller.standing.reach.y, accuracy: 1)
+            XCTAssertFalse(newTail === anchor)
+            XCTAssertTrue(isNominated(newTail), "an appended native view is now the real tail")
+            XCTAssertFalse(isNominated(anchor))
+        }
+    }
+
+    func testInsertedTallerRunKeepsFirstNativeViewAndThenAcceptsSmallScroll() throws {
+        try onUIThread {
+            let rows = State(wrappedValue: Array(0..<80))
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows.wrappedValue) { number in
+                            Text("Row \(number)").frame(width: 80, height: number == 1000 ? 72 : 40)
+                        }
+                    }
+                }.frame(width: 240, height: 240)
+            }
+            for _ in 0..<16 { host.step() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            giveExactGeometry(lazy, extent: 40, perRun: 1)
+            for _ in 0..<12 { host.step() }
+            scroll.scroller.move(to: Point(0, 327))
+            host.settle {
+                abs(scroll.scroller.standing.offset.y - 327) < 1
+                    && !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle)
+            }
+            for _ in 0..<8 { host.step(); host.frame() }
+            @MainActor func viewport() throws -> Rect {
+                if case .ready(let rect) = scroll.scroller.viewport(of: lazy), rect.height > 0 { return rect }
+                return try XCTUnwrap(nil as Rect?, "need an actual presented native viewport")
+            }
+            let before = try viewport()
+            let first = try XCTUnwrap(lazy.cells.orderedIdentities.indices.first { index in
+                guard let item = lazy.mounted[lazy.cells.orderedIdentities[index]], item.isShown,
+                      !item.departing else { return false }
+                let frame = item.view.laidOutFrame
+                return item.view.isAttached && frame.height > 0
+                    && frame.y < before.y + before.height && frame.y + frame.height > before.y
+            })
+            XCTAssertEqual(first, 8, "establish the real partially visible first row")
+            let identity = lazy.cells.orderedIdentities[first]
+            let view = try XCTUnwrap(lazy.mounted[identity]?.view)
+            let relative = view.laidOutFrame.y - before.y
+            XCTAssertEqual(relative, -7, accuracy: 1)
+            let oldFrame = view.laidOutFrame
+            let oldTotal = lazy.cells.total
+            withAnimation(nil) { rows.wrappedValue.insert(1000, at: first) }
+            for _ in 0..<16 { host.step(); host.frame() }
+            XCTAssertGreaterThan(lazy.cells.total, oldTotal, "insertion must actually expand layout")
+            XCTAssertTrue(lazy.mounted[identity]?.view === view && view.isAttached)
+            XCTAssertGreaterThan(view.laidOutFrame.y, oldFrame.y, "the row moved in its document")
+            let after = try viewport()
+            XCTAssertEqual(view.laidOutFrame.y - after.y, relative, accuracy: 1,
+                           "its realized View, not the old numeric index, anchors the viewport")
+            let target = scroll.scroller.standing.offset.y + 24
+            scroll.scroller.move(to: Point(0, target))
+            host.settle {
+                abs(scroll.scroller.standing.offset.y - target) < 1
+                    && !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle)
+            }
+            for _ in 0..<8 { host.step(); host.frame() }
+            XCTAssertTrue(lazy.mounted[identity]?.view === view && view.isAttached)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, target, accuracy: 1)
+            let final = try viewport()
+            XCTAssertEqual(view.laidOutFrame.y - final.y, relative - 24, accuracy: 1,
+                           "a subsequent scroll must not be undone by the prior geometry change")
+        }
+    }
+
     func testChangedGeometryCannotRewriteLaterScrollInput() throws {
         try onUIThread {
             for kind in 0..<4 {
@@ -1400,6 +1700,29 @@ final class WinUILazyTests: XCTestCase {
                     let start = extent * 20 + 5
                     scroll.scroller.move(to: Point(horizontal ? start : 0, horizontal ? 0 : start))
                     for _ in 0..<8 { host.step() }
+                    @MainActor func checkVisibleRows(at offset: Double) throws {
+                        var viewport = [Double](repeating: 0, count: 6)
+                        XCTAssertEqual(swiftomniui_winui_scroller_viewport(scroll.scroller.handle, lazy.handle, &viewport),
+                                       SwiftOmniUIViewportReady)
+                        let origin = viewport[horizontal ? 0 : 1]
+                        let room = viewport[horizontal ? 2 : 3]
+                        XCTAssertEqual(origin, offset, accuracy: 1)
+                        XCTAssertEqual(room, horizontal ? 480 : 240, accuracy: 0.001)
+                        let first = Int((offset / extent).rounded(.down))
+                        let end = Int(((offset + room) / extent).rounded(.up))
+                        for index in (first * perRun)..<(end * perRun) {
+                            let identity = lazy.cells.orderedIdentities[index]
+                            let row = try XCTUnwrap(lazy.mounted[identity]?.view)
+                            XCTAssertTrue(row.isAttached)
+                            XCTAssertTrue(host.view(id: .manual("tile-\(index)")) === row)
+                            let native = row.laidOutFrame
+                            XCTAssertEqual(horizontal ? native.x : native.y,
+                                           Double(index / perRun) * extent, accuracy: 0.001)
+                            XCTAssertEqual(native.width, 80, accuracy: 0.001)
+                            XCTAssertEqual(native.height, 40, accuracy: 0.001)
+                        }
+                    }
+                    try checkVisibleRows(at: start)
                     let built = lazy.cells.built
                     let retained = lazy.mounted.mapValues(\.view)
                     let measured = lazy.cells.measurements
@@ -1422,6 +1745,7 @@ final class WinUILazyTests: XCTestCase {
                         return abs(-displayed[horizontal ? 4 : 5] - (start + 16)) < 1
                     }
                     XCTAssertEqual(-displayed[horizontal ? 4 : 5], start + 16, accuracy: 1)
+                    try checkVisibleRows(at: start + 16)
                     XCTAssertEqual(lazy.cells.built, built)
                     let document = try XCTUnwrap(lazy.placingLayout as? WinUIScrollDocument)
                     let documentMeasure = document.measurementRevision
@@ -1437,6 +1761,7 @@ final class WinUILazyTests: XCTestCase {
                     XCTAssertFalse(swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle))
                     // Completion queues the actual viewport reconciliation.
                     WinUIDoorbell.commitPending()
+                    try checkVisibleRows(at: next)
                     let incoming = lazy.mounted.keys.filter { retained[$0] == nil }
                     XCTAssertEqual(incoming.count, perRun)
                     XCTAssertEqual(lazy.cells.measurements - beforeBoundary, incoming.count,
@@ -1722,11 +2047,37 @@ final class WinUILazyTests: XCTestCase {
                     host.step()
                     host.frame()
                 }
-                let identity = lazy.cells.identities[10 * perRun]
+                @MainActor func presentedWindow() throws -> Range<Double> {
+                    if case .ready(let rect) = scroll.scroller.viewport(of: lazy) {
+                        let origin = horizontal ? rect.x : rect.y
+                        let extent = horizontal ? rect.width : rect.height
+                        XCTAssertGreaterThan(extent, 0)
+                        return origin..<(origin + max(0, extent))
+                    }
+                    return try XCTUnwrap(nil as Range<Double>?, "the native viewport must be available")
+                }
+                // RecycledLazyVStack selects a presented row to anchor; a
+                // requested offset need not start at its nominal source index
+                // while preceding rows still have provisional extents.
+                let viewport = try presentedWindow()
+                let first = try XCTUnwrap(lazy.cells.orderedIdentities.indices.first { index in
+                    guard let item = lazy.mounted[lazy.cells.orderedIdentities[index]],
+                          item.isShown, !item.departing else { return false }
+                    let frame = item.view.laidOutFrame
+                    let origin = horizontal ? frame.x : frame.y
+                    let extent = horizontal ? frame.width : frame.height
+                    return extent > 0 && origin < viewport.upperBound && origin + extent > viewport.lowerBound
+                })
+                let identity = lazy.cells.orderedIdentities[first]
                 let retained = try XCTUnwrap(lazy.mounted[identity]?.view)
-                for removed in [11, 9, 0] {
-                    let relative = (horizontal ? retained.placedFrame.x : retained.placedFrame.y)
-                        - (horizontal ? scroll.scroller.standing.offset.x : scroll.scroller.standing.offset.y)
+                let anchorRun = first / perRun
+                XCTAssertGreaterThan(anchorRun, 1)
+                @MainActor func relativePosition() throws -> Double {
+                    let frame = retained.laidOutFrame
+                    return (horizontal ? frame.x : frame.y) - (try presentedWindow().lowerBound)
+                }
+                for removed in [anchorRun + 1, anchorRun - 1, 0] {
+                    let relative = try relativePosition()
                     let began = clock.now
                     rows.wrappedValue.removeAll { (removed * perRun..<((removed + 1) * perRun)).contains($0) }
                     for tick in stride(from: 0.0, through: 240.0, by: 40) {
@@ -1735,8 +2086,8 @@ final class WinUILazyTests: XCTestCase {
                             host.step()
                             host.frame()
                         }
-                        XCTAssertEqual((horizontal ? retained.placedFrame.x : retained.placedFrame.y)
-                                       - (horizontal ? scroll.scroller.standing.offset.x : scroll.scroller.standing.offset.y), relative, accuracy: 1,
+                        XCTAssertTrue(lazy.mounted[identity]?.view === retained)
+                        XCTAssertEqual(try relativePosition(), relative, accuracy: 1,
                                        "removing \(removed), at \(tick) ms must keep the visible anchor in place")
                     }
                 }
@@ -1933,8 +2284,16 @@ final class WinUILazyTests: XCTestCase {
     }
 
     func testGalleryAdaptiveGridAndShelvesGetTheirViewportWidthOnFirstPresentation() throws {
+        try checkGalleryViewportWidth(shelvesModes: [false, true])
+    }
+
+    func testGalleryAdaptiveGridAllocatesEveryVisibleNativeCellOnFirstPresentation() throws {
+        try checkGalleryViewportWidth(shelvesModes: [false])
+    }
+
+    private func checkGalleryViewportWidth(shelvesModes: [Bool]) throws {
         try onUIThread {
-            for shelves in [false, true] {
+            for shelves in shelvesModes {
                 let standing = State(wrappedValue: 0)
                 let host = WinUIRenderer.running(room: LayoutSize(width: 1_000, height: 800)) {
                     GeometryReader { proxy in
@@ -2011,12 +2370,43 @@ final class WinUILazyTests: XCTestCase {
                         XCTAssertGreaterThan(scrolls.count, 2)
                     } else {
                         let grid = try XCTUnwrap(host.views(WinUILazyGridView.self).first)
-                        let tracks = Int((width + 10) / 106)
+                        let tracks = try XCTUnwrap(width.isFinite && width > 800 ? Int((width + 10) / 106) : nil)
                         XCTAssertEqual(grid.cells.window?.perRun, tracks, "turn \(turn)")
                         XCTAssertGreaterThan(grid.mounted.count, tracks)
-                        for item in grid.mounted.values {
-                            XCTAssertGreaterThanOrEqual(item.view.laidOutFrame.width, 96,
-                                                       "turn \(turn): cells must not collapse to their text width")
+                        var viewport = [0.0, 0.0, 0.0, 0.0]
+                        XCTAssertTrue(swiftomniui_winui_scroller_anchor_viewport(
+                            outer.scroller.handle, grid.layoutHandle, &viewport))
+                        XCTAssertGreaterThan(viewport[3], 0, "turn \(turn): native viewport must be presented")
+                        XCTAssertEqual(viewport[2], width, accuracy: 1)
+                        // These rows have authored heights of 64 with gaps of 10.
+                        // Use the native clipping room, not the realized window or
+                        // current cell sizes, to decide which cells must be present.
+                        let visible = (0..<500).filter { index in
+                            let top = Double(index / tracks) * 74
+                            return top < viewport[1] + viewport[3] && top + 64 > viewport[1]
+                        }
+                        XCTAssertGreaterThan(visible.count, tracks, "turn \(turn): more than one row is visible")
+                        let labels = host.views(WinUILabelView.self)
+                        let identities = grid.cells.orderedIdentities
+                        for index in visible {
+                            let id = try XCTUnwrap(identities.indices.contains(index) ? identities[index] : nil,
+                                                  "turn \(turn): missing data identity for cell \(index)")
+                            let item = try XCTUnwrap(grid.mounted[id], "turn \(turn): missing visible cell \(index)")
+                            XCTAssertFalse(item.departing)
+                            var frame = [0.0, 0.0, 0.0, 0.0]
+                            swiftomniui_winui_frame(item.view.presentationHandle, &frame)
+                            var origin = [0.0, 0.0]
+                            XCTAssertTrue(swiftomniui_winui_layout_offset(
+                                item.view.presentationHandle, grid.layoutHandle, &origin))
+                            XCTAssertEqual(origin[1], Double(index / tracks) * 74, accuracy: 1)
+                            XCTAssertGreaterThanOrEqual(frame[2], 96, "turn \(turn): native cell \(index) width")
+                            XCTAssertEqual(frame[3], 64, accuracy: 1)
+                            let label = try XCTUnwrap(labels.first { $0.text == "Cell \(index)" })
+                            XCTAssertTrue(swiftomniui_winui_layout_offset(
+                                label.handle, item.view.presentationHandle, &origin))
+                            swiftomniui_winui_frame(label.handle, &frame)
+                            XCTAssertGreaterThan(frame[2], 0, "visible cell has actual native text")
+                            XCTAssertGreaterThan(frame[3], 0, "visible cell has actual native text")
                         }
                     }
                     host.step()
@@ -2142,10 +2532,10 @@ final class WinUILazyTests: XCTestCase {
                     scroll.scroller.ears.append(animationEar)
                     defer { animationEar.owner = nil }
                     let window = try XCTUnwrap(host.window)
-                    let title = "SOUILazyPixels-\(count)-\(complex)-\(kind)"
+                    let title = "SOUILazyPixels-\(GetCurrentProcessId())-\(window.number)-\(count)-\(complex)-\(kind)"
                     window.setTitle(title)
                     let name = Array(title.utf16) + [0]
-                    let hwnd = try XCTUnwrap(name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) })
+                    let hwnd = try XCTUnwrap(WinUILazyScreenProbe.testWindow(named: name))
                     _ = SetForegroundWindow(hwnd)
                     XCTAssertTrue(SetWindowPos(hwnd, HWND(bitPattern: -1), 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE)))
                     defer { _ = SetWindowPos(hwnd, HWND(bitPattern: -2), 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE)) }
@@ -2295,12 +2685,13 @@ final class WinUILazyTests: XCTestCase {
                 for _ in 0..<12 { host.step() }
                 let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
                 let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
-                let title = "SOUILazyNativeOffsets-\(kind)"
+                let window = try XCTUnwrap(host.window)
+                let title = "SOUILazyNativeOffsets-\(GetCurrentProcessId())-\(window.number)-\(kind)"
                 giveExactGeometry(lazy, extent: extent, perRun: perRun)
                 for _ in 0..<8 { host.step() }
-                try XCTUnwrap(host.window).setTitle(title)
+                window.setTitle(title)
                 let name = Array(title.utf16) + [0]
-                let hwnd = try XCTUnwrap(name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) })
+                let hwnd = try XCTUnwrap(WinUILazyScreenProbe.testWindow(named: name))
                 _ = SetForegroundWindow(hwnd)
                 XCTAssertTrue(SetWindowPos(hwnd, HWND(bitPattern: -1), 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE)))
                 defer { _ = SetWindowPos(hwnd, HWND(bitPattern: -2), 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE)) }
@@ -2385,10 +2776,10 @@ final class WinUILazyTests: XCTestCase {
                     let scale = Double(GetDpiForWindow(hwnd)) / 96
                     var point = POINT(x: LONG((expected.x - 32) * scale), y: LONG(expected.y * scale))
                     XCTAssertTrue(ClientToScreen(hwnd, &point))
-                    let hit = try XCTUnwrap(WindowFromPoint(point))
-                    XCTAssertEqual(GetAncestor(hit, UINT(GA_ROOT)), hwnd)
-                    let pixel = GetPixel(dc, point.x, point.y)
-                    XCTAssertNotEqual(pixel, 0xFFFFFFFF)
+                    guard WinUILazyScreenProbe.owns(hwnd, point: point) else {
+                        throw XCTSkip("The test-owned HWND did not cover the displayed row probe point")
+                    }
+                    let pixel = try XCTUnwrap(WinUILazyScreenProbe.ownedPixel(dc, window: hwnd, point: point))
                     let channels = [40 + row % 16 * 12, 40 + row / 16 % 16 * 12, 40 + row / 256 % 16 * 12]
                     for channel in 0..<3 {
                         XCTAssertEqual(Double((pixel >> (channel * 8)) & 255), Double(channels[channel]), accuracy: 2,
@@ -2508,8 +2899,8 @@ final class WinUILazyTests: XCTestCase {
                 }
                 for _ in 0..<30 { host.step() }
                 if phase == 0 {
-                    // Visit every row so total-length assertions compare known
-                    // measurements rather than provisional sizes of unseen rows.
+                    // Sweep most rows to constrain provisional sizes. A later
+                    // deletion can still expose a row skipped by stride jumps.
                     for offset in stride(from: 0.0, through: scroll.scroller.standing.reach.y, by: 200) {
                         scroll.scroller.move(to: Point(0, offset))
                         host.step()
@@ -2519,10 +2910,47 @@ final class WinUILazyTests: XCTestCase {
                     // Deleting the last visible rows must shrink an already scrolled document too.
                     for _ in 0..<3 {
                         let previousTotal = lazy.cells.total
-                        try XCTUnwrap(host.views(WinUIButtonView.self).last).invoke()
+                        let button = try XCTUnwrap(host.views(WinUIButtonView.self).last)
+                        var ancestor: WinUIView? = button
+                        var outgoingID: String?
+                        var outgoingView: WinUIView?
+                        while let candidate = ancestor, candidate !== lazy {
+                            if let hit = lazy.mounted.first(where: { $0.value.view === candidate }) {
+                                outgoingID = hit.key
+                                outgoingView = candidate
+                                break
+                            }
+                            ancestor = candidate.placingLayout
+                        }
+                        let identity = try XCTUnwrap(outgoingID, "resolve the exact native row that owns Delete")
+                        let view = try XCTUnwrap(outgoingView)
+                        let height = view.laidOutFrame.height
+                        XCTAssertTrue(view.isAttached)
+                        XCTAssertGreaterThan(height, 0)
+                        XCTAssertTrue(lazy.cells.extents.hasMeasurement(for: identity))
+                        let previousMeasurements = Dictionary(uniqueKeysWithValues: lazy.cells.orderedIdentities
+                            .filter { $0 != identity && lazy.cells.extents.hasMeasurement(for: $0) }
+                            .map { ($0, lazy.cells.extents.extent(of: $0)) })
+                        XCTAssertGreaterThan(previousMeasurements.count, rows.wrappedValue.count / 2,
+                                             "the previous sweep must measure the document rather than compare guesses")
+                        let previousEstimate = lazy.cells.extents.estimate
+                        let unseen = lazy.cells.orderedIdentities.filter { $0 != identity && previousMeasurements[$0] == nil }
+                        button.invoke()
                         for _ in 0..<35 { host.step() }
-                        XCTAssertEqual(previousTotal - lazy.cells.total, 60, accuracy: 5,
-                                       "removing one row must retain the sizes of surviving identities")
+                        XCTAssertFalse(lazy.cells.orderedIdentities.contains(identity))
+                        let changed = previousMeasurements.filter {
+                            !lazy.cells.extents.hasMeasurement(for: $0.key)
+                                || abs(lazy.cells.extents.extent(of: $0.key) - $0.value) > 1
+                        }
+                        XCTAssertTrue(changed.isEmpty, "deletion changed surviving measured row extents: \(changed.count)")
+                        // Native control intrinsic heights can differ. The stack
+                        // must lose the actual row and exactly one authored gap.
+                        // Bringing an unmeasured survivor into view can also
+                        // replace its old estimate while retaining all known rows.
+                        let corrections = unseen.reduce(0.0) {
+                            $0 + lazy.cells.extents.extent(of: $1) - previousEstimate
+                        }
+                        XCTAssertEqual(previousTotal - lazy.cells.total + corrections, height + 8, accuracy: 1)
                     }
                 }
                 let end = scroll.scroller.standing
@@ -2592,11 +3020,31 @@ final class WinUILazyTests: XCTestCase {
                     && abs(lazy.laidOutFrame.height - lazy.cells.total) < 1
             }
 
-            // The measured forty-point rows estimate the whole document
-            // without building the rest of the source.
-            let measured = lazy.cells.identities.filter { lazy.cells.extents.hasMeasurement(for: $0) }.count
-            XCTAssertLessThan(measured, lazy.cells.identities.count)
-            XCTAssertEqual(lazy.laidOutFrame.height, 1_000 * 40, accuracy: 1)
+            // The native scroller owns the whole estimated document even
+            // though only this window has real heights. Lazy stacks need not
+            // infer every unseen row's exact height from the first viewport.
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let measured = lazy.cells.identities.filter { lazy.cells.extents.hasMeasurement(for: $0) }
+            XCTAssertGreaterThan(measured.count, 4)
+            XCTAssertLessThan(measured.count, lazy.cells.identities.count)
+            for identity in measured { XCTAssertEqual(lazy.cells.extents.extent(of: identity), 40, accuracy: 1) }
+            XCTAssertEqual(lazy.laidOutFrame.height, lazy.cells.total, accuracy: 1)
+            XCTAssertGreaterThan(scroll.scroller.standing.reach.y, lazy.cells.offset(of: 900))
+            @MainActor func shows(_ index: Int) -> Bool {
+                let identity = lazy.cells.orderedIdentities[index]
+                guard let item = lazy.mounted[identity], item.isShown, !item.departing,
+                      case .ready(let viewport) = scroll.scroller.viewport(of: lazy) else { return false }
+                let frame = item.view.laidOutFrame
+                return frame.height > 0 && frame.y < viewport.y + viewport.height && frame.y + frame.height > viewport.y
+            }
+            XCTAssertTrue(shows(0))
+            for index in [500, 999] {
+                let target = index == 999 ? scroll.scroller.standing.reach.y : lazy.cells.offset(of: index)
+                scroll.scroller.move(to: Point(0, target))
+                host.settle { shows(index) && !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) }
+                XCTAssertTrue(shows(index), "the native viewport can reach row \(index) without prebuilding its prefix")
+                XCTAssertLessThan(lazy.mounted.count, 80)
+            }
         }
     }
 
@@ -2722,26 +3170,67 @@ final class WinUILazyTests: XCTestCase {
             }
             for _ in 0..<12 { host.step(); host.frame() }
             let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
-            scroll.scroller.move(to: Point(0, scroll.scroller.standing.reach.y - 80))
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            // Establish a stable old range through ordinary native scrolls.
+            // A jump from the cold estimate can land at the end, even when
+            // requested 80 points before the provisional reach.
+            for y in stride(from: 180.0, through: 3_600.0, by: 180.0) {
+                scroll.scroller.move(to: Point(0, y))
+                host.settle { !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) }
+                for _ in 0..<12 { host.step(); host.frame() }
+                if lazy.cells.orderedIdentities.allSatisfy({ lazy.cells.extents.hasMeasurement(for: $0) }) {
+                    break
+                }
+            }
+            XCTAssertTrue(lazy.cells.orderedIdentities.allSatisfy { lazy.cells.extents.hasMeasurement(for: $0) })
+            XCTAssertEqual(lazy.measuredExtent, 80 * 28, accuracy: 0.001)
+            let beforeReach = scroll.scroller.standing.reach.y
+            scroll.scroller.move(to: Point(0, beforeReach - 80))
             host.settle { !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) }
             for _ in 0..<12 { host.step(); host.frame() }
+            XCTAssertEqual(scroll.scroller.standing.reach.y, beforeReach, accuracy: 0.001)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, beforeReach - 80, accuracy: 0.001)
+            XCTAssertEqual(scroll.document.layoutPadding.bottom, 112)
+            XCTAssertEqual(scroll.scroller.laidOutFrame.height, 340)
 
             let outgoing = try XCTUnwrap(host.view(id: .manual("file-74")))
+            @MainActor func nativeY(_ handle: SwiftOmniUIObjectRef) -> Double {
+                var bounds = [0.0, 0.0, 0.0, 0.0]
+                XCTAssertTrue(swiftomniui_winui_scroller_anchor_viewport(scroll.scroller.handle, handle, &bounds))
+                return -bounds[1]
+            }
             let offset = scroll.scroller.standing.offset.y
-            let localY = outgoing.placedFrame.y - offset
+            let localY = nativeY(outgoing.handle)
+            XCTAssertGreaterThanOrEqual(localY, 0)
+            XCTAssertLessThanOrEqual(localY + outgoing.laidOutFrame.height, 340 - 112)
             withAnimation(.eased(200, .linear)) { rows.wrappedValue.removeSubrange(74..<76) }
             for _ in 0..<12 { host.step(); host.frame() }
-            let after = scroll.scroller.standing.offset.y
-            XCTAssertEqual(after, offset, accuracy: 1, "the viewport still fits above the bottom bar")
-            XCTAssertEqual(outgoing.placedFrame.y - after, localY, accuracy: 2,
+            let after = scroll.scroller.standing
+            XCTAssertEqual(after.reach.y, beforeReach - 56, accuracy: 1)
+            XCTAssertEqual(after.reach.y - after.offset.y, 24, accuracy: 1)
+            XCTAssertEqual(after.offset.y, offset, accuracy: 1, "the viewport still fits above the bottom bar")
+            XCTAssertTrue(lazy.mounted.values.contains { $0.view === outgoing && $0.departing })
+            XCTAssertEqual(nativeY(outgoing.presentationHandle), localY, accuracy: 2,
                            "seeing the last row must not pin the animation to the scroll end")
             clock.now += 75
             for _ in 0..<4 { host.frame(); host.step() }
+            XCTAssertEqual(nativeY(outgoing.presentationHandle), localY - 18, accuracy: 2)
             XCTAssertLessThan(outgoing.drawing.translationY, -1)
+            clock.now += 125
+            for _ in 0..<12 { host.step(); host.frame() }
+            XCTAssertFalse(outgoing.isAttached)
         }
     }
 
     func testCollapsingFolderAtScrollEndKeepsDepartingRowInPlace() throws {
+        try checkDepartureAtScrollEnd()
+    }
+
+    func testCollapsingFolderAtScrollEndDoesNotPinDepartureAgainstLaterScrollOrRetargetIt() throws {
+        try checkDepartureAtScrollEnd(moving: true)
+    }
+
+    private func checkDepartureAtScrollEnd(moving: Bool = false) throws {
         try onUIThread {
             let clock = TestClock()
             let rows = State(wrappedValue: Array(0..<80))
@@ -2757,10 +3246,36 @@ final class WinUILazyTests: XCTestCase {
             }
             for _ in 0..<12 { host.step(); host.frame() }
             let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            if moving {
+                // Separate ordinary input from cold estimate refinement,
+                // which the non-moving test exercises without premeasurement.
+                for y in stride(from: 180.0, through: 3_600.0, by: 180.0) {
+                    scroll.scroller.move(to: Point(0, y))
+                    host.settle { !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) }
+                    for _ in 0..<12 { host.step(); host.frame() }
+                    if lazy.cells.orderedIdentities.allSatisfy({ lazy.cells.extents.hasMeasurement(for: $0) }) { break }
+                }
+                XCTAssertTrue(lazy.cells.orderedIdentities.allSatisfy { lazy.cells.extents.hasMeasurement(for: $0) })
+                XCTAssertEqual(lazy.measuredExtent, 80 * 28)
+            }
             scroll.scroller.move(to: Point(0, scroll.scroller.standing.reach.y))
             host.settle { !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) }
             for _ in 0..<12 { host.step(); host.frame() }
             let outgoing = try XCTUnwrap(host.view(id: .manual("file-76")))
+            let tail = try XCTUnwrap(host.view(id: .manual("file-79")))
+            let tailIdentity = try XCTUnwrap(lazy.cells.orderedIdentities.last)
+            XCTAssertTrue(lazy.mounted[tailIdentity]?.view === tail)
+            @MainActor func pose(_ view: WinUIView) -> Double {
+                var viewport = [0.0, 0.0, 0.0, 0.0]
+                XCTAssertTrue(swiftomniui_winui_scroller_anchor_viewport(
+                    scroll.scroller.handle, view.presentationHandle, &viewport))
+                return -viewport[1]
+            }
+            let before = scroll.scroller.standing
+            XCTAssertEqual(before.offset.y, before.reach.y, accuracy: 0.001)
+            let beforePose = pose(outgoing)
+            let oldGap = beforePose - pose(tail)
             let offset = scroll.scroller.standing.offset.y
             let localY = outgoing.placedFrame.y - offset
 
@@ -2770,9 +3285,43 @@ final class WinUILazyTests: XCTestCase {
             XCTAssertLessThan(after, offset)
             XCTAssertEqual(outgoing.placedFrame.y - after, localY, accuracy: 2,
                            "the disappearing row should start where it was drawn before the scroll range shrank")
+            XCTAssertTrue(host.view(id: .manual("file-79")) === tail)
+            XCTAssertNotEqual(outgoing.presentationHandle, outgoing.handle)
+            XCTAssertEqual(pose(outgoing), beforePose, accuracy: 2)
+            XCTAssertEqual(pose(outgoing) - pose(tail), oldGap, accuracy: 1)
             clock.now += 75
             for _ in 0..<4 { host.frame(); host.step() }
             XCTAssertLessThan(outgoing.drawing.translationY, -1)
+            XCTAssertEqual(pose(outgoing), beforePose - 18, accuracy: 2)
+            if moving {
+                let beforeMove = scroll.scroller.standing.offset.y
+                let beforeMovePose = pose(outgoing)
+                let nativePresenter = outgoing.presentationHandle
+                scroll.scroller.move(to: Point(0, beforeMove - 24))
+                host.settle { !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) }
+                for _ in 0..<12 { host.step(); host.frame() }
+                XCTAssertEqual(scroll.scroller.standing.offset.y, beforeMove - 24, accuracy: 1)
+                XCTAssertEqual(pose(outgoing) - beforeMovePose, 24, accuracy: 2)
+                XCTAssertEqual(pose(outgoing) - pose(tail), oldGap - 18, accuracy: 2)
+                XCTAssertEqual(outgoing.presentationHandle, nativePresenter)
+                XCTAssertTrue(host.view(id: .manual("file-79")) === tail)
+
+                let seat = try XCTUnwrap(outgoing.departureSeat)
+                XCTAssertTrue(seat.anchor === tail)
+                let lastLocal = outgoing.laidOutFrame.y
+                rows.wrappedValue.removeLast()
+                for _ in 0..<12 { host.step(); host.frame() }
+                XCTAssertFalse(lazy.cells.orderedIdentities.contains(tailIdentity))
+                XCTAssertTrue(outgoing.departureSeat === seat)
+                XCTAssertNil(seat.anchor)
+                XCTAssertTrue(outgoing.isAttached)
+                XCTAssertEqual(outgoing.presentationHandle, nativePresenter)
+                XCTAssertEqual(outgoing.laidOutFrame.y, lastLocal, accuracy: 1,
+                               "losing the original tail must not jump to a replacement row")
+            }
+            clock.now += 125
+            for _ in 0..<12 { host.step(); host.frame() }
+            XCTAssertFalse(outgoing.isAttached)
         }
     }
 }
@@ -2792,6 +3341,31 @@ private final class WinUILazyScreenProbe: @unchecked Sendable {
         self.points = points
     }
 
+    /// A desktop sample is evidence only if its topmost root is the test's
+    /// own window. Do not sample an unrelated window at the same coordinates.
+    static func owns(_ window: HWND, point: POINT) -> Bool {
+        guard let hit = WindowFromPoint(point), GetAncestor(hit, UINT(GA_ROOT)) == window else { return false }
+        return isTestProcess(window)
+    }
+
+    static func testWindow(named name: [UInt16]) -> HWND? {
+        guard let window = name.withUnsafeBufferPointer({ FindWindowW(nil, $0.baseAddress) }),
+              isTestProcess(window) else { return nil }
+        return window
+    }
+
+    private static func isTestProcess(_ window: HWND) -> Bool {
+        var process: DWORD = 0
+        return GetWindowThreadProcessId(window, &process) != 0 && process == GetCurrentProcessId()
+    }
+
+    static func ownedPixel(_ dc: HDC, window: HWND, point: POINT) -> DWORD? {
+        guard owns(window, point: point) else { return nil }
+        let pixel = GetPixel(dc, point.x, point.y)
+        guard pixel != 0xFFFFFFFF, owns(window, point: point) else { return nil }
+        return pixel
+    }
+
     nonisolated static let entry: @convention(c) (UnsafeMutableRawPointer?) -> DWORD = { raw in
         guard let raw else { return 1 }
         let probe = Unmanaged<WinUILazyScreenProbe>.fromOpaque(raw).takeRetainedValue()
@@ -2809,10 +3383,7 @@ private final class WinUILazyScreenProbe: @unchecked Sendable {
                 continue
             }
             for (edge, point) in probe.points.enumerated() {
-                guard let hit = WindowFromPoint(point),
-                      GetAncestor(hit, UINT(GA_ROOT)) == probe.window else { continue }
-                let pixel = GetPixel(dc, point.x, point.y)
-                if pixel != 0xFFFFFFFF {
+                if let pixel = ownedPixel(dc, window: probe.window, point: point) {
                     let time = WinUIFrameClock.monotonic()
                     probe.lock.lock()
                     probe.samples.append((time, edge, pixel))

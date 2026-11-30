@@ -12,9 +12,58 @@
     public static var cases: [ConformanceCase] {
         [
             Aspects.standsAlone("Button"),
-            Aspects.holds(ButtonContract.buttonStyle, on: "Button", .bordered, then: .plain),
+            ConformanceCase("Button.buttonStyle.holdsWhatTheTreeGivesAndChanges", proves: [
+                Covered(ButtonContract.buttonStyle),
+            ], needs: [Covered(ButtonContract.clicked)]) { s in
+                let style = State(wrappedValue: ButtonStyleKind.bordered)
+                s.start {
+                    Specimens.page("Button", [Write(ButtonContract.buttonStyle, style.wrappedValue)], beside: [
+                        Button("Change").onClicked {
+                            style.wrappedValue = style.wrappedValue == .bordered ? .plain : .bordered
+                        }.id("change"),
+                    ])
+                }
+                let button = try s.specimen("Button")
+                let observesChrome = try s.buttonChrome(of: button) != nil
+                @MainActor func shows(_ wanted: ButtonStyleKind) throws -> Bool {
+                    if observesChrome {
+                        guard let chrome = try s.buttonChrome(of: button) else { return false }
+                        return wanted == .plain ? !chrome.fill && !chrome.outline : chrome.fill && chrome.outline
+                    }
+                    return try s.held(ButtonContract.buttonStyle, on: button) == wanted
+                }
+                s.expect(try shows(.bordered), true, "the bordered button shows its platform chrome")
+                for wanted in [ButtonStyleKind.plain, .bordered] {
+                    try s.perform(.activate, on: s.element("change"))
+                    try s.settle { try shows(wanted) }
+                    s.expect(try shows(wanted), true, "the same button shows \(wanted)")
+                    s.expect(try s.specimen("Button") === button, true)
+                }
+            },
             Aspects.holds(ButtonContract.role, on: "Button", .normal, then: .destructive),
-            Aspects.holds(ButtonContract.shortcut, on: "Button", KeyboardShortcut("a"), then: KeyboardShortcut("b")),
+            ConformanceCase("Button.shortcut.holdsWhatTheTreeGivesAndChanges", proves: [
+                Covered(ButtonContract.shortcut),
+            ], needs: [Covered(ButtonContract.clicked)]) { s in
+                let first = KeyboardShortcut("a"), second = KeyboardShortcut("b")
+                let shortcut = State(wrappedValue: first)
+                s.start {
+                    Specimens.page("Button", [Write(ButtonContract.shortcut, shortcut.wrappedValue)], beside: [
+                        Button("Change").onClicked { shortcut.wrappedValue = second }.id("change"),
+                    ])
+                }
+                let button = try s.specimen("Button")
+                @MainActor func holds(_ wanted: KeyboardShortcut) throws -> Bool {
+                    if let matches = try s.buttonShortcutMatches(wanted, on: button) { return matches }
+                    return try s.held(ButtonContract.shortcut, on: button) == wanted
+                }
+                s.expect(try holds(first), true, "the first shortcut is installed")
+                s.expect(try holds(second), false, "the new shortcut is not installed yet")
+                try s.perform(.activate, on: s.element("change"))
+                try s.settle { try holds(second) }
+                s.expect(try holds(second), true, "the updated shortcut is installed")
+                s.expect(try holds(first), false, "the old shortcut is removed")
+                s.expect(try s.specimen("Button") === button, true)
+            },
             ConformanceCase("eachClickIsHeardOnceAndRendersWhatItsHandlerChanged", proves: [
                 Covered(ButtonContract.clicked),
                 Covered(TextElementContract.text, on: TextContract.self),
@@ -44,24 +93,43 @@
                 Covered(ButtonContract.pressed), Covered(ButtonContract.released),
             ]) { s in
                 let heard = Received<String>()
+                // WinUI dispatches its held callback on the concrete button; its fixed frame is a separate panel.
+                let needsButtonTarget = s.driver.host == "WinUI 3"
                 s.start {
                     VStack {
-                        Button("Hold")
+                        let button = Button("Hold")
                             .onPressed { heard.values.append("pressed") }
                             .onReleased { heard.values.append("released") }
-                            .frame(width: 120).frame(height: 40).id("button")
+                        if needsButtonTarget {
+                            button.modified {
+                                $0.write(VisualElementContract.width, 120)
+                                $0.write(VisualElementContract.height, 40)
+                            }
+                        } else {
+                            button.frame(width: 120).frame(height: 40).id("button")
+                        }
                     }
                     .horizontalAlignment(.start)
                 }
-                let button = try s.element("button")
+                let button = try needsButtonTarget ? s.element(ofType: .button) : s.element("button")
+                let center = Point(60, 20)
+                if needsButtonTarget {
+                    let bounds = try s.place(of: button)
+                    s.expect(bounds.width, 120, "the native button owns the full width")
+                    s.expect(bounds.height, 40, "the native button owns the full height")
+                    s.expect(try s.reaches(button, at: center), true, "the native button reaches the press point")
+                }
 
-                try s.perform(.pressDown(at: Point(60, 20)), on: button)
+                try s.perform(.pressDown(at: center), on: button)
                 s.settle { heard.values == ["pressed"] }
                 s.expect(heard.values, ["pressed"], "heard as it goes down, before it is let go")
 
-                try s.perform(.lift(at: Point(60, 20)), on: button)
+                try s.perform(.lift(at: center), on: button)
                 s.settle { heard.values.count == 2 }
                 s.expect(heard.values, ["pressed", "released"])
+                if needsButtonTarget {
+                    s.expect(try s.element(ofType: .button) === button, true, "the pair belongs to one mounted button")
+                }
             },
             ConformanceCase("aStayingPressedButtonKeepsItsCheckAndReportsEachTurn", proves: [
                 Covered(ButtonContract.isOn), Covered(ButtonContract.toggled),
@@ -85,9 +153,28 @@
                 try s.perform(.activate, on: pin)
                 s.settle { !on.wrappedValue }
                 s.expect(on.wrappedValue, false, "the turn back reaches it too")
+                s.expect(try s.held(ButtonContract.isOn, on: pin), false, "the native check also turns off")
+                s.expect(try s.element(ofType: .button) === pin, true, "both turns keep the same mounted button")
             },
-            Aspects.holds(ButtonContract.icon, on: "Button", "test_dot.png", then: "test_wide.png",
-                          with: [Write(TextElementContract.text, "Go")]),
+            ConformanceCase("Button.icon.holdsWhatTheTreeGivesAndChanges", proves: [
+                Covered(ButtonContract.icon),
+            ], needs: [Covered(ButtonContract.clicked)]) { s in
+                let icon = State(wrappedValue: ImageSource("test_dot.png"))
+                let wide = ImageSource("test_wide.png")
+                let decodedWide = s.driver.host == "WinUI 3" ? ImageSource("test_wide.svg") : wide
+                s.start {
+                    Specimens.page("Button", [Write(TextElementContract.text, "Go"), Write(ButtonContract.icon, icon.wrappedValue)], beside: [
+                        Button("Change").onClicked { icon.wrappedValue = wide }.id("change"),
+                    ])
+                }
+                let button = try s.specimen("Button")
+                try s.settle { try s.held(ButtonContract.icon, on: button) == ImageSource("test_dot.png") }
+                s.expect(try s.held(ButtonContract.icon, on: button), ImageSource("test_dot.png"))
+                try s.perform(.activate, on: s.element("change"))
+                try s.settle { try s.held(ButtonContract.icon, on: button) == decodedWide }
+                s.expect(try s.held(ButtonContract.icon, on: button), decodedWide)
+                s.expect(try s.specimen("Button") === button, true)
+            },
             Aspects.holds(ButtonContract.iconPosition, on: "Button", .leading, then: .top, with: [
                 Write(TextElementContract.text, "Go"), Write(ButtonContract.icon, "test_dot.png"),
             ]),

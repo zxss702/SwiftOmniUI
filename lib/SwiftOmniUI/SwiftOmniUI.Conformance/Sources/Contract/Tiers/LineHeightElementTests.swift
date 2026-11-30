@@ -11,9 +11,16 @@
 
     public static var cases: [ConformanceCase] {
         Specimens.wearing(LineHeightElementContract.self).flatMap { element in
-            [
+            let spacedWords: [any Worn]
+            #if os(Windows)
+            // Additive spacing is visible only between two native lines.
+            spacedWords = element == "Text" ? [Write(TextElementContract.text, "First line\nSecond line")] : Words.on(element)
+            #else
+            spacedWords = Words.on(element)
+            #endif
+            return [
                 Aspects.holds(LineHeightElementContract.lineHeight, on: element, 1, then: 1.5, with: Words.on(element)),
-                Aspects.holds(LineHeightElementContract.lineSpacing, on: element, 0, then: 4, with: Words.on(element)),
+                Aspects.holds(LineHeightElementContract.lineSpacing, on: element, 0, then: 4, with: spacedWords),
             ]
         }
     }

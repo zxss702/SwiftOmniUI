@@ -7,6 +7,22 @@
 // same names for a composed view, whose result is opaque.
 
 extension Node {
+    /// A GridRow is structural: padding its cells must not hide the row
+    /// marker inside the Grid wrapper used for ordinary view padding.
+    @MainActor func mappingPaddingLeaves(_ change: @escaping @MainActor (inout Node) -> Void) -> Node {
+        mappingLayoutLeaves { leaf in
+            guard leaf.type == GridRowContract.nodeType else {
+                change(&leaf)
+                return
+            }
+            let row = leaf
+            leaf.children = []
+            leaf.producer = {
+                ((row.producer?() ?? []) + row.children).map { $0.mappingPaddingLeaves(change) }
+            }
+        }
+    }
+
     /// Padding owns its room, so later backgrounds and clips include it.
     mutating func wrapPadding() {
         wrapPaddedFrame()

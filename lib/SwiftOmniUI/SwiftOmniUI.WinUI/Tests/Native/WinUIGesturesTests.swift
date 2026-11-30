@@ -17,14 +17,16 @@ private struct TapsPage: View {
         VStack {
             Text("taps \(taps)")
             if shown {
-                HStack { Text("row") }
+                HStack { Text("row").id("tap-caption") }
                     .frame(width: 200)
                     .frame(height: 40)
                     .onTapGesture(count: count) { taps += 1 }
+                    .id("tap-target")
             }
             HStack { Text("plain") }
                 .frame(width: 200)
                 .frame(height: 40)
+                .id("plain-target")
             Button("Hide").onClicked { shown = false }
         }
         .horizontalAlignment(.start)
@@ -33,13 +35,30 @@ private struct TapsPage: View {
 }
 
 final class WinUIGesturesTests: XCTestCase {
+    func testTheLoadedViewChangesItsActualCaretCursorToAnArrow() throws {
+        try onUIThread {
+            let caret = State(wrappedValue: true)
+            let host = WinUIRenderer.running {
+                ColorPicker(.red)
+                    .frame(width: 100, height: 48)
+                    .pointerStyle(caret.wrappedValue ? .text : .default)
+                    .id("cursor-target")
+            }
+            let view = try XCTUnwrap(host.view(id: .manual("cursor-target")))
+            let driver = WinUIDriver()
+            XCTAssertEqual(try driver.read(view, "pointerStyle"), "1")
+            caret.wrappedValue = false
+            host.settle { (try? driver.read(view, "pointerStyle")) == "0" }
+            XCTAssertTrue(host.view(id: .manual("cursor-target")) === view)
+            XCTAssertEqual(try driver.read(view, "pointerStyle"), "0")
+        }
+    }
+
     /// A row that answers a tap is pressed by assistive technology as a tap; a stack that answers nothing is not.
     func testATappedRowIsPressedByAssistiveTechnology() throws {
         try onUIThread {
             let host = WinUIRenderer.running { TapsPage(count: 1) }
-            let rows = host.views(WinUIStackView.self)
-            let row = try XCTUnwrap(rows.dropFirst().first)
-            let plain = try XCTUnwrap(rows.last)
+            let (row, plain) = try gestureTargets(in: host)
 
             XCTAssertTrue(row.press())
             XCTAssertTrue(row.press())
@@ -54,10 +73,16 @@ final class WinUIGesturesTests: XCTestCase {
     func testATappedRowIsHitWhereItDrawsNothing() throws {
         try onUIThread {
             let host = WinUIRenderer.running { TapsPage(count: 1) }
-            let rows = host.views(WinUIStackView.self)
+            let (row, plain) = try gestureTargets(in: host)
+            let caption = try XCTUnwrap(host.view(id: .manual("tap-caption")))
 
-            XCTAssertTrue(try XCTUnwrap(rows.dropFirst().first).hits(190, 20))
-            XCTAssertFalse(try XCTUnwrap(rows.last).hits(190, 20))
+            let x = row.frame.width - 10
+            let y = row.frame.height / 2
+            XCTAssertGreaterThan(x, caption.origin.x - row.origin.x + caption.laidOutFrame.width,
+                                 "sample empty room past the caption")
+            XCTAssertTrue(row.hits(x, y))
+            XCTAssertFalse(plain.hits(x, y))
+            XCTAssertFalse(row.hits(row.frame.width + 1, y), "outside the row is not its hit area")
         }
     }
 
@@ -73,10 +98,7 @@ final class WinUIGesturesTests: XCTestCase {
     func testAViewListensForWhatItsHandlersAskAndStopsAsItLeaves() throws {
         try onUIThread {
             let host = WinUIRenderer.running { TapsPage(count: 1) }
-            let rows = host.views(WinUIStackView.self)
-            let row = try XCTUnwrap(rows.dropFirst().first)
-            XCTAssertEqual(row.hearing, .taps)
-            XCTAssertEqual(try XCTUnwrap(rows.last).hearing, [])
+            let (row, _) = try gestureTargets(in: host)
             let listening = swiftomniui_winui_listeners()
 
             try XCTUnwrap(host.views(WinUIButtonView.self).first).invoke()
@@ -84,6 +106,8 @@ final class WinUIGesturesTests: XCTestCase {
 
             XCTAssertEqual(swiftomniui_winui_listeners(), listening - 1)
             XCTAssertEqual(row.hearing, [])
+            XCTAssertNil(host.view(id: .manual("tap-target")))
+            XCTAssertNotNil(host.view(id: .manual("plain-target")))
         }
     }
 
@@ -94,8 +118,9 @@ final class WinUIGesturesTests: XCTestCase {
     func testAViewThatStopsListeningLetsTheEventRunningEnd() throws {
         try onUIThread {
             let host = WinUIRenderer.running { TapsPage(count: 1) }
-            let row = try XCTUnwrap(host.views(WinUIStackView.self).dropFirst().first)
+            let (row, _) = try gestureTargets(in: host)
             let hung = swiftomniui_winui_hung_handlers()
+            XCTAssertGreaterThan(hung, 0)
 
             row.hear([]) { _ in }
 
@@ -104,6 +129,22 @@ final class WinUIGesturesTests: XCTestCase {
             XCTAssertEqual(swiftomniui_winui_hung_handlers(), hung - 1, "never taken off")
         }
     }
+
+}
+
+/// The gesture and identifier attach to the outer framed view; the HStack
+/// that draws its caption is a different, untapped native element.
+@MainActor private func gestureTargets(in host: WinUIRenderer) throws -> (WinUIView, WinUIView) {
+    let row = try XCTUnwrap(host.view(id: .manual("tap-target")))
+    let plain = try XCTUnwrap(host.view(id: .manual("plain-target")))
+    XCTAssertFalse(row === plain)
+    XCTAssertEqual(row.frame.width, 200)
+    XCTAssertEqual(row.frame.height, 40)
+    XCTAssertEqual(plain.frame.width, row.frame.width)
+    XCTAssertEqual(plain.frame.height, row.frame.height)
+    XCTAssertEqual(row.hearing, .taps)
+    XCTAssertEqual(plain.hearing, [])
+    return (row, plain)
 }
 
 private extension WinUIRenderer {

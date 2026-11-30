@@ -19,7 +19,7 @@
                 let second = Received<[Double]>()
                 s.start {
                     VStack {
-                        HStack {
+                        HStack(spacing: 0) {
                             if both.wrappedValue { ColorPicker(.red).frame(width: 30).frame(height: 20).id("first") }
                             ColorPicker(.blue).frame(width: 40).frame(height: 20)
                                 .onEvent(ViewContract.frameChanged) { second.values.append($0) }

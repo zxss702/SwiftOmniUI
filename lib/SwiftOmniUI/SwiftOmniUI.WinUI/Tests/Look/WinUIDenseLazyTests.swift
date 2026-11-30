@@ -164,21 +164,55 @@ final class WinUIDenseLazyTests: XCTestCase {
                     && !lazy.cells.needsWindowUpdate && !scroll.held && !host.runtime.lazyPrefetch.isPending
             }
             @MainActor func assertPaintedLeaves() throws {
-                // Verify native ink, not merely nonzero layout rectangles.
-                // Select by type: row modifiers can own the public source id.
-                let image = try XCTUnwrap(host.views(WinUIImageView.self).first)
-                let text = try XCTUnwrap(host.views(WinUILabelView.self).first)
+                var viewport = [0.0, 0.0, 0.0, 0.0]
+                XCTAssertTrue(swiftomniui_winui_scroller_anchor_viewport(scroll.scroller.handle, lazy.handle, &viewport))
+                XCTAssertGreaterThan(viewport[2], 0)
+                XCTAssertGreaterThan(viewport[3], 0)
+                let center = viewport[1] + viewport[3] / 2
+                let sample = center..<(center + 1)
+                let count = rows.wrappedValue.count
+                let expected: Range<Int>
+                if grid {
+                    let runs = lazy.cells.runs.places(in: sample, overscan: 0, count: (count + 1) / 2)
+                    expected = lazy.cells.runs.items(in: runs, count: count)
+                } else {
+                    expected = lazy.cells.places(in: sample, overscan: 0)
+                }
+                // The actual presenter selects the row. Never choose a view
+                // because it already has nonzero geometry or pixels.
+                let index = try XCTUnwrap(expected.first, "a real row must occupy the center of the native viewport")
+                let identities = lazy.cells.orderedIdentities
+                let id = try XCTUnwrap(identities.indices.contains(index) ? identities[index] : nil)
+                let row = try XCTUnwrap(lazy.mounted[id], "the expected visible native row must be mounted")
+                XCTAssertFalse(row.departing)
+
+                @MainActor func belongsToRow(_ view: WinUIView) -> Bool {
+                    var origin = [0.0, 0.0]
+                    return swiftomniui_winui_layout_offset(view.handle, row.view.presentationHandle, &origin)
+                }
+                let image = try XCTUnwrap(host.views(WinUIImageView.self).first(where: belongsToRow))
                 let labels = host.views(WinUILabelView.self)
+                let text = try XCTUnwrap(labels.first {
+                    belongsToRow($0) && ($0.text.hasPrefix("File_") || $0.text.hasPrefix("Source_"))
+                })
                 let wrapped = try XCTUnwrap(labels.first { $0.text.hasPrefix("Source_") })
                 let single = try XCTUnwrap(labels.first { $0.text.hasPrefix("File_") })
                 XCTAssertGreaterThan(wrapped.desiredSize.height, single.desiredSize.height,
                                      "long file names must actually wrap in XAML, not just contain long strings")
                 for leaf in [image as WinUIView, text as WinUIView] {
-                    let room = leaf.laidOutFrame
-                    let points = stride(from: 0.5, to: min(room.height, 30), by: 1).flatMap { y in
-                        stride(from: 0.5, to: min(room.width, 60), by: 1).map { x in (x, y) }
+                    var actual = [0.0, 0.0, 0.0, 0.0]
+                    swiftomniui_winui_frame(leaf.handle, &actual)
+                    var origin = [0.0, 0.0]
+                    XCTAssertTrue(swiftomniui_winui_layout_offset(leaf.handle, lazy.handle, &origin))
+                    XCTAssertGreaterThanOrEqual(origin[0], viewport[0] - 1)
+                    XCTAssertGreaterThanOrEqual(origin[1], viewport[1] - 1)
+                    XCTAssertLessThanOrEqual(origin[0] + actual[2], viewport[0] + viewport[2] + 1)
+                    XCTAssertLessThanOrEqual(origin[1] + actual[3], viewport[1] + viewport[3] + 1)
+                    let points = stride(from: 0.5, to: min(actual[3], 30), by: 1).flatMap { y in
+                        stride(from: 0.5, to: min(actual[2], 60), by: 1).map { x in (x, y) }
                     }
-                    XCTAssertFalse(points.isEmpty)
+                    XCTAssertFalse(points.isEmpty, "the expected visible native leaf must have a sampling room")
+                    guard !points.isEmpty else { return }
                     XCTAssertTrue(leaf.pixels(at: points).contains { $0 >> 24 != 0 },
                                   "a measured file row must contain actual native text/glyph ink")
                 }
@@ -266,8 +300,13 @@ final class WinUIDenseLazyTests: XCTestCase {
                                       "dense destination fill must batch from measured row density, not render once per row")
                 }
             }
-            host.settle(until: ready)
+            let finalTarget = try XCTUnwrap(targets.last)
+            // RenderTargetBitmap pumps native work. Wait for the last command's
+            // actual native landing before capturing the tail, not just an
+            // idle realization window at one intermediate animation offset.
+            host.settle { ready() && abs(scroll.scroller.standing.offset.y - finalTarget) < 1 }
             XCTAssertTrue(ready())
+            XCTAssertEqual(scroll.scroller.standing.offset.y, finalTarget, accuracy: 1)
             XCTAssertTrue(lazy.hasMountedWindow(in: try XCTUnwrap(lazy.span)))
             try assertPaintedLeaves()
             // step() pumps a queue containing multiple callbacks and frames;

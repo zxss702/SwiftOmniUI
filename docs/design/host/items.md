@@ -196,63 +196,28 @@ Surviving mounted
 rows keep their seats while that range is measured. Look-ahead
 and neighbour policy still bound realization; nothing requests the entire
 source merely because its rows have no measurements yet. The actual window is
-mandatory demand; optional prediction must not synchronously fill a whole ahead
-window. Every native ViewChanged notice immediately records the latest viewport
+mandatory demand; optional prefetch must not synchronously fill the whole
+buffered window. Every native ViewChanged notice immediately records the latest viewport
 and enqueues a coalesced turn; it does not wait for the next display callback to
 notify lazy descendants. Row creation still runs after the native callback.
 The coalesced turn measures and fills visible
 demand before composition; visible rows are not rationed one per frame, including
 when a source edit is animated. The ready arrangement then places all affected
 surviving rows under the same animation. Explicit program jumps can also
-prepare their landing synchronously. WinUI predicts the forward
-distance as measured scroll velocity multiplied by measured request-to-render-
-completion latency plus two reported display periods: one until the next
-observation and one for the rendered surface to reach presentation. The latter
-is a refresh-dependent estimate; `Rendered` is not a GPU presentation fence.
-The observed interval is a fallback only when display cadence is unavailable.
-Preparation already includes dispatcher delay; counting a blocked observation
-interval again makes a slow batch widen the next batch and prolong the stall.
-Only requests made while scrolling supply this latency. Cold first-screen
-construction measures an entire viewport and is not an incoming-batch sample.
-A disjoint replacement starts a new sample; expansion of the same unfinished
-batch preserves its start. The sample ends at `CompositionTarget.Rendered` after
-native arrangement. `Rendering` announces a frame; it does not confirm that
-arranged rows have been rendered. This measures XAML completion, not a GPU fence.
-Idle cancels unfinished samples so a pause cannot inflate the next gesture's lead.
-Velocity is sampled no more than once per display period, using the native offset and WinUI's
-`RenderingTime`, not the wall-clock arrival time of a queued callback. Mixing
-ViewChanged and Rendering arrivals splits one physical movement across different
-timestamps and makes the lead alternately grow and collapse. The last two moving
-intervals estimate current speed and increasing acceleration. Acceleration extends
-only the next observation interval, not the entire preparation latency of a slow
-row; braking and reversal discard that acceleration. Preparation latency retains
-adjacent samples. The measured distance
-between the latest native scroll offset and XAML's document viewport is added
-in the moving direction. The extent index first finds the rows covering that
-physical distance, then removes the edge run which the ordinary one-run neighbour
-will add back. Subtracting the current neighbour's distance before rounding can
-lose a run, especially when the current and predicted neighbours have different
-heights. When that prediction shortens, a continuously moving window retains
-only the already mounted incoming edge instead of destroying and rebuilding it
-on alternating velocity samples. This does not allocate more offscreen rows;
-the trailing edge, reversal, idle and disjoint jumps still retire obsolete rows.
-Idle views need no additional prefetch. The
-extension is clipped to the content bounds. Each optional job runs once per
-owner per frame. Its batch covers velocity multiplied by the display period
-(the observed interval is a fallback when display cadence is unavailable),
-rounded to whole rows or grid runs, rather than a fixed one-row limit
-or the entire latency-based ahead range. The physical lead
-uses the learned extent index to stop at the actual measured rows. The optional
-unit's row count uses the median of up to sixteen nearby measured runs; hosts
-with a fixed provisional estimate also use that density for the target. A tall
-measured table must not be replaced by a count of short paragraphs. The
-provisional document estimate does not cut a dense file list's
-requested lead in half or request a screenful of inferred tall rows. A later
-measurement revises the conversion. Idle/manual requests default to one run.
-Remembering a size does not make rebuilding a complex subtree or images cheap.
-The lead accounts for native readiness, but the unit must not amplify a missed
-callback or a slow row into a larger synchronous burst. It does not drain the
-whole predicted target. Visible demand still has priority over optional work.
+prepare their landing synchronously.
+Velocity is sampled no more than once per display period, using the native
+scroll offset and WinUI's `RenderingTime`. During motion, WinUI extends the
+current viewport by half its length on both ends of the scrolling axis, then
+intersects that window with the lazy container's bounds. The extent index
+converts the window to whole rows or grid runs. Idle views keep their ordinary
+resting window.
+
+Visible demand has priority. Each optional job runs once per owner per frame,
+building toward the moving edge first and then filling the opposite edge. The
+batch uses the distance traveled per display period and nearby measured run
+sizes, with a minimum of one run. The observed interval is a fallback when
+display cadence is unavailable. A missed callback or a slow row does not
+permit a synchronous burst across the whole window.
 WinUI pauses optional work during row animations and native layout phases,
 and waits for the preceding unit's native measurement and first arrangement.
 An intrinsic geometry query alone does not make incoming rows ready. Hidden or
@@ -260,34 +225,29 @@ departing rows do not hold that first-arrangement check. Checking readiness neve
 forces a native measure or a full-window layout pass. Visible readiness checks
 only demanded rows, so an unmeasured offscreen batch cannot cancel itself.
 When demand reaches that batch before measurement completes, visible fill
-retains its remaining rows inside the current predicted range; it does not
+retains its remaining rows inside the current buffered range; it does not
 evict and reconstruct them. This retention adds no new offscreen rows.
 When a queued incoming batch can also retire the previous edge, the old rows
 remain attached until that single patch. An eviction-only patch must not make
 the ready incoming batch wait for an unrelated realization acknowledgement.
-An expansion that still contains unarranged requested rows keeps its original
-preparation start; only a disjoint replacement starts another timing sample.
-The preparation-cost maximum of currently mounted batches also survives two
-cheap neighbouring batches. It leaves with those rows, so a table is not
-predicted as cheap while still present, and old slow rows do not permanently
-inflate the lead. The indexed maximum is read without a per-frame row scan.
-Nested lazy panels share their scroller's motion samples. A new panel borrows
-recent preparation latency until its own first batch has been arranged. Its
-predicted incoming intersection can be prepared before any of it is visible.
-Once prepared, a contraction in the velocity prediction keeps those existing
-rows while approaching; idle/reversed motion or the outer window releases them.
-It does not repeatedly destroy and rebuild the same incoming Markdown batch.
+Preparation timing samples only rows requested during motion and ends at
+`CompositionTarget.Rendered` after native arrangement. This measures XAML
+completion, not a GPU presentation fence. Idle cancels unfinished samples.
+Nested lazy panels can prepare their intersection with the buffer before they
+enter the viewport. If the viewport changes while a prepared panel is still
+approaching, it can keep that bounded batch until it enters, motion stops or
+reverses, or the outer window releases it.
 The frame clock
 deduplicates WinUI's rendering timestamps. Actual native offsets supply
 velocity samples on display frames; ViewChanged still queues visible work
 immediately through the existing after-pass handoff. Layout
 callbacks and animation endpoints do not supply synthetic displacement.
-Native idle state clears the prediction; a delayed notice
+Native idle state retires the extra buffer; a delayed notice
 during a live gesture does not incorrectly turn its velocity into zero.
 New sources, direction changes, jumps and detach cancel or replace
 stale work. There is no fixed millisecond prefetch budget. Native layout and paint
 run normally between units. Images still load synchronously when their row is
-requested; distance prediction cannot make an indivisible expensive row cheap.
+requested; prefetch cannot make an indivisible expensive row cheap.
 
 WinUI Text caches intrinsic answers across widths separately from restoring the
 native Measure proposal before Arrange. Text/font/spacing/padding changes and

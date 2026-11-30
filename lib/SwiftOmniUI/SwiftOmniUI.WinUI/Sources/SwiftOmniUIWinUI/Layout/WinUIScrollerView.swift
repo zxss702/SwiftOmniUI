@@ -75,8 +75,8 @@ final class WinUIScrollerView: WinUIView {
     }
 
     /// Whether each axis moves at all: WinUI's own `ScrollMode` - 0 off, 1 on, 2 where the content fills the view.
-    func setModes(vertical: Int32, horizontal: Int32) {
-        swiftomniui_winui_scroller_modes(handle, vertical, horizontal)
+    func setModes(vertical: Int32, horizontal: Int32, inputDisabled: Bool) {
+        swiftomniui_winui_scroller_modes(handle, vertical, horizontal, inputDisabled)
     }
 
     private static func bar(_ visibility: ScrollIndicatorVisibility) -> Int32 {

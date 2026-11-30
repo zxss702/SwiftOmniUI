@@ -8,8 +8,16 @@
     /// Shows what a render changed around the mounted tree: the windows, their pages and their chrome.
     func presentRendered()
 
+    /// Applies changed native window standing, even when no render patch changed.
+    func presentWindowStanding()
+
     /// Performs an act the application called, on the interface its handler changed.
     func perform(_ call: HostActCall)
+}
+
+@_spi(Host) public extension TurnPresenter {
+    /// Hosts that do not filter window updates by render dirtiness can reuse normal presentation.
+    func presentWindowStanding() { presentRendered() }
 }
 
 /// One turn of a runtime, in the order every runtime keeps: the jobs a resumed handler left, a pending cycle, a

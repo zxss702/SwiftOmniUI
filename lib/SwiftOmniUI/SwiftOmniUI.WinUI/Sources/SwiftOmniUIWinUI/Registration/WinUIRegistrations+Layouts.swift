@@ -123,7 +123,7 @@ extension WinUIRegistrations {
                 ScrollViewContract.orientation, ScrollViewContract.verticalScrollIndicators,
                 ScrollViewContract.horizontalScrollIndicators, ScrollViewContract.scrollOffset,
                 ScrollViewContract.defaultScrollAnchor, ScrollViewContract.scrollBounceBehavior,
-                ScrollViewContract.scrollBounceAxes,
+                ScrollViewContract.scrollBounceAxes, ScrollViewContract.isScrollDisabled,
                 ScrollViewContract.positionRequest,
                 PaddingElementContract.contentPadding,
             ]) { view, values in
@@ -136,7 +136,8 @@ extension WinUIRegistrations {
                     offset: values.changed(ScrollViewContract.scrollOffset) ? values[ScrollViewContract.scrollOffset] : nil,
                     bounce: values[ScrollViewContract.scrollBounceBehavior] ?? .automatic,
                     bounceAxes: values[ScrollViewContract.scrollBounceAxes] ?? [.vertical, .horizontal],
-                    position: values[ScrollViewContract.positionRequest])
+                    position: values[ScrollViewContract.positionRequest],
+                    inputDisabled: values[ScrollViewContract.isScrollDisabled] ?? false)
             }
             scroll.applies([
                 VisualElementContract.background,

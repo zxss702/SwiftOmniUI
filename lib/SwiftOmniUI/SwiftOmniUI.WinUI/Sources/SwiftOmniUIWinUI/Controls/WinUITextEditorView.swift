@@ -41,9 +41,14 @@ final class WinUITextEditorView: WinUIInputView {
         pasteTextTransform = nil
     }
 
+    private var canvasHidden = false
+
     /// Hides only the editor's canvas, leaving native editing and the words' look intact.
     func setContentBackground(_ visibility: Visibility?) {
-        swiftomniui_winui_editor_set_background_hidden(handle, visibility == .hidden)
+        let hidden = visibility == .hidden
+        guard hidden != canvasHidden else { return }
+        canvasHidden = hidden
+        swiftomniui_winui_editor_set_background_hidden(handle, hidden)
     }
 
     /// The retained TextBox's geometry inside its allocation boundary. Keep it

@@ -213,6 +213,34 @@ import XCTest
         XCTAssertEqual(second, 1, "the second handler ran too, rather than replacing the first")
     }
 
+    func testATypedTapKeepsItsVoidPayloadAndAcceptsNativeRunMetadata() {
+        let renders = Renders()
+        var heard = 0
+        let patch = renders.render(
+            ColorPicker().onEvent(ViewContract.tapGesture) { heard += 1 }.node)
+        let id = patch.events?["tapGesture"] ?? -1
+        renders.fire(id)
+        renders.fire(id, with: [.number(2)])
+        renders.fire(id, with: [.number(1.5)])
+        renders.fire(id, with: [.number(2), .number(3)])
+        XCTAssertEqual(heard, 2, "empty reports and native run metadata are not user values")
+    }
+
+    func testNativeTapRunStillSelectsDistinctGestureModifiers() {
+        let renders = Renders()
+        var heard: [String] = []
+        let patch = renders.render(
+            ColorPicker()
+                .onTapGesture(count: 1) { heard.append("single") }
+                .onTapGesture(count: 2) { heard.append("double") }
+                .node)
+        let id = patch.events?["tapGesture"] ?? -1
+        renders.fire(id, with: [.number(1)])
+        renders.fire(id, with: [.number(2)])
+        renders.fire(id, with: [.number(0)])
+        XCTAssertEqual(heard, ["single", "double", "single"])
+    }
+
     /// A `DragGesture` attached with `.gesture` hears the same pan reports the
     /// platform sends: `onChanged` from the drag's first move until its last,
     /// `onEnded` as it lets go, each handed where the press began, where it is

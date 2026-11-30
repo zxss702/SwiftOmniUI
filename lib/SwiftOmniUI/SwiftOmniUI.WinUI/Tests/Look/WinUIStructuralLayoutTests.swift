@@ -123,11 +123,21 @@ final class WinUIStructuralLayoutTests: XCTestCase {
             for _ in 0..<8 { host.step(); host.frame() }
             let editor = try XCTUnwrap(host.view(id: .manual("editor-space")))
             let wideButtons = editor.placedFrame.width
+            let initialButtons = host.views(WinUIButtonView.self)
+            XCTAssertEqual(initialButtons.count, 2)
+            let intrinsic = initialButtons.map { [$0.laidOutFrame.width, $0.laidOutFrame.height] }
+            XCTAssertEqual(wideButtons + initialButtons.reduce(0) { $0 + $1.laidOutFrame.width }, 280, accuracy: 0.001)
+            XCTAssertEqual(editor.laidOutFrame.width, wideButtons, accuracy: 0.001)
 
             stacked.wrappedValue = true
             for _ in 0..<8 { host.step(); host.frame() }
             let narrowButtons = editor.placedFrame.width
             XCTAssertGreaterThan(narrowButtons, wideButtons + 30)
+            let verticalButtons = host.views(WinUIButtonView.self)
+            XCTAssertEqual(verticalButtons.map { [$0.laidOutFrame.width, $0.laidOutFrame.height] }, intrinsic)
+            XCTAssertEqual(narrowButtons + (verticalButtons.map(\.laidOutFrame.width).max() ?? 0), 280, accuracy: 0.001)
+            XCTAssertEqual(editor.laidOutFrame.width, narrowButtons, accuracy: 0.001)
+            XCTAssertTrue(host.view(id: .manual("editor-space")) === editor)
             for id in ["first-button", "second-button"] {
                 let button = try XCTUnwrap(host.view(id: .manual(id)))
                 XCTAssertTrue(button.isAttached)
@@ -137,6 +147,9 @@ final class WinUIStructuralLayoutTests: XCTestCase {
             stacked.wrappedValue = false
             for _ in 0..<8 { host.step(); host.frame() }
             XCTAssertEqual(editor.placedFrame.width, wideButtons, accuracy: 1)
+            XCTAssertEqual(editor.laidOutFrame.width, wideButtons, accuracy: 0.001)
+            XCTAssertEqual(host.views(WinUIButtonView.self).map { [$0.laidOutFrame.width, $0.laidOutFrame.height] }, intrinsic)
+            XCTAssertTrue(host.view(id: .manual("editor-space")) === editor)
             for id in ["first-button", "second-button"] {
                 let button = try XCTUnwrap(host.view(id: .manual(id)))
                 XCTAssertTrue(button.isAttached)

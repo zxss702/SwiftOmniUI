@@ -70,6 +70,16 @@ private func findEvent(_ patch: HostPatch, _ event: String) -> Int? {
 }
 
 @MainActor final class TextLayoutTests: XCTestCase {
+    func testAttachingTextRendererCarriesTheCodeObjectAndIntent() {
+        struct Marker: TextRenderer { let identity: String }
+        let plain = Text("Rendered natively")
+        let decorated = plain.textRenderer(Marker(identity: "specific renderer"))
+        XCTAssertNil(plain.node.textRenderer)
+        XCTAssertNil(plain.node.props[TextContract.textRenderer.token])
+        XCTAssertEqual((decorated.node.textRenderer as? Marker)?.identity, "specific renderer")
+        XCTAssertEqual(decorated.node.props[TextContract.textRenderer.token]?.string, "custom")
+    }
+
     func testNativeLayoutPublicationRebuildsThePreferenceLayerWithoutRebuildingItsBase() throws {
         struct Base: View {
             let builds: Received<Int>

@@ -30,6 +30,65 @@ private struct EquatableInputEditor: View, Equatable {
 }
 
 final class WinUITextEditorViewTests: XCTestCase {
+    func testNamedPasteProvidersArmAndReleaseNativeListenerOnFocusedEditor() throws {
+        try onUIThread {
+            let first = TextEditorPasteTransforms.register("winui-test-paste-first") { "first[\($0)]" }
+            let second = TextEditorPasteTransforms.register("winui-test-paste-second") {
+                $0 == "decline" ? nil : "second[\($0)]"
+            }
+            let provider = State(wrappedValue: first)
+            let shown = State(wrappedValue: true)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack {
+                    if shown.wrappedValue {
+                        TextEditor("native editor retains its words")
+                            .pasteTextTransform(provider.wrappedValue)
+                            .frame(width: 220, height: 80)
+                    } else {
+                        Text("Editor removed")
+                    }
+                }
+            }
+            let editor = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
+            host.settle { editor.isAttached }
+            XCTAssertTrue(editor.isAttached)
+            XCTAssertTrue(swiftomniui_winui_focus(editor.handle, true))
+
+            // The private token is filled only when the native event
+            // subscription succeeds. Real Paste is deliberately not raised:
+            // its clipboard belongs to the desktop, not to this test window.
+            @MainActor func listener() -> Int64? {
+                Mirror(reflecting: editor).descendant("pasteToken") as? Int64
+            }
+            let original = try XCTUnwrap(listener())
+            XCTAssertEqual(editor.pasteTextTransform?("fixture"), "first[fixture]")
+
+            provider.wrappedValue = second
+            host.settle { editor.pasteTextTransform?("fixture") == "second[fixture]" }
+            XCTAssertEqual(editor.pasteTextTransform?("fixture"), "second[fixture]")
+            XCTAssertNil(editor.pasteTextTransform?("decline"))
+            XCTAssertEqual(listener(), original, "changing provider must not add another native listener")
+
+            provider.wrappedValue = "winui-test-paste-unregistered"
+            host.settle { editor.pasteTextTransform == nil }
+            XCTAssertNil(editor.pasteTextTransform)
+            XCTAssertNil(listener())
+
+            provider.wrappedValue = first
+            host.settle { listener() != nil }
+            XCTAssertNotNil(listener(), "restoring a provider rearms native registration")
+            XCTAssertEqual(editor.pasteTextTransform?("fixture"), "first[fixture]")
+            XCTAssertTrue(host.views(WinUITextEditorView.self).first === editor)
+            XCTAssertTrue(swiftomniui_winui_focused(editor.handle))
+
+            shown.wrappedValue = false
+            host.settle { host.views(WinUITextEditorView.self).isEmpty && editor.pasteTextTransform == nil }
+            XCTAssertTrue(host.views(WinUITextEditorView.self).isEmpty)
+            XCTAssertNil(editor.pasteTextTransform)
+            XCTAssertNil(listener(), "detaching must release the listener on the retained editor")
+        }
+    }
+
     func testEdgeReorderKeepsTheFocusedEditorAttached() throws {
         try onUIThread {
             let host = WinUIRenderer.running {
@@ -74,23 +133,41 @@ final class WinUITextEditorViewTests: XCTestCase {
             let revision = State(wrappedValue: 0)
             let host = WinUIRenderer.running {
                 VStack {
-                    Text("\(revision.wrappedValue):\(words.wrappedValue.count)")
+                    Text("\(revision.wrappedValue):\(words.wrappedValue.count)").id("composer-render")
                     EquatableInputEditor(words: words.projectedValue, reportedFocus: focused.projectedValue).equatable()
                     Button("Other")
                 }
             }
             let editor = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
+            let render = try XCTUnwrap(host.view(id: .manual("composer-render")) as? WinUILabelView)
+            let nativeEditor = editor.handle
+            XCTAssertEqual(render.text, "0:0")
             XCTAssertTrue(swiftomniui_winui_focus(editor.handle, true))
             host.settle { focused.wrappedValue }
             XCTAssertTrue(focused.wrappedValue)
 
             for expected in ["a", "ab", "ab中", "ab中\n", "ab中\nc"] {
                 editor.type(expected)
-                host.step()
-                host.step()
-                XCTAssertEqual(words.wrappedValue, expected)
+                XCTAssertEqual(editor.text, expected, "the native edit occurs before model delivery")
+                // Native TextChanged arrives asynchronously after TextChanging.
+                // Observe this edit's actual binding and parent render before
+                // supplying another edit that could supersede the notification.
+                let generation = "0:\(expected.count)"
+                var keptFocus = true
+                host.settle {
+                    if host.views(WinUITextEditorView.self).first !== editor
+                        || !swiftomniui_winui_focused(nativeEditor) || !focused.wrappedValue {
+                        keptFocus = false
+                    }
+                    return words.wrappedValue == expected && render.text == generation
+                }
+                XCTAssertEqual(words.wrappedValue, expected, "the native edit must reach the binding")
+                XCTAssertEqual(render.text, generation, "the binding must rebuild the native parent")
+                XCTAssertTrue(keptFocus, "the same editor stays focused while the edit is delivered")
+                guard words.wrappedValue == expected && render.text == generation else { return }
                 XCTAssertEqual(editor.text, expected)
                 XCTAssertTrue(host.views(WinUITextEditorView.self).first === editor)
+                XCTAssertEqual(editor.handle, nativeEditor)
                 XCTAssertTrue(swiftomniui_winui_focused(editor.handle), "focus survives typing \(expected)")
                 XCTAssertTrue(focused.wrappedValue, "the focus binding stays true")
             }
@@ -99,10 +176,52 @@ final class WinUITextEditorViewTests: XCTestCase {
             XCTAssertTrue(swiftomniui_winui_focus(other.handle, true))
             host.settle { !focused.wrappedValue }
             revision.wrappedValue += 1
-            host.step()
-            host.step()
+            let generation = "1:\(words.wrappedValue.count)"
+            host.settle { render.text == generation }
+            XCTAssertEqual(render.text, generation)
             XCTAssertFalse(swiftomniui_winui_focused(editor.handle), "a later rebuild does not steal focus back")
             XCTAssertFalse(focused.wrappedValue)
+        }
+    }
+
+    func testMultilineBindingEchoPreservesNativeSelectionAndWords() throws {
+        try onUIThread {
+            let words = State(wrappedValue: "")
+            let host = WinUIRenderer.running {
+                VStack {
+                    TextEditor(text: words.projectedValue.transaction(.init(animation: .snappy)))
+                        .frame(width: 220, height: 128)
+                    Text("Count: \(words.wrappedValue.count)").id("draft-count")
+                }
+            }
+            let editor = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
+            let count = try XCTUnwrap(host.view(id: .manual("draft-count")) as? WinUILabelView)
+            XCTAssertTrue(swiftomniui_winui_focus(editor.handle, true))
+
+            for native in ["first", "first\r", "first\r\r", "first\r\rsecond"] {
+                let expected = native.replacing("\r", with: "\n")
+                editor.type(native)
+                editor.select(start: 0, length: 1)
+                host.settle { words.wrappedValue == expected && count.text == "Count: \(expected.count)" }
+                XCTAssertEqual(words.wrappedValue, expected)
+                XCTAssertEqual(count.text, "Count: \(expected.count)")
+                XCTAssertEqual(editor.text, expected)
+                var facts = [Int32](repeating: -1, count: 9)
+                swiftomniui_winui_field_facts(editor.handle, &facts)
+                XCTAssertEqual(Array(facts[5...6]), [0, 1])
+            }
+
+            // Force an equivalent write in the other newline form even if the host already deduplicated its echo.
+            let raw = WinUIView.words(of: editor.handle)
+            editor.setText(raw.utf8.contains(13) ? "first\n\nsecond" : "first\r\rsecond")
+            var facts = [Int32](repeating: -1, count: 9)
+            swiftomniui_winui_field_facts(editor.handle, &facts)
+            XCTAssertEqual(Array(facts[5...6]), [0, 1])
+            XCTAssertEqual(WinUIView.words(of: editor.handle), raw)
+
+            words.wrappedValue = "replacement"
+            host.settle { editor.text == "replacement" }
+            XCTAssertEqual(editor.text, "replacement")
         }
     }
 

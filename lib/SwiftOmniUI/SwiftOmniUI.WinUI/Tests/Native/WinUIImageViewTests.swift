@@ -10,6 +10,34 @@ import SwiftOmniUIConformance
 import XCTest
 
 final class WinUIImageViewTests: XCTestCase {
+    func testImageAutomationRemainsOnTheSameViewWhenItsContentChanges() throws {
+        try onUIThread {
+            let showsBitmap = State(wrappedValue: false)
+            let host = WinUIRenderer.running(reducesMotion: true) { () -> any Page in
+                let image = showsBitmap.wrappedValue ? Image("test_large_halves.png") : Image(systemName: "\u{E8B7}")
+                return image.accessibilityIdentifier("preview")
+                    .accessibilityLabel(showsBitmap.wrappedValue ? "Bitmap preview" : "Symbol preview")
+                    .accessibilityHeadingLevel(showsBitmap.wrappedValue ? .level3 : .level2)
+            }
+            let view = try XCTUnwrap(host.views(WinUIImageView.self).first)
+            XCTAssertEqual(view.automationWords.identifier, "preview")
+            XCTAssertEqual(view.automationWords.name, "Symbol preview")
+            XCTAssertEqual(view.automationFacts.heading, 2)
+            XCTAssertTrue(view.automationFacts.isContent)
+            XCTAssertEqual(view.automationFacts.children, 0)
+
+            showsBitmap.wrappedValue = true
+            host.settle { view.automationWords.name == "Bitmap preview" }
+            XCTAssertTrue(host.views(WinUIImageView.self).first === view)
+            XCTAssertTrue(view.found)
+            XCTAssertEqual(view.automationWords.identifier, "preview")
+            XCTAssertEqual(view.automationWords.name, "Bitmap preview")
+            XCTAssertEqual(view.automationFacts.heading, 3)
+            XCTAssertTrue(view.automationFacts.isContent)
+            XCTAssertEqual(view.automationFacts.children, 0)
+        }
+    }
+
     func testFittedImageStaysCenteredWhileItsInnerFrameResizes() throws {
         try onUIThread {
             let clock = TestClock()
@@ -258,6 +286,37 @@ final class WinUIImageViewTests: XCTestCase {
         }
     }
 
+    func testReplacingAnInMemoryImageOnTheSameViewKeepsTheLatestPixels() throws {
+        try onUIThread {
+            let image = WinUIImageView()
+            for rgba: [UInt8] in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+                let pixels = PicturePixels(width: 1, height: 1, rgba: rgba)
+                let bitmap = try XCTUnwrap(BitmapImage(pixels: pixels, size: Size(1, 1)))
+                image.apply(source: ImageSource(bitmap: bitmap), aspect: .center)
+                XCTAssertTrue(image.found)
+                XCTAssertEqual(try Self.decoded(image).rgba, rgba)
+            }
+        }
+    }
+
+    func testSymbolTintChangesOnTheNativeGlyph() throws {
+        try onUIThread {
+            let blue = State(wrappedValue: false)
+            let host = WinUIRenderer.running {
+                Image(systemName: "\u{E8B7}").foregroundStyle(blue.wrappedValue ? Color("#0000FF") : Color("#FF0000"))
+            }
+            let image = try XCTUnwrap(host.views(WinUIImageView.self).first)
+            @MainActor func tint() -> String {
+                WinUIStrings.read { swiftomniui_winui_read(image.handle, "symbolForeground", $0, $1) }
+            }
+            XCTAssertEqual(tint(), "#FFFF0000")
+            blue.wrappedValue = true
+            host.settle { tint() == "#FF0000FF" }
+            XCTAssertEqual(tint(), "#FF0000FF")
+            XCTAssertTrue(host.views(WinUIImageView.self).first === image)
+        }
+    }
+
     func testSupersampledMemoryImagePreservesThinStrokeCoverageWhenDisplayed() throws {
         try onUIThread {
             var rgba = [UInt8](repeating: 0, count: 64 * 64 * 4)
@@ -275,7 +334,8 @@ final class WinUIImageViewTests: XCTestCase {
             let image = try XCTUnwrap(host.views(WinUIImageView.self).first)
             host.settle { ((try? Self.decoded(image))?.width ?? 64) < 64 }
             let result = try Self.decoded(image)
-            XCTAssertLessThan(result.width, 64)
+            let native = Self.nativePictureFrame(image)
+            XCTAssertLessThan(result.width, 64, "unfiltered bitmap at native allocation \(String(describing: native))")
             let alpha = stride(from: 3, to: result.rgba.count, by: 4).map { Int(result.rgba[$0]) }
             XCTAssertEqual(Double(alpha.reduce(0, +)) / Double(alpha.count), 255.0 / 4, accuracy: 1,
                            "Area filtering must preserve the coverage of subpixel strokes")
@@ -391,7 +451,10 @@ final class WinUIImageViewTests: XCTestCase {
             let image = try XCTUnwrap(host.views(WinUIImageView.self).first)
             host.settle { image.laidOutFrame.width > 0 }
             host.layOut()
-            let colors = image.pixels(at: [(10, 20), (30, 20)])
+            let frame = image.laidOutFrame
+            XCTAssertEqual(frame.width, 40, accuracy: 0.5)
+            XCTAssertEqual(frame.height, 20, accuracy: 0.5)
+            let colors = image.pixels(at: [(10, frame.height / 2), (30, frame.height / 2)])
             XCTAssertEqual(colors.map { $0 & 0x00FF_FFFF }, [0x00FF_0000, 0x0000_00FF])
         }
     }
@@ -427,7 +490,10 @@ final class WinUIImageViewTests: XCTestCase {
             let image = try XCTUnwrap(host.views(WinUIImageView.self).first)
             host.settle { image.laidOutFrame.width > 0 }
             host.layOut()
-            let colors = image.pixels(at: [(10, 20), (30, 20)])
+            let frame = image.laidOutFrame
+            XCTAssertEqual(frame.width, 40, accuracy: 0.5)
+            XCTAssertEqual(frame.height, 20, accuracy: 0.5)
+            let colors = image.pixels(at: [(10, frame.height / 2), (30, frame.height / 2)])
             XCTAssertEqual(colors.map { $0 & 0x00FF_FFFF }, [0x00FF_0000, 0x0000_00FF])
         }
     }

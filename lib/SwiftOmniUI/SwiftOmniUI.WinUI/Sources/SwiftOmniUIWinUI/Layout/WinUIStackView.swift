@@ -54,7 +54,12 @@ final class WinUIStackView: WinUITravellingLayout {
     override var keepsDestinationWidth: Bool { true }
 
     override var contentSizeDependsOnHeight: Bool {
-        axis == .horizontal && items.contains { $0.isShown && !$0.departing && ($0.values.scalesToFit || $0.values.isFrameContent) }
+        // Cross-axis fill (including a Spacer) consumes the finite
+        // height StackArithmetic offers. That answer is not intrinsic.
+        axis == .horizontal && items.contains {
+            $0.isShown && !$0.departing && ($0.values.scalesToFit || $0.values.isFrameContent
+                || ($0.values.height == nil && ($0.values.expandingAxes == .vertical || $0.values.expandingAxes == .both)))
+        }
     }
 
     override func contentSize(proposal: ProposedViewSize) -> LayoutSize {

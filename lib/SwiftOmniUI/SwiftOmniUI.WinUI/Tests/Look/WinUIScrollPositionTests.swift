@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import CSwiftOmniUIWinUI
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
 @testable import SwiftOmniUIWinUI
@@ -9,6 +10,151 @@ import SwiftOmniUIConformance
 import XCTest
 
 final class WinUIScrollPositionTests: XCTestCase {
+    @MainActor private static func read(_ scroll: WinUIScrollView, _ fact: String) -> String {
+        WinUIStrings.read { swiftomniui_winui_read(scroll.scroller.handle, fact, $0, $1) }
+    }
+
+    func testDisablingNativeInputKeepsInitialAnchorAndProgrammaticVerticalScrolling() throws {
+        try onUIThread {
+            let disabled = State(wrappedValue: true)
+            let position = State(wrappedValue: ScrollPosition())
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 260)
+                        Text("destination").id("destination")
+                        Color.clear.frame(height: 500)
+                    }
+                }
+                .setValue(ScrollViewContract.defaultScrollAnchor, UnitPoint.bottom)
+                .scrollPosition(position.projectedValue)
+                .scrollDisabled(disabled.wrappedValue)
+                .frame(width: 200, height: 100)
+            }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let native = scroll.scroller.handle
+            host.settle { scroll.document.drawnOpacity == 1 && Self.read(scroll, "scrollComputedModes") == "00" }
+            let reach = scroll.scroller.standing.reach
+            XCTAssertGreaterThan(reach.y, 650)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, reach.y, accuracy: 0.5)
+            XCTAssertEqual(scroll.document.drawnOpacity, 1)
+            XCTAssertEqual(Self.read(scroll, "scrollInputDisabled"), "1")
+            XCTAssertEqual(Self.read(scroll, "scrollComputedModes"), "00")
+            XCTAssertEqual(Self.read(scroll, "scrollContentOrientation"), "vertical")
+
+            position.wrappedValue.scrollTo(y: 90)
+            host.settle { abs(scroll.scroller.standing.offset.y - 90) < 0.5 }
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 90, accuracy: 0.5)
+            let child = try XCTUnwrap(host.view(id: .manual("destination")))
+            scroll.scroll(toDescendant: child, anchorX: nil, anchorY: 0)
+            host.settle { abs(scroll.scroller.standing.offset.y - 260) < 0.5 }
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 260, accuracy: 0.5)
+            XCTAssertEqual(Self.read(scroll, "scrollComputedModes"), "00")
+
+            disabled.wrappedValue = false
+            host.settle { Self.read(scroll, "scrollComputedModes") == "01" }
+            XCTAssertEqual(Self.read(scroll, "scrollInputDisabled"), "0")
+            XCTAssertEqual(Self.read(scroll, "scrollComputedModes"), "01")
+            XCTAssertEqual(scroll.scroller.standing.reach, reach)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 260, accuracy: 0.5)
+            XCTAssertTrue(host.views(WinUIScrollView.self).first === scroll)
+            XCTAssertEqual(scroll.scroller.handle, native)
+            XCTAssertTrue(host.view(id: .manual("destination")) === child)
+        }
+    }
+
+    func testInheritedDisableKeepsNestedNativeAxesAndPinnedEdge() throws {
+        try onUIThread {
+            let disabled = State(wrappedValue: false)
+            let height = State(wrappedValue: 650.0)
+            let position = State(wrappedValue: ScrollPosition(edge: .bottom))
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ScrollView(.horizontal) {
+                            Color.red.frame(width: 600, height: 50)
+                        }.frame(width: 200, height: 50)
+                        Color.clear.frame(height: height.wrappedValue)
+                    }
+                }
+                .scrollPosition(position.projectedValue)
+                .frame(width: 200, height: 150)
+                .scrollDisabled(disabled.wrappedValue)
+            }
+            let all = host.views(WinUIScrollView.self)
+            let outer = try XCTUnwrap(all.first { Self.read($0, "scrollContentOrientation") == "vertical" })
+            let inner = try XCTUnwrap(all.first { Self.read($0, "scrollContentOrientation") == "horizontal" })
+            host.settle { outer.scroller.standing.reach.y > 500 &&
+                abs(outer.scroller.standing.offset.y - outer.scroller.standing.reach.y) < 0.5 }
+            let initialRange = outer.scroller.standing.reach.y
+            XCTAssertGreaterThan(initialRange, 500)
+            XCTAssertEqual(outer.scroller.standing.offset.y, initialRange, accuracy: 0.5)
+            XCTAssertGreaterThan(inner.scroller.standing.reach.x, 390)
+            XCTAssertEqual(Self.read(outer, "scrollComputedModes"), "01")
+            XCTAssertEqual(Self.read(inner, "scrollComputedModes"), "10")
+
+            disabled.wrappedValue = true
+            host.settle { Self.read(outer, "scrollComputedModes") == "00" && Self.read(inner, "scrollComputedModes") == "00" }
+            XCTAssertEqual(Self.read(outer, "scrollInputDisabled"), "1")
+            XCTAssertEqual(Self.read(inner, "scrollInputDisabled"), "1")
+            XCTAssertEqual(Self.read(outer, "scrollComputedModes"), "00")
+            XCTAssertEqual(Self.read(inner, "scrollComputedModes"), "00")
+            inner.scroller.move(to: Point(95, 0))
+            host.settle { abs(inner.scroller.standing.offset.x - 95) < 0.5 }
+            XCTAssertEqual(inner.scroller.standing.offset.x, 95, accuracy: 0.5)
+            height.wrappedValue = 730
+            host.settle { outer.scroller.standing.offset.y > initialRange + 79 }
+            XCTAssertEqual(outer.scroller.standing.reach.y, initialRange + 80, accuracy: 0.5)
+            XCTAssertEqual(outer.scroller.standing.offset.y, initialRange + 80, accuracy: 0.5)
+
+            disabled.wrappedValue = false
+            host.settle { Self.read(outer, "scrollComputedModes") == "01" && Self.read(inner, "scrollComputedModes") == "10" }
+            XCTAssertEqual(Self.read(outer, "scrollInputDisabled"), "0")
+            XCTAssertEqual(Self.read(inner, "scrollInputDisabled"), "0")
+            XCTAssertEqual(Self.read(outer, "scrollComputedModes"), "01")
+            XCTAssertEqual(Self.read(inner, "scrollComputedModes"), "10")
+            XCTAssertEqual(outer.scroller.standing.offset.y, initialRange + 80, accuracy: 0.5)
+            XCTAssertEqual(inner.scroller.standing.offset.x, 95, accuracy: 0.5)
+            XCTAssertTrue(host.views(WinUIScrollView.self).contains { $0 === outer })
+            XCTAssertTrue(host.views(WinUIScrollView.self).contains { $0 === inner })
+        }
+    }
+
+    func testShortDocumentWithDefaultBottomDoesNotWaitForNonzeroReach() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running {
+                ScrollView { Color("#FF0000").frame(height: 20) }
+                    .setValue(ScrollViewContract.defaultScrollAnchor, UnitPoint.bottom)
+                    .frame(width: 200, height: 100)
+            }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            host.settle { scroll.document.drawnOpacity == 1 }
+            XCTAssertEqual(scroll.scroller.standing.reach.y, 0)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 0)
+            XCTAssertGreaterThan(scroll.document.laidOutFrame.height, 0)
+            XCTAssertEqual(scroll.document.drawnOpacity, 1)
+        }
+    }
+
+    func testInitialDefaultBottomDoesNotReapplyWhenTheUserScrolls() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running {
+                ScrollView { Color("#FF0000").frame(height: 800) }
+                    .setValue(ScrollViewContract.defaultScrollAnchor, UnitPoint.bottom)
+                    .frame(width: 200, height: 300)
+            }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            host.settle { scroll.document.drawnOpacity == 1 }
+            XCTAssertEqual(scroll.document.drawnOpacity, 1)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 500)
+            scroll.scroller.move(to: Point(0, 200))
+            host.settle { scroll.scroller.standing.offset.y == 200 }
+            host.layOut()
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 200)
+            XCTAssertEqual(scroll.document.drawnOpacity, 1)
+            XCTAssertTrue(host.views(WinUIScrollView.self).first === scroll)
+        }
+    }
     func testScrollPositionModifierScopesToTheScrollViewWithTheModifier() {
         onUIThread {
             let position = State(wrappedValue: ScrollPosition(edge: .bottom))
@@ -98,15 +244,33 @@ final class WinUIScrollPositionTests: XCTestCase {
                 .modifier(BottomPinnedModifier { _ in })
                 .frame(width: 240, height: 200)
             }
-            for _ in 0..<20 {
-                WinUITestHost.pump(0.01)
+            var firstVisibleMessage: WinUILabelView?
+            var firstBottom: Double?
+            var initialReady = false
+            host.settle {
                 clock.now += 16
                 host.frame()
-                if let scroll = host.views(WinUIScrollView.self).first,
-                   scroll.scroller.standing.offset.y >= 590 { break }
+                guard let scroll = host.views(WinUIScrollView.self).first else { return false }
+                if firstVisibleMessage == nil, scroll.document.isAttached, scroll.document.drawnOpacity > 0,
+                   let message = host.views(WinUILabelView.self).first(where: { $0.text == "messages" }),
+                   message.isAttached, message.laidOutFrame.height > 0,
+                   case .ready(let viewport) = scroll.scroller.viewport(of: scroll.document),
+                   viewport.height > 0 {
+                    firstVisibleMessage = message
+                    firstBottom = scroll.document.laidOutFrame.height - viewport.y - viewport.height
+                }
+                initialReady = firstVisibleMessage != nil && scroll.initialEdge == nil
+                    && !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle)
+                    && abs(scroll.scroller.standing.offset.y - scroll.scroller.standing.reach.y) < 1
+                    && scroll.scroller.standing.reach.y >= 590
+                return initialReady
             }
             let scroll = host.views(WinUIScrollView.self).first
             XCTAssertNotNil(scroll)
+            XCTAssertTrue(initialReady, "initial bottom request must complete without another content write")
+            XCTAssertEqual(firstBottom ?? .infinity, 0, accuracy: 1,
+                "the first visible native document must already reach the viewport bottom")
+            guard initialReady, let firstVisibleMessage else { return }
             XCTAssertGreaterThanOrEqual(scroll?.scroller.standing.offset.y ?? 0, 590,
                 "first screen with ScrollPosition(edge: .bottom) in a ViewModifier must anchor at the bottom")
 
@@ -120,6 +284,8 @@ final class WinUIScrollPositionTests: XCTestCase {
             }
             XCTAssertGreaterThanOrEqual(scroll?.scroller.standing.offset.y ?? 0, 990,
                 "growing content while pinned to .bottom must keep following the bottom edge")
+            XCTAssertTrue(host.views(WinUILabelView.self).contains { $0 === firstVisibleMessage },
+                "growth keeps the initially presented native message view")
         }
     }
 

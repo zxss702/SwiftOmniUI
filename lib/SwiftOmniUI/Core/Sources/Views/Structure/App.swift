@@ -233,10 +233,11 @@ extension Node {
     /// page element of its own, which holds the view's `PageSession`.
     /// Design: docs/design/views/pages.md#a-page-around-a-view
     @MainActor static func page(_ shown: any Page) -> Node {
-        // A modifier on an arrangement makes a `ModifiedContent`, whose node
-        // still is the arrangement's - the arrangement shows as it is.
+        // Metadata modifiers can preserve the arrangement's node; layout
+        // modifiers can instead emit a wrapper. Only a real arrangement node
+        // can stand directly in a window or a page-owning container.
         let content = shown.node
-        if shown is any PageArrangement || pageArrangements.contains(content.type) { return content }
+        if pageArrangements.contains(content.type) { return content }
         let kind = (content.stateful?.viewType ?? content.type.name) + (content.id.map { "#\($0)" } ?? "")
         let request = ElementSession(PageSession.self) { PageSession() }
 

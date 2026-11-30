@@ -25,6 +25,37 @@ private final class ContextSizedRow: WinUILayoutView {
 }
 
 final class WinUILayoutContextTests: XCTestCase {
+    func testHorizontalExpansionKeepsFiniteAndIntrinsicHeightProposalsSeparate() {
+        onUIThread {
+            @MainActor func stack(fillsHeight: Bool) -> WinUIStackView {
+                var fixed = WinUILayoutItem(view: WinUILayoutView())
+                fixed.values.width = 40
+                fixed.values.height = 40
+                var spacer = WinUILayoutItem(view: WinUILayoutView())
+                spacer.values.flex = 0
+                spacer.values.expandingAxes = fillsHeight ? .both : .horizontal
+                let result = WinUIStackView(axis: .horizontal)
+                result.setItems([fixed, spacer])
+                return result
+            }
+            let offered = ProposedViewSize(width: 190, height: 200)
+            let finiteFirst = stack(fillsHeight: true)
+            XCTAssertEqual(finiteFirst.measure(width: 190, height: 200).height, 200)
+            XCTAssertEqual(finiteFirst.naturalSize(width: 190).height, 40)
+            let naturalFirst = stack(fillsHeight: true)
+            XCTAssertEqual(naturalFirst.naturalSize(width: 190).height, 40)
+            XCTAssertEqual(naturalFirst.naturalSize(proposal: offered).height, 200)
+            XCTAssertEqual(naturalFirst.naturalSize(width: 190).height, 40)
+
+            let plain = stack(fillsHeight: false)
+            XCTAssertEqual(plain.naturalSize(width: 190).height, 40)
+            let sizings = WinUILayoutView.sizings
+            XCTAssertEqual(plain.naturalSize(proposal: offered).height, 40)
+            XCTAssertEqual(plain.naturalSize(width: 190).height, 40)
+            XCTAssertEqual(WinUILayoutView.sizings, sizings, "a plain HStack keeps its width-only cache")
+        }
+    }
+
     func testProposalContextsRefreshTheFirstAllocationWithoutContentInvalidation() {
         onUIThread {
             let child = WinUILayoutView()
@@ -215,21 +246,37 @@ final class WinUILayoutContextTests: XCTestCase {
                             LazyVGrid(columns: [GridItem(.flexible())], spacing: 0) {
                                 ForEach(0..<20) { number in
                                     Button {} label: { Text("Row \(number)").frame(height: 28) }
+                                        .frame(maxWidth: .infinity)
                                 }
                             }
                         } else {
                             LazyVStack(spacing: 0) {
                                 ForEach(0..<20) { number in
                                     Button {} label: { Text("Row \(number)").frame(height: 28) }
+                                        .frame(maxWidth: .infinity)
                                 }
                             }
                         }
                     }.frame(width: 223, height: 180)
                 }
                 let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
-                let button = try XCTUnwrap(lazy.mounted.values.first?.view as? WinUIButtonView)
+                let identity = try XCTUnwrap(lazy.cells.orderedIdentities.first)
+                let row = try XCTUnwrap(lazy.mounted[identity]?.view)
+                // The authored flexible frame fills the column. It does not
+                // stretch the default native button inside that frame.
+                let button = try XCTUnwrap(host.views(WinUIButtonView.self).first(where: { candidate in
+                    var view: WinUIView? = candidate
+                    while let current = view {
+                        if current === row { return true }
+                        view = current.placingLayout
+                    }
+                    return false
+                }))
                 let height = lazy.laidOutFrame.height
                 let revision = button.measurementRevision
+                let expectedButtonWidth = button.laidOutFrame.width
+                XCTAssertGreaterThan(expectedButtonWidth, 0)
+                XCTAssertEqual(row.laidOutFrame.width, 223, accuracy: 1)
                 for _ in 0..<3 {
                     lazy.prepareMeasure(width: 0, height: height)
                     let measured = button.desiredSize
@@ -237,7 +284,10 @@ final class WinUILayoutContextTests: XCTestCase {
                     swiftomniui_winui_arrange(lazy.handle, 0, 0, 223, height)
                     XCTAssertEqual(button.desiredSize, measured,
                                    "an allocation plan cannot rewrite a native control's completed DesiredSize")
-                    XCTAssertEqual(button.placedFrame.width, 223, accuracy: 1)
+                    XCTAssertTrue(lazy.mounted[identity]?.view === row)
+                    XCTAssertEqual(row.placedFrame.width, 223, accuracy: 1)
+                    XCTAssertEqual(row.laidOutFrame.width, 223, accuracy: 1)
+                    XCTAssertEqual(button.laidOutFrame.width, expectedButtonWidth, accuracy: 1)
                     XCTAssertGreaterThan(button.laidOutFrame.height, 0)
                     XCTAssertEqual(button.measurementRevision, revision)
                 }

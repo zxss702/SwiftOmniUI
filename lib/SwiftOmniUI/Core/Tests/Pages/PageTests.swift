@@ -268,6 +268,19 @@ private struct Renaming: View {
         XCTAssertEqual(Node.page(stack).built.children.first?.type, .page)
     }
 
+    func testAFramedArrangementKeepsItsLayoutWrapperInsideAPage() {
+        let path = State<[Int]>([])
+        let stack = NavigationStack(path.projectedValue) { Plain() } destination: { _ in Plain() }
+        let framed = Node.page(stack.frame(width: 720, height: 400)).built
+
+        XCTAssertEqual(framed.type, .page)
+        let wrapper = framed.children.first
+        XCTAssertEqual(wrapper?.type, .grid)
+        XCTAssertEqual(wrapper?.props[.width], .number(720))
+        XCTAssertEqual(wrapper?.props[.height], .number(400))
+        XCTAssertEqual(wrapper?.children.first?.type, .navigationStack)
+    }
+
     // MARK: - The guards
 
     /// The same promise `testEveryModifierIsExercised` makes a control: a

@@ -64,9 +64,15 @@
     /// where it carried anything else: a handler never runs on a guess.
     static func carried<each Value: HostRepresentable>(
         _ payload: [PropValue],
-        by _: String,
+        by name: String,
         as type: repeat (each Value).Type
     ) -> (repeat each Value)? {
+        // Lazy source producers consume a private generation lane from the
+        // raw event. The typed event contract only carries the realized IDs.
+        if name == "realizedChanged", payload.count == 2 {
+            guard let request = LazyWindowRequest.decode(payload, by: name) else { return nil }
+            return decode([.strings(request.identities)], as: repeat (each Value).self)
+        }
         guard let values = decode(payload, as: repeat (each Value).self) else {
             return nil
         }

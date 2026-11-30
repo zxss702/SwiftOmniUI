@@ -51,6 +51,14 @@
 
     /// Whether a settling of what the toolkit told waits for its turn.
     private var settling = false
+    private var followsToolkitLifecycle = true
+
+    /// The host is handing off its windows and will not present again. A queued toolkit settlement
+    /// belongs to this runtime, not to the successor using the same CoreLink.
+    public func retireToolkitLifecycle() {
+        followsToolkitLifecycle = false
+        settling = false
+    }
 
     /// A runtime on `clock`, its elements' native halves made by `makeNative`, a drift the intake refused told to
     /// `log`; `localization` answers lookup keys from the toolkit's string tables where it keeps any.
@@ -136,12 +144,14 @@
     /// this one: a window deactivated as another is activated is one move.
     /// Design: docs/design/host/runtime.md#the-applications-phase
     public func windowStateChanged(_ window: MountedElement, minimized: Bool, activated: Bool) {
+        guard followsToolkitLifecycle else { return }
         lifecycle.report(window, minimized: minimized, activated: activated)
         settleLater()
     }
 
     /// The toolkit hid the whole application, or showed it again; it settles a turn later.
     public func applicationHidden(_ hidden: Bool) {
+        guard followsToolkitLifecycle else { return }
         lifecycle.isHidden = hidden
         settleLater()
     }
@@ -149,11 +159,12 @@
     /// Settles what the toolkit told: the core hears the application's phase, then each scene and window what it
     /// means for them, each rendered before the next, and the windows stand again where their standing moved.
     public func settlePhases() {
+        guard followsToolkitLifecycle else { return }
         settling = false
         let moves = lifecycle.settle(windows: tree.root?.windows ?? [])
         if let phase = moves.phase { core.setApplicationPhase(phase) }
         tell(moves.told)
-        if moves.standing { pump.presenter?.presentRendered() }
+        if moves.standing { pump.presenter?.presentWindowStanding() }
     }
 
     /// The application is ending: each scene's windows hear they are going, then the scene.
@@ -256,6 +267,10 @@
     private func settleLater() {
         guard !settling else { return }
         settling = true
-        Task { @MainActor [weak self] in self?.settlePhases() }
+        Task { @MainActor [weak self] in
+            // A queued phase's dispatch drains jobs before the pump renders.
+            // Run outside this job so each phase can finish that drain.
+            HostBoundary.afterJobs { [weak self] in self?.settlePhases() }
+        }
     }
 }

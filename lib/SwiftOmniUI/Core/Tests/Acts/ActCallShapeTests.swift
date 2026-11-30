@@ -363,6 +363,28 @@ import XCTest
         }
     }
 
+    func testCopyingRichTextCrossesWithHTMLBeforeTheFallback() async throws {
+        try await check("copyRichText", [.string("<b>note</b>"), .string("**note**")]) {
+            try await Pasteboard.copy(html: "<b>note</b>", plainText: "**note**")
+        }
+    }
+
+    func testCopyingBitmapCrossesWithItsPixelsAndMetrics() async throws {
+        let bytes: [UInt8] = [255, 0, 0, 255, 0, 128, 255, 255]
+        let pixels = PicturePixels(width: 2, height: 1, rgba: bytes)
+        let image = try XCTUnwrap(BitmapImage(pixels: pixels, scale: 2, size: Size(5, 3)))
+        try await check("copyImage", [.values([.bytes(bytes), .numbers([2, 1, 2, 5, 3])])]) {
+            try await Pasteboard.copy(image)
+        }
+    }
+
+    func testRevealFileCrossesWithItsPathUnchanged() async throws {
+        let path = #"C:\Reports\My Report.html"#
+        try await check("revealFile", [.string(path)]) {
+            _ = try await Links.reveal(path)
+        }
+    }
+
     /// A file read or launched crosses as where it stands, then its name.
     func testAChosenFileCrossesAsWhereItStandsAndItsName() async throws {
         let file = ChosenFile(address: "C:\\Reports\\Report.html", name: "Report.html")

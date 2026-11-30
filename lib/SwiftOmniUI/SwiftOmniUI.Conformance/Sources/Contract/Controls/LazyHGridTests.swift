@@ -16,7 +16,7 @@
             Aspects.holds(LazyHGridContract.columnSpacing, on: "LazyHGrid", 4, then: 8),
             Aspects.holds(LazyHGridContract.rowSpacing, on: "LazyHGrid", 4, then: 8),
             Aspects.holds(LazyHGridContract.flowRows, on: "LazyHGrid", [GridItem()], then: [GridItem(), GridItem()]),
-            Realized.heard(on: "LazyHGrid", LazyHGridContract.realizedChanged),
+            Realized.heard(on: "LazyHGrid", items: LazyHGridContract.items, LazyHGridContract.realizedChanged),
         ]
     }
 }

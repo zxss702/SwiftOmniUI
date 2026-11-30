@@ -6,6 +6,7 @@ import CSwiftOmniUIWinUI
 @_spi(Host) import SwiftOmniUIHost
 @testable import SwiftOmniUIWinUI
 import XCTest
+import WinSDK
 
 private struct MaskBubble: Shape {
     var right: Bool
@@ -41,22 +42,39 @@ final class WinUIMaskTests: XCTestCase {
 
     func testAllBuilderLayersMaskByTheirLocalAlphaWithoutAGeometricClip() throws {
         try onUIThread {
-            let host = WinUIRenderer.running {
+            let visible = State(wrappedValue: true)
+            let host = WinUIRenderer.running(reducesMotion: true) {
                 ZStack {
                     Color("#0000FF")
                     Rectangle().fill(Color("#FF0000")).mask {
                         Path(Rect(5, 5, 25, 25)).fill(.black)
                         Path(Rect(70, 30, 20, 20)).fill(.white)
-                    }
+                    }.opacity(visible.wrappedValue ? 1 : 0)
                 }.frame(width: 100, height: 60)
             }
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let root = try XCTUnwrap(host.views(WinUIZStackView.self).first)
             let masked = try XCTUnwrap(host.views(WinUIMaskedView.self).first)
             let points: [(Double, Double)] = [(10, 10), (75, 35), (50, 30), (1, 1)]
-            let expected = [Self.red, Self.red, Self.blue, Self.blue]
-            host.settle { root.presentedPixels(at: points, in: window) == expected }
-            XCTAssertEqual(root.presentedPixels(at: points, in: window), expected)
+            let interior = [Self.red, Self.red, Self.blue]
+            host.settle { root.presentedPixels(at: points, in: window).prefix(3) == interior.prefix(3) }
+            let drawn = root.presentedPixels(at: points, in: window)
+            XCTAssertEqual(Array(drawn.prefix(3)), interior)
+            let corner = try XCTUnwrap(drawn.dropFirst(3).first)
+
+            // At the window edge, compare against the same opaque blue
+            // background at the identical physical point on the same HWND.
+            visible.wrappedValue = false
+            let unmasked = [Self.blue, Self.blue, Self.blue, corner]
+            host.settle { root.presentedPixels(at: points, in: window).prefix(3) == unmasked.prefix(3) }
+            XCTAssertEqual(root.presentedPixels(at: points, in: window), unmasked)
+
+            visible.wrappedValue = true
+            host.settle { root.presentedPixels(at: points, in: window).prefix(3) == interior.prefix(3) }
+            XCTAssertEqual(root.presentedPixels(at: points, in: window), interior + [corner])
+            XCTAssertTrue(host.views(WinUIMaskedView.self).first === masked)
             XCTAssertEqual(Self.native(masked,"alphaMasked"), "1")
             XCTAssertEqual(Self.native(masked,"clipped"), "0")
         }
@@ -80,6 +98,8 @@ final class WinUIMaskTests: XCTestCase {
                 }.frame(width: 100, height: 120)
             }
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let root = try XCTUnwrap(host.views(WinUIStackView.self).first)
             let masked = try XCTUnwrap(host.views(WinUIMaskedView.self).first)
             let alpha = try XCTUnwrap(masked.items.last?.view)
@@ -125,6 +145,8 @@ final class WinUIMaskTests: XCTestCase {
                 }.frame(width: width.wrappedValue, height: 60)
             }
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let root = try XCTUnwrap(host.views(WinUIZStackView.self).first)
             let masked = try XCTUnwrap(host.views(WinUIMaskedView.self).first)
             let path = try XCTUnwrap(host.views(WinUIPathView.self).first)
@@ -161,6 +183,8 @@ final class WinUIMaskTests: XCTestCase {
                 }.frame(width: 100, height: 60)
             }
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let root = try XCTUnwrap(host.views(WinUIZStackView.self).first)
             let masked = try XCTUnwrap(host.views(WinUIMaskedView.self).first)
             let points: [(Double, Double)] = [(10, 30), (50, 30), (1, 1)]
@@ -178,17 +202,30 @@ final class WinUIMaskTests: XCTestCase {
 
     func testGradientMaskPreservesIntermediateAlpha() throws {
         try onUIThread {
+            let endpoints = State(wrappedValue: [Color.clear, .clear])
             let host = WinUIRenderer.running {
                 ZStack {
                     Color("#0000FF")
                     Rectangle().fill(Color("#FF0000")).mask {
-                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        LinearGradient(colors: endpoints.wrappedValue, startPoint: .leading, endPoint: .trailing)
                     }
                 }.frame(width: 100, height: 60)
             }
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let root = try XCTUnwrap(host.views(WinUIZStackView.self).first)
             let points: [(Double, Double)] = [(10, 30), (50, 30), (90, 30)]
+            // Calibrate within the same owned view and original sample points
+            // before testing the ramp. This proves the coordinate transform,
+            // layer colors and alpha endpoints, not just relative channels.
+            for (end, color) in [(Color.clear, Self.blue), (.black, Self.red)] {
+                endpoints.wrappedValue = [end, end]
+                let expected = Array(repeating: color, count: points.count)
+                host.settle { root.presentedPixels(at: points, in: window) == expected }
+                XCTAssertEqual(root.presentedPixels(at: points, in: window), expected)
+            }
+            endpoints.wrappedValue = [.clear, .black]
             host.settle {
                 let samples = root.presentedPixels(at: points, in: window)
                 return samples.count == 3 && (samples[0] >> 16 & 255) < (samples[1] >> 16 & 255)
@@ -228,6 +265,8 @@ final class WinUIMaskTests: XCTestCase {
                 }.frame(width: 100, height: 160)
             }
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let root = try XCTUnwrap(host.views(WinUIStackView.self).first)
             let points: [(Double, Double)] = [(15, 15), (75, 35), (50, 30),
                                             (50, 110), (50, 65), (50, 155)]
@@ -240,12 +279,30 @@ final class WinUIMaskTests: XCTestCase {
     func testMaskDescendantsCannotTakeKeyboardFocus() throws {
         try onUIThread {
             let host = WinUIRenderer.running {
-                TextEditor("").frame(width: 220, height: 80).mask { Button("Alpha source") }
+                VStack {
+                    TextEditor("").id("source")
+                        .frame(width: 220, height: 80)
+                        .mask { Button("Alpha source").id("alpha") }
+                    Button("Ordinary button").id("ordinary")
+                }
             }
-            let editor = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
-            let button = try XCTUnwrap(host.views(WinUIButtonView.self).first)
+            let editor = try XCTUnwrap(host.view(id: .manual("source")))
+            let alpha = try XCTUnwrap(host.view(id: .manual("alpha")))
+            let ordinary = try XCTUnwrap(host.view(id: .manual("ordinary")))
+            XCTAssertTrue(alpha.isAttached, "the alpha button is still a live XAML drawing source")
+            XCTAssertGreaterThan(alpha.laidOutFrame.width, 0)
+            XCTAssertGreaterThan(alpha.laidOutFrame.height, 0)
+            XCTAssertFalse(swiftomniui_winui_reaches(alpha.handle, alpha.laidOutFrame.width / 2, alpha.laidOutFrame.height / 2))
+            XCTAssertEqual(ordinary.automationWords.name, "Ordinary button")
+
+            XCTAssertTrue(swiftomniui_winui_focus(ordinary.handle, true))
+            XCTAssertTrue(swiftomniui_winui_focused(ordinary.handle), "an ordinary button really can take focus")
             XCTAssertTrue(swiftomniui_winui_focus(editor.handle, true))
-            XCTAssertFalse(swiftomniui_winui_focus(button.handle, true))
+            XCTAssertTrue(swiftomniui_winui_focused(editor.handle))
+            // The routed GettingFocus cancellation is observable from the
+            // committed focus owner, regardless of the request's Boolean.
+            _ = swiftomniui_winui_focus(alpha.handle, true)
+            XCTAssertFalse(swiftomniui_winui_focused(alpha.handle))
             XCTAssertTrue(swiftomniui_winui_focused(editor.handle))
         }
     }

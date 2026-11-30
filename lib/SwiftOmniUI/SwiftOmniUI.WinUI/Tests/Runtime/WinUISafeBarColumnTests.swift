@@ -244,7 +244,7 @@ final class WinUISafeBarColumnTests: XCTestCase {
                     NavigationStack {
                         GeometryReader { _ in
                             HStack(spacing: 0) {
-                                ScrollView { Color.red.frame(height: 1800) }
+                                ScrollView { Color("#FF0000").frame(height: 1800) }.id("sliding-existing-scroll")
                                 if shown.wrappedValue {
                                     VStack {
                                         ScrollView {
@@ -280,6 +280,21 @@ final class WinUISafeBarColumnTests: XCTestCase {
                 }
             }
             let window = try XCTUnwrap(host.window)
+            let title = "SOUI moving material (GetCurrentProcessId())-(window.number)"
+            window.setTitle(title)
+            let name = Array(title.utf16) + [0]
+            let found = try XCTUnwrap(name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) })
+            var process: DWORD = 0
+            _ = GetWindowThreadProcessId(found, &process)
+            let hwnd = try XCTUnwrap(process == GetCurrentProcessId() ? found : nil, "only touch the owned test window")
+            let flags = UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            XCTAssertTrue(SetWindowPos(hwnd, HWND(bitPattern: -1), 0, 0, 0, 0, flags))
+            defer { _ = SetWindowPos(hwnd, HWND(bitPattern: -2), 0, 0, 0, 0, flags) }
+            let existing = try XCTUnwrap(host.view(id: .manual("sliding-existing-scroll")) as? WinUIScrollView)
+            let red = [UInt32(0xffff0000)]
+            host.settle { existing.scroller.presentedPixels(at: [(20, 140)], in: window) == red }
+            XCTAssertEqual(existing.scroller.presentedPixels(at: [(20, 140)], in: window), red,
+                           "the owned test window must present its initial scene before animation starts")
             host.frame()
             let start = clock.now
             withAnimation(.linear(duration: 0.2)) { shown.wrappedValue = true }
@@ -321,8 +336,15 @@ final class WinUISafeBarColumnTests: XCTestCase {
                 if visible > 36 {
                     if panel.drawing.translationX > 1 { movingSamples += 1 }
                     let points = [(14.0, 20.0), (18.0, 20.0)]
-                    WinUITestHost.pump(0.035) // Present this sample while the test animation clock is held.
-                    XCTAssertTrue(edgeIsBlurred(bar.presentedPixels(at: points, in: window)), sample)
+                    // The desktop compositor can lag the frozen test clock.
+                    // Wait for the unblurred content edge at this exact
+                    // position; never wait for the blur assertion itself.
+                    host.settle {
+                        scroll.scroller.presentedPixels(at: [(14, 140), (18, 140)], in: window)
+                            == [0xffff0000, 0xff000000]
+                    }
+                    let barPixels = bar.presentedPixels(at: points, in: window)
+                    XCTAssertTrue(edgeIsBlurred(barPixels), "(sample), bar (barPixels.map { String($0, radix: 16) }), covered (swiftomniui_winui_window_material_covers(window.handle, bar.presentationHandle))")
                     // Stay clear of the window caption buttons when sampling the toolbar.
                     if visible > 180 {
                         let edgeX = scroll.scroller.origin.x - window.titleBar.origin.x
@@ -372,6 +394,16 @@ final class WinUISafeBarColumnTests: XCTestCase {
                 }
             }
             let window = try XCTUnwrap(host.window)
+            let title = "SOUI nested bars (GetCurrentProcessId())-(window.number)"
+            window.setTitle(title)
+            let name = Array(title.utf16) + [0]
+            let found = try XCTUnwrap(name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) })
+            var process: DWORD = 0
+            _ = GetWindowThreadProcessId(found, &process)
+            let hwnd = try XCTUnwrap(process == GetCurrentProcessId() ? found : nil, "only touch the owned test window")
+            let flags = UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            XCTAssertTrue(SetWindowPos(hwnd, HWND(bitPattern: -1), 0, 0, 0, 0, flags))
+            defer { _ = SetWindowPos(hwnd, HWND(bitPattern: -2), 0, 0, 0, 0, flags) }
             let scroll = try XCTUnwrap(host.view(id: .manual("translucent-scroll")) as? WinUIScrollView)
             let search = try XCTUnwrap(host.view(id: .manual("history-search-bar")))
             let tabs = try XCTUnwrap(host.view(id: .manual("history-tabs-bar")))
@@ -381,6 +413,19 @@ final class WinUISafeBarColumnTests: XCTestCase {
             // Both probes straddle the same hard edge. The flat patches also
             // expose a second source-over pass on the half-transparent column.
             let xs = [94.0, 118.0, 122.0, 146.0]
+            @MainActor func firstFrameReady() -> Bool {
+                guard scroll.scroller.standing.reach.y >= 220,
+                      [search, tabs].allSatisfy({
+                          swiftomniui_winui_window_material_covers(window.handle, $0.presentationHandle)
+                      }) else { return false }
+                let base = scroll.scroller.presentedPixels(at: xs.map { ($0, 160) }, in: window).map(blueMinusRed)
+                return base.count == 4 && base[2] - base[1] > 32
+            }
+            // A finite native scroll extent alone does not mean WinUI is done
+            // presenting its first material/viewport. Start from the painted
+            // stationary scene, then assert every real native scroll request.
+            host.settle(until: firstFrameReady)
+            XCTAssertTrue(firstFrameReady(), "the initial owned window has drawn the content and both bars")
             for offset in [180.0, 0, 220, 0, 180] {
                 scroll.scroller.move(to: Point(0, offset))
                 host.settle {
@@ -621,14 +666,16 @@ final class WinUISafeBarColumnTests: XCTestCase {
 
     func testMaterialDoesNotRepaintTheOrdinarySidebarContent() throws {
         try onUIThread {
+            let hidesMaterial = State(wrappedValue: false)
             let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
                 NavigationSplitView(Binding(get: { true }, set: { _ in })) {
                     ScrollView {
-                        Color.red.frame(height: 1600).id("sidebar-ink")
+                        Color("#FF0000").frame(height: 1600).id("sidebar-ink")
                     }
                     .safeAreaInset(edge: .top, spacing: 0) {
-                        Text("Sidebar controls").frame(height: 48)
+                        Text("Sidebar controls").frame(height: 48).id("ordinary-sidebar-bar")
                     }
+                    .hiddenSafeBarBackground(hidesMaterial.wrappedValue)
                     .navigationSplitViewColumnWidth(220)
                 } detail: {
                     Text("Detail")
@@ -637,9 +684,22 @@ final class WinUISafeBarColumnTests: XCTestCase {
             for _ in 0..<12 { host.step(); host.frame() }
             let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
             let ink = try XCTUnwrap(host.view(id: .manual("sidebar-ink")))
+            let window = try XCTUnwrap(host.window)
+            let bar = try XCTUnwrap(host.view(id: .manual("ordinary-sidebar-bar")))
             let y = ink.origin.y - scroll.origin.y + 12
-            XCTAssertEqual(scroll.pixels(at: [(32, y)]), [0xFFFF_0000],
-                           "a shared capture must leave the source content's original pixels intact")
+            for hidden in [false, true, false] {
+                hidesMaterial.wrappedValue = hidden
+                host.settle {
+                    swiftomniui_winui_window_material_covers(window.handle, bar.presentationHandle) == !hidden
+                }
+                XCTAssertEqual(swiftomniui_winui_window_material_covers(window.handle, bar.presentationHandle), !hidden)
+                XCTAssertTrue(host.view(id: .manual("sidebar-ink")) === ink)
+                XCTAssertTrue(host.view(id: .manual("ordinary-sidebar-bar")) === bar)
+                XCTAssertEqual(ink.origin.y - scroll.origin.y + 12, y)
+                XCTAssertGreaterThan(scroll.origin.y + y, bar.origin.y + bar.laidOutFrame.height)
+                XCTAssertEqual(scroll.pixels(at: [(32, y)]), [0xFFFF_0000],
+                               "a shared capture must leave the source content's original pixels intact")
+            }
         }
     }
 
@@ -716,12 +776,24 @@ final class WinUISafeBarColumnTests: XCTestCase {
             let probes = try ["left-top", "right-top", "left-bottom", "right-bottom"].map {
                 try XCTUnwrap(host.view(id: .manual($0)))
             }
-            @MainActor func expect(_ expected: [Bool]) {
-                let read = {
-                    probes.map { swiftomniui_winui_window_material_covers(window.handle, $0.presentationHandle) }
+            // Blur coverage is continuous at rest. Scrolling changes only the viewport's
+            // own tint and separator, so the blur cannot blink during an edge transition.
+            @MainActor func tint(_ scroll: WinUIScrollView) -> [Double] {
+                WinUIStrings.read { swiftomniui_winui_read(scroll.scroller.handle, "viewportMaterialTint", $0, $1) }
+                    .split(separator: ";").compactMap { Double($0) }
+            }
+            @MainActor func read() -> [Bool]? {
+                let first = tint(left), second = tint(right)
+                guard first.count == 2, second.count == 2 else { return nil }
+                return [first[0], second[0], first[1], second[1]].map { $0 > 0.5 }
+            }
+            @MainActor func expect(_ expected: [Bool], file: StaticString = #filePath, line: UInt = #line) {
+                let covered = {
+                    probes.allSatisfy { swiftomniui_winui_window_material_covers(window.handle, $0.presentationHandle) }
                 }
-                host.settle { read() == expected }
-                XCTAssertEqual(read(), expected)
+                host.settle { covered() && read() == expected }
+                XCTAssertTrue(covered(), "all four blur regions remain in place", file: file, line: line)
+                XCTAssertEqual(read(), expected, "each edge tint follows its own scroller", file: file, line: line)
             }
             expect([false, false, true, true])
             left.scroller.move(to: Point(0, 200))
@@ -756,22 +828,55 @@ final class WinUISafeBarColumnTests: XCTestCase {
                 }
             }
             let window = try XCTUnwrap(host.window)
+            let title = "SOUI Toolbar material \(GetCurrentProcessId())-\(window.number)"
+            window.setTitle(title)
+            let name = Array(title.utf16) + [0]
+            let found = try XCTUnwrap(name.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) })
+            var process: DWORD = 0
+            _ = GetWindowThreadProcessId(found, &process)
+            let hwnd = try XCTUnwrap(process == GetCurrentProcessId() ? found : nil)
+            let flags = UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            XCTAssertTrue(SetWindowPos(hwnd, HWND(bitPattern: -1), 0, 0, 0, 0, flags))
+            defer { _ = SetWindowPos(hwnd, HWND(bitPattern: -2), 0, 0, 0, 0, flags) }
             let scroll = try XCTUnwrap(host.view(id: .manual("material-root-scroll")) as? WinUIScrollView)
+            let points: [(Double, Double)] = [(420, 18), (520, 18), (620, 18)]
+            @MainActor func pixels() -> [UInt32] { window.titleBar.presentedPixels(at: points, in: window) }
+            host.settle { scroll.laidOutFrame.width > 0 && scroll.scroller.standing.offset.y == 0 }
+            XCTAssertGreaterThan(scroll.laidOutFrame.width, 0)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 0)
             scroll.scroller.move(to: Point(0, 180))
-            @MainActor func pixels() -> [UInt32] { window.titleBar.presentedPixels(at: [(520, 18)], in: window) }
-            host.settle { pixels() == [0xffff0000] }
-            XCTAssertEqual(pixels(), [0xffff0000])
+            // Once scrolled under the toolbar, the red viewport receives the
+            // native white edge tint, 64/255 in light and 16/255 in dark mode.
+            // Bare red here would sample the beginning of the compositor fade.
+            let light: [UInt32] = [0xffff4040, 0xffff4040, 0xffff4040]
+            let dark: [UInt32] = [0xffff1010, 0xffff1010, 0xffff1010]
+            host.settle {
+                guard scroll.scroller.standing.offset.y == 180 else { return false }
+                let shown = pixels()
+                return shown == light || shown == dark
+            }
+            let scrolledRed = pixels()
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 180)
+            XCTAssertTrue(scrolledRed == light || scrolledRed == dark, "settled native tint: \(scrolledRed)")
 
             path.wrappedValue = [1]
-            host.settle { pixels() == [0xff00ff00] }
-            XCTAssertEqual(pixels(), [0xff00ff00])
+            let green: [UInt32] = [0xff00ff00, 0xff00ff00, 0xff00ff00]
+            host.settle { pixels() == green }
+            XCTAssertEqual(pixels(), green)
             let preview = try XCTUnwrap(host.view(id: .manual("material-preview")) as? WinUILayoutView)
             let background = try XCTUnwrap(preview.boxView)
             XCTAssertEqual(background.origin.y, window.titleBar.origin.y, accuracy: 1)
 
             path.wrappedValue = []
-            host.settle { pixels() == [0xffff0000] }
-            XCTAssertEqual(pixels(), [0xffff0000])
+            host.settle {
+                guard host.view(id: .manual("material-root-scroll")) === scroll,
+                      scroll.laidOutFrame.width > 0, scroll.scroller.standing.offset.y == 180 else { return false }
+                return pixels() == scrolledRed
+            }
+            XCTAssertTrue(host.view(id: .manual("material-root-scroll")) === scroll)
+            XCTAssertGreaterThan(scroll.laidOutFrame.width, 0)
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 180)
+            XCTAssertEqual(pixels(), scrolledRed)
         }
     }
 
@@ -928,7 +1033,11 @@ final class WinUISafeBarColumnTests: XCTestCase {
             }
             let ancestor = try XCTUnwrap(host.view(id: .manual("ancestor")))
             let bar = try XCTUnwrap(host.view(id: .manual("promoted")))
-            let promoted = try XCTUnwrap(bar.nativeSafeBarOwner as? WinUISafeAreaBarHost)
+            // A scroll inset normally remains in its viewport. This case exercises
+            // inheritance and release when a dedicated native owner promotes it.
+            XCTAssertNil(bar.nativeSafeBarOwner)
+            let promoted = WinUISafeAreaBarHost(bar: bar)
+            defer { promoted.releaseBar() }
             ancestor.setOpacity(0.4)
             XCTAssertEqual(bar.drawnOpacity, 0.4, accuracy: 0.01)
             promoted.releaseBar()
@@ -1105,6 +1214,7 @@ final class WinUISafeBarColumnTests: XCTestCase {
             XCTAssertEqual(bar.origin.x, scroll.origin.x, accuracy: 1)
             XCTAssertEqual(bar.frame.width, scroll.frame.width, accuracy: 1)
             XCTAssertGreaterThanOrEqual(bar.origin.y, window.chromeHeight - 1)
+            let heightBeforeCollapse = window.contentSize.height
             visible.wrappedValue = false
             host.settle { abs(bar.origin.x - scroll.origin.x) < 1 && bar.frame.width == scroll.frame.width }
             XCTAssertTrue(host.view(id: .manual("bar")) === bar)
@@ -1112,6 +1222,9 @@ final class WinUISafeBarColumnTests: XCTestCase {
             XCTAssertEqual(bar.frame.width, scroll.frame.width, accuracy: 1)
             for _ in 0..<10 { host.step(); host.layOut() }
             let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            XCTAssertEqual(window.contentSize.height, heightBeforeCollapse, accuracy: 1,
+                           "closing the sidebar must not grow the window to the height of the scroll document")
+            XCTAssertLessThanOrEqual(scroll.scroller.laidOutFrame.height, window.contentSize.height + window.chromeHeight + 1)
             let requests = lazy.cells.requests, sizings = WinUILayoutView.sizings
             XCTAssertLessThan(lazy.cells.built.count, 100)
             for _ in 0..<8 { host.step(); host.layOut() }
@@ -1185,13 +1298,13 @@ final class WinUISafeBarColumnTests: XCTestCase {
                 NavigationSplitView(shown.projectedValue) {
                     VStack {
                         if page.wrappedValue == 0 {
-                            ScrollView { Text("Files") }
+                            ScrollView { Text("Files").id("files-row") }
                                 .id("files")
                                 .safeAreaInset(edge: .bottom, spacing: 0) {
                                     Text("Search").frame(height: 40).id("search-bar")
                                 }
                         } else {
-                            ScrollView { Text("Git") }
+                            ScrollView { Text("Git").id("git-row") }
                                 .id("git")
                                 .safeAreaInset(edge: .bottom, spacing: 0) {
                                     Text("Graph").frame(height: 96).id("graph-bar")
@@ -1219,21 +1332,33 @@ final class WinUISafeBarColumnTests: XCTestCase {
                 page.wrappedValue = index
                 let contentID = index == 0 ? "files" : "git"
                 let bottomID = index == 0 ? "search-bar" : "graph-bar"
+                let rowID = index == 0 ? "files-row" : "git-row"
                 host.settle {
-                    guard let content = host.view(id: .manual(contentID)),
+                    guard let scroll = host.view(id: .manual(contentID)) as? WinUIScrollView,
+                          let row = host.view(id: .manual(rowID)),
                           let bottom = host.view(id: .manual(bottomID)) else { return false }
-                    return content.origin.y >= tabs.origin.y + tabs.frame.height - 1
-                        && content.origin.y + content.frame.height <= bottom.origin.y + 1
+                    let viewport = scroll.scroller
+                    let eligibleBottom = viewport.origin.y + viewport.laidOutFrame.height - scroll.document.padding.bottom
+                    return row.origin.y >= tabs.origin.y + tabs.frame.height - 1
+                        && abs(eligibleBottom - bottom.origin.y) <= 1
                 }
                 host.layOut()
-                let content = try XCTUnwrap(host.view(id: .manual(contentID)))
+                let scroll = try XCTUnwrap(host.view(id: .manual(contentID)) as? WinUIScrollView)
+                let row = try XCTUnwrap(host.view(id: .manual(rowID)))
                 let bottom = try XCTUnwrap(host.view(id: .manual(bottomID)))
+                let viewport = scroll.scroller
                 XCTAssertEqual(split.laidOutFrame.width, originalSize.width, accuracy: 1)
                 XCTAssertEqual(split.laidOutFrame.height, originalSize.height, accuracy: 1)
                 XCTAssertGreaterThan(sidebarPage.layoutSafeArea(in: sidebarPage.allocatedBounds).insets.top, 0)
-                XCTAssertGreaterThanOrEqual(content.origin.y, tabs.origin.y + tabs.frame.height - 1)
-                XCTAssertLessThanOrEqual(content.origin.y + content.frame.height,
-                                         bottom.origin.y + 1)
+                // The physical viewport paints behind both bars. Its document
+                // leaves padding for them, and the native row lands below the tabs.
+                XCTAssertLessThan(viewport.origin.y, tabs.origin.y + tabs.frame.height)
+                XCTAssertEqual(viewport.origin.y + scroll.document.padding.top,
+                               tabs.origin.y + tabs.frame.height, accuracy: 1)
+                XCTAssertGreaterThanOrEqual(row.origin.y, tabs.origin.y + tabs.frame.height - 1)
+                XCTAssertEqual(scroll.document.padding.bottom, index == 0 ? 40 : 96, accuracy: 1)
+                XCTAssertEqual(viewport.origin.y + viewport.laidOutFrame.height - scroll.document.padding.bottom,
+                               bottom.origin.y, accuracy: 1)
             }
         }
     }

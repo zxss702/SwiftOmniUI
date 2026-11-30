@@ -386,6 +386,9 @@ void swiftomniui_winui_end_excluding_app_windows_from_capture(void);
 /// What a test reads of a window, into 13 values: x, y, width, height, the four limits in the order they are set,
 /// maximizable, minimizable, translucent, floating and shown as 1 or 0.
 void swiftomniui_winui_window_frame(SwiftOmniUIObjectRef window, double *values);
+/// Actual platform traits: topmost, capture affinity, pointer pass-through, transparent presentation.
+/// Entries are 0 or 1, or -1 when the platform could not report the trait.
+void swiftomniui_winui_window_overlay_traits(SwiftOmniUIObjectRef window, int32_t *values);
 
 /// The rectangle of the desktop the window covers, into 4 values: x, y, width and height in physical pixels, counted
 /// from the desktop's own corner. What a test reads of a window the desktop placed.
@@ -405,6 +408,7 @@ void swiftomniui_winui_fill_place(SwiftOmniUIObjectRef element);
 /// Every element: measured and placed by its parent's panel, shown or collapsed, drawn how opaque.
 void swiftomniui_winui_measure(SwiftOmniUIObjectRef element, double width, double height, double *size);
 /// What the element last measured at - reading it marks nothing, unlike measuring again.
+double swiftomniui_winui_track_minimum_height(SwiftOmniUIObjectRef element, bool slider);
 void swiftomniui_winui_desired_size(SwiftOmniUIObjectRef element, double *size);
 void swiftomniui_winui_arrange(SwiftOmniUIObjectRef element, double x, double y, double width, double height);
 void swiftomniui_winui_invalidate_measure(SwiftOmniUIObjectRef element);
@@ -628,6 +632,7 @@ double swiftomniui_winui_text_minimum_line_height(SwiftOmniUIObjectRef text, dou
 void swiftomniui_winui_text_set_decorations(SwiftOmniUIObjectRef text, bool underline, bool strikethrough);
 
 SwiftOmniUIObjectRef swiftomniui_winui_button_make(int64_t view);
+void swiftomniui_winui_button_on_loaded(SwiftOmniUIObjectRef button, int64_t view, void (*ready)(int64_t));
 
 /// A toolbar's own button - WinUI's AppBarToggleButton, momentary until `button_set_on` has it keep a state.
 SwiftOmniUIObjectRef swiftomniui_winui_toolbar_button_make(int64_t view);
@@ -650,6 +655,9 @@ void swiftomniui_winui_button_set_corner_radius(SwiftOmniUIObjectRef button, dou
 
 /// A button's logical style kind: 2 accents it, 3 and 4 make it text, the rest the platform's own look.
 void swiftomniui_winui_button_set_style(SwiftOmniUIObjectRef button, int kind);
+void swiftomniui_winui_button_set_picture(SwiftOmniUIObjectRef button, char const *caption, char const *symbol,
+                                        char const *files, double width, double height, int32_t placement,
+                                        double spacing, int32_t aspect);
 void swiftomniui_winui_button_set_face(SwiftOmniUIObjectRef button, SwiftOmniUIObjectRef content);
 
 /// The app menu's trigger on the bar: transparent at rest, with the system's subtle hover and pressed fills.
@@ -813,10 +821,16 @@ void swiftomniui_winui_time_pick_as_user(SwiftOmniUIObjectRef picker, int32_t ho
 SwiftOmniUIObjectRef swiftomniui_winui_progress_bar_make(void);
 void swiftomniui_winui_progress_bar_set(SwiftOmniUIObjectRef bar, double progress);
 double swiftomniui_winui_progress_bar_value(SwiftOmniUIObjectRef bar);
+void swiftomniui_winui_progress_bar_set_circular(SwiftOmniUIObjectRef bar, bool circular);
+SwiftOmniUIObjectRef swiftomniui_winui_progress_bar_ring(SwiftOmniUIObjectRef bar);
+double swiftomniui_winui_progress_ring_value(SwiftOmniUIObjectRef ring);
 SwiftOmniUIObjectRef swiftomniui_winui_progress_ring_make(void);
 void swiftomniui_winui_progress_ring_set_size(SwiftOmniUIObjectRef ring, double diameter);
+SwiftOmniUIObjectRef swiftomniui_winui_progress_ring_allocation_make(SwiftOmniUIObjectRef ring);
 void swiftomniui_winui_progress_ring_set_running(SwiftOmniUIObjectRef ring, bool running);
 bool swiftomniui_winui_progress_ring_running(SwiftOmniUIObjectRef ring);
+bool swiftomniui_winui_progress_ring_set_linear(SwiftOmniUIObjectRef ring, bool linear, double diameter);
+SwiftOmniUIObjectRef swiftomniui_winui_progress_ring_bar(SwiftOmniUIObjectRef ring, bool *running);
 
 /// The controls that are on or off - a switch, a check box with no caption, and a radio button in a group of its
 /// own - each telling its turn through `toggled`.
@@ -881,6 +895,8 @@ double swiftomniui_winui_editor_allocated_height(SwiftOmniUIObjectRef editor);
 /// One line in the editor's native font, including its padding, border and minimum height.
 /// Writes height only on success; false reports a native measurement failure.
 bool swiftomniui_winui_editor_intrinsic_height(SwiftOmniUIObjectRef editor, double *height);
+/// Actual template scroll room (x, y, width, height), native text view origin and first glyph height.
+bool swiftomniui_winui_editor_text_geometry(SwiftOmniUIObjectRef editor, double *geometry);
 
 /// Queries a separate TextBlock with the editor's font and optional wrapped
 /// content; never measures or changes the live TextBox. Two size values.
@@ -960,6 +976,9 @@ SwiftOmniUIObjectRef swiftomniui_winui_canvas_make(int64_t view);
 
 /// The canvas's drawing, as SwiftOmniUI's `HostDrawing` lays it out: each instruction's kind and whole numbers in
 /// `ints`, its numbers in `numbers`, and its text in `words`, `wordCount` UTF-8 runs of `lengths` bytes end to end.
+bool swiftomniui_winui_canvas_enabled(SwiftOmniUIObjectRef canvas);
+bool swiftomniui_winui_canvas_hit_testable(SwiftOmniUIObjectRef canvas);
+void swiftomniui_winui_canvas_set_enabled(SwiftOmniUIObjectRef canvas, bool enabled);
 void swiftomniui_winui_canvas_draw(SwiftOmniUIObjectRef canvas, int32_t const *ints, int32_t intCount, double const *numbers,
                                int32_t numberCount, char const *words, int32_t const *lengths, int32_t wordCount);
 
@@ -992,7 +1011,7 @@ void swiftomniui_winui_scroller_set(SwiftOmniUIObjectRef scroller, SwiftOmniUIOb
 
 /// Whether each axis moves: WinUI's own `ScrollMode` - disabled (0), enabled (1) or only where the content is big
 /// enough to move (2). `scrollBounceBehavior`'s `.basedOnSize` is the last.
-void swiftomniui_winui_scroller_modes(SwiftOmniUIObjectRef scroller, int32_t verticalMode, int32_t horizontalMode);
+void swiftomniui_winui_scroller_modes(SwiftOmniUIObjectRef scroller, int32_t verticalMode, int32_t horizontalMode, bool inputDisabled);
 
 /// Marks the scroller's presenter to measure and arrange again: its anchor is chosen before the document moves.
 void swiftomniui_winui_scroller_invalidate_presenter(SwiftOmniUIObjectRef scroller);
@@ -1098,6 +1117,9 @@ void swiftomniui_winui_items_scroll_as_user(SwiftOmniUIObjectRef items, double x
 
 /// Where the list's view stands, then the farthest it reaches across and down, in DIPs: four values.
 void swiftomniui_winui_items_offset(SwiftOmniUIObjectRef items, double *offset);
+
+/// Inspect the loaded ItemsView's viewport and actual repeater in window coordinates, four doubles each.
+bool swiftomniui_winui_items_room(SwiftOmniUIObjectRef items, double *viewport, double *content);
 
 /// Names the row holding the cell numbered `cell` `words`: what Narrator reads of it, which reads no further.
 void swiftomniui_winui_items_name(SwiftOmniUIObjectRef items, int64_t cell, char const *words);
@@ -1361,6 +1383,9 @@ bool swiftomniui_winui_image_decoded_pixels(SwiftOmniUIObjectRef image, int32_t 
 /// a name no picture bears answers false.
 bool swiftomniui_winui_picture_pixels(char const *const *names, int32_t count, int32_t *size, uint8_t *rgba,
                                       int64_t capacity);
+
+// The retained IUnknown identity of the active TextBlock/RichTextBlock, for equality only; release after testing.
+SwiftOmniUIObjectRef swiftomniui_winui_active_text_identity(SwiftOmniUIObjectRef label);
 
 /// What WinUI holds of `element`'s property named `what`, in UTF-8, as far as `capacity` goes - a colour as #AARRGGBB,
 /// a number, 0 or 1, words, sides and corners as four numbers - answering its whole length; -1 for a property the

@@ -380,8 +380,11 @@ namespace {
     }
 
     void prepareFirstMica(xaml::Window const &window, HWND hwnd) {
-        if (isTransparentBackdrop(window.SystemBackdrop()) || !firstShownWindows.insert(hwnd).second) return;
-        if (window.SystemBackdrop().try_as<xaml::Media::MicaBackdrop>()) return;
+        auto backdrop = window.SystemBackdrop();
+        if (isTransparentBackdrop(backdrop) || !firstShownWindows.insert(hwnd).second) return;
+        // Mica is the fallback, not a replacement for explicitly requested Desktop Acrylic.
+        if (backdrop.try_as<xaml::Media::MicaBackdrop>() || backdrop.try_as<xaml::Media::DesktopAcrylicBackdrop>())
+            return;
         auto grid = root(window);
         window.SystemBackdrop(xaml::Media::MicaBackdrop());
         grid.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Colors::Transparent()));
@@ -579,6 +582,9 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_window_make(int64_t number, bo
                 if (minimized(sender)) callbacks.windowStateChanged(number, true, false);
             }));
         window.Closed(guarded("handling Closed", [number, hwnd, weakGrid = winrt::make_weak(grid), layoutToken, shortcutToken](IInspectable const &, xaml::WindowEventArgs const &) {
+            // Invalidate the native peer before hiding or releasing it can deliver
+            // another event. Swift defers the scene change until teardown returns.
+            callbacks.windowClosed(number);
             if (auto startup = windowStartups.extract(hwnd)) startup.mapped()->cancel();
             firstShownWindows.erase(hwnd);
             setScreenOverlayOrder(hwnd, false);
@@ -594,10 +600,6 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_window_make(int64_t number, bo
                 }
             }
             releaseOwned(hwnd);
-            // windowClosed renders - and a render inside XAML's teardown of this very window touches what is
-            // dying, so the tree hears of the close once the event is through.
-            winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
-                guarded("handling Closed", [number] { callbacks.windowClosed(number); }));
         }));
         windowStartups.emplace(hwnd, std::make_shared<WindowStartup>(window));
         return detach(window);
@@ -1246,6 +1248,28 @@ extern "C" void swiftomniui_winui_window_frame(SwiftOmniUIObjectRef handle, doub
         values[12] = app.IsVisible() ? 1 : 0;
     } catch (...) {
         report("reading a window's frame");
+    }
+}
+
+extern "C" void swiftomniui_winui_window_overlay_traits(SwiftOmniUIObjectRef handle, int32_t *values) {
+    values[0] = values[1] = values[2] = values[3] = -1;
+    try {
+        auto window = borrow<xaml::Window>(handle);
+        auto app = window.AppWindow();
+        auto hwnd = reinterpret_cast<HWND>(app.Id().Value);
+        if (auto presenter = app.Presenter().try_as<windowing::OverlappedPresenter>()) {
+            values[0] = presenter.IsAlwaysOnTop();
+            values[3] = isTransparentBackdrop(window.SystemBackdrop())
+                && !presenter.HasBorder() && !presenter.HasTitleBar();
+        }
+        DWORD affinity = WDA_NONE;
+        if (GetWindowDisplayAffinity(hwnd, &affinity)) values[1] = affinity == WDA_EXCLUDEFROMCAPTURE;
+        SetLastError(ERROR_SUCCESS);
+        auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (style || GetLastError() == ERROR_SUCCESS)
+            values[2] = (style & mousePassthroughStyle) == mousePassthroughStyle;
+    } catch (...) {
+        report("reading a window's native overlay traits");
     }
 }
 

@@ -1,10 +1,14 @@
 # revision 1.1
 ScrollView: ✅
+ScrollView.defaultScrollAnchor: ✅
 ScrollView.frameChanged: ✅
 ScrollView.horizontalScrollIndicators: ✅
+ScrollView.isScrollDisabled: ✅
 ScrollView.orientation: ✅
 ScrollView.scrollOffset: ✅
 ScrollView.scrollStopped: ✅
+ScrollView.scrollTargetBehavior: not realized
+ScrollView.scrollToDescendant: ✅
 ScrollView.scrollXChanged: ✅
 ScrollView.scrollYChanged: ✅
 ScrollView.verticalScrollIndicators: ✅

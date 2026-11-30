@@ -103,8 +103,22 @@ final class WinUIGridView: WinUITravellingLayout {
                                    padding: padding + barPadding, width: width, height: height, flow: flowColumns)
     }
 
+    /// A static safe-area inset maps the owning frame's height onto a
+    /// single unconstrained fill child. A child stating its own size, a
+    /// safe-area bar, or a general grid still owns its own layout motion.
+    private var presentedHeightChild: WinUILayoutItem? {
+        guard let element = sourceElement, element.safeAreaPadding != nil,
+              element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
+              items.count == 1, let item = items.first, !item.departing, item.isShown,
+              item.element?.ignoresSafeArea == nil,
+              item.values.vertical == 3 || item.values.expandingAxes == .vertical || item.values.expandingAxes == .both,
+              item.values.height == nil,
+              item.values.minimumHeight == nil, item.values.maximumHeight == nil else { return nil }
+        return item
+    }
+
     override func arrange(in bounds: Rect) {
-        beginArrangement(in: bounds)
+        beginArrangement(in: bounds, dependentHeightOf: presentedHeightChild)
         if items.count == 1, let item = items.first {
             for proposal in preparedLayoutPlan(in: bounds) where proposal.view === item.view {
                 place(item, at: proposal.place)

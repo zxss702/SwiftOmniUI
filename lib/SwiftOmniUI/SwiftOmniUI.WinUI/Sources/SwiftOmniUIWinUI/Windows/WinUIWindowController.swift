@@ -87,7 +87,16 @@ final class WinUIWindowController {
         if quiet, resizability == sizedResizability, keepingSizing || unchanged, let sized { sizing = sized } else {
             var asked: [Double?: [ObjectIdentifier: LayoutSize]] = [:]
             var dependencies: [Int64: SizingDependency] = [:]
-            sizing = WindowContentSizing(of: element, content: presentation.arrangement) { node, width in
+            sizing = WindowContentSizing(of: element, content: presentation.arrangement, measureMinimum: { node in
+                guard let item = node.winUI.layoutItem, item.view is WinUISplitView else { return nil }
+                // A split's native columns clip or scroll inside their slot.
+                // A width-only minimum probe is unbounded in height and can
+                // turn a scroll document's ideal extent into the window's
+                // minimum when one of its columns closes.
+                return WinUILayoutView.querySize {
+                    SingleChildArithmetic.size(of: item, padding: EdgeInsets(0), width: 0, height: 0)
+                }
+            }) { node, width in
                 guard let item = node.winUI.layoutItem else { return nil }
                 if let known = asked[width]?[ObjectIdentifier(node)] { return known }
                 let size = WinUILayoutView.querySize {

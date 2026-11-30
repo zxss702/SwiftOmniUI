@@ -166,6 +166,12 @@ final class WinUISplitView: WinUILayoutView {
 
     override var contentSizeDependsOnHeight: Bool { true }
 
+    /// Before the native SplitView has a live template, even a complete
+    /// proposal can yield an unavailable zero. Never reuse that as a
+    /// measured answer after the window presents the native pane. XAML's own
+    /// Measure cache remains scoped to the template that owns the panes.
+    override var retainsIntrinsicSizeAnswers: Bool { false }
+
     /// Each intrinsic query measures this native split at that complete
     /// proposal. A result from its last native callback belongs to another
     /// query, and is zero before the first callback has even run.
@@ -175,10 +181,25 @@ final class WinUISplitView: WinUILayoutView {
 
     override func contentSize(proposal: ProposedViewSize) -> LayoutSize {
         let bounds = Rect(0, 0, proposal.width ?? 0, proposal.height ?? 0)
-        let whole = layoutSafeArea(in: bounds).bounds
-        let extra = max(0, bounds.y - whole.y) + max(0, whole.y + whole.height - bounds.height)
+        let extra = verticalOutset(in: bounds)
         let size = sidebar.measure(width: proposal.width, height: proposal.height.map { $0 + extra })
         return LayoutSize(width: size.width, height: max(0, size.height - extra))
+    }
+
+    private func verticalOutset(in bounds: Rect) -> Double {
+        let whole = layoutSafeArea(in: bounds).bounds
+        return max(0, bounds.y - whole.y) + max(0, whole.y + whole.height - bounds.height)
+    }
+
+    /// A live SplitView already has both viewport dimensions for preparation.
+    /// Probing the same stock template first would cache that constraint in
+    /// the page's arithmetic-only Measure, without preparing its children.
+    override func readingPreparedNativeContentSize(in bounds: Rect) -> (() -> LayoutSize)? {
+        guard sidebar.isAttached else { return nil }
+        return { [self] in
+            let size = sidebar.desiredSize
+            return LayoutSize(width: size.width, height: max(0, size.height - verticalOutset(in: bounds)))
+        }
     }
 
     override var hasNativeProposals: Bool { true }

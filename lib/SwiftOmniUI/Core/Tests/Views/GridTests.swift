@@ -46,6 +46,29 @@ import XCTest
                        "a bare child spans the columns the rows make")
     }
 
+    func testPaddingAGridRowDistributesToItsOriginalCells() throws {
+        let padded = GridRow(alignment: .bottom) {
+            Text("A").gridColumnAlignment(.trailing).id("a")
+            Text("B").gridCellColumns(2).id("b")
+        }.padding(6)
+        XCTAssertEqual(padded.node.type, GridRowContract.nodeType)
+        let prepared = try XCTUnwrap(padded.node.producer?())
+        XCTAssertEqual(prepared.count, 2)
+        XCTAssertEqual(prepared[0].props["horizontalAlignment"], AxisAlignment.end.propValue)
+        XCTAssertEqual(prepared[1].props["gridColumnSpan"], .number(2))
+        let cells = Grid(alignment: .topLeading) {
+            padded
+            GridRow { Text("C"); Text("D") }
+        }.node.built.children
+        XCTAssertEqual(cells.map { $0.props["gridRow"] }, [.number(0), .number(0), .number(1), .number(1)])
+        XCTAssertEqual(cells.map { $0.props["gridColumn"] }, [.number(0), .number(1), .number(0), .number(1)])
+        XCTAssertEqual(cells.prefix(2).map { $0.props["contentPadding"] }, [EdgeInsets(6).propValue, EdgeInsets(6).propValue])
+        XCTAssertEqual(cells.prefix(2).map { $0.props["verticalAlignment"] }, [AxisAlignment.end.propValue, AxisAlignment.end.propValue])
+        XCTAssertEqual(cells[1].props["gridColumnSpan"], .number(2))
+        XCTAssertEqual(cells[0].id, "row[key[0]]/cell[a]")
+        XCTAssertEqual(cells[1].id, "row[key[0]]/cell[b]")
+    }
+
     /// A row's and the grid's alignments settle where a cell sits: the row's
     /// down axis, the grid's across.
     func testAGridAlignsEachCellAsItsRowAndGridSay() throws {

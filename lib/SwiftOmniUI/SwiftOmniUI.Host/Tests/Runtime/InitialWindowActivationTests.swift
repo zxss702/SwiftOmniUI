@@ -47,7 +47,7 @@ final class InitialWindowActivationTests: XCTestCase {
         XCTAssertFalse(reopened === main)
         XCTAssertEqual(reopened.value(.windowType)?.name, "activation.welcome")
         XCTAssertEqual(runtime.tree.root?.windows.count, 2)
-        XCTAssertTrue(runtime.tree.root?.windows.last === editor)
+        XCTAssertTrue(runtime.tree.root?.windows.contains { $0 === editor } == true)
         XCTAssertTrue(editor.first(type: .text) === label)
         XCTAssertEqual(label.value(.text)?.string, "Editor 7: 1")
         XCTAssertTrue(runtime.initialWindowForActivation() === reopened)

@@ -40,14 +40,52 @@ extern "C" void swiftomniui_winui_fill_place(SwiftOmniUIObjectRef handle) {
 extern "C" void swiftomniui_winui_measure(SwiftOmniUIObjectRef handle, double width, double height, double *size) {
     try {
         auto element = as<xaml::UIElement>(handle);
-        measureWords(handle, Size(static_cast<float>(width), static_cast<float>(height)));
-        element.Measure(Size(static_cast<float>(width), static_cast<float>(height)));
+        auto proposal = Size(static_cast<float>(width), static_cast<float>(height));
+        measureWords(handle, proposal);
+        // For BaselineToBaseline text, XAML's finite-height formatter can
+        // trim the last line even at its own exact natural height: the
+        // desired size excludes outer leading but the fit check counts it.
+        // If the whole paragraph fits, retain the unbounded native measure
+        // result. Smaller explicit allocations still use native trimming.
+        bool measured = false;
+        if (std::isfinite(proposal.Height)) {
+            if (auto words = wordsOf(as<IInspectable>(handle));
+                words && words.LineHeight() > 0 && words.MaxLines() != 1
+                && words.TextWrapping() != xaml::TextWrapping::NoWrap
+                && words.LineStackingStrategy() == xaml::LineStackingStrategy::BaselineToBaseline) {
+                element.Measure(Size(proposal.Width, INFINITY));
+                measured = element.DesiredSize().Height <= proposal.Height;
+            }
+        }
+        if (!measured) element.Measure(proposal);
         auto desired = element.DesiredSize();
         size[0] = desired.Width;
         size[1] = desired.Height;
     } catch (...) {
         report("measuring");
     }
+}
+
+extern "C" double swiftomniui_winui_track_minimum_height(SwiftOmniUIObjectRef handle, bool slider) {
+    // WinUI's horizontal Slider template and determinate ProgressBar style
+    // name these dimensions in DIPs. If their resource dictionaries are not
+    // reachable before attachment, use the corresponding built-in defaults.
+    auto fallback = slider ? 32.0 : 3.0;
+    try {
+        auto element = as<xaml::FrameworkElement>(handle);
+        if (auto minimum = element.MinHeight(); std::isfinite(minimum) && minimum > 0) return minimum;
+        auto key = winrt::box_value(slider ? L"SliderHorizontalHeight" : L"ProgressBarMinHeight");
+        auto read = [&](xaml::ResourceDictionary const &resources) {
+            return resources && resources.HasKey(key) ? winrt::unbox_value_or<double>(resources.Lookup(key), 0) : 0.0;
+        };
+        if (auto local = read(element.Resources()); std::isfinite(local) && local > 0) return local;
+        if (auto application = xaml::Application::Current()) {
+            if (auto themed = read(application.Resources()); std::isfinite(themed) && themed > 0) return themed;
+        }
+    } catch (...) {
+        report("reading the native track minimum height");
+    }
+    return fallback;
 }
 
 extern "C" void swiftomniui_winui_desired_size(SwiftOmniUIObjectRef handle, double *size) {
@@ -485,7 +523,8 @@ extern "C" int32_t swiftomniui_winui_text(SwiftOmniUIObjectRef handle, char *utf
         } else if (auto search = object.try_as<controls::AutoSuggestBox>()) {
             words = search.Text();
         } else if (auto content = object.try_as<controls::ContentControl>()) {
-            words = winrt::unbox_value_or<winrt::hstring>(content.Content(), L"");
+            if (auto caption = buttonPictureCaption(content)) words = caption.Text();
+            else words = winrt::unbox_value_or<winrt::hstring>(content.Content(), L"");
         }
         auto bytes = winrt::to_string(words);
         if (utf8 && capacity > 0) {

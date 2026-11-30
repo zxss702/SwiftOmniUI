@@ -19,7 +19,7 @@
                 let (first, second) = (Received<[Double]>(), Received<[Double]>())
                 s.start {
                     VStack {
-                        VStack {
+                        VStack(spacing: 0) {
                             ForEach(swapped.wrappedValue ? ["second", "first"] : ["first", "second"]) { name in
                                 ColorPicker(.red).frame(width: 40).frame(height: name == "first" ? 20 : 30).horizontalAlignment(.start)
                                     .onEvent(ViewContract.frameChanged) {

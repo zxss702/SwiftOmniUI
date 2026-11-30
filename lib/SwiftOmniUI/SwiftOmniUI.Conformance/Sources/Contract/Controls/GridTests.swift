@@ -13,8 +13,46 @@
     public static var cases: [ConformanceCase] {
         [
             Aspects.standsAlone("Grid"),
-            Aspects.holds(GridContract.flowColumns, on: "Grid",
-                          [GridItem(.fixed(20)), GridItem(.flexible())], then: [GridItem(.fixed(40))]),
+            ConformanceCase("Grid.flowColumns.holdsWhatTheTreeGivesAndChanges", proves: [
+                Covered(GridContract.flowColumns),
+            ], needs: [Covered(ButtonContract.clicked)]) { s in
+                let single = State(wrappedValue: false)
+                let frames = (0..<4).map { _ in Received<[Double]>() }
+                s.start {
+                    VStack {
+                        Grid {
+                            ForEach(0..<4, id: \.self) { index in
+                                ColorPicker(.red).frame(height: 20).id("flow-\(index)")
+                                    .onEvent(ViewContract.frameChanged) { frames[index].values.append($0) }
+                            }
+                        }
+                        .setValue(GridContract.flowColumns, single.wrappedValue
+                                  ? [GridItem(.fixed(40))] : [GridItem(.fixed(20)), GridItem(.flexible())])
+                        .columnSpacing(5)
+                        .rowSpacing(6)
+                        .horizontalAlignment(.fill)
+                        .frame(width: 120)
+                        Button("Change").onClicked { single.wrappedValue = true }.id("change")
+                    }
+                    .horizontalAlignment(.start)
+                    .verticalAlignment(.start)
+                }
+                let cells = try (0..<4).map { try s.element("flow-\($0)") }
+                guard let grid = cells.first?.parent?.enclosing(type: .grid) else { return s.fail("no mounted flow Grid") }
+                let two: [[Double]] = [[0, 0, 20, 20], [25, 0, 95, 20], [0, 26, 20, 20], [25, 26, 95, 20]]
+                let one: [[Double]] = [[0, 0, 40, 20], [0, 26, 40, 20], [0, 52, 40, 20], [0, 78, 40, 20]]
+                func current() -> [[Double]?] { frames.map { $0.values.last.map(FrameReport.place) } }
+                s.settle { current() == two.map(Optional.some) }
+                s.expect(current(), two.map(Optional.some), "implicit children flow across two tracks")
+                try s.perform(.activate, on: s.element("change"))
+                s.settle { current() == one.map(Optional.some) }
+                s.expect(current(), one.map(Optional.some), "the same children reflow into a single track")
+                for index in cells.indices {
+                    let cell = try s.element("flow-\(index)")
+                    s.expect(cell === cells[index], true, "the flow cell remains mounted")
+                    s.expect(cell.parent?.enclosing(type: .grid) === grid, true, "the same Grid still arranges the cell")
+                }
+            },
             ConformanceCase("eachChildStandsInItsCell", proves: [
                 Covered(GridContract.columns), Covered(GridContract.rows),
                 Covered(GridContract.columnSpacing), Covered(GridContract.rowSpacing),
@@ -35,6 +73,7 @@
                         .rowSpacing(10)
                         .columnSpacing(5)
                         .contentPadding(10)
+                        .horizontalAlignment(.fill)
                         .frame(width: 300)
                     }
                     .horizontalAlignment(.start)
@@ -58,8 +97,9 @@
                             ColorPicker(.blue).frame(height: 20).gridRow(2)
                         }
                         .rows(.auto, .fill, .auto)
-                        .frame(width: 100)
-                        .frame(height: 200)
+                        .horizontalAlignment(.fill)
+                        .verticalAlignment(.fill)
+                        .frame(width: 100, height: 200)
                     }
                     .horizontalAlignment(.start)
                     .verticalAlignment(.start)

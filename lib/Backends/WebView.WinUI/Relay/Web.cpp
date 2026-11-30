@@ -168,17 +168,37 @@ extern "C" void swiftomniui_webview_winui_show(WebViewObjectRef handle, int64_t 
         auto held = document ? std::make_shared<std::string>(document) : nullptr;
         auto asking = text(agent);
         if (auto page = web.CoreWebView2()) return go(page, view, at, held, asking);
-        // Its CoreWebView2 stands a moment after it is asked for: the page is gone to then, in the order asked.
-        auto token = std::make_shared<winrt::event_token>();
-        *token = web.CoreWebView2Initialized(
-            guarded("handling CoreWebView2Initialized",
-                [token, view, at, held, asking](controls::WebView2 const &sender, auto const &) {
-                sender.CoreWebView2Initialized(*token);
-                if (auto page = sender.CoreWebView2()) go(page, view, at, held, asking);
+        // Await the initialization result rather than just listening for a
+        // CoreWebView2 object. An initialization failure does not start a
+        // native navigation and otherwise leaves callers waiting forever.
+        auto queue = web.DispatcherQueue();
+        auto weak = winrt::make_weak(web);
+        web.EnsureCoreWebView2Async().Completed(guarded("finishing web view initialization",
+            [queue, weak, view, at, held, asking](auto const &operation, auto status) {
+                using winrt::Windows::Foundation::AsyncStatus;
+                auto error = operation.ErrorCode();
+                queue.TryEnqueue(guarded("dispatching the initial web navigation",
+                    [weak, view, at, held, asking, status, error] {
+                        auto sender = weak.get();
+                        if (!sender) return;
+                        try {
+                            if (status == AsyncStatus::Canceled) {
+                                callbacks.navigated(view, 2, winrt::to_string(at).c_str());
+                                return;
+                            }
+                            winrt::check_hresult(error);
+                            auto page = sender.CoreWebView2();
+                            if (!page) winrt::throw_hresult(E_FAIL);
+                            go(page, view, at, held, asking);
+                        } catch (...) {
+                            report("initializing or navigating a web view");
+                            callbacks.navigated(view, 4, winrt::to_string(at).c_str());
+                        }
+                    }));
             }));
-        web.EnsureCoreWebView2Async();
     } catch (...) {
         report("showing a page");
+        callbacks.navigated(view, 4, address ? address : "");
     }
 }
 

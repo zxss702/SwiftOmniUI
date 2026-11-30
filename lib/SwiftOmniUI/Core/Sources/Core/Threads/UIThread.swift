@@ -60,6 +60,7 @@ final class UIThreadExecutor: SerialExecutor, @unchecked Sendable {
 
     /// Whether a drain is running; a second one entered meanwhile returns at once.
     private var draining = false
+    private var afterDrain: [@MainActor @Sendable () -> Void] = []
 
     /// Whether `run()` has been told to return.
     private var stopped = false
@@ -114,6 +115,17 @@ final class UIThreadExecutor: SerialExecutor, @unchecked Sendable {
         post?()
     }
 
+    /// A host operation that dispatches and renders must not start inside a job
+    /// drain, where dispatch cannot run the handler before the next operation.
+    @MainActor func afterJobs(_ work: @escaping @MainActor @Sendable () -> Void) {
+        let waits = guarded.withLock {
+            guard draining else { return false }
+            afterDrain.append(work)
+            return true
+        }
+        if !waits { work() }
+    }
+
     /// Runs every waiting job on the calling thread and answers how many ran - in a
     /// loop, since a job can queue another, and bounded.
     @discardableResult
@@ -146,7 +158,17 @@ final class UIThreadExecutor: SerialExecutor, @unchecked Sendable {
             }
         }
 
-        guarded.withLock { draining = false }
+        let callbacks = guarded.withLock {
+            draining = false
+            let callbacks = afterDrain
+            afterDrain = []
+            return callbacks
+        }
+        if !callbacks.isEmpty {
+            MainActor.assumeIsolated {
+                for callback in callbacks { callback() }
+            }
+        }
         return ran
     }
 

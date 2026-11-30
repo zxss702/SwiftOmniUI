@@ -47,6 +47,8 @@ final class WinUICompositionPathTests: XCTestCase {
                 }
             }
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let ordinary = try XCTUnwrap(host.view(id: .manual("ordinary-pill")))
             let insetPill = try XCTUnwrap(host.view(id: .manual("safe-bar-pill")))
             let bar = try XCTUnwrap(host.view(id: .manual("expert-pill-bar")))
@@ -103,6 +105,8 @@ final class WinUICompositionPathTests: XCTestCase {
             // Color.white also owns a Rectangle. Inspect the foreground vector.
             let shape = try XCTUnwrap(host.views(WinUIPathView.self).last)
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             for (value, opacity) in [(100.0, 0.0), (100, 0.2), (148, 0.2), (148, 0), (100, 0), (100, 0.2)] {
                 width.wrappedValue = value
                 alpha.wrappedValue = opacity
@@ -144,6 +148,8 @@ final class WinUICompositionPathTests: XCTestCase {
             }
             let shape = try XCTUnwrap(host.views(WinUIPathView.self).first)
             let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
             let points = [(2.0, 30.0), (50.0, 30.0), (98.0, 30.0)]
             host.settle {
                 let pixels = shape.presentedPixels(at: points, in: window)

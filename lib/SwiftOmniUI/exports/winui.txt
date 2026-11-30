@@ -1,7 +1,10 @@
 ActivityIndicator
+  controlSize
   isRunning
+  progressStyle
   tint
 Button
+  aspect
   background
   buttonStyle
   contentPadding
@@ -12,7 +15,11 @@ Button
   fontTextStyle
   fontWeight
   foregroundStyle
-  isEnabled
+  icon
+  iconHeight
+  iconPosition
+  iconSpacing
+  iconWidth
   isOn
   shape
   shortcut
@@ -31,7 +38,6 @@ Canvas
   released()
 CheckBox
   background
-  isEnabled
   isOn
   tint
   toggled()
@@ -40,6 +46,8 @@ ColorPicker
   cornerRadius
 CustomLayout
   background
+  clipFillRule
+  clipPath
   clipsContent
   contentPadding
   ignoresInput
@@ -53,7 +61,6 @@ DatePicker
   fontSize
   foregroundStyle
   format
-  isEnabled
   isOpen
   maximumDate
   minimumDate
@@ -63,20 +70,26 @@ DatePicker
 Ellipse
   aspect
   fill
+  fillRule
   renderTransform
   stroke
+  strokeDashInPathUnits
   strokeDashOffset
   strokeDashPattern
   strokeLineCap
   strokeLineJoin
   strokeMiterLimit
+  strokePhaseInPathUnits
   strokeWidth
 Grid
   background
+  clipFillRule
+  clipPath
   clipsContent
   columnSpacing
   columns
   contentPadding
+  contentSizedTracks
   flowColumns
   ignoresInput
   rowSpacing
@@ -86,6 +99,8 @@ Grid
   strokeWidth
 HStack
   background
+  clipFillRule
+  clipPath
   clipsContent
   contentPadding
   ignoresInput
@@ -95,9 +110,17 @@ HStack
   strokeWidth
 Image
   aspect
+  fontAttributes
+  fontSize
+  fontTextStyle
+  fontWeight
+  foregroundStyle
+  isResizable
   source
 LazyHGrid
   background
+  clipFillRule
+  clipPath
   clipsContent
   columnSpacing
   contentPadding
@@ -108,9 +131,12 @@ LazyHGrid
   shape
   stroke
   strokeWidth
+  verticalContentAlignment
   realizedChanged()
 LazyHStack
   background
+  clipFillRule
+  clipPath
   clipsContent
   contentPadding
   ignoresInput
@@ -122,10 +148,13 @@ LazyHStack
   realizedChanged()
 LazyVGrid
   background
+  clipFillRule
+  clipPath
   clipsContent
   columnSpacing
   contentPadding
   flowColumns
+  horizontalContentAlignment
   ignoresInput
   items
   rowSpacing
@@ -135,6 +164,8 @@ LazyVGrid
   realizedChanged()
 LazyVStack
   background
+  clipFillRule
+  clipPath
   clipsContent
   contentPadding
   ignoresInput
@@ -147,13 +178,16 @@ LazyVStack
 Line
   aspect
   fill
+  fillRule
   renderTransform
   stroke
+  strokeDashInPathUnits
   strokeDashOffset
   strokeDashPattern
   strokeLineCap
   strokeLineJoin
   strokeMiterLimit
+  strokePhaseInPathUnits
   strokeWidth
   x1
   x2
@@ -172,6 +206,8 @@ List
   selectionChanged()
 Masked
   background
+  clipFillRule
+  clipPath
   clipsContent
   contentPadding
   ignoresInput
@@ -179,27 +215,31 @@ Masked
   stroke
   strokeWidth
 MenuButton
-  isEnabled
+  buttonStyle
   menuIndicator
   menuStyle
+  menuContentRequested()
 Path
   aspect
   data
   fill
+  fillRule
+  pathCommands
   renderTransform
   stroke
+  strokeDashInPathUnits
   strokeDashOffset
   strokeDashPattern
   strokeLineCap
   strokeLineJoin
   strokeMiterLimit
+  strokePhaseInPathUnits
   strokeWidth
 Picker
   fontAttributes
   fontFamily
   fontSize
   foregroundStyle
-  isEnabled
   isOpen
   multilineTextAlignment
   options
@@ -217,11 +257,13 @@ Polygon
   points
   renderTransform
   stroke
+  strokeDashInPathUnits
   strokeDashOffset
   strokeDashPattern
   strokeLineCap
   strokeLineJoin
   strokeMiterLimit
+  strokePhaseInPathUnits
   strokeWidth
 Polyline
   aspect
@@ -230,14 +272,21 @@ Polyline
   points
   renderTransform
   stroke
+  strokeDashInPathUnits
   strokeDashOffset
   strokeDashPattern
   strokeLineCap
   strokeLineJoin
   strokeMiterLimit
+  strokePhaseInPathUnits
   strokeWidth
+Popover
+  arrowEdge
+  isOpen
+  dismissed()
 ProgressBar
   progress
+  progressStyle
   tint
 RadioButton
   background
@@ -249,7 +298,6 @@ RadioButton
   fontTextStyle
   fontWeight
   foregroundStyle
-  isEnabled
   isOn
   text
   textCase
@@ -258,25 +306,35 @@ Rectangle
   aspect
   cornerRadius
   fill
+  fillRule
   renderTransform
   stroke
+  strokeDashInPathUnits
   strokeDashOffset
   strokeDashPattern
   strokeLineCap
   strokeLineJoin
   strokeMiterLimit
+  strokePhaseInPathUnits
   strokeWidth
 ScrollView
   background
+  clipFillRule
+  clipPath
   contentPadding
   defaultScrollAnchor
   horizontalScrollIndicators
+  isScrollDisabled
   orientation
+  scrollBounceAxes
+  scrollBounceBehavior
   scrollOffset
+  scrollPositionRequest
   shape
   stroke
   strokeWidth
   verticalScrollIndicators
+  scrollGeometryChanged()
   scrollStopped()
   scrollXChanged()
   scrollYChanged()
@@ -285,7 +343,6 @@ SearchField
   fontFamily
   fontSize
   foregroundStyle
-  isEnabled
   isReadOnly
   maximumLength
   placeholder
@@ -294,14 +351,12 @@ SearchField
   submitted()
   textChanged()
 Slider
-  isEnabled
   maximum
   minimum
   tint
   value
   valueChanged()
 Stepper
-  isEnabled
   maximum
   minimum
   step
@@ -309,7 +364,6 @@ Stepper
   valueChanged()
 Switch
   background
-  isEnabled
   isOn
   tint
   toggled()
@@ -324,27 +378,32 @@ Text
   fontTextStyle
   fontWeight
   foregroundStyle
+  horizontalContentAlignment
   lineBreak
   lineHeight
   lineLimit
+  lineSpacing
   multilineTextAlignment
+  selectable
   text
   textCase
   textDecorations
+  verticalContentAlignment
   verticalTextAlignment
 TextEditor
+  contentPadding
   cursorPosition
   fontAttributes
   fontFamily
   fontSize
   foregroundStyle
   growsWithText
-  isEnabled
   isReadOnly
   isSpellCheckEnabled
   isTextPredictionEnabled
   maximumLength
   multilineTextAlignment
+  pasteTextTransform
   placeholder
   placeholderColor
   scrollContentBackground
@@ -359,7 +418,6 @@ TextField
   fontFamily
   fontSize
   foregroundStyle
-  isEnabled
   isReadOnly
   isSpellCheckEnabled
   isTextPredictionEnabled
@@ -380,11 +438,12 @@ TimePicker
   fontSize
   foregroundStyle
   format
-  isEnabled
   time
   timeChanged()
 VStack
   background
+  clipFillRule
+  clipPath
   clipsContent
   contentPadding
   ignoresInput
@@ -394,6 +453,8 @@ VStack
   strokeWidth
 ZStack
   background
+  clipFillRule
+  clipPath
   clipsContent
   contentPadding
   ignoresInput
@@ -407,6 +468,7 @@ ZStack
   accessibilityLabel
   area
   automationExcludedWithChildren
+  blur
   frame
   gridColumn
   gridColumnSpan
@@ -415,6 +477,7 @@ ZStack
   height
   horizontalAlignment
   isAccessibilityHidden
+  isEnabled
   isVisible
   maximumHeight
   maximumWidth
@@ -439,8 +502,10 @@ ZStack
   translationY
   verticalAlignment
   width
+  drawingSizeChanged()
   frameChanged()
   isFocusedChanged()
+  layoutFrameChanged()
   panUpdated()
   pinchUpdated()
   pointerEntered()
@@ -448,6 +513,8 @@ ZStack
   pointerMoved()
   pointerPressed()
   pointerReleased()
+  safeAreaInsetsChanged()
+  scrollDelta()
   swiped()
   tapGesture()
 (acts)
@@ -455,6 +522,9 @@ ZStack
   announce()
   chooseAction()
   confirm()
+  copyImage()
+  copyRichText()
+  copyText()
   currentTime()
   currentTimeZone()
   focus()
@@ -463,11 +533,14 @@ ZStack
   launchFile()
   launchLink()
   localizedString()
+  measureText()
   openFiles()
+  openFolders()
   persistSceneValue()
   persistValue()
   prompt()
   readFile()
+  revealFile()
   saveFile()
   scrollTo()
   scrollToDescendant()

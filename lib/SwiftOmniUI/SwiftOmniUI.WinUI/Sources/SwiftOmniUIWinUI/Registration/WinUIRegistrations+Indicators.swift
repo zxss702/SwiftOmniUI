@@ -9,11 +9,13 @@ extension WinUIRegistrations {
     static func indicators(_ registry: Registry<WinUIView>) {
         registry.add(ProgressBarContract.self, create: { _ in WinUIProgressBarView() }) { bar in
             bar.property(ProgressBarContract.progress) { view, progress in view.setProgress(progress ?? 0) }
+            bar.property(ProgressBarContract.progressStyle) { view, style in view.setProgressStyle(style) }
             bar.property(TintElementContract.tint) { view, tint in view.setTint(tint?.propValue) }
         }
         registry.add(ActivityIndicatorContract.self, create: { _ in WinUIActivityIndicatorView() }) { activity in
             activity.property(ControlSizeElementContract.controlSize) { view, size in view.setControlSize(size) }
             activity.property(ActivityIndicatorContract.isRunning) { view, running in view.setRunning(running ?? false) }
+            activity.property(ActivityIndicatorContract.progressStyle) { view, style in view.setProgressStyle(style) }
             activity.property(TintElementContract.tint) { view, tint in view.setTint(tint?.propValue) }
         }
     }

@@ -1,5 +1,5 @@
 # revision 1.1
-ActivityIndicator.controlSize: not realized
+ActivityIndicator.controlSize: ✅
 Button.controlSize: not realized
 CheckBox.controlSize: not realized
 ColorPicker.controlSize: not realized

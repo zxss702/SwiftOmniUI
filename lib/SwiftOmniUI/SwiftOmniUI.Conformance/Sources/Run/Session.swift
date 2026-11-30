@@ -187,6 +187,21 @@
         try driver.place(of: element)
     }
 
+    /// Whether the Button has a matching native keyboard route, where observable.
+    public func buttonShortcutMatches(_ shortcut: KeyboardShortcut, on button: MountedElement) throws -> Bool? {
+        try driver.buttonShortcutMatches(shortcut, on: button)
+    }
+
+    /// Whether the native button has a visible fill and a visible outline, where the host can observe them.
+    public func buttonChrome(of button: MountedElement) throws -> (fill: Bool, outline: Bool)? {
+        try driver.buttonChrome(of: button)
+    }
+
+    /// The independently arranged native viewport and scrolling content of the mounted List.
+    public func listRoom(of list: MountedElement) throws -> (viewport: Rect, content: Rect)? {
+        try driver.listRoom(of: list)
+    }
+
     /// What the host wrote to its log.
     public func logged() throws -> [String] {
         note("read the log")

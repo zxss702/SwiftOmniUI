@@ -60,6 +60,30 @@ uses the native Style's resolved FontSize/FontWeight setters, traversing
 BasedOn before derived setters, cached by the sealed Style identity. No
 hidden visual tree is needed for measuring text or sizing symbols.
 
+### Performance API review for 2.3–2.7
+
+The [stable release notes](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/release-notes/windows-app-sdk-2-0)
+and the 2.7.0 C++/WinRT projection agree on the four public XAML performance
+opt-ins. The relay already enables all four at startup. Other 2.3.1
+improvements, such as the resource-dictionary, theme lookup and type-check
+fast paths, are WinUI implementation changes, not APIs SOUI needs to call.
+The 2.7.0 build also picks up fixes to optimized scrollbar templates and
+to dialog/menu behavior with deferred styles. 2.6's ItemsView recycling and
+WebView2 focus fixes also apply inside the native controls without new calls.
+
+The 2.4 input additions (hardware/OS-dependent haptics and single-finger
+touchpad panning) are not replacements for the SOUI lazy stack's realization
+or scroll anchors. The stable 2.5 and 2.7 public API lists primarily add
+indexing and language-model APIs; these do not optimize the existing host.
+The System Composition Engine remains a limited-access option with
+compatibility caveats; do not enable it as a general performance switch.
+
+To measure the runtime upgrade, compare the same SOUI source and workload
+with 2.5.1 and 2.7.0: app cold start, first painted frame of a dense
+LazyVStack, and frame time/anchor stability during native touchpad inertia.
+Keep the four XAML options constant so the comparison isolates the SDK.
+Passing the Windows suites checks behavior, not a performance gain.
+
 ### Compatibility with the previous 1.8 deployment
 
 The 2026-10-14 upgrade (`8664008b53134260eb206f4fedefa7f51bf32b10`)

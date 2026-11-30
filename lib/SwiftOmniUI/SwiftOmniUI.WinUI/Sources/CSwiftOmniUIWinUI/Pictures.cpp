@@ -6,7 +6,7 @@
 // declares, drawn at the size it shows at.
 // Design: docs/design/platforms/winui/controls.md#pictures
 
-#include "Relay.h"
+#include "Figure.h"
 
 #include <algorithm>
 #include <cctype>
@@ -420,6 +420,13 @@ namespace {
     /// already visible image's next size or DPI adjustment.
     struct PicturePanel : controls::PanelT<PicturePanel> {
         explicit PicturePanel(int64_t view) : view(view) {}
+
+        // Keep identity and authored automation on the view even when its
+        // native bitmap, SVG, or glyph content is replaced.
+        winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationPeer OnCreateAutomationPeer() {
+            IInspectable self = *this;
+            return figurePeer(self.as<xaml::FrameworkElement>(), view);
+        }
         int64_t view;
         std::wstring path;
         bool svg = false;
@@ -432,29 +439,45 @@ namespace {
         bool nativeContent = false;
 
         winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size available) {
+            winrt::Windows::Foundation::Size nativeSize{};
             if (nativeContent && callbacks.measure) {
                 double size[2] = {};
                 callbacks.measure(view, available.Width, available.Height, size);
-                return {static_cast<float>(size[0]), static_cast<float>(size[1])};
+                nativeSize = {static_cast<float>(size[0]), static_cast<float>(size[1])};
             }
+            if (auto glyph = centeredGlyph()) {
+                // A centered glyph keeps its nominal size even in a smaller frame.
+                // Prepare its XAML TextBlock before Arrange, when WinUI can
+                // accept the new desired size without restarting its parent.
+                auto em = static_cast<float>(symbol.FontSize());
+                glyph.Measure({em, em});
+            }
+            if (nativeContent) return nativeSize;
             // Swift owns the image's intrinsic size and its frame. A native
             // desired size would enlarge or clip an unresizable image whose
             // frame is smaller than its glyph (for example a disclosure arrow).
             return {0, 0};
         }
 
+        xaml::UIElement centeredGlyph() const {
+            if (aspect != 3 || !symbol || symbol.Visibility() != xaml::Visibility::Visible) return nullptr;
+            if (box) return box;
+            return symbol;
+        }
+
         winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
             if (callbacks.arrange) callbacks.arrange(view, final.Width, final.Height);
+            auto glyph = centeredGlyph();
             for (auto const &child : Children()) {
                 if (child.Visibility() != xaml::Visibility::Visible) continue;
                 auto element = child.as<xaml::FrameworkElement>();
-                if (placement.Width <= 0 || placement.Height <= 0) child.Measure(final);
+                if (child != glyph && (placement.Width <= 0 || placement.Height <= 0)) child.Measure(final);
                 auto desired = child.DesiredSize();
                 auto width = placement.Width > 0 ? placement.Width
                     : std::isfinite(element.Width()) ? static_cast<float>(element.Width()) : desired.Width;
                 auto height = placement.Height > 0 ? placement.Height
                     : std::isfinite(element.Height()) ? static_cast<float>(element.Height()) : desired.Height;
-                child.Measure({width, height});
+                if (child != glyph) child.Measure({width, height});
                 child.Arrange({(final.Width - width) / 2, (final.Height - height) / 2, width, height});
             }
             return final;
@@ -534,7 +557,7 @@ extern "C" bool swiftomniui_winui_image_set_symbol(
         auto state = imageState(grid);
         state->path.clear();
         state->svg = false;
-        state->aspect = -1;
+        state->aspect = aspect;
         auto centred = aspect == 3;
         auto symbol = symbolChild(grid, !centred);
         if (state->image) {
@@ -781,20 +804,26 @@ xaml::Media::ImageSource swiftomniui::memoryPicture(uint8_t const *rgba, int32_t
 }
 
 namespace {
-    auto memoryOriginalKey() { return winrt::box_value(L"SwiftOmniUIMemoryOriginal"); }
-    auto memoryCurrentKey() { return winrt::box_value(L"SwiftOmniUIMemoryCurrent"); }
-    auto memoryRootKey() { return winrt::box_value(L"SwiftOmniUIMemoryRoot"); }
-    auto memoryRootTokenKey() { return winrt::box_value(L"SwiftOmniUIMemoryRootToken"); }
+    using MemoryPictureState = winrt::Windows::Foundation::Collections::IMap<int32_t, IInspectable>;
+    enum MemoryPictureSlot : int32_t { MemoryOriginal, MemoryCurrent, MemoryRoot, MemoryRootToken };
+
+    auto memoryPictureKey() { return winrt::box_value(L"SwiftOmniUIMemoryPictureState"); }
+
+    MemoryPictureState memoryPictureState(controls::Image const &image) {
+        auto resources = image.Resources();
+        auto key = memoryPictureKey();
+        return resources.HasKey(key) ? resources.Lookup(key).as<MemoryPictureState>() : MemoryPictureState{nullptr};
+    }
 
     void refreshMemoryPicture(controls::Image const &image) {
-        auto resources = image.Resources();
-        if (!resources.HasKey(memoryOriginalKey())) return;
-        auto original = resources.Lookup(memoryOriginalKey()).as<imaging::WriteableBitmap>();
-        auto current = resources.Lookup(memoryCurrentKey()).as<imaging::WriteableBitmap>();
+        auto state = memoryPictureState(image);
+        if (!state || !state.HasKey(MemoryOriginal)) return;
+        auto original = state.Lookup(MemoryOriginal).as<imaging::WriteableBitmap>();
+        auto current = state.Lookup(MemoryCurrent).as<imaging::WriteableBitmap>();
         // Another source (for example a file image) may have replaced the
         // memory image on this reused control. Never reinstall stale pixels.
         if (image.Source() != current) {
-            resources.Remove(memoryOriginalKey()); resources.Remove(memoryCurrentKey());
+            state.Remove(MemoryOriginal); state.Remove(MemoryCurrent);
             return;
         }
         auto root = image.XamlRoot();
@@ -813,35 +842,42 @@ namespace {
         if (targetWidth == original.PixelWidth() && targetHeight == original.PixelHeight()) {
             resized = original;
         } else {
+            auto check = [](HRESULT result, wchar_t const *operation) {
+                if (FAILED(result)) throw winrt::hresult_error(result, operation);
+            };
             winrt::com_ptr<IWICImagingFactory> factory;
-            winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                                  IID_PPV_ARGS(factory.put())));
+            check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(factory.put())), L"creating the WIC imaging factory");
             winrt::com_ptr<IWICBitmap> bitmap;
+            auto input = original.PixelBuffer();
             auto stride = static_cast<UINT>(original.PixelWidth()) * 4;
-            winrt::check_hresult(factory->CreateBitmapFromMemory(original.PixelWidth(), original.PixelHeight(),
-                GUID_WICPixelFormat32bppPBGRA, stride, original.PixelBuffer().Length(),
-                original.PixelBuffer().data(), bitmap.put()));
+            auto inputBytes = static_cast<uint64_t>(stride) * original.PixelHeight();
+            check(inputBytes <= input.Capacity() ? S_OK : E_UNEXPECTED, L"checking the source pixel buffer");
+            check(factory->CreateBitmapFromMemory(original.PixelWidth(), original.PixelHeight(),
+                GUID_WICPixelFormat32bppPBGRA, stride, static_cast<UINT>(inputBytes),
+                input.data(), bitmap.put()), L"wrapping the source pixel buffer");
             winrt::com_ptr<IWICBitmapScaler> scaler;
-            winrt::check_hresult(factory->CreateBitmapScaler(scaler.put()));
-            // Fant integrates the contributing source pixels. Sending a 4x
-            // formula straight to Image's sampling loses thin strokes during
-            // minification, even when its source glyphs are antialiased.
-            winrt::check_hresult(scaler->Initialize(bitmap.get(), targetWidth, targetHeight, WICBitmapInterpolationModeFant));
+            check(factory->CreateBitmapScaler(scaler.put()), L"creating the WIC bitmap scaler");
+            // Fant integrates the contributing source pixels. Direct sampling
+            // can miss thin strokes during minification.
+            check(scaler->Initialize(bitmap.get(), targetWidth, targetHeight, WICBitmapInterpolationModeFant),
+                  L"initializing the WIC area filter");
             resized = imaging::WriteableBitmap(targetWidth, targetHeight);
-            winrt::check_hresult(scaler->CopyPixels(nullptr, targetWidth * 4,
-                resized.PixelBuffer().Length(), resized.PixelBuffer().data()));
+            auto output = resized.PixelBuffer();
+            check(scaler->CopyPixels(nullptr, targetWidth * 4, output.Capacity(), output.data()),
+                  L"writing the filtered pixel buffer");
             resized.Invalidate();
         }
-        resources.Insert(memoryCurrentKey(), resized);
+        state.Insert(MemoryCurrent, resized);
         image.Source(resized);
     }
 
     void unfollowMemoryRoot(controls::Image const &image) {
-        auto resources = image.Resources();
-        if (!resources.HasKey(memoryRootKey())) return;
-        auto root = resources.Lookup(memoryRootKey()).as<xaml::XamlRoot>();
-        root.Changed(winrt::event_token{winrt::unbox_value<int64_t>(resources.Lookup(memoryRootTokenKey()))});
-        resources.Remove(memoryRootKey()); resources.Remove(memoryRootTokenKey());
+        auto state = memoryPictureState(image);
+        if (!state || !state.HasKey(MemoryRoot)) return;
+        auto root = state.Lookup(MemoryRoot).as<xaml::XamlRoot>();
+        root.Changed(winrt::event_token{winrt::unbox_value<int64_t>(state.Lookup(MemoryRootToken))});
+        state.Remove(MemoryRoot); state.Remove(MemoryRootToken);
     }
     void followMemoryRoot(controls::Image const &image) {
         unfollowMemoryRoot(image);
@@ -851,21 +887,22 @@ namespace {
             [weak = winrt::make_weak(image)](auto const &, auto const &) {
                 if (auto image = weak.get()) refreshMemoryPicture(image);
             }));
-        image.Resources().Insert(memoryRootKey(), root);
-        image.Resources().Insert(memoryRootTokenKey(), winrt::box_value(token.value));
+        auto state = memoryPictureState(image);
+        state.Insert(MemoryRoot, root);
+        state.Insert(MemoryRootToken, winrt::box_value(token.value));
         refreshMemoryPicture(image);
     }
 }
 
 void swiftomniui::setMemoryPicture(controls::Image const &image, xaml::Media::ImageSource const &source) {
     image.UseLayoutRounding(false);
-    auto resources = image.Resources();
-    resources.Insert(memoryOriginalKey(), source);
-    resources.Insert(memoryCurrentKey(), source);
-    image.Source(source);
-    auto hooked = winrt::box_value(L"SwiftOmniUIMemoryEvents");
-    if (!resources.HasKey(hooked)) {
-        resources.Insert(hooked, winrt::box_value(true));
+    auto state = memoryPictureState(image);
+    if (!state) {
+        // ResourceDictionary rejects duplicate entries. Store the mutable
+        // pixel and subscription state in one ordinary map, not as resources
+        // that have to be re-inserted on every size or DPI change.
+        state = winrt::single_threaded_map<int32_t, IInspectable>();
+        image.Resources().Insert(memoryPictureKey(), state);
         image.Loaded(guarded("preparing a memory image's pixel sampling", [](IInspectable const &sender, auto const &) {
             followMemoryRoot(sender.as<controls::Image>());
         }));
@@ -876,6 +913,9 @@ void swiftomniui::setMemoryPicture(controls::Image const &image, xaml::Media::Im
             refreshMemoryPicture(sender.as<controls::Image>());
         }));
     }
+    state.Insert(MemoryOriginal, source);
+    state.Insert(MemoryCurrent, source);
+    image.Source(source);
     if (image.IsLoaded()) followMemoryRoot(image);
 }
 

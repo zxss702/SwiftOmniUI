@@ -12,7 +12,8 @@
     public static var cases: [ConformanceCase] {
         [
             Aspects.standsAlone("MenuButton"),
-            Aspects.holds(MenuButtonContract.menuStyle, on: "MenuButton", "default", then: "bordered"),
+            // Automatic and bordered may share the stock bezel; compare two effective native looks.
+            Aspects.holds(MenuButtonContract.menuStyle, on: "MenuButton", "borderlessButton", then: "bordered"),
             Aspects.holds(MenuButtonContract.menuIndicator, on: "MenuButton", .hidden, then: .visible),
         ]
     }

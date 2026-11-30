@@ -4,6 +4,7 @@
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
 @testable import SwiftOmniUIWinUI
+import CSwiftOmniUIWinUI
 import XCTest
 
 final class WinUIPathViewTests: XCTestCase {
@@ -114,14 +115,130 @@ final class WinUIPathViewTests: XCTestCase {
     /// A figure its transform moves past its room is drawn whole: a lean reaches beyond the room's edge, and leaves
     /// the corner it moved from.
     func testAFigureMovedPastItsRoomIsDrawnWhole() throws {
-        let colours = try drawn(width: 80, height: 40, at: [(48, 36), (5, 36), (20, 4)]) {
-            ZStack {
-                Rectangle().fill(Color("#FF0000")).renderTransform(.skew(20, 0)).frame(width: 40).frame(height: 40)
-                    .horizontalAlignment(.start).verticalAlignment(.start)
+        try onUIThread {
+            let shear = State(wrappedValue: 0.0)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack {
+                    ZStack(alignment: .topLeading) {
+                        Rectangle().fill(Color("#FF0000"))
+                            .renderTransform(.skew(shear.wrappedValue, 0))
+                            .frame(width: 40, height: 40)
+                    }
+                    .frame(width: 80, height: 40, alignment: .topLeading)
+                }
+                .horizontalAlignment(.start)
+                .verticalAlignment(.start)
             }
-            .frame(width: 80).frame(height: 40)
+            let stack = try XCTUnwrap(host.views(WinUIStackView.self).first)
+            let shapes = host.views(WinUIPathView.self)
+            XCTAssertEqual(shapes.count, 1, "one shape, a WinUI Path")
+            let shape = try XCTUnwrap(shapes.first)
+            @MainActor func verifyAllocation() {
+                var origin = [0.0, 0.0]
+                XCTAssertTrue(swiftomniui_winui_translation_in(shape.handle, stack.handle, &origin))
+                XCTAssertEqual(origin, [0, 0], "the path starts at the sampling layout's leading edge")
+                XCTAssertEqual(shape.frame.width, 40)
+                XCTAssertEqual(shape.frame.height, 40)
+                XCTAssertEqual(stack.frame.width, 80)
+            }
+            let points: [(Double, Double)] = [(48, 36), (5, 36), (20, 4)]
+            host.settle { stack.pixels(at: [(20, 4)]) == [Self.red] }
+            verifyAllocation()
+            XCTAssertEqual(stack.pixels(at: points), [0, Self.red, Self.red], "unskewed path")
+            let initialHits = [shape.hits(20, 4), shape.hits(48, 36)]
+            shear.wrappedValue = 20
+            host.settle { stack.pixels(at: [(5, 36), (20, 4)]) == [0, Self.red] }
+            XCTAssertTrue(host.views(WinUIPathView.self).first === shape)
+            verifyAllocation()
+            XCTAssertEqual([shape.hits(20, 4), shape.hits(48, 36)], initialHits)
+            XCTAssertFalse(initialHits[1], "ink outside the native allocation is not a larger hit target")
+            XCTAssertEqual(stack.pixels(at: points), [Self.red, 0, Self.red], "overhang, vacated corner, interior")
         }
-        XCTAssertEqual(colours, [Self.red, 0, Self.red])
+    }
+
+    func testAuthoredPathClipStillHidesTransformedOverhang() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack {
+                    ZStack(alignment: .topLeading) {
+                        Rectangle().fill(Color("#FF0000"))
+                            .renderTransform(.skew(20, 0))
+                            .frame(width: 40, height: 40)
+                            .clipped()
+                    }
+                    .frame(width: 80, height: 40, alignment: .topLeading)
+                }
+                .horizontalAlignment(.start).verticalAlignment(.start)
+            }
+            let stack = try XCTUnwrap(host.views(WinUIStackView.self).first)
+            let shape = try XCTUnwrap(host.views(WinUIPathView.self).first)
+            var origin = [0.0, 0.0]
+            XCTAssertTrue(swiftomniui_winui_translation_in(shape.handle, stack.handle, &origin))
+            XCTAssertEqual(origin, [0, 0])
+            XCTAssertEqual(shape.frame.width, 40)
+            let points: [(Double, Double)] = [(48, 36), (5, 36), (20, 4)]
+            host.settle { stack.pixels(at: [(20, 4)]) == [Self.red] }
+            XCTAssertEqual(stack.pixels(at: points), [0, 0, Self.red])
+        }
+    }
+
+    func testNegativePathOverhangKeepsGeometryRelativeGradient() throws {
+        try onUIThread {
+            let horizontal = State(wrappedValue: 0.0)
+            let width = State(wrappedValue: 40.0)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack {
+                    ZStack(alignment: .center) {
+                        Text("Drawing seat").opacity(0).frame(width: 80, height: 40)
+                        Rectangle().fill(.linearGradient(
+                            [GradientStop(Color("#FF0000"), 0), GradientStop(Color("#0000FF"), 1)],
+                            startPoint: Point(0, 0), endPoint: Point(1, 0)))
+                            .renderTransform(.translate(horizontal.wrappedValue, 0))
+                            .frame(width: width.wrappedValue, height: 40)
+                    }
+                    .frame(width: 80, height: 40)
+                }
+                .horizontalAlignment(.start).verticalAlignment(.start)
+            }
+            let stack = try XCTUnwrap(host.views(WinUIStackView.self).first)
+            let shape = try XCTUnwrap(host.views(WinUIPathView.self).first)
+            @MainActor func verifyAllocation(width: Double = 40) {
+                var origin = [0.0, 0.0]
+                XCTAssertTrue(swiftomniui_winui_translation_in(shape.handle, stack.handle, &origin))
+                XCTAssertEqual(origin, [(80 - width) / 2, 0])
+                XCTAssertEqual(shape.frame.width, width)
+                XCTAssertEqual(shape.frame.height, 40)
+            }
+            host.settle { stack.pixels(at: [(24, 20)]) != [0] }
+            verifyAllocation()
+            let initial = stack.pixels(at: [(24, 20), (44, 20), (56, 20)])
+            XCTAssertGreaterThan(initial[0] >> 16 & 0xFF, 0xD0)
+            XCTAssertGreaterThan(initial[2] & 0xFF, 0xD0)
+            XCTAssertEqual(stack.pixels(at: [(8, 20)]), [0])
+            horizontal.wrappedValue = -16
+            host.settle { stack.pixels(at: [(56, 20)]) == [0] }
+            XCTAssertTrue(host.views(WinUIPathView.self).first === shape)
+            verifyAllocation()
+            XCTAssertEqual(stack.pixels(at: [(8, 20), (28, 20), (40, 20)]), initial)
+            XCTAssertEqual(stack.pixels(at: [(56, 20)]), [0])
+            horizontal.wrappedValue = 0
+            host.settle { stack.pixels(at: [(56, 20)]) != [0] }
+            XCTAssertEqual(stack.pixels(at: [(8, 20), (24, 20), (44, 20), (56, 20)]), [0] + initial)
+            XCTAssertTrue(host.views(WinUIPathView.self).first === shape)
+            verifyAllocation()
+
+            width.wrappedValue = 48
+            host.settle { shape.frame.width == 48 && stack.pixels(at: [(62, 20)]) != [0] }
+            verifyAllocation(width: 48)
+            let resized = stack.pixels(at: [(20, 20), (44, 20), (60, 20)])
+            XCTAssertGreaterThan(resized[0] >> 16 & 0xFF, 0xD0)
+            XCTAssertGreaterThan(resized[2] & 0xFF, 0xD0)
+            horizontal.wrappedValue = -16
+            host.settle { stack.pixels(at: [(62, 20)]) == [0] }
+            XCTAssertEqual(stack.pixels(at: [(4, 20), (28, 20), (44, 20)]), resized)
+            XCTAssertTrue(host.views(WinUIPathView.self).first === shape)
+            verifyAllocation(width: 48)
+        }
     }
 
     /// A gradient runs across the shape it fills.

@@ -1115,8 +1115,17 @@ extension WinUIMarkdownSelectionTests {
             }
             let label = try XCTUnwrap(host.views(WinUILabelView.self).first)
             let layout = try XCTUnwrap(probe.anchors.first?.textLayouts.first)
-            XCTAssertEqual(layout.count, 3,
-                           "3-line explicit-newline paragraph must stay 3 lines without false soft-wrap creating a phantom 4th line")
+            guard layout.count == 3 else {
+                var rectangles = [Double](repeating: 0, count: 4 * mplSection.utf16.count)
+                var isNative = false
+                let count = swiftomniui_winui_text_selection_geometry(
+                    label.handle, &rectangles, Int32(mplSection.utf16.count), &isNative)
+                let rows = Set((0..<Int(count)).map {
+                    "y=\(rectangles[$0 * 4 + 1]), h=\(rectangles[$0 * 4 + 3])"
+                }).sorted()
+                XCTFail("Expected 3 explicit lines, got \(layout.count); native \(isNative), rows \(rows), frame \(label.laidOutFrame), desired \(label.desiredSize)")
+                return
+            }
             var lineMaxX: [Double] = []
             for line in layout {
                 var mx = 0.0

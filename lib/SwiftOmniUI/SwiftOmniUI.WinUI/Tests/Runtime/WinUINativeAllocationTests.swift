@@ -120,41 +120,75 @@ final class WinUINativeAllocationTests: XCTestCase {
         }
     }
 
-    func testSplitQueriesMeasureTheirOwnCompleteProposalBeforeAnySplitCallback() {
-        onUIThread {
-            let split = WinUISplitView()
-            let pane = WinUISingleChildView()
-            pane.setItems([WinUILayoutItem(view: NativeAllocationContent())])
+    func testSplitQueriesMeasureTheirOwnCompleteProposalBeforeAnySplitCallback() throws {
+        try onUIThread {
+            let split = WinUISplitView(reducesMotion: { true })
+            let detailContent = NativeAllocationContent()
+            let paneContent = NativeAllocationContent()
             let detail = WinUISingleChildView()
-            detail.setItems([WinUILayoutItem(view: NativeAllocationContent())])
+            let pane = WinUISingleChildView()
+            detail.setItems([WinUILayoutItem(view: detailContent)])
+            pane.setItems([WinUILayoutItem(view: paneContent)])
             split.setItems([WinUILayoutItem(view: pane), WinUILayoutItem(view: detail)])
 
-            let firstProposal = ProposedViewSize(width: 480, height: 240)
-            let first = split.naturalSize(proposal: firstProposal)
-            XCTAssertGreaterThan(first.width, 0)
-            XCTAssertGreaterThan(first.height, 0,
-                                 "the initial intrinsic query cannot read a zero previous measurement")
-            XCTAssertEqual(first, split.sidebar.measure(width: 480, height: 240))
-            for proposal in [ProposedViewSize(width: 480, height: 80),
-                             ProposedViewSize(width: 320, height: 160)] {
-                let size = split.naturalSize(proposal: proposal)
-                XCTAssertEqual(size, split.sidebar.measure(width: proposal.width, height: proposal.height))
+            let window = WinUIWindow()
+            defer { window.close() }
+            window.request(WindowFrame(width: 480, height: 240))
+            window.show(split, present: false)
+            let first = ProposedViewSize(width: 480, height: 240)
+            XCTAssertFalse(split.sidebar.isAttached)
+            XCTAssertEqual(detailContent.naturalSize(width: nil), LayoutSize(width: 80, height: 40))
+            XCTAssertEqual(paneContent.naturalSize(width: nil), LayoutSize(width: 80, height: 40))
+            let cold = split.naturalSize(proposal: first)
+            XCTAssertEqual(cold, split.sidebar.measure(width: 480, height: 240),
+                           "before attachment the split may report that its native template isn't ready")
+            XCTAssertEqual(detailContent.nativeMeasures, 0)
+            XCTAssertTrue(detailContent.arrangedHeights.isEmpty)
+
+            window.prepareFirstPresentation(split: split)
+            window.presentContent()
+            WinUITestHost.pump()
+            XCTAssertTrue(split.sidebar.isAttached)
+            XCTAssertTrue(detailContent.isAttached)
+            XCTAssertGreaterThan(detailContent.nativeMeasures, 0)
+            XCTAssertGreaterThan(detailContent.laidOutFrame.height, 0)
+            let native = split.sidebar.handle
+            let frame = detailContent.laidOutFrame
+            let measurements = detailContent.nativeMeasures
+            for (width, height) in [(480.0, 240.0), (480, 80), (320, 160), (480, 240)] {
+                let size = split.naturalSize(proposal: ProposedViewSize(width: width, height: height))
+                XCTAssertEqual(size, LayoutSize(width: width, height: height),
+                               "the first attached and repeated proposal must not reuse the pre-template answer")
+                XCTAssertEqual(split.sidebar.handle, native)
+                XCTAssertEqual(detailContent.laidOutFrame, frame)
             }
-            XCTAssertEqual(split.naturalSize(proposal: firstProposal), first,
-                           "a later height must not overwrite the earlier proposal's intrinsic answer")
+            XCTAssertEqual(detailContent.nativeMeasures, measurements,
+                           "an intrinsic query must not prepare a different rectangle on the presented detail")
         }
     }
 
     func testContentSizedWelcomeNavigationCompletesItsFirstWindowLayout() throws {
         try onUIThread {
             let host = WinUIRenderer.running(reducesMotion: true, application: { NativeAllocationWelcomeApp() })
+            let window = try XCTUnwrap(host.window)
+            XCTAssertTrue(try XCTUnwrap(window.content).isAttached)
+            let navigation = try XCTUnwrap(host.views(WinUINavigationView.self).first)
+            XCTAssertEqual(navigation.laidOutFrame.width, 720, accuracy: 1)
+            XCTAssertEqual(navigation.laidOutFrame.height, 400, accuracy: 1)
+            let frame = navigation.laidOutFrame
+            let local = Rect(0, 0, frame.width, frame.height)
+            let admitted = navigation.layoutSafeArea(in: local).bounds
             let pages = host.views(WinUISingleChildView.self).filter { $0.nativeLayoutOwner is WinUINavigationView }
             XCTAssertFalse(pages.isEmpty)
             for page in pages {
                 XCTAssertGreaterThan(page.laidOutFrame.width, 0)
                 XCTAssertGreaterThan(page.laidOutFrame.height, 0)
                 XCTAssertEqual(page.desiredSize.width, page.laidOutFrame.width, accuracy: 1)
-                XCTAssertEqual(page.desiredSize.height, page.laidOutFrame.height, accuracy: 1)
+                // A real layout must measure the page, then arrange it over
+                // the navigation viewport's admitted native chrome outsets.
+                XCTAssertGreaterThan(page.desiredSize.height, 0)
+                XCTAssertEqual(page.laidOutFrame.height, admitted.height, accuracy: 1)
+                XCTAssertEqual(page.origin.y, navigation.origin.y + admitted.y, accuracy: 1)
             }
             let button = try XCTUnwrap(host.view(id: .manual("start")))
             XCTAssertGreaterThan(button.laidOutFrame.width, 0)
@@ -164,18 +198,33 @@ final class WinUINativeAllocationTests: XCTestCase {
             for _ in 0..<4 { host.layOut() }
             XCTAssertEqual(WinUILayoutView.sizings, sizings)
             XCTAssertTrue(host.view(id: .manual("start")) === button)
+
+            let nativeStart = try XCTUnwrap(host.views(WinUIButtonView.self).first)
+            let firstPage = try XCTUnwrap(navigation.presentedPage)
+            nativeStart.invoke()
+            host.settle {
+                guard let next = navigation.presentedPage else { return false }
+                return next !== firstPage && next.isAttached && next.laidOutFrame.width > 0
+            }
+            let next = try XCTUnwrap(navigation.presentedPage)
+            XCTAssertFalse(next === firstPage)
+            XCTAssertTrue(next.isAttached)
+            XCTAssertGreaterThan(next.laidOutFrame.height, 0)
+            XCTAssertTrue(host.views(WinUINavigationView.self).first === navigation)
+            XCTAssertTrue(host.views(WinUILabelView.self).contains { $0.text == "Welcome route 1" && $0.isAttached })
         }
     }
 }
 
 private struct NativeAllocationWelcomeApp: App {
+    @State private var path: [Int] = []
     var body: some Scene {
         Window("Welcome", id: "native.allocation.welcome") {
-            NavigationStack {
+            NavigationStack($path) {
                 VStack(spacing: 16) {
                     Text("Welcome").font(.system(size: 48))
                     Text("A content-sized navigation window")
-                    Button {} label: {
+                    Button { path.append(1) } label: {
                         Text("Start").frame(maxWidth: 256).frame(height: 48)
                     }.buttonStyle(.plain).padding(32).id("start")
                 }
@@ -183,6 +232,8 @@ private struct NativeAllocationWelcomeApp: App {
                 .padding(32)
                 .overlay(alignment: .bottom) { Text("Footer").padding(16) }
                 .toolbar { ToolbarItem { Text("") } }
+            } destination: { route in
+                Text("Welcome route \(route)")
             }
             .frame(width: 720, height: 400)
         }

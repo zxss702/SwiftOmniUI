@@ -180,6 +180,13 @@ private struct LazyPage: View {
     }
 
     func testLazyWindowRequestKeepsTheDeclaredPayloadCompatible() {
+        let payload: [PropValue] = [.strings(["row"]), .number(7)]
+        let typed: [String]? = MemberValues.carried(payload, by: "realizedChanged", as: [String].self)
+        XCTAssertEqual(typed?.first, "row")
+        XCTAssertEqual(typed?.count, 1)
+        XCTAssertEqual(LazyWindowRequest.decode(payload, by: "realizedChanged")?.generation, 7)
+        XCTAssertNil(MemberValues.carried(payload, by: "unrelated", as: [String].self))
+        XCTAssertNil(MemberValues.carried([.strings(["row"]), .number(1.5)], by: "realizedChanged", as: [String].self))
         XCTAssertEqual(LazyWindowRequest.decode([.strings(["row"])], by: "realizedChanged")?.identities, ["row"])
         XCTAssertNil(LazyWindowRequest.decode([.strings(["row"]), .number(-1)], by: "realizedChanged"))
         XCTAssertNil(LazyWindowRequest.decode([.strings(["row"]), .number(.infinity)], by: "realizedChanged"))

@@ -11,7 +11,15 @@ final class WinUIButtonView: WinUIView {
     override var takesDirection: Bool { true }
 
     private var hasViewLabel = false
+    private var attachmentMeasurePending = false
+    private static var loadedButtons: [WinUIButtonView] = []
+    private static var loadedButtonsPending = false
     private var caption = ""
+    private var picture: ImageSource?
+    private var pictureSize: (Double?, Double?) = (nil, nil)
+    private var picturePosition: IconPosition = .leading
+    private var pictureSpacing: Double = 8
+    private var pictureAspect: ContentMode = .fit
     private weak var labelRoot: WinUIView?
     private var destinationWidth: Double?
     override var controlStateOpacity: Double { hasViewLabel && !enabled ? 0.5 : 1 }
@@ -72,6 +80,8 @@ final class WinUIButtonView: WinUIView {
         hasViewLabel = face != nil
         if let face {
             swiftomniui_winui_button_set_face(handle, face.presentationHandle)
+        } else if picture != nil && !isToolbarControl {
+            showPicture()
         } else {
             swiftomniui_winui_set_caption(handle, caption)
         }
@@ -91,22 +101,72 @@ final class WinUIButtonView: WinUIView {
     init(toolbar: Bool = false) {
         super.init { number in toolbar ? swiftomniui_winui_toolbar_button_make(number) : swiftomniui_winui_button_make(number) }
         isToolbarControl = toolbar
+        if !toolbar {
+            swiftomniui_winui_button_on_loaded(handle, number) { number in
+                MainActor.assumeIsolated {
+                    guard let button = WinUIView.find(number) as? WinUIButtonView,
+                          button.hasViewLabel,
+                          !button.attachmentMeasurePending else { return }
+                    button.attachmentMeasurePending = true
+                    WinUIButtonView.loadedButtons.append(button)
+                    guard !WinUIButtonView.loadedButtonsPending else { return }
+                    WinUIButtonView.loadedButtonsPending = true
+                    WinUIDoorbell.afterPass {
+                        let buttons = WinUIButtonView.loadedButtons
+                        WinUIButtonView.loadedButtons = []
+                        WinUIButtonView.loadedButtonsPending = false
+                        var changed: [WinUIView] = []
+                        for button in buttons {
+                            button.attachmentMeasurePending = false
+                            guard !button.isDetached, button.isAttached, button.hasViewLabel else { continue }
+                            // The platform template can add size after the custom
+                            // face's first proposal outside the live XAML tree.
+                            if button.refreshMeasurementsAfterAttachment() {
+                                changed.append(button)
+                            }
+                        }
+                        if !changed.isEmpty {
+                            WinUILayoutView.commitAttachedTextMeasurements(changed)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The caption.
     func setText(_ text: String) {
         caption = text
         guard !hasViewLabel else { return }
-        swiftomniui_winui_set_caption(handle, text)
+        if picture != nil && !isToolbarControl { showPicture() }
+        else { swiftomniui_winui_set_caption(handle, text) }
     }
 
-    /// The picture in the bar's button's icon slot - a Fluent glyph or a picture's file; its words move to its
-    /// tip. The platform's own button draws no picture.
-    func setIcon(_ picture: ImageSource?, width: Double?, height: Double?) {
-        guard isToolbarControl else { return }
+    /// AppBar keeps its native icon slot. Only a standard caption uses the ordinary ToggleButton's picture face;
+    /// an independently authored SwiftUI label continues to own Content.
+    func setIcon(_ picture: ImageSource?, width: Double?, height: Double?,
+                 position: IconPosition, spacing: Double?, aspect: ContentMode) {
+        if isToolbarControl {
+            let files = picture.map(\.file).flatMap { $0.isEmpty ? nil : PictureArithmetic.files(for: $0) } ?? []
+            swiftomniui_winui_toolbar_button_set_icon(
+                handle, picture?.symbol ?? "", files.map { $0 + "\n" }.joined(), width ?? -1, height ?? -1)
+            return
+        }
+        let hadPicture = self.picture != nil
+        self.picture = picture
+        pictureSize = (width, height)
+        picturePosition = position
+        pictureSpacing = max(0, spacing ?? 8)
+        pictureAspect = aspect
+        if !hasViewLabel && (hadPicture || picture != nil) { showPicture() }
+    }
+
+    private func showPicture() {
         let files = picture.map(\.file).flatMap { $0.isEmpty ? nil : PictureArithmetic.files(for: $0) } ?? []
-        swiftomniui_winui_toolbar_button_set_icon(
-            handle, picture?.symbol ?? "", files.map { $0 + "\n" }.joined(), width ?? -1, height ?? -1)
+        swiftomniui_winui_button_set_picture(
+            handle, caption, picture?.symbol ?? "", files.map { $0 + "\n" }.joined(),
+            pictureSize.0 ?? -1, pictureSize.1 ?? -1, picturePosition.rawValue, pictureSpacing, pictureAspect.rawValue)
+        invalidateMeasure()
     }
 
     /// The caption the button shows now, read back from WinUI.
@@ -151,7 +211,7 @@ final class WinUIButtonView: WinUIView {
     }
 
     /// The keyboard shortcut, as the `VirtualKey` and `VirtualKeyModifiers`
-    /// numbers C++ hands straight to the accelerator.
+    /// numbers used by native window key routing.
     func setShortcut(_ shortcut: KeyboardShortcut?) {
         let (key, modifiers) = shortcut.map(WinUIKeyboardShortcut.numbers) ?? (0, 0)
         swiftomniui_winui_button_set_shortcut(handle, number, key, modifiers)

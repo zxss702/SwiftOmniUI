@@ -190,6 +190,23 @@ final class ConformanceRunnerTests: XCTestCase {
                        names.map { "\($0): passed" })
     }
 
+    /// Splitting each View process in two keeps every existing case in exactly one of the two new processes.
+    func testViewPartsRefineTheEarlierFiveWithoutSkippingAnyCases() {
+        let cases = ViewTests.cases
+        func casesIn(_ part: Conformance.Part) -> [Int] {
+            cases.indices.filter(part.holds)
+        }
+        for number in 1...5 {
+            let earlier = casesIn(Conformance.Part(number, of: 5))
+            let left = casesIn(Conformance.Part(number, of: 10))
+            let right = casesIn(Conformance.Part(number + 5, of: 10))
+            XCTAssertFalse(left.isEmpty)
+            XCTAssertFalse(right.isEmpty)
+            XCTAssertTrue(Set(left).isDisjoint(with: right))
+            XCTAssertEqual((left + right).sorted().map { cases[$0].name }, earlier.map { cases[$0].name })
+        }
+    }
+
     /// A case that covers nothing fails: no verdict could ever say whether it runs.
     func testACaseThatCoversNothingFails() {
         run([

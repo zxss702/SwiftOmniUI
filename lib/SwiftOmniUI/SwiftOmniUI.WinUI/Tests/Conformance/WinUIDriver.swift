@@ -82,6 +82,23 @@ final class WinUIDriver: HostDriver {
         renderer?.frame()
     }
 
+    func withFixtureWindowPhases(for windows: [MountedElement], _ check: () throws -> Void) throws {
+        guard let renderer, renderer === WinUIRenderer.shared else {
+            throw DriverCannot("scope activation inputs to the fixture's active WinUI runtime")
+        }
+        let native = try windows.map { try window(of: $0) }
+        let numbers = Set(native.map(\.number))
+        let handles = native.map(\.handle)
+        guard numbers.count == windows.count else { throw DriverCannot("find distinct owned fixture windows") }
+        let previous = WinUITestHost.fixtureWindowPhases
+        WinUITestHost.fixtureWindowPhases = (ObjectIdentifier(renderer), numbers)
+        defer { WinUITestHost.fixtureWindowPhases = previous }
+        try check()
+        guard try windows.map({ try window(of: $0).handle }) == handles else {
+            throw DriverCannot("keep the same native windows across the fixture's phases")
+        }
+    }
+
     func perform(_ act: UserAct, on element: MountedElement) throws {
         let view = (element.native as? WinUIElement)?.view
         switch (act, view) {
@@ -280,6 +297,9 @@ final class WinUIDriver: HostDriver {
     private func type(_ words: String, into field: WinUIInputView) {
         guard takesTyping(field) else { return }
         swiftomniui_winui_field_set_text(field.handle, words)
+        // The real TextChanged, including the host's grapheme bound, arrives
+        // through the native message pump before the next user act.
+        step()
     }
 
     /// Whether the keyboard reaches `field`: none reaches a text box WinUI holds read only.

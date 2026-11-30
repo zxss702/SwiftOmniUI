@@ -21,6 +21,10 @@ class WinUIInputView: WinUIView {
     /// The most characters the user can type; nil for no bound.
     var maximumLength: Int?
 
+    // Some templates deliver more than one native TextChanged for the same
+    // accepted value. Compare the text itself, not the number of callbacks.
+    private var knownText = ""
+
     /// The words the view shows now, read back from WinUI.
     var text: String {
         Self.lines(WinUIView.words(of: handle))
@@ -34,6 +38,9 @@ class WinUIInputView: WinUIView {
 
     /// Writes the words where they differ from the view's, with the caret after them.
     func setText(_ text: String) {
+        knownText = Self.lines(text)
+        // A multiline binding echoes LF for WinUI's CR without changing the editor's words.
+        if self is WinUITextEditorView, knownText == self.text { return }
         swiftomniui_winui_field_set_text(handle, text)
     }
 
@@ -70,12 +77,13 @@ class WinUIInputView: WinUIView {
     func typed(_ text: String) {
         guard !ProgramWrite.isWriting else { return }
 
-        var kept = Self.lines(text)
-        if let cut = InputWords.cut(kept, toBound: maximumLength) {
-            kept = cut
-            ProgramWrite.perform { setText(cut) }
-        }
-        onTextChanged?(kept)
+        let normalized = Self.lines(text)
+        let cut = InputWords.cut(normalized, toBound: maximumLength)
+        let kept = cut ?? normalized
+        let changed = kept != knownText
+        knownText = kept
+        if let cut { ProgramWrite.perform { setText(cut) } }
+        if changed { onTextChanged?(kept) }
     }
 
     override func detach() {

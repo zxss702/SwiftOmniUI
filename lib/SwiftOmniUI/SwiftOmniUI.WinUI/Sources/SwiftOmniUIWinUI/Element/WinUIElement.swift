@@ -334,8 +334,10 @@ final class WinUIElement: NativeElement {
                     ancestor = parent.parent
                 }
                 view.departureFrame = frame
+                view.departureSeat = (view.placingLayout as? WinUILazyView)?.captureDepartureSeat(for: view)
             } else {
                 view.departureFrame = nil
+                view.departureSeat = nil
             }
         }
         layoutItemChanged()

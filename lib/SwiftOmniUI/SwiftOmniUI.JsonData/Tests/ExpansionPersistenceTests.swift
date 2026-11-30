@@ -103,5 +103,8 @@ struct ExpansionPersistenceTests {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         #expect(persisted, "a new process must find the inserted expansion on disk")
+        // The asynchronous autosave deliberately keeps only a weak context.
+        // Keep the writer alive through the last persistence assertion.
+        #expect(!context.hasChanges, "autosave must have cleared the pending insertion")
     }
 }

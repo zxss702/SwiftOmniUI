@@ -36,6 +36,7 @@ class WinUITextView: WinUIView {
 
     /// Where the view's place is bound while it travels; nil where it stands.
     private var bound: Rect?
+    private var wrapsWithoutLineLimit = false
     var refreshesAttachedInlineMeasurements: Bool { false }
     private var loadedMeasurePending = false
     private var attachmentGeneration = 0
@@ -86,7 +87,9 @@ class WinUITextView: WinUIView {
                     changedLayouts.append(layout)
                 }
             }
-            WinUILayoutView.commitAttachedTextMeasurements(changedLayouts)
+            if !changedLayouts.isEmpty {
+                WinUILayoutView.commitAttachedTextMeasurements(changedLayouts)
+            }
         }
     }
 
@@ -123,75 +126,55 @@ class WinUITextView: WinUIView {
         requestTextLayout()
     }
 
+    private struct PendingTextLayout {
+        weak var view: WinUITextView?
+    }
+
     func requestTextLayout() {
         guard onTextLayout != nil else { return }
         guard textLayoutDirty, !textLayoutPending else { return }
         textLayoutPending = true
-        Self.pendingTextLayouts.append(TextLayoutBatch.Label(view: self))
+        Self.pendingTextLayouts.append(PendingTextLayout(view: self))
         guard Self.pendingTextLayouts.count == 1 else { return }
         WinUIDoorbell.afterMetadata {
-            let labels = Self.pendingTextLayouts
-            Self.pendingTextLayouts = []
-            WinUIRenderer.shared?.runtime.frames.laidOut()
-            WinUIRenderer.shared?.runtime.frames.commitLayout()
-            TextLayoutBatch(labels).advance()
+            Self.flushTextLayouts()
         }
     }
 
-    /// Glyph bounds are selection metadata; XAML has already laid out and can
-    /// paint the whole table. Do not turn its ninety-six labels into one long
-    /// UI callback. Read one native label per turn, then publish the completed
-    /// snapshot in one transaction so preference readers do not rebuild once
-    /// per cell. This does not defer or progressively construct visible rows.
-    @MainActor private final class TextLayoutBatch {
-        struct Label {
-            weak var view: WinUITextView?
+    /// Reads all pending dirty text layouts in one straight pass and publishes
+    /// them in a single transaction so preference readers rebuild once per batch.
+    private static func flushTextLayouts() {
+        let labels = Self.pendingTextLayouts
+        Self.pendingTextLayouts.removeAll(keepingCapacity: true)
+        if let frames = WinUIRenderer.shared?.runtime.frames {
+            frames.laidOut()
+            if frames.hasPendingReports { frames.commitLayout() }
         }
-        let labels: [Label]
-        var index = 0
-        var reports: [(Label, UInt64, TextLayoutReport)] = []
-
-        init(_ labels: [Label]) { self.labels = labels }
-
-        func advance() {
-            let deadline = WinUIFrameClock.monotonic() + 4.0
-            while index < labels.count {
-                let held = labels[index]
-                index += 1
-                guard let label = held.view else { continue }
-                label.textLayoutPending = false
-                // Scrolling can retire a table while passive work waits. Do
-                // not retain its native controls or post a turn for every
-                // discarded cell; skip retired entries without reading XAML.
-                guard !label.isDetached, label.onTextLayout != nil else { continue }
-                if let report = label.readTextLayout() {
-                    reports.append((held, label.textLayoutRevision, report))
-                }
-                if index < labels.count, WinUIFrameClock.monotonic() >= deadline {
-                    break
-                }
+        var reports: [(WinUITextView, UInt64, TextLayoutReport)] = []
+        reports.reserveCapacity(labels.count)
+        for held in labels {
+            guard let label = held.view else { continue }
+            label.textLayoutPending = false
+            guard !label.isDetached, label.isAttached, label.onTextLayout != nil else { continue }
+            if let report = label.readTextLayout() {
+                reports.append((label, label.textLayoutRevision, report))
             }
-            if index < labels.count {
-                WinUIDoorbell.afterMetadata {
-                    self.advance()
-                }
-                return
-            }
-            let publish = {
-                let start = WinUITextView.textWorkObserver == nil ? 0 : WinUIFrameClock.monotonic()
-                for (held, revision, report) in self.reports {
-                    guard let label = held.view, !label.isDetached, label.isAttached,
-                          revision == label.textLayoutRevision else { continue }
-                    label.onTextLayout?(report)
-                }
-                WinUITextView.textWorkObserver?("batch-publish", WinUIFrameClock.monotonic() - start)
-            }
-            if let runtime = WinUIRenderer.shared?.runtime { runtime.performUserTransaction(publish) }
-            else { publish() }
         }
+        guard !reports.isEmpty else { return }
+        let publish = {
+            let start = WinUITextView.textWorkObserver == nil ? 0 : WinUIFrameClock.monotonic()
+            for (label, revision, report) in reports {
+                guard !label.isDetached, label.isAttached,
+                      revision == label.textLayoutRevision else { continue }
+                label.onTextLayout?(report)
+            }
+            WinUITextView.textWorkObserver?("batch-publish", WinUIFrameClock.monotonic() - start)
+        }
+        if let runtime = WinUIRenderer.shared?.runtime { runtime.performUserTransaction(publish) }
+        else { publish() }
     }
 
-    private static var pendingTextLayouts: [TextLayoutBatch.Label] = []
+    private static var pendingTextLayouts: [PendingTextLayout] = []
     static var textWorkObserver: ((String, Double) -> Void)?
 
     private func readTextLayout() -> TextLayoutReport? {
@@ -221,6 +204,7 @@ class WinUITextView: WinUIView {
         var offset = 0, line = 0
         var last: Rect?
         var glyphs: [NativeTextLayout.Glyph] = []
+        glyphs.reserveCapacity(count)
         for character in text {
             let string = String(character)
             let start = offset
@@ -313,6 +297,7 @@ class WinUITextView: WinUIView {
         // fixed-height text. An explicit truncating LineBreak still wins.
         let explicitlyUnlimited = maximum.map { $0 <= 0 } ?? false
         let trims = breaking.truncates || (breaking.wraps && !explicitlyUnlimited)
+        wrapsWithoutLineLimit = breaking.wraps && explicitlyUnlimited && !trims
         swiftomniui_winui_text_set_lines(
             handle, breaking.wraps, Int32(lines ?? 0), trims)
         discardMeasurementResults()
@@ -356,6 +341,15 @@ class WinUITextView: WinUIView {
     }
 
     override var wordsRoom: Rect? { bound }
+
+    override func prepareMeasure(width: Double, height: Double? = nil) {
+        // Unlimited wrapping is determined by width. During a transition,
+        // the finite destination slot is for Arrange, not a second line
+        // constraint: alternating it with the row's natural-height proposal
+        // changes TextBlock.DesiredSize and invalidates the parent each pass.
+        let nativeHeight = bound != nil && wrapsWithoutLineLimit ? nil : height
+        super.prepareMeasure(width: width, height: nativeHeight)
+    }
 
     /// Animated text wraps at its destination throughout the motion. That is
     /// a text-content proposal, independent of the parent's presentation slot;

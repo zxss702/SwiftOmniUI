@@ -22,6 +22,37 @@ namespace {
         explicit PathPanel(int64_t view) : view(view) {}
         int64_t view;
         composition::ShapeVisual drawing{nullptr};
+        D2D1_RECT_F transformedFigure{};
+        float drawingLeft = 0, drawingTop = 0;
+        Size drawingSize{-1, -1};
+
+        // ShapeVisual cuts drawing at its own drawing extent, independently
+        // of authored XAML clips. Extend only the retained drawing, not the
+        // panel allocated by layout or used for input and accessibility.
+        void placeDrawing(Size allocation) {
+            if (!drawing) return;
+            auto left = std::min(0.0f, transformedFigure.left);
+            auto top = std::min(0.0f, transformedFigure.top);
+            Size ink{std::max(allocation.Width, transformedFigure.right) - left,
+                     std::max(allocation.Height, transformedFigure.bottom) - top};
+            // Even finite endpoints can overflow their float difference.
+            if (!std::isfinite(ink.Width) || !std::isfinite(ink.Height)) {
+                left = top = 0;
+                ink = allocation;
+            }
+            if (left != drawingLeft || top != drawingTop) {
+                drawingLeft = left;
+                drawingTop = top;
+                drawing.Offset({left, top, 0});
+                // Cancel the visual's drawing-origin shift at the sprite so
+                // the path and its geometry-relative brushes stay together.
+                drawing.Shapes().GetAt(0).as<composition::CompositionSpriteShape>().Offset({-left, -top});
+            }
+            if (ink.Width != drawingSize.Width || ink.Height != drawingSize.Height) {
+                drawingSize = ink;
+                drawing.Size({ink.Width, ink.Height});
+            }
+        }
 
         composition::CompositionSpriteShape prepareDrawing() {
             if (!drawing) {
@@ -48,7 +79,7 @@ namespace {
         Size MeasureOverride(Size) { return {0, 0}; }
         Size ArrangeOverride(Size final) {
             if (callbacks.arrange) callbacks.arrange(view, final.Width, final.Height);
-            if (drawing) drawing.Size({final.Width, final.Height});
+            placeDrawing(final);
             return final;
         }
     };
@@ -189,6 +220,7 @@ extern "C" void swiftomniui_winui_path_draw(
                 static_cast<float>(std::max(0.0, height / 2 - inset))), ellipse.put()));
             geometry = ellipse.as<ID2D1Geometry>();
         } else geometry = pathGeometry(commands, count, evenOdd).as<ID2D1Geometry>();
+        bool moved = false;
         if (placement) {
             // Bake the geometry transform before stroking, retaining the authored
             // line width through nonuniform scale, skew and reflection.
@@ -198,9 +230,20 @@ extern "C" void swiftomniui_winui_path_draw(
             winrt::com_ptr<ID2D1TransformedGeometry> transformed;
             winrt::check_hresult(pathFactory()->CreateTransformedGeometry(geometry.get(), &matrix, transformed.put()));
             geometry = transformed.as<ID2D1Geometry>();
+            moved = matrix._11 != 1 || matrix._12 != 0 || matrix._21 != 0 || matrix._22 != 1
+                || matrix._31 != 0 || matrix._32 != 0;
         }
         auto panel = as<controls::Panel>(handle);
-        auto shape = winrt::get_self<PathPanel>(panel.as<xaml::IFrameworkElementOverrides>())->prepareDrawing();
+        auto pathPanel = winrt::get_self<PathPanel>(panel.as<xaml::IFrameworkElementOverrides>());
+        auto shape = pathPanel->prepareDrawing();
+        D2D1_RECT_F bounds{};
+        if (moved && (FAILED(geometry->GetBounds(nullptr, &bounds)) || !std::isfinite(bounds.left)
+            || !std::isfinite(bounds.top) || !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom)
+            || bounds.right < bounds.left || bounds.bottom < bounds.top)) bounds = {};
+        // The figure bounds are not expanded for strokes here. Strokes are
+        // still authored and painted by the same composition sprite.
+        pathPanel->transformedFigure = bounds;
+        pathPanel->placeDrawing({static_cast<float>(width), static_cast<float>(height)});
         shape.Geometry().as<composition::CompositionPathGeometry>().Path(compositionPath(geometry, evenOdd));
     } catch (...) { report("drawing a shape"); }
 }

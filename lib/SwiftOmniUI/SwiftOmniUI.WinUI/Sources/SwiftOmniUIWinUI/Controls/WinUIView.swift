@@ -329,6 +329,7 @@ class WinUIView {
     /// Where the view was last placed, in DIPs of its parent; nil before its first place.
     private(set) var placed: Rect?
     var departureFrame: Rect?
+    var departureSeat: WinUILazyView.DepartureSeat?
 
     /// Geometry committed with the native allocation, distinct from the next
     /// presentation sample waiting for its parent's Arrange.
@@ -401,8 +402,27 @@ class WinUIView {
                 MainActor.assumeIsolated {
                     guard let view = WinUIView.find(number) else { return }
                     if view.placingLayout == nil { view.commitNativeAllocation(width: width, height: height) }
+                    view.nativeFrameChanged()
                 }
             }
+        }
+    }
+
+    private static var nativeFrameReportQueued = false
+
+    /// System controls can be arranged by XAML without entering SOUI's panel
+    /// Arrange callback. SizeChanged is their native allocation notification.
+    /// Coalesce globally across all views in one pass so mounting a batch of
+    /// controls (e.g. a Markdown table or LazyStack row) commits layout once
+    /// instead of repeating full frame settlement per control.
+    private func nativeFrameChanged() {
+        guard !Self.nativeFrameReportQueued, sourceElement?.readsOwnFrame == true else { return }
+        Self.nativeFrameReportQueued = true
+        WinUIDoorbell.afterPass {
+            Self.nativeFrameReportQueued = false
+            guard let host = WinUIRenderer.shared else { return }
+            host.runtime.frames.laidOut()
+            host.commitSettledLayout()
         }
     }
 
@@ -554,8 +574,12 @@ class WinUIView {
         setOpacity(opacity)
     }
 
+    /// Most panels suppress hit testing when disabled. A drawing surface can
+    /// instead take the hit and suppress its own input, like a native control.
+    var retainsHitSurfaceWhenDisabled: Bool { false }
+
     private func updateHitTesting() {
-        swiftomniui_winui_set_hit_testable(presentationHandle, enabled && !ignoresInput)
+        swiftomniui_winui_set_hit_testable(presentationHandle, (enabled || retainsHitSurfaceWhenDisabled) && !ignoresInput)
     }
 
     /// Whether the view lays itself out and writes in its element's direction: a control does; a layout, whose
@@ -747,6 +771,9 @@ class WinUIView {
     /// allocation before Arrange. Stateful native controls keep their own path.
     var cachesIntrinsicMeasurements: Bool { false }
 
+    /// A native template may own the validity of both its native and enclosing intrinsic answers.
+    var retainsIntrinsicSizeAnswers: Bool { true }
+
     private func measureNative(width: Double?, height: Double?, preparing: Bool = false) -> LayoutSize {
         WinUILayoutUpdates.measured(self)
         // Use XAML's single-precision proposal as the cache key. Unknown
@@ -754,7 +781,7 @@ class WinUIView {
         // produced by an unrelated width or height.
         let width = width.map { Double(Float($0)) }
         let height = height.map { Double(Float($0)) }
-        if !preparing, WinUILayoutView.queryingSize > 0 || cachesIntrinsicMeasurements,
+        if retainsIntrinsicSizeAnswers, !preparing, WinUILayoutView.queryingSize > 0 || cachesIntrinsicMeasurements,
            let measured = measuredSizes.first(where: {
                $0.width == width && $0.height == height
            }) {
@@ -790,10 +817,11 @@ class WinUIView {
             // native preparation is stale; arithmetic answers by width remain valid.
             var parent = placingLayout
             while let layout = parent {
-                layout.forgetNativePreparation()
+                layout.intrinsicNativeProbeChangedPreparation()
                 parent = (layout as? WinUIScrollDocument)?.scrollView ?? layout.placingLayout
             }
         }
+        guard retainsIntrinsicSizeAnswers else { return measured }
         measuredSizes.removeAll { $0.width == width && $0.height == height }
         // Only a few proposals are active at a time. Resizing must not retain every width ever visited.
         if measuredSizes.count == 8 { measuredSizes.removeFirst() }
@@ -811,10 +839,10 @@ class WinUIView {
     /// Places the element at `place`, in DIPs of its parent: at once inside a pass, and between passes by asking
     /// the layout for one. Its size is its words' room while its place travels.
     /// Design: docs/design/platforms/winui/layout.md#a-place-between-passes
-    func layout(_ place: Rect) {
+    func layout(_ place: Rect, usingDepartureSeat: Bool = false) {
         var place = place
         if let placementBottom { place.y = placementBottom - place.height }
-        if var frozen = departureFrame {
+        if !usingDepartureSeat, var frozen = departureFrame {
             var ancestor = sourceElement?.parent
             while let element = ancestor {
                 if let view = element.winUI.view {

@@ -1,4 +1,5 @@
 # revision 1.1
 Span: ✅
 Span.background: ✅
+Span.image: not realized
 Span.text: ✅

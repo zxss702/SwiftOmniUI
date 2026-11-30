@@ -68,6 +68,9 @@ public struct NavigationStack: VisualElement, BarElement, PageElement, PageArran
     /// The node this page describes.
     public var node: Node
 
+    private typealias TypedDestinations = [ObjectIdentifier: (Any) -> Node]
+    private var produceTypedPath: ((TypedDestinations) -> [Node])?
+
     /// The node, as every element answers it.
 
     /// A stack over `path`, with `root` under it and `destination` above.
@@ -129,6 +132,14 @@ public struct NavigationStack: VisualElement, BarElement, PageElement, PageArran
         }
     }
 
+    /// Builds a SwiftUI-style root with one or several ordinary views.
+    public init<Route: Hashable, Root: View>(
+        path: Binding<[Route]>,
+        @ViewBuilder root: @escaping () -> Root
+    ) {
+        self.init(path: path, root: { () -> any Page in root() })
+    }
+
     /// A stack whose pushed pages come from the destinations registered on
     /// `root` - SwiftUI's
     /// `NavigationStack(path:) { … .navigationDestination(for:) { … } }`:
@@ -143,6 +154,7 @@ public struct NavigationStack: VisualElement, BarElement, PageElement, PageArran
     /// A `\.dismiss` inside a pushed page backs the stack out of it, and a
     /// route registering no destination pushes an empty page - the stack's
     /// depth still says where it stands.
+    @_disfavoredOverload
     public init<Route: Hashable>(
         path: Binding<[Route]>,
         root: @escaping () -> any Page
@@ -153,7 +165,7 @@ public struct NavigationStack: VisualElement, BarElement, PageElement, PageArran
 
         node = Node(contract: NavigationStackContract.self)
         node.session = links
-        node.producer = {
+        let produce: (TypedDestinations) -> [Node] = { attached in
             let store = Self.links(in: links)
             let (rootNode, declared) = DeclaredDestinations.collect {
                 Self.identified(Node.page(root()), as: Self.rootIdentity)
@@ -161,6 +173,7 @@ public struct NavigationStack: VisualElement, BarElement, PageElement, PageArran
             var children: [Node] = [rootNode]
 
             let destinations = Self.destinations(on: rootNode, plus: declared)
+                .merging(attached) { root, _ in root }
             for (depth, route) in path.wrappedValue.enumerated() {
                 let made = destinations[ObjectIdentifier(Swift.type(of: route))]?(route)
                     ?? EmptyView().node
@@ -184,6 +197,8 @@ public struct NavigationStack: VisualElement, BarElement, PageElement, PageArran
             children.append(contentsOf: store.pushed)
             return children
         }
+        produceTypedPath = produce
+        node.producer = { produce([:]) }
         Self.offersPushes(on: &node, through: links)
 
         // A back gesture past the path's depth drops the item-driven page and
@@ -405,6 +420,24 @@ public struct NavigationStack: VisualElement, BarElement, PageElement, PageArran
 }
 
 extension NavigationStack {
+    /// Registers a destination directly on this stack. The value returned by
+    /// a modifier owns its registrations; independent copies keep their own.
+    public func navigationDestination<D: Hashable, C: View>(
+        for type: D.Type = D.self,
+        @ViewBuilder destination: @escaping (D) -> C
+    ) -> NavigationStack {
+        var copy = self
+        let type = ObjectIdentifier(type)
+        copy.node.destinations[type] = { value in destination(value as! D).node }
+        if let produce = copy.produceTypedPath {
+            let attached = copy.node.destinations
+            copy.node.producer = { produce(attached) }
+        } else {
+            Self.DeclaredDestinations.collecting?.typed[type] = copy.node.destinations[type]
+        }
+        return copy
+    }
+
     /// The colour the bar draws on its background: the navigation title and
     /// the native navigation and toolbar affordances. Destructive actions keep
     /// the platform's warning colour.

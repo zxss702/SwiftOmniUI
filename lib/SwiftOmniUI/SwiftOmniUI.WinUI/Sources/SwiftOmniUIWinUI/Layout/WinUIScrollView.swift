@@ -81,6 +81,8 @@ final class WinUIScrollView: WinUILayoutView {
     private var resolvingPosition = false
     private var watchingPosition = false
     private var waitingForInitialEdge = false
+    private var waitingForDefaultAnchor = false
+    private var layoutWatchInstalled = false
 
     var initialEdge: Edge? { waitingForInitialEdge ? pinnedEdge : nil }
 
@@ -148,14 +150,17 @@ final class WinUIScrollView: WinUILayoutView {
     /// the scroller's own set leaves a view that names no other way with down alone, and a patch that names no
     /// member of this registration never reaches `apply` to say otherwise.
     private var modes = (vertical: Int32(1), horizontal: Int32(0))
+    private var inputDisabled = false
 
     /// The scroller's orientation, padding, bars, where a reader's default
     /// anchor asks it to begin, and an offset the tree moved it to.
     func apply(
         orientation: Axis, padding: EdgeInsets, verticalBar: ScrollIndicatorVisibility,
         horizontalBar: ScrollIndicatorVisibility, defaultAnchor: UnitPoint?, offset: Point?,
-        bounce: ScrollBounceBehavior, bounceAxes: Axis.Set, position: ScrollPositionRequest? = nil
+        bounce: ScrollBounceBehavior, bounceAxes: Axis.Set, position: ScrollPositionRequest? = nil,
+        inputDisabled: Bool = false
     ) {
+        self.inputDisabled = inputDisabled
         let mode: Int32 = bounce == .basedOnSize ? 2 : 1
         modes = (
             vertical: orientation == .horizontal || orientation == .neither ? 0
@@ -167,9 +172,10 @@ final class WinUIScrollView: WinUILayoutView {
             bars = (verticalBar, horizontalBar)
             configure()
         } else {
-            scroller.setModes(vertical: modes.vertical, horizontal: modes.horizontal)
+            scroller.setModes(vertical: modes.vertical, horizontal: modes.horizontal, inputDisabled: inputDisabled)
         }
         if let position, position.revision != appliedPositionRevision {
+            finishDefaultAnchor(consume: false)
             finishReaderDestination()
             if let edge = position.edge {
                 if !anchoredOnce {
@@ -202,11 +208,22 @@ final class WinUIScrollView: WinUILayoutView {
             wrapper.forgetMeasurements()
         }
         document.orientation = orientation
-        if let defaultAnchor { self.defaultAnchor = (defaultAnchor.x, defaultAnchor.y) }
+        self.defaultAnchor = defaultAnchor.map { ($0.x, $0.y) }
+        if waitingForDefaultAnchor && defaultAnchor == nil { finishDefaultAnchor() }
 
         if let target = writtenOffset.written(offset, standing: self.offset, orientation: orientation) {
+            finishDefaultAnchor()
             finishReaderDestination()
             move(to: target)
+        } else if position == nil, !anchoredOnce, !waitingForDefaultAnchor, let defaultAnchor {
+            if defaultAnchor.x == 0 && defaultAnchor.y == 0 {
+                anchoredOnce = true
+            } else {
+                waitingForDefaultAnchor = true
+                document.setOpacity(0)
+                refreshLayoutWatch()
+                WinUIDoorbell.afterPass { [weak self] in self?.resolveDefaultAnchor() }
+            }
         }
     }
 
@@ -282,15 +299,27 @@ final class WinUIScrollView: WinUILayoutView {
         return viewport
     }
 
-    private func schedulePositionResolution() {
-        if !watchingPosition {
-            watchingPosition = true
+    private func refreshLayoutWatch() {
+        let needed = waitingForDefaultAnchor || watchingPosition || readerDestination != nil
+        guard needed != layoutWatchInstalled else { return }
+        layoutWatchInstalled = needed
+        if needed {
             swiftomniui_winui_scroller_watch_layout(scroller.handle, number) { number in
                 MainActor.assumeIsolated {
-                    (WinUIView.find(number) as? WinUIScrollView)?.resolvePositionRequest()
+                    guard let owner = WinUIView.find(number) as? WinUIScrollView else { return }
+                    owner.resolvePositionRequest()
+                    owner.resolveReaderDestination()
+                    owner.resolveDefaultAnchor()
                 }
             }
+        } else {
+            swiftomniui_winui_scroller_watch_layout(scroller.handle, number, nil)
         }
+    }
+
+    private func schedulePositionResolution() {
+        watchingPosition = true
+        refreshLayoutWatch()
         WinUIDoorbell.afterPass { [weak self] in
             self?.resolvePositionRequest()
         }
@@ -299,7 +328,7 @@ final class WinUIScrollView: WinUILayoutView {
     private func stopWatchingPosition() {
         guard watchingPosition else { return }
         watchingPosition = false
-        swiftomniui_winui_scroller_watch_layout(scroller.handle, number, nil)
+        refreshLayoutWatch()
     }
 
     private func cancelPosition() {
@@ -316,13 +345,39 @@ final class WinUIScrollView: WinUILayoutView {
         for proposal in preparedLayoutPlan(in: bounds) { proposal.view?.layout(proposal.place) }
         guard document.padding == document.layoutPadding else { return }
         if let target = writtenOffset.laidOutNow() {
+            finishDefaultAnchor()
             move(to: target)
-        } else if let defaultAnchor, !anchoredOnce {
-            let reach = scroller.standing.reach
-            guard !(defaultAnchor.y == 1 && reach.y <= 0) else { return }
-            anchoredOnce = true
-            move(to: Point(x: defaultAnchor.x * reach.x, y: defaultAnchor.y * reach.y))
         }
+    }
+
+    /// The allocation can occur before ScrollPresenter publishes its range.
+    /// Use its existing extent/layout notification before consuming the anchor.
+    /// Keep the document covered until the first native jump lands.
+    private func resolveDefaultAnchor() {
+        guard waitingForDefaultAnchor, !detached, !held,
+              document.padding == document.layoutPadding else { return }
+        guard let defaultAnchor else { finishDefaultAnchor(); return }
+        var place = [0.0, 0.0]
+        var ready: Int32 = 0
+        swiftomniui_winui_scroller_place_for(
+            scroller.handle, document.handle, defaultAnchor.x, defaultAnchor.y, &ready, &place)
+        guard ready != 0 else { return }
+        let standing = scroller.standing
+        let target = ScrollArithmetic.kept(Point(x: place[0], y: place[1]), reach: standing.reach)
+        if !ScrollArithmetic.differs(target, standing.offset) {
+            finishDefaultAnchor()
+        } else if !swiftomniui_winui_scroller_jump_pending(scroller.handle) {
+            move(to: target)
+        }
+    }
+
+    private func finishDefaultAnchor(consume: Bool = true) {
+        if consume { anchoredOnce = true }
+        guard waitingForDefaultAnchor else { return }
+        waitingForDefaultAnchor = false
+        if !waitingForInitialEdge { document.setOpacity(1) }
+        refreshLayoutWatch()
+        if !detached { onGeometryChanged?() }
     }
 
     private func resolvePositionRequest() {
@@ -406,6 +461,7 @@ final class WinUIScrollView: WinUILayoutView {
         // Suppress binding feedback, not the native position itself. Layout
         // anchoring can change that position while a tree patch is being applied.
         guard !ProgramWrite.isWriting, !waitingForInitialEdge else { return }
+        finishDefaultAnchor()
         cancelPosition()
         movement.userMoved(from: previous, to: standing)
     }
@@ -419,6 +475,7 @@ final class WinUIScrollView: WinUILayoutView {
         lazyInterval = Point(0, 0)
         lazyObservationLead = Point(0, 0)
         if holding {
+            finishDefaultAnchor()
             cancelPosition()
             finishReaderDestination()
             programTarget = nil
@@ -471,8 +528,17 @@ final class WinUIScrollView: WinUILayoutView {
         }
     }
 
-    /// Native ViewChanged offsets can lead the transform exposed by XAML.
-    /// Compare in document coordinates so nested lazy panels share the same lag.
+    /// Native ViewChanged offsets can lead the transform exposed by XAML by
+    /// 1-2 frames during active scrolling. Read that live lead in document
+    /// coordinates so lazy viewports never lag behind the compositor.
+    func liveObservationLead() -> Point {
+        guard held, case .ready(let docRect) = scroller.viewport(of: document) else { return Point(0, 0) }
+        let standing = scroller.standing.offset
+        let dx = standing.x - docRect.x
+        let dy = standing.y - docRect.y
+        return Point(abs(dx) > 0.5 ? dx : 0, abs(dy) > 0.5 ? dy : 0)
+    }
+
     func observationLead(on axis: StackArithmetic.Axis) -> Double {
         axis == .vertical ? lazyObservationLead.y : lazyObservationLead.x
     }
@@ -508,6 +574,7 @@ final class WinUIScrollView: WinUILayoutView {
 
     override func detach() {
         detached = true
+        finishDefaultAnchor()
         stopWatchingPosition()
         finishReaderDestination()
         pendingInsets = nil
@@ -539,16 +606,13 @@ final class WinUIScrollView: WinUILayoutView {
         }
         let lazy = lazyTarget(in: root)
         guard lazy != nil || root.first(id: .manual(name)) != nil else { return false }
+        finishDefaultAnchor()
         cancelPosition()
         readerRoot = root
         readerLazy = lazy?.0
         readerIdentity = lazy?.1
         readerDestination = (name, anchorX, anchorY)
-        swiftomniui_winui_scroller_watch_layout(scroller.handle, number) { number in
-            MainActor.assumeIsolated {
-                (WinUIView.find(number) as? WinUIScrollView)?.resolveReaderDestination()
-            }
-        }
+        refreshLayoutWatch()
         if let (view, identity) = lazy {
             view.requestReaderTarget(identity, anchor: view.axis == .vertical ? anchorY : anchorX)
         }
@@ -564,11 +628,12 @@ final class WinUIScrollView: WinUILayoutView {
         readerRoot = nil
         readerDestination = nil
         readerMove = nil
-        swiftomniui_winui_scroller_watch_layout(scroller.handle, number, nil)
+        refreshLayoutWatch()
     }
 
     /// An explicit native scrollbar request supersedes an unfinished reader jump.
     func cancelReaderDestination() {
+        finishDefaultAnchor()
         finishReaderDestination()
         cancelPosition()
     }
@@ -615,7 +680,7 @@ final class WinUIScrollView: WinUILayoutView {
     private func configure() {
         scroller.set(
             content: document, orientation: orientation, verticalBar: bars.vertical, horizontalBar: bars.horizontal)
-        scroller.setModes(vertical: modes.vertical, horizontal: modes.horizontal)
+        scroller.setModes(vertical: modes.vertical, horizontal: modes.horizontal, inputDisabled: inputDisabled)
     }
 
     /// Scrolls until `descendant` stands where the anchors say: fractions

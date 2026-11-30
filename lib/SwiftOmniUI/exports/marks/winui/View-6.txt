@@ -1,0 +1,107 @@
+# revision 1.1
+ActivityIndicator.tapCount: ✅
+ActivityIndicator.tapGesture: ✅
+Button.canDrag: not realized
+Button.dragStarting: not realized
+Button.dragText: not realized
+Button.dropCompleted: not realized
+Button.frameChanged: ✅
+Button.horizontalAlignment: ✅
+Button.verticalAlignment: ✅
+Canvas.panYChannel: ✅
+CheckBox.allowDrop: not realized
+CheckBox.frameChanged: ✅
+CheckBox.gridColumn: ✅
+CheckBox.gridRow: ✅
+ColorPicker.pinchUpdated: ✅
+DatePicker.panYChannel: ✅
+Ellipse.allowDrop: not realized
+Ellipse.frameChanged: ✅
+Ellipse.gridColumn: ✅
+Ellipse.gridRow: ✅
+Grid.pinchUpdated: ✅
+HStack.canDrag: not realized
+HStack.dragStarting: not realized
+HStack.dragText: not realized
+HStack.dropCompleted: not realized
+HStack.frameChanged: ✅
+HStack.horizontalAlignment: ✅
+HStack.verticalAlignment: ✅
+Image.panYChannel: ✅
+Line.tapCount: ✅
+Line.tapGesture: ✅
+List.allowDrop: not realized
+List.frameChanged: ✅
+List.gridColumn: ✅
+List.gridRow: ✅
+Map.canDrag: not realized
+Map.dragStarting: not realized
+Map.dragText: not realized
+Map.dropCompleted: not realized
+Map.frameChanged: not realized
+Map.horizontalAlignment: not realized
+Map.verticalAlignment: not realized
+Path.allowDrop: not realized
+Path.frameChanged: ✅
+Path.gridColumn: ✅
+Path.gridRow: ✅
+Picker.allowDrop: not realized
+Picker.frameChanged: ✅
+Picker.gridColumn: ✅
+Picker.gridRow: ✅
+Polygon.pinchUpdated: ✅
+Polyline.tapCount: ✅
+Polyline.tapGesture: ✅
+PositionIndicator.canDrag: not realized
+PositionIndicator.dragStarting: not realized
+PositionIndicator.dragText: not realized
+PositionIndicator.dropCompleted: not realized
+PositionIndicator.frameChanged: not realized
+PositionIndicator.horizontalAlignment: not realized
+PositionIndicator.verticalAlignment: not realized
+ProgressBar.panYChannel: ✅
+RadioButton.allowDrop: not realized
+RadioButton.frameChanged: ✅
+RadioButton.gridColumn: ✅
+RadioButton.gridRow: ✅
+Rectangle.pinchUpdated: ✅
+ScrollView.tapCount: ✅
+ScrollView.tapGesture: ✅
+SearchField.canDrag: not realized
+SearchField.dragStarting: not realized
+SearchField.dragText: not realized
+SearchField.dropCompleted: not realized
+SearchField.frameChanged: ✅
+SearchField.horizontalAlignment: ✅
+SearchField.verticalAlignment: ✅
+Slider.panYChannel: ✅
+Stepper.allowDrop: not realized
+Stepper.frameChanged: ✅
+Stepper.gridColumn: ✅
+Stepper.gridRow: ✅
+Switch.pinchUpdated: ✅
+Text.pinchUpdated: ✅
+TextEditor.tapCount: ✅
+TextEditor.tapGesture: ✅
+TextField.canDrag: not realized
+TextField.dragStarting: not realized
+TextField.dragText: not realized
+TextField.dropCompleted: not realized
+TextField.frameChanged: ✅
+TextField.horizontalAlignment: ✅
+TextField.verticalAlignment: ✅
+TimePicker.panYChannel: ✅
+TitleBar.allowDrop: not realized
+TitleBar.frameChanged: not realized
+TitleBar.gridColumn: not realized
+TitleBar.gridRow: not realized
+VStack.pinchUpdated: ✅
+WebView.tapCount: not realized
+WebView.tapGesture: not realized
+ZStack.canDrag: not realized
+ZStack.dragStarting: not realized
+ZStack.dragText: not realized
+ZStack.dropCompleted: not realized
+ZStack.frameChanged: ✅
+ZStack.horizontalAlignment: ✅
+ZStack.verticalAlignment: ✅

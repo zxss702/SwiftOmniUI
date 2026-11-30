@@ -87,17 +87,27 @@ final class WinUIDeferredMenuTests: XCTestCase {
         try onUIThread {
             let style = State(wrappedValue: ButtonStyleKind.plain)
             let host = WinUIRenderer.running {
-                Menu { MenuItem("Item") } label: { Text("Trigger") }.buttonStyle(style.projectedValue)
+                VStack {
+                    Menu { MenuItem("Item") } label: { Text("Bound") }
+                        .buttonStyle(style.projectedValue).id("bound-menu")
+                    Menu { MenuItem("Item") } label: { Text("Explicit") }
+                        .buttonStyle(.plain).id("explicit-menu")
+                }
             }
-            let menu = try XCTUnwrap(host.views(WinUIMenuButtonView.self).first)
-            XCTAssertEqual(Self.read(menu, "background"), "#00000000")
-            XCTAssertEqual(Self.read(menu, "borderThickness"), "0,0,0,0")
-            XCTAssertEqual(Self.read(menu, "padding"), "0,0,0,0")
+            let menu = try XCTUnwrap(host.view(id: .manual("bound-menu")) as? WinUIMenuButtonView)
+            let explicit = try XCTUnwrap(host.view(id: .manual("explicit-menu")) as? WinUIMenuButtonView)
+            let properties = ["background", "borderThickness", "padding"]
+            let plain = ["#00000000", "0,0,0,0", "0,0,0,0"]
+            XCTAssertEqual(properties.map { Self.read(explicit, $0) }, plain, "explicit native plain is the control")
+            XCTAssertEqual(properties.map { Self.read(menu, $0) }, plain, "the initial bound style matches")
             style.wrappedValue = .automatic
             host.settle { Self.read(menu, "borderThickness") != "0,0,0,0" }
             XCTAssertNotEqual(Self.read(menu, "borderThickness"), "0,0,0,0")
             XCTAssertNotEqual(Self.read(menu, "padding"), "0,0,0,0")
-            XCTAssertTrue(host.views(WinUIMenuButtonView.self).first === menu)
+            style.wrappedValue = .plain
+            host.settle { properties.map { Self.read(menu, $0) } == plain }
+            XCTAssertEqual(properties.map { Self.read(menu, $0) }, plain, "changing back reaches the native frame")
+            XCTAssertTrue(host.view(id: .manual("bound-menu")) === menu)
         }
     }
 

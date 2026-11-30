@@ -41,6 +41,8 @@
     private var insertionPredecessor: HostLazySource?
     private var changePredecessor: (source: HostLazySource, extents: LazyExtents, runs: LazyRunExtents, perRun: Int)?
     private var prefetchPlan: (demand: Range<Double>, target: Range<Double>, perRun: Int, grid: Bool)?
+    /// Opt in to a physical window on both sides of demand, prioritizing this direction.
+    public var physicalPrefetchDirection: FloatingPointSign?
     private var prefetchInvalidated = false
     private var lastPerRun = 1
     private var gridSections: Set<String> = []
@@ -354,18 +356,22 @@
                     break
                 }
             }
-            // Keep surviving native seats within this window attached while
-            // learning an inserted row's size. A partial fill must not briefly
-            // evict a focused control and recreate it on the following fill.
+            let preserveRange = retaining.map {
+                prefetchRequestedRange(demand: demand ?? span, target: $0, perRun: perRun, grid: grid)
+            } ?? requested
+            // Keep surviving native seats within this window (and its retained
+            // resting buffer) attached while learning an inserted row's size.
+            // A partial fill or offscreen append must not briefly evict a
+            // focused control or resting-buffer row and recreate it on the next pass.
             for child in element.children {
                 guard case .manual(let identity) = child.id,
                       let place = position(of: child.lazyIdentity ?? identity),
-                      requested.contains(place) else { continue }
+                      preserveRange.contains(place) else { continue }
                 let run = grid ? runs.location(of: place).run : place
                 let start = grid ? runs.start(of: run, items: identities.count) : place
                 let end = grid ? runs.start(of: run + 1, items: identities.count) : place + 1
-                lower = min(lower, max(requested.lowerBound, start))
-                upper = max(upper, min(requested.upperBound, end))
+                lower = min(lower, max(preserveRange.lowerBound, start))
+                upper = max(upper, min(preserveRange.upperBound, end))
             }
             needsMeasurement = lower > requested.lowerBound || upper < requested.upperBound
             if includesNeighbours, let retaining, lower < upper {
@@ -383,7 +389,59 @@
             }
         }
         if prefetch, !measureBeforeExpanding {
-            let visible = requestedRange(in: demand ?? span, perRun: perRun, grid: grid)
+            let visibleSpanRange = requestedRange(in: span, perRun: perRun, grid: grid)
+            var visible = requestedRange(in: demand ?? span, perRun: perRun, grid: grid)
+            // Never burst-build a screenful of UNMEASURED speculative rows beyond
+            // the visible span using the 44-DIP estimate (e.g. 7 tall Markdown
+            // tables = 400ms UI freeze). Only apply when `demand` overlaps `span`
+            // (continuous scroll lookahead), never to a disjoint jump destination.
+            let overlapsSpan = !visibleSpanRange.isEmpty
+                && visible.lowerBound < visibleSpanRange.upperBound
+                && visibleSpanRange.lowerBound < visible.upperBound
+            if physicalPrefetchDirection != nil, !visible.isEmpty, overlapsSpan, visible != visibleSpanRange {
+                let forward = visible.upperBound > visibleSpanRange.upperBound
+                let observed = nearbyMeasuredRunExtent(perRun: perRun, grid: grid, forward: forward,
+                                                       visible: visibleSpanRange)
+                let maxUnknown = observed >= 80 ? 1 : max(1, min(4, Int((max(0, prefetchStepDistance) / observed).rounded(.up))))
+                if visible.upperBound > visibleSpanRange.upperBound {
+                    let firstSpec = grid ? runs.location(of: visibleSpanRange.upperBound).run : visibleSpanRange.upperBound
+                    let lastSpec = grid ? runs.location(of: visible.upperBound - 1).run : visible.upperBound - 1
+                    var remaining = maxUnknown
+                    if firstSpec <= lastSpec {
+                        for run in firstSpec...lastSpec {
+                            let known = grid ? runs.hasMeasurement(for: run)
+                                : extents.hasMeasurement(for: identities[run])
+                            if !known {
+                                remaining -= 1
+                                if remaining == 0 {
+                                    let cap = grid ? runs.start(of: run + 1, items: identities.count) : run + 1
+                                    visible = visible.lowerBound..<min(visible.upperBound, cap)
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+                if visible.lowerBound < visibleSpanRange.lowerBound {
+                    let firstSpec = grid ? runs.location(of: visible.lowerBound).run : visible.lowerBound
+                    let lastSpec = grid ? runs.location(of: visibleSpanRange.lowerBound - 1).run : visibleSpanRange.lowerBound - 1
+                    var remaining = maxUnknown
+                    if firstSpec <= lastSpec {
+                        for run in stride(from: lastSpec, through: firstSpec, by: -1) {
+                            let known = grid ? runs.hasMeasurement(for: run)
+                                : extents.hasMeasurement(for: identities[run])
+                            if !known {
+                                remaining -= 1
+                                if remaining == 0 {
+                                    let cap = grid ? runs.start(of: run, items: identities.count) : run
+                                    visible = max(visible.lowerBound, cap)..<visible.upperBound
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let target = !wanted.isEmpty && lower < upper
                 ? prefetchRequestedRange(demand: demand ?? span, target: realize,
                                          perRun: perRun, grid: grid) : 0..<0
@@ -451,6 +509,7 @@
     private func prefetchRequestedRange(demand: Range<Double>, target: Range<Double>,
                                         perRun: Int, grid: Bool) -> Range<Int> {
         let estimated = requestedRange(in: target, perRun: perRun, grid: grid)
+        if physicalPrefetchDirection != nil { return estimated }
         // A learned extent index already converts the physical prediction to
         // rows. Replacing those measured extents with a median row count can
         // cross an entire tall Markdown table and build several more tables
@@ -539,7 +598,14 @@
         guard lower < upper else { prefetchPlan = nil; return false }
         // Keep pace with incoming content, not the entire latency-based target.
         // This is a distance bound, independent of whether geometry is cached.
-        let forward = plan.target.upperBound > plan.demand.upperBound
+        let forward: Bool
+        if let direction = physicalPrefetchDirection {
+            // Finish the preferred edge first, then fill the opposite edge.
+            forward = upper < target.upperBound && (direction == .plus || lower == target.lowerBound)
+        } else {
+            // Warm the trailing (forward) resting buffer first, then the leading edge.
+            forward = upper < target.upperBound
+        }
         let distance = max(0, prefetchStepDistance)
         let extent = nearbyMeasuredRunExtent(perRun: plan.perRun, grid: plan.grid, forward: forward)
         let batch = max(1, predictedRuns(for: distance, extent: extent, perRun: plan.perRun))

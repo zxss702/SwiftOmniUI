@@ -129,7 +129,7 @@ extension Differ {
     }
 
     @inline(never)
-    private func expandElement(_ pass: inout ElementPass) -> Bool {
+    private func expandElement(_ pass: inout ElementPass, opensModifierContent: Bool = false) -> Bool {
         let (id, rendered, forced) = (pass.id, pass.rendered, pass.forced)
         var node = pass.node
 
@@ -427,7 +427,9 @@ extension Differ {
         }
 
         // An aim on the root of a composed view's content is the same element.
-        if let inner = node.aim, inner !== written {
+        // Opening a modifier shell only discovers its child: that child will
+        // claim its own aim when reconciled, under its real identity.
+        if !opensModifierContent, let inner = node.aim, inner !== written {
             inner.attach(id, walk: walkStamp)
         }
 
@@ -575,7 +577,7 @@ extension Differ {
                 subPass.seen = pass.seen
                 subPass.inputIsEnabled = pass.inputIsEnabled
                 subPass.session = pass.session
-                _ = expandElement(&subPass)
+                _ = expandElement(&subPass, opensModifierContent: true)
                 pass.views.append(contentsOf: subPass.views)
                 pass.pushed += subPass.pushed
                 pass.entered += subPass.entered

@@ -20,7 +20,25 @@ namespace swiftomniui {
             Tag(winrt::box_value(L"columnAcrylic"));
             IsHitTestVisible(false);
             UseLayoutRounding(false);
-            Unloaded([this](auto const &, auto const &) { clear(); });
+            Loaded(guarded("loading a column material", [this](auto const &, auto const &) {
+                refreshAfterLoad();
+            }));
+            Unloaded(guarded("unloading a column material", [this](auto const &, auto const &) {
+                // Moving a retained column can deliver the old slot's Unloaded
+                // after the new slot's Loaded. Never clear the live new scene.
+                if (auto attached = loadedInOwner()) scheduleAcrylicMaterialCommit(attached);
+                else clear();
+            }));
+        }
+        xaml::FrameworkElement loadedInOwner() {
+            IInspectable projected = *this;
+            auto self = projected.as<xaml::FrameworkElement>();
+            auto owner = nativeOwner.get();
+            if (!owner || !self.IsLoaded() || xaml::Media::VisualTreeHelper::GetParent(self) != owner) return nullptr;
+            return self;
+        }
+        void refreshAfterLoad() {
+            if (auto attached = loadedInOwner()) scheduleAcrylicMaterialCommit(attached);
         }
         void clear() {
             material.reset(); drawing.clear();
@@ -33,8 +51,20 @@ namespace swiftomniui {
             auto self = projected.as<xaml::FrameworkElement>();
             material.source(source);
             auto size = self.ActualSize();
-            if (!self.IsLoaded() || size.x <= 0 || size.y <= 0) return;
-            material.resolve(self);
+            if (size.x <= 0 || size.y <= 0) return;
+            if (self.IsLoaded()) {
+                material.resolve(self);
+            } else {
+                // Layout can size a newly mounted layer before XAML delivers
+                // its Loaded event. The live native column already owns this
+                // backdrop; do not leave its first presented frame without it.
+                auto owner = nativeOwner.get();
+                auto xamlRoot = self.XamlRoot();
+                if (!owner || !owner.IsLoaded() || !source || !source.IsLoaded() || !xamlRoot
+                    || owner.XamlRoot() != xamlRoot || source.XamlRoot() != xamlRoot
+                    || xaml::Media::VisualTreeHelper::GetParent(self) != owner) return;
+                material.resolve(owner);
+            }
             auto scope = material.scene();
             std::vector<AcrylicBand> regions;
             if (scope) {
@@ -137,8 +167,10 @@ namespace swiftomniui {
                     std::vector<ChromeMaterialRegion> chrome;
                     auto append = [&](xaml::FrameworkElement const &element) {
                         if (!element.IsLoaded() || element.Visibility() != xaml::Visibility::Visible) return;
-                        auto visible = element.Resources().TryLookup(winrt::box_value(L"safeBarAcrylic"));
-                        if (visible && !winrt::unbox_value<bool>(visible)) return;
+                        auto resources = element.Resources();
+                        auto key = winrt::box_value(L"safeBarAcrylic");
+                        // An unset private override means the default, not a missing XAML resource.
+                        if (resources.HasKey(key) && !winrt::unbox_value<bool>(resources.Lookup(key))) return;
                         const auto mode = element.try_as<controls::TitleBar>()
                             ? acrylicTitleBarMode(element) : AcrylicChromeMode::safeBar;
                         if (mode == AcrylicChromeMode::hidden) return;

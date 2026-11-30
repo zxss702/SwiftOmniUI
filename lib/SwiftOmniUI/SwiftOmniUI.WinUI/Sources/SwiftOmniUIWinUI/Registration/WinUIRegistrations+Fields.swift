@@ -30,6 +30,7 @@ extension WinUIRegistrations {
         }, members: { editor in
             editor.applies(wordMembers) { view, values in applyWords(view, values) }
             editor.applies(boxMembers) { view, values in applyBox(view, values) }
+            editor.property(PaddingElementContract.contentPadding) { view, padding in view.setPadding(padding) }
             editor.property(TextEditorContract.growsWithText) { view, grows in view.growsWithText = grows ?? false }
             editor.property(TextEditorContract.pasteTextTransform) { view, id in
                 view.pasteTextTransform = id.flatMap { TextEditorPasteTransforms.resolve($0) }

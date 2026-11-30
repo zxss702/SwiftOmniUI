@@ -8,6 +8,7 @@
 // ask.
 // Design: docs/design/platforms/winui/relay.md#what-a-test-reads
 
+#include "AcrylicSurface.h"
 #include "Figure.h"
 #include "CompositionClips.h"
 
@@ -21,6 +22,7 @@
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Text.h>
 #include <winrt/Microsoft.UI.Composition.h>
+#include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
 #include <winrt/Microsoft.UI.Xaml.Hosting.h>
@@ -125,6 +127,22 @@ namespace {
         auto text = wordsOf(object);
         auto control = object.try_as<controls::Control>();
         if (!text && !control) return std::nullopt;
+        if (what == "nativeLineHeightMultiple" || what == "nativeLineSpacing") {
+            auto border = object.try_as<controls::Border>();
+            if (!border || !text) return std::nullopt;
+            auto natural = swiftomniui_winui_text_natural_line_height(
+                reinterpret_cast<SwiftOmniUIObjectRef>(winrt::get_abi(object)));
+            if (natural <= 0) return std::nullopt;
+            auto rich = border.Child().try_as<controls::RichTextBlock>();
+            const auto advance = rich ? rich.LineHeight() : text.LineHeight();
+            // The measurement adapter keeps an unspaced line box separately
+            // when it applies additive spacing. Read the live native advance,
+            // not the adapter's requested (possibly inactive) multiline value.
+            auto base = border.Resources().TryLookup(winrt::box_value(L"SwiftOmniUITextSingleLineHeight"));
+            auto unspaced = base ? winrt::unbox_value<double>(base) : advance;
+            if (what == "nativeLineHeightMultiple") return number((unspaced > 0 ? unspaced : natural) / natural);
+            return number(base && advance > 0 ? advance - (unspaced > 0 ? unspaced : natural) : 0);
+        }
         if (what == "fontSize") return number(text ? text.FontSize() : control.FontSize());
         if (what == "fontWeight") return number(text ? text.FontWeight().Weight : control.FontWeight().Weight);
         if (what == "italic") {
@@ -195,6 +213,16 @@ namespace {
         if (!box) return std::nullopt;
         if (what == "password") return "0";
         if (what == "placeholder") return narrow(box.PlaceholderText());
+        if (what == "textFieldStyle") {
+            // Read the effective native chrome, not which style was requested.
+            // Automatic shares the plain appearance on this host.
+            const auto border = box.BorderThickness();
+            if (border.Left == 0 && border.Top == 0 && border.Right == 0 && border.Bottom == 0)
+                return "1";
+            const auto radius = box.CornerRadius();
+            return radius.TopLeft > 0 || radius.TopRight > 0 || radius.BottomLeft > 0 || radius.BottomRight > 0
+                ? "2" : "3";
+        }
         if (what == "placeholderForeground") return colour(box.PlaceholderForeground());
         if (what == "maxLength") return number(box.MaxLength());
         if (what == "textAlignment") return number(static_cast<int32_t>(box.TextAlignment()));
@@ -277,6 +305,40 @@ namespace {
         if (what == "paneToggle") return flag(bar.IsPaneToggleButtonVisible());
         if (what == "background") return colour(bar.Background());
         if (what == "foreground") return colour(bar.Foreground());
+        if (what == "toolbarSpacerSurface") {
+            // The conformance specimen owns one spacer bracketed by two actual primary actions.
+            // Read only the native collections and arranged rectangles, never the requested placement.
+            auto actions = bar.RightHeader().as<controls::StackPanel>().Children().GetAt(0).as<controls::CommandBar>();
+            auto primary = actions.PrimaryCommands();
+            auto secondary = actions.SecondaryCommands();
+            if (primary.Size() < 2 || primary.Size() > 3) return "";
+            auto before = primary.GetAt(0).try_as<xaml::FrameworkElement>();
+            auto after = primary.GetAt(primary.Size() - 1).try_as<xaml::FrameworkElement>();
+            if (!before || !after || !before.IsLoaded() || !after.IsLoaded() ||
+                before.ActualWidth() <= 0 || after.ActualWidth() <= 0 ||
+                !commandOf(primary.GetAt(0)) || !commandOf(primary.GetAt(primary.Size() - 1))) return "";
+            auto bounds = [](xaml::FrameworkElement const &view) {
+                return view.TransformToVisual(nullptr).TransformBounds(
+                    {0, 0, static_cast<float>(view.ActualWidth()), static_cast<float>(view.ActualHeight())});
+            };
+            auto first = bounds(before), last = bounds(after);
+            auto gap = std::max(first.X, last.X) - std::min(first.X + first.Width, last.X + last.Width);
+            controls::AppBarSeparator inOverflow{nullptr};
+            for (auto const &command : secondary) {
+                if (auto separator = command.try_as<controls::AppBarSeparator>()) {
+                    if (inOverflow) return "";
+                    inOverflow = separator;
+                }
+            }
+            if (primary.Size() == 2) {
+                if (std::abs(gap) > 0.05) return "";
+                return inOverflow && inOverflow.IsInOverflow() ? "overflow" : !inOverflow ? "none" : "";
+            }
+            auto separator = primary.GetAt(1).try_as<controls::AppBarSeparator>();
+            if (!separator || inOverflow || separator.IsInOverflow() || !separator.IsLoaded()
+                || separator.ActualWidth() <= 0 || std::abs(gap - bounds(separator).Width) > 0.05) return "";
+            return "primary";
+        }
         if (what == "actions") {
             auto actions = bar.RightHeader().as<controls::StackPanel>().Children().GetAt(0).as<controls::CommandBar>();
             auto listed = [](auto const &commands) {
@@ -365,6 +427,23 @@ namespace {
             return flag(settings::XamlOptionalChanges::IsChangeEnabled(settings::XamlChangeId::OptimizeApplyStyles));
         if (what == "xaml.deferContextFlyoutInit")
             return flag(settings::XamlOptionalChanges::IsChangeEnabled(settings::XamlChangeId::DeferContextFlyoutInit));
+        if (what == "viewportMaterialTint") {
+            auto viewport = object.try_as<xaml::FrameworkElement>();
+            if (!viewport) return std::nullopt;
+            auto opacity = viewportMaterialTint(viewport);
+            if (!opacity) return std::nullopt;
+            return number(opacity->first) + ";" + number(opacity->second);
+        }
+        if (what == "textSelection") {
+            auto border = object.try_as<controls::Border>();
+            if (!border) return std::nullopt;
+            auto child = border.Child();
+            if (auto words = child.try_as<controls::RichTextBlock>())
+                return std::string("rich,") + flag(words.IsTextSelectionEnabled());
+            if (auto words = child.try_as<controls::TextBlock>())
+                return std::string("plain,") + flag(words.IsTextSelectionEnabled());
+            return std::nullopt;
+        }
         if (what == "tint") return tint(object);
         if (what == "scope") return scope(object);
         if (auto bar = object.try_as<controls::TitleBar>()) return chrome(bar, what);
@@ -390,6 +469,12 @@ namespace {
                 auto chosen = tabs.SelectedItem() && tabs.Items().IndexOf(tabs.SelectedItem(), index);
                 return number(chosen ? static_cast<double>(index) : -1);
             }
+        }
+        if (what == "symbolForeground") {
+            auto element = object.try_as<xaml::DependencyObject>();
+            if (auto glyph = element ? first<controls::FontIcon>(element) : nullptr)
+                return colour(glyph.Foreground());
+            return std::nullopt;
         }
         if (auto found = font(object, what)) return found;
         if (auto text = wordsOf(object)) {
@@ -440,11 +525,106 @@ namespace {
         if (auto picker = object.try_as<controls::TimePicker>(); picker && what == "clock") {
             return narrow(picker.ClockIdentifier());
         }
+        if (auto scroller = object.try_as<controls::ScrollView>()) {
+            if (what == "scrollInputDisabled") {
+                using Mode = controls::ScrollingScrollMode;
+                using Input = controls::ScrollingInputKinds;
+                auto ignored = Input::Touch | Input::Pen | Input::MouseWheel | Input::Keyboard | Input::Gamepad;
+                return flag(scroller.VerticalScrollMode() == Mode::Disabled &&
+                            scroller.HorizontalScrollMode() == Mode::Disabled &&
+                            (scroller.IgnoredInputKinds() & ignored) == ignored);
+            }
+            if (what == "scrollComputedModes") {
+                using Mode = controls::ScrollingScrollMode;
+                auto presenter = scroller.ScrollPresenter();
+                if (!presenter || !presenter.IsLoaded()) return "";
+                return flag(presenter.ComputedHorizontalScrollMode() == Mode::Enabled) +
+                       flag(presenter.ComputedVerticalScrollMode() == Mode::Enabled);
+            }
+            if (what == "scrollContentOrientation") {
+                using Orientation = controls::ScrollingContentOrientation;
+                switch (scroller.ContentOrientation()) {
+                    case Orientation::Vertical: return "vertical";
+                    case Orientation::Horizontal: return "horizontal";
+                    case Orientation::Both: return "both";
+                    case Orientation::None: return "neither";
+                }
+            }
+            if (what == "scrollViewVerticalBar" || what == "scrollViewHorizontalBar") {
+                auto visibility = what == "scrollViewVerticalBar" ? scroller.VerticalScrollBarVisibility()
+                                                                  : scroller.HorizontalScrollBarVisibility();
+                switch (visibility) {
+                    case controls::ScrollingScrollBarVisibility::Auto: return "automatic";
+                    case controls::ScrollingScrollBarVisibility::Visible: return "visible";
+                    case controls::ScrollingScrollBarVisibility::Hidden: return "hidden";
+                }
+            }
+        }
         if (auto scroller = object.try_as<controls::ScrollViewer>()) {
             if (what == "verticalBar") return number(static_cast<int32_t>(scroller.VerticalScrollBarVisibility()));
             if (what == "horizontalBar") return number(static_cast<int32_t>(scroller.HorizontalScrollBarVisibility()));
             if (what == "verticalMode") return number(static_cast<int32_t>(scroller.VerticalScrollMode()));
             if (what == "horizontalMode") return number(static_cast<int32_t>(scroller.HorizontalScrollMode()));
+        }
+        if (what == "menuChevronVisible") {
+            if (auto button = object.try_as<controls::Button>()) {
+                if (auto face = button.Content().try_as<controls::Grid>()) {
+                    auto children = face.Children();
+                    if (children.Size() > 0) {
+                        auto last = children.GetAt(children.Size() - 1);
+                        if (auto chevron = last.try_as<controls::TextBlock>();
+                            chevron && chevron.Text() == L"\uE70D" && controls::Grid::GetColumn(chevron) == 1) {
+                            return flag(chevron.Visibility() == xaml::Visibility::Visible);
+                        }
+                    }
+                }
+            }
+        }
+        if (what.starts_with("buttonIcon")) {
+            auto button = object.try_as<controls::Primitives::ToggleButton>();
+            return button ? buttonPictureFact(button, what) : "";
+        }
+        if (what == "buttonChrome") {
+            auto button = object.try_as<controls::Primitives::ToggleButton>();
+            if (!button) return "";
+            auto visible = [](media::Brush const &brush) -> std::optional<bool> {
+                if (!brush || brush.Opacity() <= 0) return false;
+                if (auto solid = brush.try_as<media::SolidColorBrush>()) return solid.Color().A != 0;
+                if (auto gradient = brush.try_as<media::LinearGradientBrush>()) {
+                    for (auto const &stop : gradient.GradientStops())
+                        if (stop.Color().A != 0) return true;
+                    return false;
+                }
+                return std::nullopt;
+            };
+            auto fill = visible(button.Background());
+            auto border = button.BorderThickness();
+            bool hasThickness = border.Left > 0 || border.Top > 0 || border.Right > 0 || border.Bottom > 0;
+            auto outline = hasThickness ? visible(button.BorderBrush()) : std::optional<bool>{false};
+            if (!fill || !outline) return "";
+            return std::string{*fill ? '1' : '0', *outline ? '1' : '0'};
+        }
+        if (what == "buttonShortcut") {
+            auto button = object.try_as<controls::Primitives::ToggleButton>();
+            return button ? registeredButtonShortcut(button) : "";
+        }
+        if (what == "buttonCheck") {
+            auto button = object.try_as<controls::Primitives::ToggleButton>();
+            if (!button || !winrt::unbox_value_or<bool>(button.Tag(), false)) return "";
+            auto checked = button.IsChecked();
+            return checked ? flag(checked.Value()) : "";
+        }
+        if (what == "listStyle") {
+            auto list = object.try_as<controls::ItemsView>();
+            if (!list) return "";
+            auto background = list.ReadLocalValue(controls::Control::BackgroundProperty());
+            if (background == xaml::DependencyProperty::UnsetValue()) return "0";
+            auto layer = xaml::Application::Current().Resources().TryLookup(
+                winrt::box_value(L"LayerFillColorDefaultBrush"));
+            if (layer && background == layer) return "2";
+            if (auto plain = background.try_as<xaml::Media::SolidColorBrush>(); plain && plain.Color().A == 0)
+                return "1";
+            return "";
         }
         if (auto control = object.try_as<controls::Control>()) {
             if (what == "background") return colour(control.Background());
@@ -464,10 +644,33 @@ namespace {
             if (what == "automationName") return narrow(xaml::Automation::AutomationProperties::GetName(metOf(object)));
             if (what == "flowDirection") return number(static_cast<int32_t>(element.FlowDirection()));
             if (what == "hitTestable") return flag(element.IsHitTestVisible());
+            if (what == "pointerStyle") {
+                using winrt::Microsoft::UI::Input::InputSystemCursor;
+                using winrt::Microsoft::UI::Input::InputSystemCursorShape;
+                if (!element.IsLoaded()) return std::nullopt;
+                auto target = element.try_as<xaml::IUIElementProtected>();
+                if (!target) return std::nullopt;
+                auto cursor = target.ProtectedCursor().try_as<InputSystemCursor>();
+                if (!cursor) return std::nullopt;
+                // These are the native cursor's standard shapes, not the
+                // Swift-authored style token in the element's resources.
+                switch (cursor.CursorShape()) {
+                case InputSystemCursorShape::Arrow: return number(0);
+                case InputSystemCursorShape::IBeam: return number(1);
+                case InputSystemCursorShape::Hand: return number(4);
+                case InputSystemCursorShape::UniversalNo: return number(9);
+                case InputSystemCursorShape::Cross: return number(10);
+                case InputSystemCursorShape::SizeWestEast: return number(12);
+                case InputSystemCursorShape::SizeNorthSouth: return number(13);
+                case InputSystemCursorShape::SizeNorthwestSoutheast: return number(14);
+                default: return std::nullopt;
+                }
+            }
             if (what == "zIndex") return number(controls::Canvas::GetZIndex(element));
             if (what == "clipped") {
                 return flag(static_cast<bool>(element.Clip()) || static_cast<bool>(elementCompositionClip(element)));
             }
+            if (what == "scrollAnchorCandidate") return flag(element.CanBeScrollAnchor());
             if (what == "alphaMasked") {
                 auto output = xaml::Hosting::ElementCompositionPreview::GetElementChildVisual(element)
                     .try_as<winrt::Microsoft::UI::Composition::SpriteVisual>();
@@ -491,6 +694,16 @@ namespace {
             if (auto dialog = popup.Child().try_as<controls::ContentDialog>()) return dialog;
         return nullptr;
     }
+}
+
+extern "C" SwiftOmniUIObjectRef swiftomniui_winui_active_text_identity(SwiftOmniUIObjectRef handle) {
+    try {
+        auto child = borrow<controls::Border>(handle).Child();
+        // Pin the projection: comparing an address after releasing its COM reference need not survive a tear-off.
+        if (child.try_as<controls::RichTextBlock>() || child.try_as<controls::TextBlock>())
+            return reinterpret_cast<SwiftOmniUIObjectRef>(child.as<::IUnknown>().detach());
+    } catch (...) { report("reading the active native text child"); }
+    return nullptr;
 }
 
 extern "C" int32_t swiftomniui_winui_read(SwiftOmniUIObjectRef handle, char const *what, char *utf8, int32_t capacity) {

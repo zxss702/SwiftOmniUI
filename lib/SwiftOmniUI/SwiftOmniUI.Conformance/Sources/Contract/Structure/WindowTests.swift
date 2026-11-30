@@ -88,6 +88,10 @@
             holds(WindowSceneContract.isMaximizable, false, then: true) { $0.isMaximizable = $1 },
             holds(WindowSceneContract.isMinimizable, false, then: true) { $0.isMinimizable = $1 },
             holds(WindowSceneContract.isTranslucent, true, then: false) { $0.isTranslucent = $1 },
+            holdsOverlay(WindowSceneContract.alwaysOnTop, .alwaysOnTop),
+            holdsOverlay(WindowSceneContract.excludesFromCapture, .excludesFromCapture),
+            holdsOverlay(WindowSceneContract.ignoresMouseEvents, .ignoresMouseEvents),
+            holdsOverlay(WindowSceneContract.isTransparent, .isTransparent),
             holds(WindowSceneContract.screenFrame, Rect(0, 0, 1920, 1080), then: Rect(1920, 0, 2560, 1440)) {
                 $0.screenFrame = $1
             },
@@ -132,21 +136,49 @@
                 let first = try s.element(ofType: WindowSceneContract.nodeType)
                 try s.perform(.bringToFront, on: first)
                 try s.settle { try s.held(VisualElementContract.isVisible, on: note) == true }
+                s.expect(try s.held(VisualElementContract.isVisible, on: note), true, "its scene is initially in front")
 
                 try s.perform(.activate, on: s.element("another"))
                 s.settle { s.elements(ofType: SceneContract.nodeType).count == 2 }
                 guard let second = s.elements(ofType: WindowSceneContract.nodeType)
                     .first(where: { $0.enclosing(type: .scene) !== note.enclosing(type: .scene) })
                 else { return s.fail("no second scene") }
-                try s.perform(.bringToFront, on: second)
-                try s.settle { try s.held(VisualElementContract.isVisible, on: note) == false }
-                s.expect(try s.held(VisualElementContract.isVisible, on: note), false, "another scene in front")
+                try s.driver.withFixtureWindowPhases(for: [first, second, note]) {
+                    try s.perform(.bringToFront, on: second)
+                    try s.settle { try s.held(VisualElementContract.isVisible, on: note) == false }
+                    s.expect(try s.held(VisualElementContract.isVisible, on: note), false, "another scene in front")
 
-                try s.perform(.bringToFront, on: first)
-                try s.settle { try s.held(VisualElementContract.isVisible, on: note) == true }
-                s.expect(try s.held(VisualElementContract.isVisible, on: note), true, "its scene in front again")
+                    try s.perform(.bringToFront, on: first)
+                    try s.settle { try s.held(VisualElementContract.isVisible, on: note) == true }
+                    s.expect(try s.held(VisualElementContract.isVisible, on: note), true, "its scene in front again")
+                    s.expect(s.elements(ofType: WindowSceneContract.nodeType).contains { $0 === note }, true,
+                             "the same note window returns")
+                }
             },
         ]
+    }
+
+    private static func holdsOverlay(_ member: ElementProperty<WindowSceneContract, Bool>,
+                                     _ trait: TestedOverlayTrait) -> ConformanceCase {
+        ConformanceCase("WindowScene.\(member.name).holdsTheNativeOverlayTrait", proves: [
+            Covered(member),
+        ], needs: [Covered(ButtonContract.clicked)]) { s in
+            let enabled = State(wrappedValue: false)
+            try s.start(application: { OverlayTraitApplication(enabled: enabled, trait: trait) })
+            try s.perform(.activate, on: s.element("open-overlay"))
+            s.settle { s.elements(ofType: WindowSceneContract.nodeType).count == 2 }
+            let windows = s.elements(ofType: WindowSceneContract.nodeType)
+            guard windows.count == 2 else { return s.fail("one control window and one owned test target") }
+            let target = windows[1]
+            try s.settle { try s.held(VisualElementContract.isVisible, on: target) == true }
+            s.expect(try s.held(VisualElementContract.isVisible, on: target), true, "native target is visible")
+            s.expect(try s.held(member, on: target), false, "ordinary native behavior before the trait")
+            for wanted in [true, false] {
+                try s.perform(.activate, on: s.element("change-overlay"))
+                try s.settle { try s.held(member, on: target) == wanted }
+                s.expect(try s.held(member, on: target), wanted, "the actual target takes the authored trait")
+            }
+        }
     }
 
     /// `member` of the window holds what its session writes, and what the tree changes it to.
@@ -169,6 +201,55 @@
             try s.perform(.activate, on: s.element("change"))
             try s.settle { try s.held(member, on: window) == second }
             s.expect(try s.held(member, on: window), second, "what the tree changed it to")
+        }
+    }
+}
+
+private enum TestedOverlayTrait: Equatable, Sendable {
+    case alwaysOnTop, excludesFromCapture, ignoresMouseEvents, isTransparent
+}
+
+private struct OverlayTraitApplication: App {
+    let enabled: State<Bool>
+    let trait: TestedOverlayTrait
+    init() { self.init(enabled: State(wrappedValue: false), trait: .alwaysOnTop) }
+
+    init(enabled: State<Bool>, trait: TestedOverlayTrait) {
+        self.enabled = enabled
+        self.trait = trait
+    }
+
+    var body: some Scene { OverlayTraitScene(enabled: enabled, trait: trait) }
+}
+
+private struct OverlayTraitScene: Scene {
+    static let target = WindowType("conformance.overlay-trait")
+    let enabled: State<Bool>
+    let trait: TestedOverlayTrait
+
+    var windows: Windows {
+        let active = enabled.wrappedValue
+        return Windows {
+            WindowGroup(Self.target) { Window { Text("Overlay trait target") } }
+                .alwaysOnTop(active && trait == .alwaysOnTop)
+                .excludesFromCapture(active && trait == .excludesFromCapture)
+                .ignoresMouseEvents(active && trait == .ignoresMouseEvents)
+                .isTransparent(active && trait == .isTransparent)
+        } main: {
+            Window { OverlayTraitControls(enabled: enabled) }
+        }
+    }
+}
+
+private struct OverlayTraitControls: View {
+    let enabled: State<Bool>
+    @Environment private var scene: SceneSession
+
+    var body: some View {
+        let (enabled, scene) = (self.enabled, self.scene)
+        return VStack {
+            Button("Open target").onClicked { try await scene.openWindow(OverlayTraitScene.target) }.id("open-overlay")
+            Button("Change trait").onClicked { enabled.wrappedValue.toggle() }.id("change-overlay")
         }
     }
 }

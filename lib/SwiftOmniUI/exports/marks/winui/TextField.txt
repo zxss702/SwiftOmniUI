@@ -7,3 +7,4 @@ TextField.showsClearButton: not realized
 TextField.submitLabel: not realized
 TextField.submitted: cannot submit on TextField - WinUI raises a text box's KeyDown only from the keyboard; Enter is walked on HelloWorld's field
 TextField.text: ◐ waits on TextField.isPassword
+TextField.textFieldStyle: ✅

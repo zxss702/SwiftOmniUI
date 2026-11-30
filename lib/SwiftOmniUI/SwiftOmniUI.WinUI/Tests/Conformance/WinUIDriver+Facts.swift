@@ -28,6 +28,54 @@ extension WinUIDriver {
         return swiftomniui_winui_focused(view.handle)
     }
 
+    func buttonShortcutMatches(_ shortcut: KeyboardShortcut, on button: MountedElement) throws -> Bool? {
+        guard let view = (button.native as? WinUIElement)?.view as? WinUIButtonView else {
+            throw DriverCannot("find the native Button for keyboard routing")
+        }
+        let expected = WinUIKeyboardShortcut.numbers(shortcut)
+        guard expected.0 != 0 else { return false }
+        let route = WinUIStrings.read { swiftomniui_winui_read(view.handle, "buttonShortcut", $0, $1) }
+        return route == "\(expected.0),\(expected.1)"
+    }
+
+    func toolbarSpacerIsInOverflow(_ spacer: MountedElement) throws -> Bool? {
+        guard let owner = spacer.enclosing(type: .windowScene) else { throw DriverCannot("find the toolbar's window") }
+        let bar = try window(of: owner).titleBar
+        let surface = WinUIStrings.read { swiftomniui_winui_read(bar.handle, "toolbarSpacerSurface", $0, $1) }
+        switch surface {
+        case "overflow": return true
+        case "primary": return false
+        default: throw DriverCannot("observe one native separator in its toolbar room")
+        }
+    }
+
+    func buttonChrome(of button: MountedElement) throws -> (fill: Bool, outline: Bool)? {
+        guard let view = (button.native as? WinUIElement)?.view as? WinUIButtonView else {
+            throw DriverCannot("find the native Button for its chrome")
+        }
+        let chrome = WinUIStrings.read { swiftomniui_winui_read(view.handle, "buttonChrome", $0, $1) }
+        switch chrome {
+        case "00": return (false, false)
+        case "01": return (false, true)
+        case "10": return (true, false)
+        case "11": return (true, true)
+        default: throw DriverCannot("observe native Button fill and outline")
+        }
+    }
+
+    func listRoom(of list: MountedElement) throws -> (viewport: Rect, content: Rect)? {
+        guard let view = (list.native as? WinUIElement)?.view as? WinUIItemsView else {
+            throw DriverCannot("find the native List for its content room")
+        }
+        var viewport = [Double](repeating: 0, count: 4)
+        var content = [Double](repeating: 0, count: 4)
+        guard swiftomniui_winui_items_room(view.list.handle, &viewport, &content) else {
+            throw DriverCannot("read the arranged native List viewport and repeater")
+        }
+        return (Rect(viewport[0], viewport[1], viewport[2], viewport[3]),
+                Rect(content[0], content[1], content[2], content[3]))
+    }
+
     func reaches(_ element: MountedElement, at point: Point) throws -> Bool {
         guard let view = (element.native as? WinUIElement)?.view else { throw DriverCannot("read what reaches \(element.type.name)") }
         renderer?.layOut()

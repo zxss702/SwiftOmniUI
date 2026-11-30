@@ -57,6 +57,13 @@ extension WinUIDriver {
             _ = swiftomniui_winui_window_system_title(window.handle, &bytes, Int32(bytes.count))
             return .string(String(decoding: bytes.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self))
         }
+        let overlayTraits = ["alwaysOnTop", "excludesFromCapture", "ignoresMouseEvents", "isTransparent"]
+        if let index = overlayTraits.firstIndex(of: name) {
+            var actual = [Int32](repeating: -1, count: overlayTraits.count)
+            swiftomniui_winui_window_overlay_traits(window.handle, &actual)
+            guard actual[index] >= 0 else { throw DriverCannot("read native window trait \(name)") }
+            return .bool(actual[index] == 1)
+        }
         if name == "screenFrame" {
             var rect = [Double](repeating: 0, count: 4)
             swiftomniui_winui_window_screen_frame(window.handle, &rect)
@@ -67,10 +74,22 @@ extension WinUIDriver {
             "isMaximizable", "isMinimizable", "isTranslucent", "floatsOnTop", "isVisible",
         ]
         guard let place = names.firstIndex(of: name) else { return nil }
-        var values = [Double](repeating: 0, count: names.count)
-        swiftomniui_winui_window_frame(window.handle, &values)
+        let values = Self.observedWindowFrame(window)
         // A size in pixels is a DIP's fraction off; a request is a whole number of DIPs.
         return place < 8 ? .number(values[place].rounded()) : .bool(values[place] == 1)
+    }
+
+    /// WindowSession sizes the content area. The native window frame reports the full client
+    /// and presenter limits, both including title bar, menu and window tabs.
+    static func observedWindowFrame(_ window: WinUIWindow) -> [Double] {
+        var values = [Double](repeating: 0, count: 13)
+        swiftomniui_winui_window_frame(window.handle, &values)
+        let chrome = window.chromeHeight
+        values[3] = max(0, values[3] - chrome)
+        for verticalBound in [5, 7] where values[verticalBound] > 0 {
+            values[verticalBound] = max(0, values[verticalBound] - chrome)
+        }
+        return values
     }
 
     /// The window of a kind of its own `element` is, as the host keeps it for the next start.
@@ -87,11 +106,12 @@ extension WinUIDriver {
     }
 
     /// What WinUI holds of `view`'s property named `what`, by the relay's reader.
-    func read(_ view: WinUIView, _ what: String) throws -> String {
-        let length = swiftomniui_winui_read(view.handle, what, nil, 0)
+    func read(_ view: WinUIView, _ what: String, presentation: Bool = false) throws -> String {
+        let handle = presentation ? view.presentationHandle : view.handle
+        let length = swiftomniui_winui_read(handle, what, nil, 0)
         guard length >= 0 else { throw DriverCannot("read \(what) of a \(type(of: view))") }
         var bytes = [CChar](repeating: 0, count: Int(length) + 1)
-        _ = swiftomniui_winui_read(view.handle, what, &bytes, Int32(bytes.count))
+        _ = swiftomniui_winui_read(handle, what, &bytes, Int32(bytes.count))
         return String(decoding: bytes.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
@@ -119,9 +139,21 @@ extension WinUIDriver {
     /// Every element: shown, how opaque, taking input, what assistive technology meets, how it is moved.
     private func viewHolds(_ name: String, _ view: WinUIView) throws -> HostValue? {
         switch name {
-        case "isVisible": return swiftomniui_winui_is_shown(view.handle).propValue
-        case "opacity": return swiftomniui_winui_opacity(view.handle).propValue
-        case "isEnabled": return swiftomniui_winui_is_enabled(view.handle).propValue
+        case "isVisible": return swiftomniui_winui_is_shown(view.presentationHandle).propValue
+        case "pointerStyle":
+            guard let shape = Int32(try read(view, "pointerStyle")) else { return nil }
+            return PointerStyle(rawValue: shape)?.propValue
+        case "opacity": return view.drawnOpacity.propValue
+        case "controlSize" where view is WinUIActivityIndicatorView:
+            var nativeFrame = [Double](repeating: 0, count: 4)
+            swiftomniui_winui_frame(view.handle, &nativeFrame)
+            guard abs(nativeFrame[2] - nativeFrame[3]) < 0.5 else { return nil }
+            let indicators: [(Double, ControlSize)] = [(12, .mini), (16, .small), (24, .regular),
+                                                       (32, .large), (48, .extraLarge)]
+            return indicators.first { abs($0.0 - nativeFrame[2]) < 0.5 }?.1.propValue
+        case "isEnabled":
+            if let canvas = view as? WinUICanvasView { return canvas.canvasEnabled.propValue }
+            return swiftomniui_winui_is_enabled(view.handle).propValue
         case "accessibilityLabel" where view is WinUIActivityIndicatorView:
             // A running ring's peer says it is busy before the name its element holds.
             return .string(try read(view, "automationName"))
@@ -156,7 +188,7 @@ extension WinUIDriver {
         case "pivotY":
             let size = view.placedFrame.height
             return (size > 0 ? view.drawnTransform.centerY / size : 0.5).propValue
-        case "ignoresInput": return (try read(view, "hitTestable") == "0").propValue
+        case "ignoresInput": return (try read(view, "hitTestable", presentation: true) == "0").propValue
         case "clipsContent" where view is WinUILayoutView: return (try read(view, "clipped") == "1").propValue
         default: return nil
         }
@@ -173,7 +205,9 @@ extension WinUIDriver {
             case let radio as WinUIRadioButtonView: return .string(radio.text)
             default: return nil
             }
-        case "foregroundStyle": return try Self.color(read(view, "foreground")).map { $0.propValue }
+        case "foregroundStyle":
+            let property = view is WinUIImageView ? "symbolForeground" : "foreground"
+            return try Self.color(read(view, property)).map { $0.propValue }
         case "fontSize": return Double(try read(view, "fontSize"))?.propValue
         case "fontFamily": return Name(try read(view, "fontFamily")).propValue
         case "fontAttributes":
@@ -186,10 +220,8 @@ extension WinUIDriver {
             let size = Double(try read(view, "fontSize")) ?? 14
             let spacing = (Double(try read(view, "characterSpacing")) ?? 0) * size / 1000
             return ((spacing * 10).rounded() / 10).propValue
-        case "lineHeight":
-            // DIPs on WinUI: back to a multiple of the font's own line, as the host writes it.
-            let size = Double(try read(view, "fontSize")) ?? 14
-            return ((Double(try read(view, "lineHeight")) ?? 0) / (size * WinUITextView.lineHeightOfFont)).propValue
+        case "lineHeight": return Double(try read(view, "nativeLineHeightMultiple"))?.propValue
+        case "lineSpacing": return Double(try read(view, "nativeLineSpacing"))?.propValue
         case "textDecorations": return TextDecorations(rawValue: Int32(try read(view, "decorations")) ?? 0).propValue
         case "lineLimit": return Int(try read(view, "maxLines"))?.propValue
         case "lineBreak":
@@ -266,6 +298,9 @@ extension WinUIDriver {
         guard view is WinUIInputView else { return nil }
         switch name {
         case "placeholder": return .string(try read(view, "placeholder"))
+        case "textFieldStyle" where view is WinUITextFieldView:
+            guard let style = Int32(try read(view, "textFieldStyle")) else { return nil }
+            return TextFieldStyleKind(rawValue: style)?.propValue
         case "placeholderColor": return try Self.color(read(view, "placeholderForeground")).map { $0.propValue }
         case "isPassword": return (try read(view, "password") == "1").propValue
         default: break
@@ -289,8 +324,46 @@ extension WinUIDriver {
     /// What each control holds of its own purpose.
     private func controlHolds(_ name: String, _ view: WinUIView) throws -> HostValue? {
         switch (name, view) {
+        case ("menuStyle", let menu as WinUIMenuButtonView):
+            guard let border = try Self.insets(read(menu, "borderThickness")) else { return nil }
+            return .string(border.left > 0 || border.top > 0 || border.right > 0 || border.bottom > 0
+                           ? "bordered" : "borderlessButton")
+        case ("menuIndicator", let menu as WinUIMenuButtonView):
+            switch try read(menu, "menuChevronVisible") {
+            case "1": return MenuIndicatorVisibility.visible.propValue
+            case "0": return MenuIndicatorVisibility.hidden.propValue
+            default: return nil
+            }
+        case ("selectable", let label as WinUILabelView):
+            switch try read(label, "textSelection") {
+            case "plain,1", "rich,1": return true.propValue
+            case "plain,0", "rich,0": return false.propValue
+            default: return nil
+            }
+        case ("items", let lazy as WinUILazyView): return .strings(Array(lazy.cells.orderedIdentities))
+        case ("columnSpacing", let grid as WinUILazyGridView):
+            return .number(grid.axis == .vertical ? grid.trackSpacing : grid.runSpacing)
+        case ("rowSpacing", let grid as WinUILazyGridView):
+            return .number(grid.axis == .vertical ? grid.runSpacing : grid.trackSpacing)
+        case ("flowColumns", let grid as WinUILazyGridView) where grid.axis == .vertical: return grid.tracks.propValue
+        case ("flowRows", let grid as WinUILazyGridView) where grid.axis == .horizontal: return grid.tracks.propValue
+        case ("listStyle", let items as WinUIItemsView):
+            return Int32(try read(items.list, "listStyle")).flatMap(ListStyleKind.init(rawValue:))?.propValue
         case ("selectedItems", let items as WinUIItemsView): return .strings(items.selectedForTesting)
         case ("selectionMode", let items as WinUIItemsView): return items.modeForTesting.propValue
+        case ("icon", let button as WinUIButtonView):
+            let file = try read(button, "buttonIcon")
+            return file.isEmpty ? nil : ImageSource(file).propValue
+        case ("iconPosition", let button as WinUIButtonView):
+            return Int32(try read(button, "buttonIconPosition")).flatMap(IconPosition.init(rawValue:))?.propValue
+        case ("iconSpacing", let button as WinUIButtonView):
+            return Double(try read(button, "buttonIconSpacing"))?.propValue
+        case ("isOn", let button as WinUIButtonView):
+            switch try read(button, "buttonCheck") {
+            case "1": return true.propValue
+            case "0": return false.propValue
+            default: return nil
+            }
         case ("isOn", let toggle as WinUIToggleView): return toggle.isOn.propValue
         case ("value", let slider as WinUISliderView): return slider.value.propValue
         case ("minimum", let slider as WinUISliderView): return slider.minimum.propValue
@@ -300,7 +373,9 @@ extension WinUIDriver {
         case ("maximum", let stepper as WinUIStepperView): return Double(try read(stepper, "maximum"))?.propValue
         case ("step", let stepper as WinUIStepperView): return Double(try read(stepper, "step"))?.propValue
         case ("progress", let bar as WinUIProgressBarView): return bar.progress.propValue
+        case ("progressStyle", let bar as WinUIProgressBarView): return bar.nativeProgressStyle.propValue
         case ("isRunning", let spinner as WinUIActivityIndicatorView): return spinner.isRunning.propValue
+        case ("progressStyle", let spinner as WinUIActivityIndicatorView): return spinner.nativeProgressStyle.propValue
         case ("tint", _): return try Self.color(read(view, "tint")).map { $0.propValue }
         case ("selectedIndex", let picker as WinUIPickerView): return picker.chosen < 0 ? nil : picker.chosen.propValue
         case ("options", let picker as WinUIPickerView): return picker.choices.propValue
@@ -320,16 +395,25 @@ extension WinUIDriver {
             let stretch = Int(try read(image, "stretch")) ?? 2
             let aspect: ContentMode = stretch == 3 ? .fill : stretch == 1 ? .stretch : stretch == 0 ? .center : .fit
             return aspect.propValue
-        case ("scrollOffset", let scroll as WinUIScrollView): return scroll.offset.propValue
+        case ("scrollOffset", let scroll as WinUIScrollView): return scroll.scroller.standing.offset.propValue
         case ("verticalScrollIndicators", let scroll as WinUIScrollView):
-            return Self.bar(try read(scroll.scroller, "verticalBar")).propValue
+            return Self.bar(try read(scroll.scroller, "scrollViewVerticalBar"))?.propValue
         case ("horizontalScrollIndicators", let scroll as WinUIScrollView):
-            return Self.bar(try read(scroll.scroller, "horizontalBar")).propValue
+            return Self.bar(try read(scroll.scroller, "scrollViewHorizontalBar"))?.propValue
+        case ("isScrollDisabled", let scroll as WinUIScrollView):
+            switch try read(scroll.scroller, "scrollInputDisabled") {
+            case "0": return false.propValue
+            case "1": return true.propValue
+            default: return nil
+            }
         case ("orientation", let scroll as WinUIScrollView):
-            let down = try read(scroll.scroller, "verticalMode") != "0"
-            let across = try read(scroll.scroller, "horizontalMode") != "0"
-            let orientation: Axis = down && across ? .both : across ? .horizontal : down ? .vertical : .neither
-            return orientation.propValue
+            switch try read(scroll.scroller, "scrollContentOrientation") {
+            case "vertical": return Axis.vertical.propValue
+            case "horizontal": return Axis.horizontal.propValue
+            case "both": return Axis.both.propValue
+            case "neither": return Axis.neither.propValue
+            default: return nil
+            }
         default: return nil
         }
     }
@@ -487,12 +571,13 @@ extension WinUIDriver {
         return parts.count == 3 ? CalendarDate(year: parts[0], month: parts[1], day: parts[2]) : nil
     }
 
-    /// A scroll bar's showing, as WinUI's ScrollIndicatorVisibility says it: 1 as WinUI decides, 3 always, else never.
-    static func bar(_ words: String) -> ScrollIndicatorVisibility {
-        switch Int(words) {
-        case 1: .automatic
-        case 3: .visible
-        default: .hidden
+    /// A ScrollView's actual native indicator policy, not its authored token.
+    static func bar(_ words: String) -> ScrollIndicatorVisibility? {
+        switch words {
+        case "automatic": .automatic
+        case "visible": .visible
+        case "hidden": .hidden
+        default: nil
         }
     }
 

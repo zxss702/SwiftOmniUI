@@ -102,7 +102,10 @@ class WinUIZStackView: WinUITravellingLayout {
     override var retainsArithmeticOnNativeMeasure: Bool { true }
 
     override var keepsDestinationWidth: Bool {
+        // Fixed text may wrap for the final width throughout the placement.
+        // A live native editor owns selection and input in its current room.
         sourceElement?.type == .zStack && sourceElement?.safeAreaInsetEdge == nil && placement == nil
+            && !items.contains { !$0.departing && $0.view is WinUITextEditorView }
     }
 
     override func prepareLayoutContent(in bounds: Rect, measuringNative: Bool) {
@@ -160,8 +163,10 @@ class WinUIZStackView: WinUITravellingLayout {
         beginArrangement(in: bounds)
         for item in items where item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
         let byView = Dictionary(uniqueKeysWithValues: items.map { ($0.view.number, $0) })
-        let useAllocatedDecorations = abs(bounds.width - allocatedBounds.width) > 0.5
-            || abs(bounds.height - allocatedBounds.height) > 0.5
+        // Decorations draw over the current allocation, even through the
+        // fractional tail of a spring after content has its destination room.
+        let useAllocatedDecorations = bounds.width != allocatedBounds.width
+            || bounds.height != allocatedBounds.height
         let insetEdge = sourceElement?.safeAreaInsetEdge
         var bottomBarChange: (origin: Double, height: Double)?
         for proposal in preparedLayoutPlan(in: bounds) {

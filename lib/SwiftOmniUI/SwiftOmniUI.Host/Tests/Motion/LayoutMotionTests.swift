@@ -240,10 +240,12 @@ final class LayoutMotionTests: XCTestCase {
         layout.arrange([(editor, 1, target)])
         layout.frame(at: 100)
         XCTAssertEqual(editor.placedFrame, Rect(60, 0, 100, 150))
-        layout.arrange([(editor, 1, target)], patched: false, heights: [1: 200])
+        layout.arrange([(editor, 1, target)], patched: false, heights: [1: 200],
+                       followingPresentation: true, presentedItems: [1: [.height]])
         XCTAssertEqual(editor.placedFrame, Rect(60, 0, 100, 200))
         layout.frame(at: 150)
-        layout.arrange([(editor, 1, target)], patched: false, heights: [1: 200])
+        layout.arrange([(editor, 1, target)], patched: false, heights: [1: 200],
+                       followingPresentation: true, presentedItems: [1: [.height]])
         XCTAssertEqual(editor.placedFrame, Rect(50, 0, 100, 200))
         layout.frame(at: 200)
         XCTAssertEqual(editor.placedFrame, target)
@@ -510,7 +512,7 @@ final class LayoutMotionTests: XCTestCase {
         layout.arrange([
             (grown, 1, Self.row(0, height: 80)),
             (below, 2, Rect(x: 0, y: 80, width: 100, height: 60)),
-        ], heights: [1: 80, 2: 60])
+        ], heights: [1: 80, 2: 60], presentedItems: [1: [.height], 2: [.height]])
 
         XCTAssertEqual(grown.placedFrame, Self.row(0, height: 80), "the stated height arrives")
         XCTAssertEqual(below.placedFrame, Rect(x: 0, y: 40, width: 100, height: 60), "the child below sets out")
