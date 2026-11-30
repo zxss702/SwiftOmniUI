@@ -96,6 +96,10 @@
         pump.dispatch(handler, payload: payload)
     }
 
+    public func dispatchTextLayout(_ handler: Int32, report: TextLayoutReport) {
+        pump.dispatchTextLayout(handler, report: report)
+    }
+
     /// Runs `body` as one of the user's transactions: the handlers it raises run in order once it ends, and one
     /// turn then renders everything it changed.
     public func performUserTransaction(_ body: () -> Void) {

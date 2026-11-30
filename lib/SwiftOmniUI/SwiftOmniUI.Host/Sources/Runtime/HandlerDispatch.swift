@@ -20,6 +20,7 @@
     private struct Queued {
         let handler: Int32
         let payload: [HostValue]
+        let textLayout: TextLayoutReport?
         let isPhase: Bool
     }
 
@@ -42,17 +43,27 @@
     @discardableResult
     public func raise(_ handler: Int32, payload: [HostValue] = []) -> Bool {
         guard !isHeld else {
-            queued.append(Queued(handler: handler, payload: payload, isPhase: false))
+            queued.append(Queued(handler: handler, payload: payload, textLayout: nil, isPhase: false))
             return false
         }
 
         return core.dispatch(handler, payload: payload)
     }
 
+    @discardableResult
+    public func raiseTextLayout(_ handler: Int32, report: TextLayoutReport) -> Bool {
+        guard !isHeld else {
+            queued.append(Queued(handler: handler, payload: [], textLayout: report, isPhase: false))
+            return false
+        }
+
+        return core.dispatchTextLayout(handler, report: report)
+    }
+
     /// Queues a page's, a window's or a scene's phase, with `payload`: it runs in its turn, and is rendered before
     /// anything after it.
     public func enqueuePhase(_ handler: Int32, payload: [HostValue] = []) {
-        queued.append(Queued(handler: handler, payload: payload, isPhase: true))
+        queued.append(Queued(handler: handler, payload: payload, textLayout: nil, isPhase: true))
     }
 
     /// Runs `body` as the user's transaction; whether it was the outermost.
@@ -83,7 +94,11 @@
             let each = queued[firstQueued]!
             queued[firstQueued] = nil
             firstQueued += 1
-            _ = core.dispatch(each.handler, payload: each.payload)
+            if let report = each.textLayout {
+                _ = core.dispatchTextLayout(each.handler, report: report)
+            } else {
+                _ = core.dispatch(each.handler, payload: each.payload)
+            }
             if each.isPhase { break }
         }
         return true

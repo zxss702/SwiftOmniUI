@@ -132,7 +132,7 @@ extension MountedElement {
     public func reportTextLayout(_ report: TextLayoutReport, in runtime: HostRuntime) {
         guard let handler = handler(.textLayoutChanged), report != reportedTextLayout else { return }
         reportedTextLayout = report
-        runtime.dispatch(handler, payload: [report.propValue])
+        runtime.dispatchTextLayout(handler, report: report)
     }
 
     /// The named coordinate spaces enclosing this element, innermost first - each name an ancestor declared

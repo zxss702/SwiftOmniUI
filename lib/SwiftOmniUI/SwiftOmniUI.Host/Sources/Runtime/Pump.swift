@@ -83,6 +83,10 @@
         if handlers.raise(handler, payload: payload) { turn() }
     }
 
+    public func dispatchTextLayout(_ handler: Int32, report: TextLayoutReport) {
+        if handlers.raiseTextLayout(handler, report: report) { turn() }
+    }
+
     /// Runs `body` as the user's transaction: the handlers it raises run in order once it is over, and one turn
     /// then renders everything it changed.
     public func performUserTransaction(_ body: () -> Void) {

@@ -11,6 +11,7 @@
 #include <dwrite_3.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cwchar>
 #include <cwctype>
 #include <functional>
@@ -21,6 +22,7 @@
 #include <optional>
 #include <tuple>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <winrt/Windows.Foundation.h>
@@ -1168,58 +1170,105 @@ static int32_t readInlineRunGeometry(
     auto factory = dwriteWordsFactory();
     auto collection = dwriteSystemFontCollection();
 
+    auto cachedResolveFamily = [&](std::wstring const &source) -> std::wstring const & {
+        static std::unordered_map<std::wstring, std::wstring> familyCache;
+        auto it = familyCache.find(source);
+        if (it != familyCache.end()) return it->second;
+        return familyCache.emplace(source, resolveDWriteFamily(source, collection.get())).first->second;
+    };
+
     auto unset = xaml::DependencyProperty::UnsetValue();
     std::wstring blockFamilySource = block.ReadLocalValue(controls::TextBlock::FontFamilyProperty()) == unset
         ? L"" : std::wstring(block.FontFamily().Source().c_str());
-    auto baseFamily = resolveDWriteFamily(blockFamilySource, collection.get());
+    auto const &baseFamily = cachedResolveFamily(blockFamilySource);
     auto baseSize = static_cast<FLOAT>(std::max(0.01, block.FontSize()));
     auto baseWeight = static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int32_t>(block.FontWeight().Weight, 1, 999));
     auto lang = block.Language();
     bool hasLocalLang = block.ReadLocalValue(xaml::FrameworkElement::LanguageProperty()) != unset;
-    wchar_t sysLocale[LOCALE_NAME_MAX_LENGTH]{};
-    if (!hasLocalLang || lang.empty())
+    static wchar_t sysLocale[LOCALE_NAME_MAX_LENGTH]{};
+    static bool sysLocaleInitialized = false;
+    if (!sysLocaleInitialized) {
         GetUserDefaultLocaleName(sysLocale, LOCALE_NAME_MAX_LENGTH);
+        sysLocaleInitialized = true;
+    }
     wchar_t const *localeName = (hasLocalLang && !lang.empty()) ? lang.c_str() : sysLocale;
 
+    auto wrapping = rich ? rich.TextWrapping() : block.TextWrapping();
+    auto align = rich ? rich.TextAlignment() : block.TextAlignment();
+    auto flow = block.FlowDirection();
+    auto fontStyle = block.FontStyle();
+    auto fontStretch = block.FontStretch();
+
+    struct FormatKey {
+        std::wstring familySource;
+        std::wstring locale;
+        uint32_t sizeBits;
+        int32_t weight;
+        int32_t style;
+        int32_t stretch;
+        int32_t wrapping;
+        int32_t align;
+        int32_t flow;
+        bool operator==(FormatKey const &o) const = default;
+    };
+    struct FormatKeyHash {
+        size_t operator()(FormatKey const &k) const noexcept {
+            size_t h = std::hash<std::wstring>{}(k.familySource);
+            h ^= std::hash<std::wstring>{}(k.locale) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<uint32_t>{}(k.sizeBits) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= static_cast<size_t>((k.weight << 12) ^ (k.style << 8) ^ (k.stretch << 5)
+                ^ (k.wrapping << 3) ^ (k.align << 1) ^ k.flow);
+            return h;
+        }
+    };
+    static std::unordered_map<FormatKey, winrt::com_ptr<IDWriteTextFormat>, FormatKeyHash> formatCache;
+    uint32_t sizeBits = 0;
+    std::memcpy(&sizeBits, &baseSize, sizeof(sizeBits));
+    FormatKey fmtKey{
+        blockFamilySource, std::wstring(localeName), sizeBits, static_cast<int32_t>(baseWeight),
+        static_cast<int32_t>(fontStyle), static_cast<int32_t>(fontStretch),
+        static_cast<int32_t>(wrapping), static_cast<int32_t>(align), static_cast<int32_t>(flow)
+    };
     winrt::com_ptr<IDWriteTextFormat> format;
-    if (blockFamilySource.empty()) {
-        winrt::com_ptr<IDWriteFactory6> factory6;
-        if (SUCCEEDED(factory->QueryInterface(__uuidof(IDWriteFactory6), factory6.put_void()))) {
-            DWRITE_FONT_AXIS_VALUE axes[] = {
-                {DWRITE_FONT_AXIS_TAG_WEIGHT, static_cast<FLOAT>(baseWeight)},
-                {DWRITE_FONT_AXIS_TAG_ITALIC, block.FontStyle() == winrt::Windows::UI::Text::FontStyle::Normal ? 0.0f : 1.0f},
-            };
-            winrt::com_ptr<IDWriteTextFormat3> format3;
-            if (SUCCEEDED(factory6->CreateTextFormat(
-                    L"Segoe UI Variable", nullptr, axes, ARRAYSIZE(axes), baseSize,
-                    localeName, format3.put()))) {
-                format3->SetAutomaticFontAxes(DWRITE_AUTOMATIC_FONT_AXES_OPTICAL_SIZE);
-                format3->QueryInterface(__uuidof(IDWriteTextFormat), format.put_void());
+    if (auto it = formatCache.find(fmtKey); it != formatCache.end()) {
+        format = it->second;
+    } else {
+        if (blockFamilySource.empty()) {
+            winrt::com_ptr<IDWriteFactory6> factory6;
+            if (SUCCEEDED(factory->QueryInterface(__uuidof(IDWriteFactory6), factory6.put_void()))) {
+                DWRITE_FONT_AXIS_VALUE axes[] = {
+                    {DWRITE_FONT_AXIS_TAG_WEIGHT, static_cast<FLOAT>(baseWeight)},
+                    {DWRITE_FONT_AXIS_TAG_ITALIC, fontStyle == winrt::Windows::UI::Text::FontStyle::Normal ? 0.0f : 1.0f},
+                };
+                winrt::com_ptr<IDWriteTextFormat3> format3;
+                if (SUCCEEDED(factory6->CreateTextFormat(
+                        L"Segoe UI Variable", nullptr, axes, ARRAYSIZE(axes), baseSize,
+                        localeName, format3.put()))) {
+                    format3->SetAutomaticFontAxes(DWRITE_AUTOMATIC_FONT_AXES_OPTICAL_SIZE);
+                    format3->QueryInterface(__uuidof(IDWriteTextFormat), format.put_void());
+                }
             }
         }
+        if (!format) {
+            winrt::check_hresult(factory->CreateTextFormat(
+                baseFamily.c_str(), nullptr, baseWeight, dwriteStyle(fontStyle),
+                dwriteStretch(fontStretch), baseSize, localeName, format.put()));
+            winrt::com_ptr<IDWriteTextFormat3> format3;
+            if (SUCCEEDED(format->QueryInterface(__uuidof(IDWriteTextFormat3), format3.put_void())))
+                format3->SetAutomaticFontAxes(DWRITE_AUTOMATIC_FONT_AXES_OPTICAL_SIZE);
+        }
+        format->SetWordWrapping(wrapping == xaml::TextWrapping::NoWrap ? DWRITE_WORD_WRAPPING_NO_WRAP
+            : wrapping == xaml::TextWrapping::WrapWholeWords ? DWRITE_WORD_WRAPPING_WHOLE_WORD
+            : DWRITE_WORD_WRAPPING_WRAP);
+        format->SetTextAlignment(align == xaml::TextAlignment::Center ? DWRITE_TEXT_ALIGNMENT_CENTER
+            : align == xaml::TextAlignment::Right ? DWRITE_TEXT_ALIGNMENT_TRAILING
+            : align == xaml::TextAlignment::Justify ? DWRITE_TEXT_ALIGNMENT_JUSTIFIED
+            : DWRITE_TEXT_ALIGNMENT_LEADING);
+        if (flow == xaml::FlowDirection::RightToLeft)
+            format->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+        if (formatCache.size() > 256) formatCache.clear();
+        formatCache.emplace(std::move(fmtKey), format);
     }
-    if (!format) {
-        winrt::check_hresult(factory->CreateTextFormat(
-            baseFamily.c_str(), nullptr, baseWeight, dwriteStyle(block.FontStyle()),
-            dwriteStretch(block.FontStretch()), baseSize, localeName, format.put()));
-        winrt::com_ptr<IDWriteTextFormat3> format3;
-        if (SUCCEEDED(format->QueryInterface(__uuidof(IDWriteTextFormat3), format3.put_void())))
-            format3->SetAutomaticFontAxes(DWRITE_AUTOMATIC_FONT_AXES_OPTICAL_SIZE);
-    }
-
-    auto wrapping = rich ? rich.TextWrapping() : block.TextWrapping();
-    format->SetWordWrapping(wrapping == xaml::TextWrapping::NoWrap ? DWRITE_WORD_WRAPPING_NO_WRAP
-        : wrapping == xaml::TextWrapping::WrapWholeWords ? DWRITE_WORD_WRAPPING_WHOLE_WORD
-        : DWRITE_WORD_WRAPPING_WRAP);
-
-    auto align = rich ? rich.TextAlignment() : block.TextAlignment();
-    format->SetTextAlignment(align == xaml::TextAlignment::Center ? DWRITE_TEXT_ALIGNMENT_CENTER
-        : align == xaml::TextAlignment::Right ? DWRITE_TEXT_ALIGNMENT_TRAILING
-        : align == xaml::TextAlignment::Justify ? DWRITE_TEXT_ALIGNMENT_JUSTIFIED
-        : DWRITE_TEXT_ALIGNMENT_LEADING);
-
-    if (block.FlowDirection() == xaml::FlowDirection::RightToLeft)
-        format->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
 
     winrt::com_ptr<IDWriteTextLayout> layout;
     winrt::check_hresult(factory->CreateTextLayout(
@@ -1245,7 +1294,7 @@ static int32_t readInlineRunGeometry(
             continue;
         }
         if (!attr.family.empty()) {
-            auto fam = resolveDWriteFamily(attr.family, collection.get());
+            auto const &fam = cachedResolveFamily(attr.family);
             if (!fam.empty()) layout->SetFontFamilyName(fam.c_str(), range);
         }
         if (attr.size > 0) layout->SetFontSize(attr.size, range);
@@ -1376,17 +1425,12 @@ static int32_t readInlineRunGeometry(
         }
         while (attrIdx < attrs.size() && pos >= attrs[attrIdx].start + attrs[attrIdx].length) ++attrIdx;
 
-        FLOAT px0 = 0, py0 = 0, px1 = 0, py1 = 0;
-        DWRITE_HIT_TEST_METRICS m0{}, m1{};
+        FLOAT px0 = 0, py0 = 0;
+        DWRITE_HIT_TEST_METRICS m0{};
         winrt::check_hresult(layout->HitTestTextPosition(pos, FALSE, &px0, &py0, &m0));
-        winrt::check_hresult(layout->HitTestTextPosition(pos, TRUE, &px1, &py1, &m1));
 
-        double x = (m0.length <= 1)
-            ? std::min(static_cast<double>(px0), static_cast<double>(px1))
-            : static_cast<double>(m0.left);
-        double w = (m0.length <= 1)
-            ? std::abs(static_cast<double>(px1) - static_cast<double>(px0))
-            : static_cast<double>(m0.width);
+        double x = static_cast<double>(m0.left);
+        double w = static_cast<double>(m0.width);
         if (pos > m0.textPosition) {
             x = static_cast<double>(m0.left) + static_cast<double>(m0.width);
             w = 0.0;
@@ -1401,6 +1445,33 @@ static int32_t readInlineRunGeometry(
             auto cw = child.Text();
             auto cx = pad.Left + x;
             auto cy = pad.Top + y;
+            int32_t childCap = std::min<int32_t>(static_cast<int32_t>(cw.size()), capacity - outCount);
+            if (childCap > 0) {
+                int32_t childOut = readInlineRunGeometry(
+                    child, nullptr, child, child, rectangles + outCount * 4, childCap, nullptr);
+                if (childOut == childCap) {
+                    for (int32_t ci = 0; ci < childOut; ++ci) {
+                        auto rx = cx + rectangles[(outCount + ci) * 4];
+                        auto ry = cy + rectangles[(outCount + ci) * 4 + 1];
+                        auto rw = rectangles[(outCount + ci) * 4 + 2];
+                        auto rh = rectangles[(outCount + ci) * 4 + 3];
+                        if (translation) {
+                            rectangles[(outCount + ci) * 4] = rx + translation->X;
+                            rectangles[(outCount + ci) * 4 + 1] = ry + translation->Y;
+                        } else {
+                            auto rect = transform.TransformBounds({
+                                static_cast<float>(rx), static_cast<float>(ry),
+                                static_cast<float>(rw), static_cast<float>(rh)});
+                            rectangles[(outCount + ci) * 4] = rect.X;
+                            rectangles[(outCount + ci) * 4 + 1] = rect.Y;
+                            rectangles[(outCount + ci) * 4 + 2] = rect.Width;
+                            rectangles[(outCount + ci) * 4 + 3] = rect.Height;
+                        }
+                    }
+                    outCount += childOut;
+                    continue;
+                }
+            }
             auto cpos = child.ContentStart();
             for (size_t ci = 0; ci < cw.size() && outCount < capacity; ++ci) {
                 auto cr = cpos ? cpos.GetCharacterRect(documents::LogicalDirection::Forward) : winrt::Windows::Foundation::Rect{};
@@ -1493,6 +1564,21 @@ extern "C" int32_t swiftomniui_winui_text_character_geometry(
 extern "C" int32_t swiftomniui_winui_text_selection_geometry(
     SwiftOmniUIObjectRef handle, double *rectangles, int32_t capacity, bool *isNative
 ) {
+    // Use DirectWrite directly as the primary fast path: avoids calling
+    // TextBlock.ContentStart() (which breaks XAML's plain-text fast path) and
+    // eliminates thousands of per-character WinRT TextPointer.GetCharacterRect
+    // calls during LazyStack scrolling.
+    try {
+        auto block = labelWords(handle);
+        auto rich = richWords(handle);
+        auto visual = rich ? rich.as<xaml::UIElement>() : block.as<xaml::UIElement>();
+        auto count = readInlineRunGeometry(
+            block, rich, visual, as<xaml::UIElement>(handle), rectangles, capacity, nullptr);
+        if (count == capacity && count > 0) {
+            if (isNative) *isNative = true;
+            return count;
+        }
+    } catch (...) { report("reading DirectWrite text geometry"); }
     return selectionGeometry(handle, rectangles, capacity, nullptr, true, isNative);
 }
 

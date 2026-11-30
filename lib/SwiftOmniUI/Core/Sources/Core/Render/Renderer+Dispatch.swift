@@ -102,6 +102,7 @@ private struct CarriedHandler: @unchecked Sendable {
 enum EventBuffer {
     // Written and read during one dispatch, on the UI thread.
     nonisolated(unsafe) static var current: [PropValue] = []
+    nonisolated(unsafe) static var textLayout: TextLayoutReport?
 
     /// A tap has no declared payload. Its recognizer additionally carries
     /// an internal run index through the legacy event buffer so composed

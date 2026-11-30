@@ -17,13 +17,62 @@
     }
 
     public static func report(_ glyphs: [Glyph]) -> TextLayoutReport {
+        guard !glyphs.isEmpty else { return TextLayoutReport(lines: []) }
+        var monotonic = true
+        var previousLine = glyphs[0].line
+        for index in 1..<glyphs.count {
+            let line = glyphs[index].line
+            if line < previousLine {
+                monotonic = false
+                break
+            }
+            previousLine = line
+        }
+        if monotonic {
+            var lines: [TextLayoutReport.Line] = []
+            var start = 0
+            while start < glyphs.count {
+                let lineKey = glyphs[start].line
+                var end = start + 1
+                var lineRect = glyphs[start].rect
+                while end < glyphs.count && glyphs[end].line == lineKey {
+                    lineRect = union(lineRect, glyphs[end].rect)
+                    end += 1
+                }
+                var runs: [TextLayoutReport.Run] = []
+                var runStart = start
+                while runStart < end {
+                    let direction = glyphs[runStart].direction
+                    var runEnd = runStart + 1
+                    var runRect = glyphs[runStart].rect
+                    while runEnd < end && glyphs[runEnd].direction == direction {
+                        runRect = union(runRect, glyphs[runEnd].rect)
+                        runEnd += 1
+                    }
+                    var slices: [Rect] = []
+                    var sliceTexts: [String] = []
+                    slices.reserveCapacity(runEnd - runStart)
+                    sliceTexts.reserveCapacity(runEnd - runStart)
+                    for index in runStart..<runEnd {
+                        let glyph = glyphs[index]
+                        if !glyph.text.allSatisfy(\.isNewline) {
+                            slices.append(glyph.rect)
+                            sliceTexts.append(glyph.text)
+                        }
+                    }
+                    runs.append(TextLayoutReport.Run(rect: runRect, direction: direction, span: -1,
+                                                     slices: slices, sliceTexts: sliceTexts))
+                    runStart = runEnd
+                }
+                lines.append(TextLayoutReport.Line(rect: lineRect, runs: runs))
+                start = end
+            }
+            return TextLayoutReport(lines: lines)
+        }
         let groups = Dictionary(grouping: glyphs, by: \.line)
         return TextLayoutReport(lines: groups.keys.sorted().compactMap { key in
             guard let glyphs = groups[key], let first = glyphs.first else { return nil }
             let rect = glyphs.dropFirst().reduce(first.rect) { union($0, $1.rect) }
-            // Keep source order inside directional runs; slices retain the native
-            // grapheme boundaries. A run per glyph would multiply wire payload
-            // and preference-copy costs for long paragraphs.
             var runs: [TextLayoutReport.Run] = []
             var current: [Glyph] = []
             func flush() {

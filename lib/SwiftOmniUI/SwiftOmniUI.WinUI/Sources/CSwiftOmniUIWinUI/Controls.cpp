@@ -195,6 +195,7 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_text_make(void) {
         block.UseLayoutRounding(false);
         block.TextWrapping(xaml::TextWrapping::Wrap);
         block.TextTrimming(xaml::TextTrimming::CharacterEllipsis);
+        block.VerticalAlignment(xaml::VerticalAlignment::Top);
         controls::Border label;
         label.Background(clearGround());
         label.Child(block);

@@ -334,6 +334,15 @@
         return Renderer.shared.dispatch(Int(handler))
     }
 
+    /// Dispatches a typed `TextLayoutReport` directly without round-tripping
+    /// every glyph rectangle and slice string through nested `PropValue` trees.
+    public static func dispatchTextLayout(_ handler: Int32, report: TextLayoutReport) -> Bool {
+        EventBuffer.current = []
+        EventBuffer.textLayout = report
+        defer { EventBuffer.textLayout = nil }
+        return Renderer.shared.dispatch(Int(handler))
+    }
+
     /// Raises an event of the application's - one no control raises - with
     /// the values its contract declares, as the platform reported them: every
     /// `HostEvents.on` subscription to the member hears them, each handler

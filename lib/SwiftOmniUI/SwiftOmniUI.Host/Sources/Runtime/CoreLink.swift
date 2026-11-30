@@ -122,6 +122,10 @@
         HostBoundary.dispatch(handler, payload: payload)
     }
 
+    public func dispatchTextLayout(_ handler: Int32, report: TextLayoutReport) -> Bool {
+        HostBoundary.dispatchTextLayout(handler, report: report)
+    }
+
     /// Runs the jobs waiting on SwiftOmniUI's UI executor.
     @discardableResult
     public func runJobs() -> Int { HostBoundary.runJobs() }

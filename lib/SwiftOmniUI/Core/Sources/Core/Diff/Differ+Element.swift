@@ -767,7 +767,7 @@ extension Differ {
                     [Text.Layout(box: box, anchorBox: anchorBox)]
                 }))
             node.addHandler(TextContract.textLayoutChanged.token) {
-                guard let report = MemberValues.carried(
+                guard let report = EventBuffer.textLayout ?? MemberValues.carried(
                     EventBuffer.current, by: TextContract.textLayoutChanged.name,
                     as: TextLayoutReport.self)
                 else { return }
