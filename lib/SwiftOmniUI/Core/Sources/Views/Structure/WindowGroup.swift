@@ -68,6 +68,10 @@ public struct WindowGroup {
     /// on window and work area; nil for the platform's own choice.
     var defaultPosition: UnitPoint? = nil
 
+    /// Environment inherited from the scene that declared this group.
+    var environments: [(key: ObjectIdentifier, object: AnyObject)] = []
+    var environmentEdits: [(inout EnvironmentValues) -> Void] = []
+
     /// The commands the group's windows offer, `.commands` appending them.
     var commands: [any Commands] = []
 

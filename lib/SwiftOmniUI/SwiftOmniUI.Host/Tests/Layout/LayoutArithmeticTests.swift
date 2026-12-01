@@ -101,6 +101,32 @@ final class LayoutArithmeticTests: XCTestCase {
         XCTAssertEqual(cramped[1]?.width, 40, "a spacer keeps the length it named where the room runs short")
     }
 
+    /// The same horizontal slots survive a change between an empty frame and a filling label.
+    @MainActor
+    func testHorizontalFillingPeersShareSlotsRegardlessOfTheirIdealWidths() {
+        var empty = Child(width: 0, height: 21)
+        empty.values.expandingAxes = .horizontal
+        empty.values.maximumWidth = .infinity
+        var label = Child(width: 21, height: 21)
+        label.values.expandingAxes = .horizontal
+        let fixed = Child(width: 12, height: 21)
+
+        for cells in [[fixed, label, empty, empty], [fixed, empty, empty, label]] {
+            let places = StackArithmetic.places(
+                of: cells, axis: .horizontal, spacing: 0, padding: EdgeInsets(0),
+                in: Rect(0, 0, 132, 21), direction: .leftToRight)
+            XCTAssertEqual(places.map { $0?.x }, [0, 12, 52, 92])
+            XCTAssertEqual(places.map { $0?.width }, [12, 40, 40, 40])
+            XCTAssertEqual(StackArithmetic.size(of: cells, axis: .horizontal, spacing: 0,
+                                               padding: EdgeInsets(0), width: nil).width, 33)
+        }
+
+        let narrow = StackArithmetic.places(
+            of: [fixed, label, empty, empty], axis: .horizontal, spacing: 0, padding: EdgeInsets(0),
+            in: Rect(0, 0, 51, 21), direction: .leftToRight)
+        XCTAssertEqual(narrow.map { $0?.width }, [12, 21, 9, 9], "a larger ideal size remains a floor")
+    }
+
     /// A column's natural height counts a spacer's minimum, so nothing asks for less than it needs.
     @MainActor
     func testAStackSizesAFlexibleChildAtItsMinimum() {

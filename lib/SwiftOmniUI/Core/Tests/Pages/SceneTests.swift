@@ -261,6 +261,43 @@ private struct PlacedApp: App {
     }
 }
 
+private final class SceneLabel {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+}
+
+private struct SceneEnvironmentPage: View {
+    @Environment private var label: SceneLabel
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View { Text("\(label.text) \(isEnabled)") }
+}
+
+private struct SceneEnvironmentWindow: WindowScene {
+    var page: any Page { SceneEnvironmentPage() }
+}
+
+private struct SceneEnvironmentApp: App {
+    var body: some Scene {
+        SceneBuilder.buildBlock(
+            SceneEnvironmentWindow()
+                .environment(SceneLabel("main"))
+                .environment(\.isEnabled, false),
+            WindowGroup(.fonts) { SceneEnvironmentWindow() }
+                .environment(SceneLabel("fonts"))
+                .environment(\.isEnabled, true)
+                .defaultSize(width: 640, height: 400),
+            WindowGroup(.document) { SceneEnvironmentWindow() }
+                .environment(SceneLabel("document"))
+                .environment(\.isEnabled, false),
+            WindowGroup(WindowType("shared")) { SceneEnvironmentWindow() }
+        )
+        .environment(SceneLabel("shared"))
+        .environment(\.isEnabled, true)
+    }
+}
+
 @MainActor final class SceneTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -962,6 +999,25 @@ private struct PlacedApp: App {
         XCTAssertFalse(
             closed.subtree.contains { !$0.props.isEmpty || $0.events != nil },
             "a window leaving is its scene's arrangement alone")
+    }
+
+    func testEnvironmentStaysWithTheSceneThatDeclaredEachWindow() throws {
+        twoScenes()
+        Scenes.shared.list[0].windows = [
+            OpenedWindow(type: .fonts, serial: 1, value: nil, text: nil),
+            OpenedWindow(type: .document, serial: 2, value: nil, text: nil),
+            OpenedWindow(type: WindowType("shared"), serial: 3, value: nil, text: nil),
+        ]
+
+        let patch = Renders().render(tree(SceneEnvironmentApp()))
+        let scene = ElementId.manual("1")
+        for (key, label) in [
+            (SceneElement.mainKey, "main false"), ("fonts 1", "fonts true"),
+            ("document 2", "document false"), ("shared 3", "shared true"),
+        ] {
+            let window = try XCTUnwrap(patch.at(scene, .manual(key)))
+            XCTAssertEqual(texts(in: window), [label])
+        }
     }
 
     // MARK: - A scene's placement

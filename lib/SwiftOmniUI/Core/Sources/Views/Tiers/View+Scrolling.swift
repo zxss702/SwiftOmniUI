@@ -253,8 +253,25 @@ extension View {
     public func onScrollPhaseChange(
         _ action: @escaping (_ oldPhase: ScrollPhase, _ newPhase: ScrollPhase, _ context: ScrollPhaseChangeContext) -> Void
     ) -> ModifiedContent {
-        let box = ScrollPhaseBox()
-        return revised { node in
+        ModifiedContent(node: ScrollPhaseObservation(base: self, action: action).node)
+    }
+}
+
+/// Keep the active phase and last geometry when a mounted scroller updates its handlers.
+private struct ScrollPhaseObservation<Base: View>: View {
+    @State private var box = ScrollPhaseBox()
+    let base: Base
+    let action: (ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void
+
+    init(base: Base, action: @escaping (ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void) {
+        self.base = base
+        self.action = action
+    }
+
+    var body: some View {
+        let box = box
+        let action = action
+        return base.revised { node in
             func attach(_ node: inout Node) {
                 node.materialize()
                 if node.type == ScrollViewContract.nodeType || node.type == .composed {

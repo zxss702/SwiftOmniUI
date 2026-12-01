@@ -62,9 +62,26 @@ namespace {
         callbacks.heard(view, what, phase, point.X, point.Y, scale);
     }
 
-    /// Where the pointer is on the window's content: a drag measured there is not moved by the view it moves.
-    Point onContent(input::PointerRoutedEventArgs const &args) {
-        return args.GetCurrentPoint(nullptr).Position();
+    /// The highest UIElement ancestor in `element`'s visual tree (e.g., the window's root or a Flyout's presenter).
+    /// Measuring drags there avoids moving with the dragged view while staying in the same visual tree even inside
+    /// a windowed Flyout (`ShouldConstrainToRootBounds(false)`). Stops before `Popup` since `Popup` itself is not
+    /// in its `Child`'s `TransformToVisual` / `GetCurrentPoint` tree.
+    xaml::UIElement visualRoot(xaml::UIElement const &element) {
+        xaml::UIElement root = element;
+        for (xaml::DependencyObject at = element; at; at = xaml::Media::VisualTreeHelper::GetParent(at)) {
+            if (at.try_as<controls::Primitives::Popup>()) break;
+            if (auto ui = at.try_as<xaml::UIElement>()) {
+                root = ui;
+                if (ui.try_as<controls::FlyoutPresenter>()) break;
+            }
+        }
+        return root;
+    }
+
+    /// Where the pointer is on the visual tree's root: a drag measured there is not moved by the view it moves.
+    Point onContent(IInspectable const &sender, input::PointerRoutedEventArgs const &args) {
+        auto element = sender.try_as<xaml::UIElement>();
+        return args.GetCurrentPoint(element ? visualRoot(element) : nullptr).Position();
     }
 
     /// A point of `sender` as shares of its size.
@@ -149,7 +166,7 @@ namespace {
                 entry->captured = true;
                 args.Handled(true);
             }
-            tell(view, SwiftOmniUIHeardPress, 0, onContent(args));
+            tell(view, SwiftOmniUIHeardPress, 0, onContent(sender, args));
         }));
         entry.movedToken = element.PointerMoved(guarded("handling PointerMoved",
             [view](IInspectable const &sender, input::PointerRoutedEventArgs const &args) {
@@ -164,7 +181,7 @@ namespace {
                 sender.as<xaml::UIElement>().ReleasePointerCapture(args.Pointer());
                 return;
             }
-            tell(view, SwiftOmniUIHeardPress, 1, onContent(args));
+            tell(view, SwiftOmniUIHeardPress, 1, onContent(sender, args));
             // The host said, as it heard the move, whether the press is a drag: the view holds the pointer from there.
             entry = listener(view, SwiftOmniUIHearingDrags);
             if (!entry || !entry->dragging) return;
@@ -348,7 +365,8 @@ extern "C" bool swiftomniui_winui_press(SwiftOmniUIObjectRef handle) {
 
 extern "C" bool swiftomniui_winui_point_from_root(SwiftOmniUIObjectRef handle, double x, double y, double *local) {
     try {
-        auto inverse = as<xaml::UIElement>(handle).TransformToVisual(nullptr).Inverse();
+        auto element = as<xaml::UIElement>(handle);
+        auto inverse = element.TransformToVisual(visualRoot(element)).Inverse();
         if (!inverse) return false;
         auto point = inverse.TransformPoint(Point(static_cast<float>(x), static_cast<float>(y)));
         local[0] = point.X;

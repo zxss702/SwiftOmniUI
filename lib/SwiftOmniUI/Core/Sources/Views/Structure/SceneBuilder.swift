@@ -80,8 +80,8 @@ public struct ConditionalScene: Scene {
 /// Named windows stay independent; the legacy unnamed main window remains
 /// the scene's main, and all groups answer `openWindow` together.
 ///
-/// Window defaults stay with the scene that declared them; commands and
-/// offered environments collect across the scenes.
+/// Window defaults and environments stay with the scene that declared them;
+/// commands collect across the scenes.
 public struct TupleScene: Scene {
     /// The scenes, in the order the body wrote them.
     let scenes: [any Scene]
@@ -92,26 +92,21 @@ public struct TupleScene: Scene {
         var main: WindowScene?
         var mainLaunch: SceneLaunchBehavior = .automatic
         var mainRestoration: SceneRestorationBehavior = .automatic
-        var environments: [(key: ObjectIdentifier, object: AnyObject)] = []
-        var environmentEdits: [(inout EnvironmentValues) -> Void] = []
+        var mainEnvironments: [(key: ObjectIdentifier, object: AnyObject)] = []
+        var mainEnvironmentEdits: [(inout EnvironmentValues) -> Void] = []
         var commands: [any Commands] = []
 
         for scene in scenes {
-            // An object's `.environment` wrapper hands its object down as the
-            // merge goes by it.
-            var scene = scene
-            while let offered = scene as? OfferingScene {
-                environments.append((key: offered.key, object: offered.object))
-                scene = offered.base
-            }
-
             let windows = scene.windows
+            let environments = windows.offeredEnvironments + windows.environments
             if let window = windows.main,
                 main == nil || (mainLaunch == .suppressed && windows.launchBehavior != .suppressed)
                     || (mainLaunch != .presented && windows.launchBehavior == .presented) {
                 main = window
                 mainLaunch = windows.launchBehavior
                 mainRestoration = windows.restorationBehavior
+                mainEnvironments = environments + windows.mainEnvironments
+                mainEnvironmentEdits = windows.environmentEdits + windows.mainEnvironmentEdits
                 if windows.defaultSize != nil || windows.defaultPosition != nil || windows.resizability != nil {
                     let own = window as? WindowSceneAsks
                     main = ModifiedWindowScene(base: window) {
@@ -126,18 +121,18 @@ public struct TupleScene: Scene {
                 group.defaultSize = group.defaultSize ?? windows.defaultSize
                 group.defaultPosition = group.defaultPosition ?? windows.defaultPosition
                 group.resizability = group.resizability ?? windows.resizability
+                group.environments = environments + group.environments
+                group.environmentEdits = windows.environmentEdits + group.environmentEdits
                 return group
             }
-            environments += windows.environments
-            environmentEdits += windows.environmentEdits
             commands += windows.commands
         }
 
         var merged = Windows(groups: groups, main: main)
         merged.launchBehavior = mainLaunch
         merged.restorationBehavior = mainRestoration
-        merged.environments = environments
-        merged.environmentEdits = environmentEdits
+        merged.mainEnvironments = mainEnvironments
+        merged.mainEnvironmentEdits = mainEnvironmentEdits
         merged.commands = commands
         return merged
     }

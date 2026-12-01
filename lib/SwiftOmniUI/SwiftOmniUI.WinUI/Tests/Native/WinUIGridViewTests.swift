@@ -92,6 +92,96 @@ final class WinUIGridViewTests: XCTestCase {
         }
     }
 
+    func testFillingButtonRowsKeepEveryNativeLabelWhenTheSidebarMonthChanges() throws {
+        try onUIThread {
+            // November and December 2026, with Monday as the first column.
+            let november: [[Int?]] = [
+                [nil, nil, nil, nil, nil, nil, 1],
+                [2, 3, 4, 5, 6, 7, 8],
+                [9, 10, 11, 12, 13, 14, 15],
+                [16, 17, 18, 19, 20, 21, 22],
+                [23, 24, 25, 26, 27, 28, 29],
+                [30, nil, nil, nil, nil, nil, nil],
+            ]
+            let december: [[Int?]] = [
+                [nil, 1, 2, 3, 4, 5, 6],
+                [7, 8, 9, 10, 11, 12, 13],
+                [14, 15, 16, 17, 18, 19, 20],
+                [21, 22, 23, 24, 25, 26, 27],
+                [28, 29, 30, 31, nil, nil, nil],
+                [nil, nil, nil, nil, nil, nil, nil],
+            ]
+            let month = State(wrappedValue: november)
+            let host = WinUIRenderer.running(reducesMotion: true) { () -> any Page in
+                let rows = month.wrappedValue
+                return VStack(alignment: .leading, spacing: 2) {
+                    ForEach(rows.indices, id: \.self) { row in
+                        HStack(spacing: 0) {
+                            ForEach(0..<7, id: \.self) { column in
+                                if let day = rows[row][column] {
+                                    Button {} label: {
+                                        Text(String(day))
+                                            .font(.caption)
+                                            .frame(width: 21, height: 21)
+                                            .background(Color.clear, in: Circle())
+                                            .opacity(column >= 5 ? 0.7 : 1)
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                } else {
+                                    Color.clear.frame(height: 21).frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .frame(width: 210)
+            }
+            var novemberLabels: [WinUILabelView] = []
+            for (pass, rows) in [november, december, november].enumerated() {
+                month.wrappedValue = rows
+                let slots = rows.flatMap { row in
+                    row.enumerated().compactMap { column, day -> (column: Int, text: String)? in
+                        day.map { (column, String($0)) }
+                    }
+                }
+                let expected = slots.map(\.text)
+                host.settle {
+                    host.layOut()
+                    let labels = host.views(WinUILabelView.self)
+                    return labels.map { WinUIView.words(of: $0.handle) } == expected && labels.allSatisfy {
+                        let frame = $0.laidOutFrame
+                        return $0.isAttached && frame.width > 0 && frame.height > 0
+                    }
+                }
+                let labels = host.views(WinUILabelView.self)
+                let faces = host.views(WinUIZStackView.self).filter { $0.nativeContentOwner is WinUIButtonView }
+                XCTAssertEqual(labels.map { WinUIView.words(of: $0.handle) }, expected)
+                XCTAssertEqual(faces.count, expected.count)
+                guard labels.count == expected.count, faces.count == expected.count else { return }
+                let monday = try XCTUnwrap(slots.firstIndex(where: { $0.column == 0 }))
+                let firstCenter = labels[monday].origin.x + labels[monday].laidOutFrame.width / 2
+                for ((label, face), slot) in zip(zip(labels, faces), slots) {
+                    let frame = label.laidOutFrame
+                    XCTAssertTrue(label.isAttached && frame.width > 0 && frame.height > 0, slot.text)
+                    XCTAssertNotNil(label.layoutOffset(relativeTo: face), slot.text)
+                    XCTAssertEqual(label.origin.x + frame.width / 2,
+                                   firstCenter + Double(slot.column) * 30, accuracy: 1, slot.text)
+                    XCTAssertEqual(face.drawnOpacity, slot.column >= 5 ? 0.7 : 1, accuracy: 0.01, slot.text)
+                }
+                if pass == 0 {
+                    novemberLabels = labels
+                } else if pass == 1 {
+                    for (oldDay, newDay) in [(1, 6), (7, 12), (8, 13)] {
+                        XCTAssertTrue(novemberLabels[oldDay - 1] === labels[newDay - 1], "\(oldDay) → \(newDay)")
+                    }
+                    // December 5 replaces a placeholder, not any of November's retained days (1...26).
+                    XCTAssertFalse(novemberLabels.prefix(26).contains { $0 === labels[4] })
+                }
+            }
+        }
+    }
+
     @MainActor private static func checkDenseRowFramePlacement() {
         // Placement plans omit hidden children but retain source order. Check
         // lookup-free arrangement across holes and reordered retained views.

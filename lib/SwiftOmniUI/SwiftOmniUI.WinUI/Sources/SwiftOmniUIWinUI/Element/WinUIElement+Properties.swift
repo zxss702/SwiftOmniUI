@@ -206,7 +206,16 @@ extension WinUIElement {
     /// Hands the scroller's reports to this element, and its wish for the display's frames to the renderer.
     private func follow(_ scroll: WinUIScrollView) {
         scroll.onOffsetChanged = { [weak self] old, new in self?.scrolled(from: old, to: new) }
-        scroll.onScrollStopped = { [weak self] in self?.send(.scrollStopped, []) }
+        scroll.onScrollStopped = { [weak self, weak scroll] in
+            guard let self, let host = self.host, let scroll, !scroll.isDetached else { return }
+            host.runtime.performUserTransaction {
+                // The deferred geometry report may not yet include the last snap offset.
+                if self.element.events[.scrollGeometryChanged] != nil, let numbers = scroll.scrollGeometryNumbers {
+                    self.element.reportScrollGeometry(numbers, in: host.runtime)
+                }
+                self.element.send(.scrollStopped, [], in: host.runtime)
+            }
+        }
         scroll.onGeometryChanged = { [weak self, weak scroll] in
             guard let self, let scroll, self.element.events[.scrollGeometryChanged] != nil else { return }
             self.scheduleScrollGeometryReport(for: scroll)

@@ -25,9 +25,8 @@ struct SceneElement: Element {
 
         node.id = record.id
 
-        // What the application offered its scenes, and the scene's own session.
-        node.environments = SceneElement.offered(by: scene)
-            + [(key: ObjectIdentifier(SceneSession.self), object: record.session)]
+        // The scene's own session.
+        node.environments = [(key: ObjectIdentifier(SceneSession.self), object: record.session)]
 
         // `\.openWindow` acts on this scene's groups, wherever below it is read.
         node.environmentValues[keyPath: \.openWindow] = OpenWindowAction(record: record)
@@ -78,7 +77,8 @@ struct SceneElement: Element {
             if let resizability = own?.windowResizability ?? windows.resizability {
                 main.write(WindowSceneContract.resizability, resizability)
             }
-            for edit in windows.environmentEdits { edit(&main.environmentValues) }
+            main.environments = windows.mainEnvironments + main.environments
+            for edit in windows.environmentEdits + windows.mainEnvironmentEdits { edit(&main.environmentValues) }
 
             children = [main]
         }
@@ -109,7 +109,8 @@ struct SceneElement: Element {
             if let resizability = own?.windowResizability ?? group.resizability ?? windows.resizability {
                 window.write(WindowSceneContract.resizability, resizability)
             }
-            for edit in windows.environmentEdits { edit(&window.environmentValues) }
+            window.environments = group.environments + window.environments
+            for edit in windows.environmentEdits + group.environmentEdits { edit(&window.environmentValues) }
             if let size = own?.windowSize ?? group.defaultSize ?? windows.defaultSize {
                 window.write(WindowSceneContract.width, size.width)
                 window.write(WindowSceneContract.height, size.height)
@@ -125,7 +126,7 @@ struct SceneElement: Element {
         record.keepWindowSessions()
 
         var node = Node(contract: SceneContract.self, children: children)
-        node.environments = windows.environments
+        node.environments = windows.offeredEnvironments + windows.environments
 
         // The user closed a window of the scene - its key is the payload.
         node.addHandler(SceneContract.windowClosed.token) {
@@ -170,17 +171,6 @@ struct SceneElement: Element {
         return scene
     }
 
-    /// What `.environment(_:)` offered the scene, outermost first - so the one
-    /// written last is nearest, the way it is on a view. A wrapper that edits
-    /// the scene's windows offers what the wrapped scene does.
-    static func offered(by scene: any Scene) -> [(key: ObjectIdentifier, object: AnyObject)] {
-        if let offering = scene as? OfferingScene {
-            return offered(by: offering.base) + [(key: offering.key, object: offering.object)]
-        }
-        if let placed = scene as? PlacedScene { return offered(by: placed.base) }
-        if let boxed = scene as? AnyScene { return offered(by: boxed.base) }
-        return []
-    }
 }
 
 extension Node {

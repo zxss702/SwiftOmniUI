@@ -6,8 +6,41 @@
 // content FROM that measurement, holding it in a @State of its own. See
 // GeometryReader.swift.
 
+import Observation
 import XCTest
 @_spi(Host) @testable import SwiftOmniUICore
+
+@Observable
+private final class SliderSession: @unchecked Sendable {
+    var reasoningStrength: Double = 0.7
+}
+
+private struct PopoverSliderView: View {
+    @Environment(SliderSession.self) var session
+    @State var showPopover = true
+
+    var body: some View {
+        Button("Open") {}
+            .popover(isPresented: $showPopover) {
+                VStack {
+                    Text("\(Int((session.reasoningStrength * 100).rounded()))%")
+                    GeometryReader { geometry in
+                        let thumbX = geometry.size.width * session.reasoningStrength
+                        Color.black.opacity(0.08)
+                            .overlay(alignment: .leading) {
+                                Color.red.frame(width: max(0, thumbX - 2))
+                            }
+                            .clipShape(Capsule())
+                            .padding(.all, 2)
+                            .overlay {
+                                Circle().position(x: thumbX, y: geometry.size.height / 2)
+                            }
+                    }
+                    .frame(height: 32)
+                }
+            }
+    }
+}
 
 @MainActor final class FrameReaderTests: XCTestCase {
     /// What the last handler run was given, shared with the assert the way a
@@ -374,5 +407,46 @@ import XCTest
         Renderer.shared.clearInvalidation()
         XCTAssertTrue(renders.fire(handler, with: [.numbers([0, 0, 640, 300, 0, 0, 0, 0, 640, 300])]))
         XCTAssertTrue(Renderer.shared.pendingChanges.isEmpty)
+    }
+
+    func testObservableSliderInsideGeometryReaderInPopover() {
+        let renders = Renders()
+        let session = SliderSession()
+        let root = PopoverSliderView().environment(session)
+        let first = renders.render(root.node)
+
+        func findNode(_ node: HostPatch, where predicate: (HostPatch) -> Bool) -> HostPatch? {
+            if predicate(node) { return node }
+            for child in node.children {
+                if let found = findNode(child, where: predicate) { return found }
+            }
+            return nil
+        }
+
+        let grid = findNode(first) { $0.props["isGeometryReader"] == .bool(true) }
+        XCTAssertNotNil(grid, "GeometryReader grid not found")
+        let handler = grid?.events?[.layoutFrameChanged] ?? -1
+        XCTAssertNotEqual(handler, -1, "layoutFrameChanged handler not found")
+
+        Renderer.shared.clearInvalidation()
+        XCTAssertTrue(renders.fire(handler, with: [.numbers([0, 0, 240, 32, 0, 0, 0, 0, 800, 600])]))
+        let afterMeasure = renders.revisit(changed: Renderer.shared.pendingChanges)
+
+        let text1 = findNode(afterMeasure) { $0.props["text"] != nil }
+        XCTAssertEqual(text1?.props["text"], .string("70%"))
+        let bar1 = findNode(afterMeasure) { $0.props["width"] != nil && $0.type == "Rectangle" }
+        XCTAssertNotNil(bar1, "bar not found after measure")
+        let barWidth1 = bar1?.props["width"]
+
+        Renderer.shared.clearInvalidation()
+        session.reasoningStrength = 0.27
+        let changed = Renderer.shared.pendingChanges
+        XCTAssertFalse(changed.isEmpty, "session change did not invalidate")
+        let afterDrag = renders.revisit(changed: changed)
+
+        let text2 = findNode(afterDrag) { $0.props["text"] != nil }
+        XCTAssertEqual(text2?.props["text"], .string("27%"))
+        let bar2 = findNode(afterDrag) { $0.props["width"] != nil && $0.type == "Rectangle" }
+        XCTAssertNotEqual(bar2?.props["width"], barWidth1, "bar width did not update! barWidth1=\(String(describing: barWidth1)), barWidth2=\(String(describing: bar2?.props["width"]))")
     }
 }

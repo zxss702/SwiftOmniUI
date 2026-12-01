@@ -185,7 +185,11 @@ struct OfferingScene: Scene {
     /// The object.
     let object: AnyObject
 
-    var windows: Windows { base.windows }
+    var windows: Windows {
+        var windows = base.windows
+        windows.offeredEnvironments.append((key: key, object: object))
+        return windows
+    }
 }
 
 /// A scene whose `Windows` is edited before the tree reads it - how a

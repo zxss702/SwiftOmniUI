@@ -61,5 +61,44 @@ final class ScrollPositionTests: XCTestCase {
             .onScrollGeometryChange(for: Double.self) { $0.containerSize.width } action: { _, _ in }
         XCTAssertNotNil(view.node.events[ScrollViewContract.scrollGeometryChanged.token])
     }
+
+    /// A tile refresh changes the action, but the mounted scroller is still
+    /// waiting for the stop that belongs to the interaction already reported.
+    @MainActor
+    func testScrollPhaseAndGeometrySurviveARefreshOfTheSameScroller() throws {
+        let renders = Renders()
+        var calls: [(caption: String, old: ScrollPhase, new: ScrollPhase, rect: CGRect)] = []
+
+        func render(_ caption: String) -> HostPatch {
+            renders.render(ScrollView(.horizontal) { Text(caption) }
+                .onScrollPhaseChange { old, new, context in
+                    calls.append((caption, old, new, context.geometry.visibleRect))
+                }.node)
+        }
+
+        func scroller(_ patch: HostPatch) -> HostPatch? {
+            if patch.type == .scrollView { return patch }
+            return patch.children.lazy.compactMap(scroller).first
+        }
+
+        let first = try XCTUnwrap(scroller(render("first tile")))
+        let geometry = try XCTUnwrap(first.events?[.scrollGeometryChanged])
+        let offset = try XCTUnwrap(first.events?[.scrollXChanged])
+        let stop = try XCTUnwrap(first.events?[.scrollStopped])
+        XCTAssertTrue(renders.fire(geometry, with: [.numbers([40, 15, 600, 400, 0, 0, 0, 0, 240, 180])]))
+        XCTAssertTrue(renders.fire(offset, with: [.number(40)]))
+        XCTAssertEqual(calls.map { $0.new }, [.interacting])
+
+        let refreshed = try XCTUnwrap(scroller(render("next tile")))
+        XCTAssertEqual(refreshed.id, first.id)
+        XCTAssertFalse(refreshed.replace)
+        XCTAssertTrue(renders.fire(stop), "the host still holds the same stop handler")
+
+        XCTAssertEqual(calls.map { $0.caption }, ["first tile", "next tile"])
+        XCTAssertEqual(calls.map { $0.old }, [.idle, .interacting])
+        XCTAssertEqual(calls.map { $0.new }, [.interacting, .idle])
+        let visible = CGRect(x: 40, y: 15, width: 240, height: 180)
+        XCTAssertEqual(calls.map { $0.rect }, [visible, visible])
+    }
 }
 

@@ -372,7 +372,29 @@
             return extents
         }
 
-        if room > 0 { _ = distribute(flexible, amount: room, growing: true) }
+        if room > 0 {
+            // Filling peers share their combined horizontal allocation, not just
+            // its surplus: an empty frame and a frame around a label can stand
+            // in the same column. Keep each one's ideal size as a floor.
+            let fillers = axis == .horizontal && room.isFinite ? flexible.filter { index in
+                let values = items[index].values
+                return (values.expandingAxes == .horizontal || values.expandingAxes == .both)
+                    && values.flex == nil && values.scrollAxes != .horizontal && values.scrollAxes != .both
+                    && (values.maximumWidth == nil || values.maximumWidth == .infinity)
+            } : []
+            let floors = Dictionary(grouping: fillers.map { (index: $0, width: extents[$0]) }) {
+                items[$0.index].values.priority
+            }
+            _ = distribute(flexible, amount: room, growing: true)
+            for peers in floors.values where peers.count > 1 {
+                var budget = peers.reduce(0.0) { $0 + extents[$1.index] }
+                for (offset, floor) in peers.sorted(by: { $0.width > $1.width }).enumerated() {
+                    let width = max(floor.width, budget / Double(peers.count - offset))
+                    extents[floor.index] = width
+                    budget -= width
+                }
+            }
+        }
         return extents
     }
 

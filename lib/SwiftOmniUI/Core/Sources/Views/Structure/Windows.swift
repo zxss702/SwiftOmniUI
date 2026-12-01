@@ -26,6 +26,13 @@ public struct Windows {
     var launchBehavior: SceneLaunchBehavior = .automatic
     var restorationBehavior: SceneRestorationBehavior = .automatic
 
+    /// Environment inherited by the selected main window from its branch.
+    var mainEnvironments: [(key: ObjectIdentifier, object: AnyObject)] = []
+    var mainEnvironmentEdits: [(inout EnvironmentValues) -> Void] = []
+
+    /// Objects offered by Scene wrappers, outside the explicit Windows offers.
+    var offeredEnvironments: [(key: ObjectIdentifier, object: AnyObject)] = []
+
     /// What `.environment(_:)` offered every window of the scene.
     var environments: [(key: ObjectIdentifier, object: AnyObject)] = []
 

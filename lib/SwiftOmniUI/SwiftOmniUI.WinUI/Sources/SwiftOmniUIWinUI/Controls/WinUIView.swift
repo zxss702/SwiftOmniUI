@@ -779,26 +779,18 @@ class WinUIView {
     /// to one of them without rebuilding the view.
     func refreshMeasurementsAfterAttachment(includingAttached: Bool = false) -> Bool {
         let previous = measuredSizes.filter { includingAttached || !$0.attached }
-        guard let latest = previous.last else { return false }
+        guard !previous.isEmpty else { return false }
         measuredSizes.removeAll { includingAttached || !$0.attached }
-        // Probe the most recent (active) proposal first. If its post-attachment
-        // size is unchanged, the other cached proposals are still valid and do
-        // not need eager XAML re-measures; if it changed, discarding the stale
-        // proposals forces fresh on-demand measurement if ever revisited.
-        let current = measure(width: latest.width, height: latest.height)
-        if current == latest.size {
-            if previous.count > 1 {
-                for proposal in previous.dropLast() {
-                    if !measuredSizes.contains(where: { $0.width == proposal.width && $0.height == proposal.height }) {
-                        if measuredSizes.count == 8 { measuredSizes.removeFirst() }
-                        measuredSizes.append((proposal.width, proposal.height, proposal.size, true))
-                    }
-                }
-            }
-            return false
+        // Re-read XAML's answer after attachment. Native resource/property
+        // changes already invalidate its measure; forcing invalidation here
+        // makes every newly realized label repeat a completed layout pass.
+        var changed = false
+        for proposal in previous {
+            let current = measure(width: proposal.width, height: proposal.height)
+            if current != proposal.size { changed = true }
         }
-        measurementRevision &+= 1
-        return true
+        if changed { measurementRevision &+= 1 }
+        return changed
     }
 
     /// The exact native Measure proposal and answer currently held by XAML's
@@ -817,24 +809,6 @@ class WinUIView {
             let h = height.map { Double(Float($0)) }
             if last.width == w && last.height == h {
                 return
-            }
-            // XAML TextBlock wraps only on width: if it was already measured
-            // at this exact width (or unbounded while fitting on one line <= w)
-            // and its measured height fits within the offered height, XAML's
-            // DesiredSize and line layout are already identical.
-            if self is WinUITextView {
-                let widthMatches = last.width == w
-                    || (last.width == nil && last.size.width <= w)
-                let heightFits = last.height == h
-                    || (last.height == nil && (h == nil || last.size.height <= h!))
-                if widthMatches && heightFits {
-                    if retainsIntrinsicSizeAnswers,
-                       !measuredSizes.contains(where: { $0.width == w && $0.height == h }) {
-                        if measuredSizes.count == 8 { measuredSizes.removeFirst() }
-                        measuredSizes.append((w, h, last.size, isAttached))
-                    }
-                    return
-                }
             }
         }
         _ = measureNative(width: width, height: height, preparing: true)

@@ -115,6 +115,9 @@ an expanding input, scroll viewport or spacer shrinks before an intrinsic
 button or label. A spacer keeps its declared minimum, and explicit main-axis
 sizes are never negotiated. Once a child reaches its minimum or maximum, its
 unused share is distributed among the remaining children in that group.
+With spare horizontal room, unbounded filling peers of the same priority
+share their combined allocation equally where their ideal widths permit. That
+keeps an empty filling frame and a filling button label on the same tracks.
 Intrinsic horizontal siblings share the remaining proposal by width: a short
 label accepts its ideal width and returns its unused share to longer siblings.
 Do not subtract the same deficit from each ideal width, which erases narrow

@@ -208,6 +208,65 @@ final class WinUIIndicatorViewTests: XCTestCase {
         }
     }
 
+    func testInsertedLinearProgressRowsPaintTheirOwnFractions() throws {
+        try onUIThread {
+            let loaded = State(wrappedValue: false)
+            let host = WinUIRenderer.running {
+                ScrollView {
+                    LazyVStack(spacing: 16) {
+                        Text("Account")
+                        if loaded.wrappedValue {
+                            HStack(alignment: .top, spacing: 12) {
+                                Text("Limits").frame(width: 80, height: 40, alignment: .trailing)
+                                VStack(alignment: .leading, spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack { Text("Five hours"); Spacer(); Text("Reset time") }
+                                        ProgressView(value: 100, total: 100).progressViewStyle(.linear)
+                                            .tint(Color("#00FF00"))
+                                    }
+                                    Divider()
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack { Text("Weekly"); Spacer(); Text("Reset time") }
+                                        ProgressView(value: 37, total: 100).progressViewStyle(.linear)
+                                            .tint(Color("#00FF00"))
+                                    }
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .background(.background).clipShape(RoundedRectangle(cornerRadius: 20))
+                            }
+                        }
+                    }
+                }
+            }
+            XCTAssertTrue(host.views(WinUIProgressBarView.self).isEmpty)
+            withAnimation(.snappy) { loaded.wrappedValue = true }
+            host.step(); host.frame()
+            host.settle { host.views(WinUIProgressBarView.self).filter { $0.laidOutFrame.width > 30 }.count == 2 }
+            let bars = host.views(WinUIProgressBarView.self)
+            let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
+            XCTAssertEqual(bars.map(\.progress), [1, 0.37])
+            for (index, bar) in bars.enumerated() {
+                let frame = bar.laidOutFrame
+                XCTAssertGreaterThan(frame.width, 30)
+                XCTAssertGreaterThan(frame.height, 0)
+                let y = frame.height / 2
+                let samples = [(0.15 * frame.width, y), (0.70 * frame.width, y)]
+                let expected = [true, index == 0]
+                host.settle { bar.pixels(at: samples).map { $0 == 0xFF00_FF00 } == expected }
+                host.settle { bar.presentedPixels(at: samples, in: window).map { $0 == 0xFF00_FF00 } == expected }
+                let presented = bar.presentedPixels(at: samples, in: window)
+                XCTAssertEqual(presented.map { $0 == 0xFF00_FF00 }, expected,
+                               "presented row \(index): \(presented.map { String($0, radix: 16) })")
+                let pixels = bar.pixels(at: samples)
+                XCTAssertEqual(pixels.map { $0 == 0xFF00_FF00 }, expected,
+                               "row \(index), frame \(frame), pixels \(pixels.map { String($0, radix: 16) })")
+            }
+        }
+    }
+
     func testProgressTintIsIndependentOfModifierOrderAndKeepsAnExplicitControlTint() throws {
         try onUIThread {
             let host = WinUIRenderer.running {

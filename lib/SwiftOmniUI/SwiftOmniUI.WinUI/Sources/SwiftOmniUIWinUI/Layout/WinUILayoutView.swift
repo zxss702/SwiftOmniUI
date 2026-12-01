@@ -83,7 +83,7 @@ class WinUILayoutView: WinUIView {
         }
 
         var isCurrent: Bool {
-            guard let view, !view.isDetached else { return false }
+            guard let view, !view.isDetached, !view.isPooled else { return false }
             return revision == view.parentMeasurementRevision && hierarchy == view.hierarchyRevision
                 && context == view.layoutContextRevision && attached == view.isAttached
         }
@@ -589,6 +589,7 @@ class WinUILayoutView: WinUIView {
 
     /// Restore the real allocation without discarding other intrinsic proposals.
     override func prepareMeasure(width: Double, height: Double? = nil) {
+        guard !isDetached, !isPooled else { return }
         precondition(!isNativeArranging, "an arranging panel cannot measure itself")
         let proposal = Self.normalized(ProposedViewSize(
             width: width.isFinite ? width : nil, height: height.flatMap { $0.isFinite ? $0 : nil }))
@@ -652,7 +653,10 @@ class WinUILayoutView: WinUIView {
     /// A genuine native Measure owns this view's phase, even beneath an
     /// ancestor's Arrange. Global depths continue to protect tree mutations.
     func measure(width: Double, height: Double) -> LayoutSize {
-        withNativeMeasure {
+        guard !isDetached, !isPooled else {
+            return Self.nativeDesiredSize(LayoutSize(width: allocatedBounds.width, height: allocatedBounds.height))
+        }
+        return withNativeMeasure {
             let proposal = Self.normalized(ProposedViewSize(
                 width: width.isFinite ? width : nil, height: height.isFinite ? height : nil))
             // An intrinsic probe from a native control (such as SplitView during
@@ -908,6 +912,11 @@ class WinUILayoutView: WinUIView {
                 // Dense lazy rows reach this path in both Measure and Arrange.
                 return plan
             }
+            // A detached or pooled dependency cannot become current on retry.
+            // Retrying across nested layouts multiplies passes exponentially.
+            if plan.dependencies.contains(where: { $0.view == nil || $0.view?.isDetached == true || $0.view?.isPooled == true }) {
+                return plan
+            }
             // Preparation may resolve an attached template or inherited font.
             // Recompute before giving those child rectangles to Arrange.
             forgetMeasurements()
@@ -985,6 +994,7 @@ class WinUILayoutView: WinUIView {
 
     /// Answers WinUI's arrange: places the box and every child in `width` by `height` DIPs, inside the pass.
     func arrange(width: Double, height: Double) {
+        guard !isDetached, !isPooled else { return }
         hasNativeArrangement = true
         let bounds = Self.nativeRect(Rect(0, 0, width, height))
         let nativeRoomChanged = !isNativeArranging && placingLayout == nil
