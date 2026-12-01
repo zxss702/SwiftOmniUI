@@ -227,6 +227,7 @@ namespace swiftomniui {
         }
 
         void refresh(bool afterLayout = false) {
+            if (observers.empty() && insets.empty()) return;
             auto source = content.get();
             if (source && (revision != generation || (afterLayout && awaitsLayout))) {
                 discoverNativeScrollers(source);
@@ -613,6 +614,7 @@ namespace swiftomniui {
     }
 
     void acrylicStructureChanged(Element const &element) noexcept {
+        if (scenes.empty()) return;
         try {
             for (auto const &entry : scenes) if (auto scene = entry.lock()) {
                 auto source = scene->content.get();

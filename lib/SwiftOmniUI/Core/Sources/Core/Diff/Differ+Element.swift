@@ -70,7 +70,7 @@ extension Differ {
             inFocusedScope = outsideFocusScope
             sceneRecord = outerScene
             bodies.removeLast(pass.entered)
-            scope.removeLast(pass.pushed)
+            if pass.pushed > 0 { scope.removeLast(pass.pushed) }
             envValues = outerValues
             if pass.inspected { Inspection.leave() }
         }
@@ -170,7 +170,7 @@ extension Differ {
         defer { pass.pushed = pushed }
         envValues = envValues.overlaid(with: node.environmentValues)
         var inputIsEnabled = envValues.isEnabled
-        scope.append(contentsOf: node.environments)
+        if !node.environments.isEmpty { scope.append(contentsOf: node.environments) }
 
         // What the element holds for its life - a page's session - handed back on every
         // build (ElementSession.swift).
@@ -192,7 +192,7 @@ extension Differ {
 
         // The environments visible at a composed view, which a carry compares.
         // Design: docs/design/core/identity-and-diffing.md#what-a-carry-cannot-see
-        var seen: [ObjectIdentifier: ObjectIdentifier] = [:]
+        var seen: ScopeSnapshot = .empty
 
         // What the clean walk needs to build this element again without its parent: a
         // composed view keeps its placeholder, a container its node with the content
@@ -229,18 +229,43 @@ extension Differ {
 
                 if let rendered = rendered,
                     step < rendered.views.count,
-                    rendered.views[step].type == stateful.viewType {
-                    // By path, not by position.
-                    // Design: docs/design/core/identity-and-diffing.md#paths-pair-state
-                    var kept: [String: StateBox] = [:]
-
-                    for (path, box) in rendered.views[step].boxes where kept[path] == nil {
-                        kept[path] = box
-                    }
-
-                    for (path, fresh) in stateful.boxes {
-                        if let previous = kept[path] {
-                            fresh.adopt(from: previous)
+                    rendered.views[step].type == stateful.viewType,
+                    !stateful.boxes.isEmpty {
+                    let prevBoxes = rendered.views[step].boxes
+                    if prevBoxes.count == stateful.boxes.count {
+                        var aligned = true
+                        for idx in stateful.boxes.indices {
+                            if stateful.boxes[idx].path != prevBoxes[idx].path {
+                                aligned = false
+                                break
+                            }
+                        }
+                        if aligned {
+                            for idx in stateful.boxes.indices {
+                                stateful.boxes[idx].box.adopt(from: prevBoxes[idx].box)
+                            }
+                        } else {
+                            var kept: [String: StateBox] = Dictionary(minimumCapacity: prevBoxes.count)
+                            for (path, box) in prevBoxes where kept[path] == nil {
+                                kept[path] = box
+                            }
+                            for (path, fresh) in stateful.boxes {
+                                if let previous = kept[path] {
+                                    fresh.adopt(from: previous)
+                                }
+                            }
+                        }
+                    } else if !prevBoxes.isEmpty {
+                        // By path, not by position.
+                        // Design: docs/design/core/identity-and-diffing.md#paths-pair-state
+                        var kept: [String: StateBox] = Dictionary(minimumCapacity: prevBoxes.count)
+                        for (path, box) in prevBoxes where kept[path] == nil {
+                            kept[path] = box
+                        }
+                        for (path, fresh) in stateful.boxes {
+                            if let previous = kept[path] {
+                                fresh.adopt(from: previous)
+                            }
                         }
                     }
                 }
@@ -323,7 +348,7 @@ extension Differ {
                 views[step].reads = read
                 pushed += node.environments.count
                 envValues = envValues.overlaid(with: node.environmentValues)
-                scope.append(contentsOf: node.environments)
+                if !node.environments.isEmpty { scope.append(contentsOf: node.environments) }
 
                 // An expansion can land on a node holding a session of its own -
                 // the way a composed view's `NavigationStack` surfaces its
@@ -420,10 +445,12 @@ extension Differ {
         // Each lazy row observes its own closure. Observing the complete
         // materialization here would also subscribe the container to every
         // row's models, keeping those subscriptions after the rows leave.
-        node = if lazySource?.lazyProducer != nil {
-            ReadScope.collect(into: &reads, materialize)
+        if node.producer == nil && node.lazyProducer == nil {
+            node = materialize()
+        } else if lazySource?.lazyProducer != nil {
+            node = ReadScope.collect(into: &reads, materialize)
         } else {
-            ReadScope.observed(into: &reads, materialize)
+            node = ReadScope.observed(into: &reads, materialize)
         }
 
         // An aim on the root of a composed view's content is the same element.
@@ -474,7 +501,7 @@ extension Differ {
             inputs: [(path: String, input: Input)],
             placeholder: Node,
             reads: Set<ObjectIdentifier>)],
-        seen: inout [ObjectIdentifier: ObjectIdentifier],
+        seen: inout ScopeSnapshot,
         inputIsEnabled: inout Bool,
         reads: inout Set<ObjectIdentifier>,
         pushed: inout Int,
@@ -492,7 +519,7 @@ extension Differ {
         for view in rendered.views[1...start] {
             pushed += view.placeholder.environments.count
             envValues = envValues.overlaid(with: view.placeholder.environmentValues)
-            scope.append(contentsOf: view.placeholder.environments)
+            if !view.placeholder.environments.isEmpty { scope.append(contentsOf: view.placeholder.environments) }
             if let request = view.placeholder.session {
                 let object = rendered.session ?? request.make()
                 request.object = object
@@ -536,7 +563,7 @@ extension Differ {
                 var shell = current
                 shell.props.removeValue(forKey: .lazyRowStack)
                 shells.append((beforeView: pass.views.count, node: shell))
-                scope.append(contentsOf: current.environments)
+                if !current.environments.isEmpty { scope.append(contentsOf: current.environments) }
                 pass.pushed += current.environments.count
                 envValues = envValues.overlaid(with: current.environmentValues)
                 accumulatedEnv = accumulatedEnv.overlaid(with: current.environmentValues)
@@ -606,7 +633,7 @@ extension Differ {
 
         guard current.type == .fragment else {
             if pass.views.isEmpty && seeded.isEmpty {
-                scope.removeLast(pass.pushed - savedPushed)
+                let delta = pass.pushed - savedPushed; if delta > 0 { scope.removeLast(delta) }
                 pass.pushed = savedPushed
                 envValues = savedEnv
                 return
@@ -803,7 +830,7 @@ extension Differ {
         // A subtree set to a color scheme other than the host's has no native theme behind it, so text nobody
         // colored would keep the host's default - black on a `.colorScheme(.dark)` overlay over a dark page. It takes
         // that scheme's primary, as SwiftUI's default foreground does.
-        if node.type == .text, node.props[.foregroundStyle] == nil {
+        if node.type == .text, node.props[.foregroundStyle] == nil, envValues.hasEntry(ColorSchemeKey.self) {
             let scheme: ColorScheme? = ReadScope.collect(into: &reads) {
                 let own = envValues.colorScheme
                 return own == StandardEnvironment.appInfo.colorScheme ? nil : own
@@ -842,7 +869,7 @@ extension Differ {
 
         // Properties described last render and not now are named for the host to clear.
         // Design: docs/design/core/identity-and-diffing.md#properties-no-longer-described
-        let lost = (rendered?.props.keys.filter { node.props[$0] == nil } ?? []).sorted()
+        var lost: [Prop] = []; if let prevProps = rendered?.props, !prevProps.isEmpty { for key in prevProps.keys where node.props[key] == nil { lost.append(key) }; if lost.count > 1 { lost.sort() } }
 
         // Except those with no host default, which replace the element.
         // A different outer composed view at the same structural slot begins
@@ -867,9 +894,7 @@ extension Differ {
         // come first, in property order. A replacement must arm new engines after
         // forgetting the old ones, rather than retaining IDs that forget disarms.
         // Design: docs/design/core/identity-and-diffing.md#engines-on-an-element
-        let converting = node.driven.keys.sorted()
-            .compactMap { node.driven[$0]!.conversion }
-            .flatMap { $0.declarations() }
+        let converting: [EngineDeclaration] = node.driven.isEmpty ? [] : node.driven.keys.sorted().compactMap { node.driven[$0]!.conversion }.flatMap { $0.declarations() }
         let engines = arm(converting + node.engines, previous: previous?.engines)
 
         var patch = HostPatch(id: id, type: node.type)
@@ -1355,7 +1380,7 @@ extension Differ {
         _ stateful: Node.Stateful,
         node: Node,
         rendered: RenderedNode?,
-        seen: [ObjectIdentifier: ObjectIdentifier]
+        seen: ScopeSnapshot
     ) -> String {
         guard let rendered else { return "first time" }
 
@@ -1491,14 +1516,20 @@ extension Differ {
     }
 
     /// The nearest provided object per type, by identity - what a carry compares.
-    private func snapshot() -> [ObjectIdentifier: ObjectIdentifier] {
-        var seen: [ObjectIdentifier: ObjectIdentifier] = [:]
+    private func snapshot() -> ScopeSnapshot {
+        if cachedScopeVersion == scopeVersion {
+            return cachedScopeSnapshot
+        }
+        var seenMap: [ObjectIdentifier: ObjectIdentifier] = Dictionary(minimumCapacity: scope.count)
 
         for entry in scope {
-            seen[entry.key] = ObjectIdentifier(entry.object)
+            seenMap[entry.key] = ObjectIdentifier(entry.object)
         }
 
-        return seen
+        let snap = ScopeSnapshot(seenMap)
+        cachedScopeSnapshot = snap
+        cachedScopeVersion = scopeVersion
+        return snap
     }
 }
 
@@ -1529,7 +1560,7 @@ private struct ElementPass {
     var reads: Set<ObjectIdentifier> = []
     var readings: [Sampling] = []
     var session: AnyObject?
-    var seen: [ObjectIdentifier: ObjectIdentifier] = [:]
+    var seen: ScopeSnapshot = .empty
     var within: BuildScope.Frame?
     var inputIsEnabled = true
     var lazySource: Node?

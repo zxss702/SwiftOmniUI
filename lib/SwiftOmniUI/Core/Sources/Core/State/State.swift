@@ -19,17 +19,38 @@
 /// written from any thread.
 @propertyWrapper
 public final class State<Value>: @unchecked Sendable {
-    /// Where the value lives, across every render.
-    private(set) var storage: Storage
+    /// Where the value lives, across every render. Allocated lazily so a rebuilt
+    /// view whose box adopts its predecessor's storage never allocates a throwaway
+    /// `Storage` or lock.
+    private var _storage: Storage?
+    private var initialMake: (() -> Value)?
+    private var pendingName: String?
+
+    var storage: Storage {
+        get {
+            if let existing = _storage { return existing }
+            let made = Storage(initialMake!)
+            if let pendingName { made.origin = BuildScope.readable(pendingName) }
+            _storage = made
+            initialMake = nil
+            pendingName = nil
+            return made
+        }
+        set {
+            _storage = newValue
+            initialMake = nil
+            pendingName = nil
+        }
+    }
 
     /// What pairs this state with the scene it is built in - a `SceneKey` state only
     /// (SceneRecord.swift).
     private var sceneClaim: ((SceneRecord) -> Void)?
 
-    /// The one initializer the others go through, and the only place a storage is
-    /// made.
+    /// The one initializer the others go through. Storage creation is deferred until
+    /// first access or bypassed completely by `adopt(from:)`.
     init(making value: @escaping () -> Value) {
-        storage = Storage(value)
+        self.initialMake = value
     }
 
     /// State holding `initialValue` - the way to declare it at file scope, where a
@@ -348,7 +369,13 @@ extension State: AnyModelState {
 extension State: StateBox {
     /// Tells the storage what the author calls it, tidied from the walk's path.
     func named(_ path: String) {
-        storage.origin = BuildScope.readable(path)
+        if let existing = _storage {
+            if existing.origin == nil {
+                existing.origin = BuildScope.readable(path)
+            }
+        } else {
+            pendingName = path
+        }
     }
 
     /// Takes over the other box's storage - how a view's `@State` survives the view
@@ -357,7 +384,13 @@ extension State: StateBox {
     func adopt(from other: AnyObject) {
         guard let other = other as? State<Value>, other !== self else { return }
 
-        storage = other.storage
+        let target = other.storage
+        if target.origin == nil, let pendingName {
+            target.origin = BuildScope.readable(pendingName)
+        }
+        _storage = target
+        initialMake = nil
+        pendingName = nil
     }
 }
 

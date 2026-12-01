@@ -10,7 +10,9 @@ import CSwiftOmniUIGTK
 @MainActor
 enum GTKStyleSheet {
     private static var provider: UnsafeMutablePointer<GtkCssProvider>?
-    private static var rules: [String: String] = [:]
+    private static var rules: Set<String> = []
+    private static var sheetText = ""
+    private static var flushScheduled = false
 
     /// Plain buttons keep native activation/focus/disabled state, while all
     /// geometry and chrome belong to their supplied content.
@@ -199,12 +201,26 @@ enum GTKStyleSheet {
         return name
     }
 
-    /// Writes the rule for `name` the first time it is asked for, with the rules for its states, the whole sheet in
-    /// the rules' order.
+    /// Writes the rule for `name` the first time it is asked for, with the rules for its states.
+    /// During a patch write batch, display-wide CSS reloads are coalesced to a single flush at the
+    /// end of the batch so GTK does not re-cascade every widget on every newly seen class.
     private static func write(_ name: String, _ body: String, states: String = "") {
-        guard rules[name] == nil else { return }
-        rules[name] = ".\(name) { \(body) }\n" + states
+        guard rules.insert(name).inserted else { return }
+        sheetText += ".\(name) { \(body) }\n" + states
 
+        if ProgramWrite.isWriting {
+            guard !flushScheduled else { return }
+            flushScheduled = true
+            ProgramWrite.afterWrites {
+                flushScheduled = false
+                flush()
+            }
+        } else {
+            flush()
+        }
+    }
+
+    private static func flush() {
         let provider = self.provider ?? {
             let made = gtk_css_provider_new()!
             gtk_style_context_add_provider_for_display(
@@ -212,8 +228,7 @@ enum GTKStyleSheet {
             self.provider = made
             return made
         }()
-        let sheet = rules.keys.sorted().map { rules[$0]! }.joined()
-        gtk_css_provider_load_from_string(provider, sheet)
+        gtk_css_provider_load_from_string(provider, sheetText)
     }
 
     /// A colour as CSS writes it.

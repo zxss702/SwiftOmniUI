@@ -483,6 +483,7 @@ class WinUIView {
     }
 
     func setShown(_ shown: Bool) {
+        guard shown != isShown else { return }
         if !shown, isLayoutOnly, self is WinUILayoutView { setLayoutOnly(false) }
         isShown = shown
         swiftomniui_winui_set_shown(presentationHandle, shown)
@@ -596,12 +597,14 @@ class WinUIView {
 
     /// Whether clicks and touches go through the view to what is behind it.
     func setIgnoresInput(_ ignores: Bool) {
+        guard ignores != ignoresInput else { return }
         ignoresInput = ignores
         updateHitTesting()
     }
 
     private(set) var enabled = true
     private var ignoresInput = false
+    private var writtenHitTestable = true
 
     /// A control style can dim an authored label without replacing its opacity
     /// modifier or an insertion/removal transition's presentation.
@@ -610,6 +613,7 @@ class WinUIView {
     /// Controls enter their native Disabled state. Panels have no IsEnabled,
     /// but still stop pointer input; descendants receive the same environment.
     func setEnabled(_ enabled: Bool) {
+        guard enabled != self.enabled else { return }
         self.enabled = enabled
         swiftomniui_winui_set_enabled(handle, enabled)
         updateHitTesting()
@@ -621,7 +625,10 @@ class WinUIView {
     var retainsHitSurfaceWhenDisabled: Bool { false }
 
     private func updateHitTesting() {
-        swiftomniui_winui_set_hit_testable(presentationHandle, (enabled || retainsHitSurfaceWhenDisabled) && !ignoresInput)
+        let testable = (enabled || retainsHitSurfaceWhenDisabled) && !ignoresInput
+        guard testable != writtenHitTestable else { return }
+        writtenHitTestable = testable
+        swiftomniui_winui_set_hit_testable(presentationHandle, testable)
     }
 
     /// Whether the view lays itself out and writes in its element's direction: a control does; a layout, whose
@@ -635,10 +642,12 @@ class WinUIView {
     /// Lays the view out in `direction` where it takes one, else left to right: written either way, as WinUI hands
     /// an element's direction down to what stands in it.
     func setDirection(_ direction: LayoutDirection) {
-        if cachesIntrinsicMeasurements, writtenRightToLeft != (takesDirection && direction == .rightToLeft) {
+        let next = takesDirection && direction == .rightToLeft
+        guard next != writtenRightToLeft else { return }
+        if cachesIntrinsicMeasurements {
             discardMeasurementResults()
         }
-        writtenRightToLeft = takesDirection && direction == .rightToLeft
+        writtenRightToLeft = next
         swiftomniui_winui_set_flow_direction(handle, writtenRightToLeft)
     }
 

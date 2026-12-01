@@ -71,7 +71,14 @@ final class Differ {
     private var leaving: [EventHandler] = []
 
     /// The environments in scope where the walk stands, nearest last.
-    var scope: [(key: ObjectIdentifier, object: AnyObject)] = []
+    var scope: [(key: ObjectIdentifier, object: AnyObject)] = [] {
+        didSet { scopeVersion &+= 1 }
+    }
+    private(set) var scopeVersion = 0
+    var cachedScopeVersion = -1
+    var cachedScopeSnapshot: ScopeSnapshot = .empty
+    var baseScopeSnapshot: ScopeSnapshot?
+    var baseScopeVersion = -1
 
     /// The keyed environment values in scope where the walk stands - what
     /// `.environment(\.key, _)` wrote on the elements above.
@@ -265,10 +272,15 @@ final class Differ {
 
         // What this element provided stays in scope while its children are walked -
         // its keyed writes overlaid the same way `element` found them.
-        scope.append(contentsOf: rendered.provided)
+        if !rendered.provided.isEmpty {
+            scope.append(contentsOf: rendered.provided)
+        }
         let outerValues = envValues
         envValues = envValues.overlaid(with: rendered.environmentValues)
-        defer { scope.removeLast(rendered.provided.count); envValues = outerValues }
+        defer {
+            if !rendered.provided.isEmpty { scope.removeLast(rendered.provided.count) }
+            envValues = outerValues
+        }
 
         // A kept element's `.focusedValue` writes keep the subtree inside the
         // publishing branch, the way `element` finds them on a fresh node.
@@ -517,6 +529,21 @@ final class Differ {
         scope.append(contentsOf: StandardEnvironment.scope)
         focusStore.differ = self
         scope.append((key: ObjectIdentifier(FocusedValueStore.self), object: focusStore))
+        if let base = baseScopeSnapshot {
+            cachedScopeSnapshot = base
+            cachedScopeVersion = scopeVersion
+            baseScopeVersion = scopeVersion
+        } else {
+            var map: [ObjectIdentifier: ObjectIdentifier] = Dictionary(minimumCapacity: scope.count)
+            for entry in scope {
+                map[entry.key] = ObjectIdentifier(entry.object)
+            }
+            let base = ScopeSnapshot(map)
+            baseScopeSnapshot = base
+            cachedScopeSnapshot = base
+            cachedScopeVersion = scopeVersion
+            baseScopeVersion = scopeVersion
+        }
     }
 
     // MARK: - Identity

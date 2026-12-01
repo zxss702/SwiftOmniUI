@@ -5,6 +5,11 @@
 @_spi(Host) import SwiftOmniUIHost
 import CSwiftOmniUIGTK
 
+@MainActor
+private enum GTKTextStylePointSizes {
+    static var cache: [Int32: Double] = [:]
+}
+
 /// A look as the Pango attributes GTK draws words with.
 /// Design: docs/design/platforms/gtk/controls.md#words
 extension TextLook {
@@ -13,6 +18,9 @@ extension TextLook {
     var symbolPointSize: Double {
         if let size, size > 0 { return size }
         guard let textStyle else { return 16 }
+        if let cached = GTKTextStylePointSizes.cache[textStyle.rawValue] {
+            return cached
+        }
         let roles = ["title-1", "title-2", "title-3", "title-4", "heading", "caption", "body", "body", "caption", "caption", "caption"]
         let probe = GTKLabelView()
         // The font description below is borrowed from this widget's context.
@@ -22,7 +30,9 @@ extension TextLook {
         else { return 16 }
         let points = Double(pango_font_description_get_size(description)) / Double(PANGO_SCALE)
         let pixels = pango_font_description_get_size_is_absolute(description) != 0 ? points : points * 96 / 72
-        return pixels > 0 ? pixels : 16
+        let resolved = pixels > 0 ? pixels : 16
+        GTKTextStylePointSizes.cache[textStyle.rawValue] = resolved
+        return resolved
     }
 
     /// The words' colour as GTK draws it; nil for GTK's own.

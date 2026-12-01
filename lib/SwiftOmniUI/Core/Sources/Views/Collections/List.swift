@@ -88,9 +88,13 @@ public struct List<Items: RandomAccessCollection, Id: Hashable>: View {
                     EventBuffer.current, by: ListContract.selectionChanged.name, as: [String].self)
                 else { return }
 
+                var seen = Set<Id>(minimumCapacity: identities.count)
                 var ids: [Id] = []
-                for id in identities.compactMap({ source.id(for: $0) }) where !ids.contains(id) {
-                    ids.append(id)
+                ids.reserveCapacity(identities.count)
+                for identity in identities {
+                    if let id = source.id(for: identity), seen.insert(id).inserted {
+                        ids.append(id)
+                    }
                 }
                 choice.write(ids)
             }

@@ -16,11 +16,27 @@ public enum WinUIStrings {
         HostLocalizedStrings.resolve(key, lookup: lookup)
     }
 
-    /// Runs `body` with `strings` as C strings, held for the call and freed in Swift.
+    /// Runs `body` with `strings` as C strings, packed into one contiguous Swift buffer.
     static func withCStrings<Result>(_ strings: [String], _ body: ([UnsafePointer<CChar>?]) -> Result) -> Result {
-        let copies = strings.map { _strdup($0) }
-        defer { copies.forEach { free($0) } }
-        return body(copies.map { $0.map { UnsafePointer($0) } })
+        if strings.isEmpty { return body([]) }
+        var totalBytes = 0
+        for s in strings { totalBytes += s.utf8.count + 1 }
+        var buffer = [CChar]()
+        buffer.reserveCapacity(totalBytes)
+        var offsets = [Int]()
+        offsets.reserveCapacity(strings.count)
+        for s in strings {
+            offsets.append(buffer.count)
+            for byte in s.utf8 {
+                buffer.append(CChar(bitPattern: byte))
+            }
+            buffer.append(0)
+        }
+        return buffer.withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress!
+            let pointers: [UnsafePointer<CChar>?] = offsets.map { base.advanced(by: $0) }
+            return body(pointers)
+        }
     }
 
     /// Words the relay writes into a buffer the caller hands it, answering how long they are: asked once for the

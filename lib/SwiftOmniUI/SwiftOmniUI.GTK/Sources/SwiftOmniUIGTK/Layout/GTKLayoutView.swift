@@ -74,17 +74,28 @@ class GTKLayoutView: GTKPanelView {
 
     /// What fills the box: a colour or a brush; nil for nothing.
     func setBackground(_ value: HostValue?) {
-        box.fill = GTKBrush(value)
+        let next = GTKBrush(value)
+        guard box.fill != next else { return }
+        box.fill = next
         gtk_widget_queue_draw(widget)
     }
 
     /// The box's outline, its shape, and whether it cuts what the layout shows to that shape.
     func setOutline(stroke: HostValue?, width: Double?, shape: HostValue?, clips: Bool) {
-        box.stroke = GTKBrush(stroke)
-        box.width = BoxArithmetic.outlineWidth(stroke: stroke, width: width)
-        box.outline = BoxArithmetic.outline(shape)
+        let nextStroke = GTKBrush(stroke)
+        let nextWidth = BoxArithmetic.outlineWidth(stroke: stroke, width: width)
+        let nextOutline = BoxArithmetic.outline(shape)
+        guard box.stroke != nextStroke || box.width != nextWidth || box.outline != nextOutline || box.clips != clips else {
+            return
+        }
+        let clipsChanged = box.clips != clips
+        box.stroke = nextStroke
+        box.width = nextWidth
+        box.outline = nextOutline
         box.clips = clips
-        gtk_widget_set_overflow(widget, clips ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE)
+        if clipsChanged {
+            gtk_widget_set_overflow(widget, clips ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE)
+        }
         gtk_widget_queue_draw(widget)
     }
 
@@ -130,8 +141,12 @@ class GTKLayoutView: GTKPanelView {
         let views = allowsNativeSafeBars ? proposed : proposed.filter { $0.nativeSafeBarOwner == nil }
         guard views.count != held.count || !zip(views, held).allSatisfy({ $0 === $1 }) else { return }
 
-        for gone in held where !views.contains(where: { $0 === gone }) && gtk_widget_get_parent(gone.widget) == widget {
-            gtk_widget_unparent(gone.widget)
+        if !held.isEmpty {
+            var keeping = Set<ObjectIdentifier>(minimumCapacity: views.count)
+            for view in views { keeping.insert(ObjectIdentifier(view)) }
+            for gone in held where !keeping.contains(ObjectIdentifier(gone)) && gtk_widget_get_parent(gone.widget) == widget {
+                gtk_widget_unparent(gone.widget)
+            }
         }
         var previous: GTKWidget?
         for view in views {
@@ -145,7 +160,8 @@ class GTKLayoutView: GTKPanelView {
     /// Forgets the kept sizes and asks GTK to measure again.
     func invalidateMeasurements() {
         forgetMeasurements()
-        invalidateMeasure()
+        measurementRevision &+= 1
+        gtk_widget_queue_resize(widget)
         // GTK invalidates native requisitions, but our width-keyed arithmetic
         // caches also belong to placing parents, including the scroll document.
         ((self as? GTKScrollDocument)?.scrollView ?? placingLayout)?.invalidateMeasurements()
@@ -158,20 +174,23 @@ class GTKLayoutView: GTKPanelView {
     }
 
     /// SwiftOmniUI offers layouts a width, even when their unconstrained ideal width is smaller.
-    /// Let GTK service pending native measurement invalidations, then answer that actual proposal.
-    /// Capping it to the ideal width collapses nested scrollers and measures adaptive grids at a
-    /// different column count from the one their parent will arrange.
+    /// Answer that proposal directly from Swift's width-keyed measurement cache without
+    /// re-entering GTK's native measure callback (which would recursively re-measure the subtree).
     override func measure(width: Double?, height: Double?) -> LayoutSize {
-        _ = super.measure(width: width, height: height)
         if let height, let size = contentSize(width: width, offeredHeight: height) { return size }
         return measurements.size(offering: width) { contentSize(width: width) }
     }
 
-    /// Answers GTK's measure: the natural width across, or the height for the width `forSize`, every child
-    /// measured again. The least is nothing: SwiftOmniUI's arithmetic decides what fits.
+    /// Answers GTK's measure: the natural width across, or the height for the width `forSize`.
+    /// When GTK starts a fresh top-down measure pass outside allocation (`across && allocating == 0`),
+    /// discard cached arithmetic so CSS/realization changes are reflected; the subsequent height query
+    /// and allocation-time clamps reuse the cache in O(1).
+    /// The least is nothing: SwiftOmniUI's arithmetic decides what fits.
     /// Design: docs/design/platforms/gtk/layout.md#measured-per-axis
     override func measure(across: Bool, forSize: Int32) -> Double {
-        forgetMeasurements()
+        if across, Self.allocating == 0 {
+            forgetMeasurements()
+        }
         if across {
             return measurements.size(offering: nil) { contentSize(width: nil) }.width
         }

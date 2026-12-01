@@ -44,9 +44,21 @@ class GTKView {
     }
     var rootSafeAreaContext: ((Rect) -> SafeAreaContext)?
 
+    /// Active views currently promoted into a native safe-area bar. When empty,
+    /// `refreshNativeSafeBarDrawing()` skips walking the entire element subtree.
+    private static var promotedSafeBarViews: Set<Int64> = []
+
     /// A native toolbar owns the widget, while the source modifier still owns
     /// its layout contribution, animation ancestry and parent-space report.
-    weak var nativeSafeBarOwner: AnyObject?
+    weak var nativeSafeBarOwner: AnyObject? {
+        didSet {
+            if nativeSafeBarOwner != nil {
+                Self.promotedSafeBarViews.insert(number)
+            } else {
+                Self.promotedSafeBarViews.remove(number)
+            }
+        }
+    }
     private(set) var safeBarDrawing: HostMatrix?
 
     func recordSafeBarPlace(_ place: Rect, context: SafeAreaContext) {
@@ -107,6 +119,7 @@ class GTKView {
     /// An ancestor opacity/offset animation need not cause layout. Mirror it
     /// to promoted descendants when drawing changes as well as when arranging.
     func refreshNativeSafeBarDrawing() {
+        guard !Self.promotedSafeBarViews.isEmpty else { return }
         func visit(_ element: MountedElement) {
             for child in element.children {
                 if let view = (child.native as? GTKElement)?.view, view.nativeSafeBarOwner != nil {
@@ -197,6 +210,7 @@ class GTKView {
     /// Lets go of the widget, taking it out of a SwiftOmniUI panel; any other parent - a viewport, a window - is the
     /// owner of its child, and takes it out itself.
     isolated deinit {
+        Self.promotedSafeBarViews.remove(number)
         Self.live.release(number)
         contextMenu?.remove()
         if let blurProvider { g_object_unref(blurProvider) }
@@ -346,6 +360,7 @@ class GTKView {
     func invalidateMeasure() {
         measurementRevision &+= 1
         gtk_widget_queue_resize(widget)
+        placingLayout?.invalidateMeasurements()
     }
 
     /// Where the view's place travels (`PlacedView`); nothing of most views' follows it.

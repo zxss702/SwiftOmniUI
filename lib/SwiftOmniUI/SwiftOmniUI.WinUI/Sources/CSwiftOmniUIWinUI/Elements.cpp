@@ -302,19 +302,35 @@ extern "C" void swiftomniui_winui_set_clip(
             return;
         }
         auto visual = xaml::Hosting::ElementCompositionPreview::GetElementVisual(element);
-        auto compositor = visual.Compositor();
         auto w = static_cast<float>(width), h = static_cast<float>(height);
+        auto existingClip = visual.Clip().try_as<winrt::Microsoft::UI::Composition::CompositionGeometricClip>();
         if (outline == SwiftOmniUIOutlineEllipse || outline == SwiftOmniUIOutlineCircle) {
-            auto ellipse = compositor.CreateEllipseGeometry();
             auto radius = outline == SwiftOmniUIOutlineEllipse ? winrt::Windows::Foundation::Numerics::float2{w / 2, h / 2}
                 : winrt::Windows::Foundation::Numerics::float2{std::min(w, h) / 2, std::min(w, h) / 2};
+            if (existingClip) {
+                if (auto ellipse = existingClip.Geometry().try_as<winrt::Microsoft::UI::Composition::CompositionEllipseGeometry>()) {
+                    ellipse.Center({w / 2, h / 2});
+                    ellipse.Radius(radius);
+                    return;
+                }
+            }
+            auto compositor = visual.Compositor();
+            auto ellipse = compositor.CreateEllipseGeometry();
             ellipse.Center({w / 2, h / 2});
             ellipse.Radius(radius);
             setElementCompositionClip(element, compositor.CreateGeometricClip(ellipse));
         } else {
-            auto rectangle = compositor.CreateRoundedRectangleGeometry();
             auto r = outline == SwiftOmniUIOutlineRounded ? std::min(static_cast<float>(radius), std::min(w, h) / 2)
                 : outline == SwiftOmniUIOutlineCapsule ? std::min(w, h) / 2 : 0.0f;
+            if (existingClip) {
+                if (auto rectangle = existingClip.Geometry().try_as<winrt::Microsoft::UI::Composition::CompositionRoundedRectangleGeometry>()) {
+                    rectangle.Size({w, h});
+                    rectangle.CornerRadius({r, r});
+                    return;
+                }
+            }
+            auto compositor = visual.Compositor();
+            auto rectangle = compositor.CreateRoundedRectangleGeometry();
             rectangle.Size({w, h});
             rectangle.CornerRadius({r, r});
             setElementCompositionClip(element, compositor.CreateGeometricClip(rectangle));

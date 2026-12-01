@@ -97,7 +97,7 @@ namespace {
 
     /// What a label with no background is drawn over: nothing, which is still hit across its bounds.
     xaml::Media::SolidColorBrush clearGround() {
-        return xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0});
+        return solidBrush(0);
     }
 
     /// Dresses a control standing on the bar: no ground of its own - the bar shows through - and the bar's own
@@ -224,8 +224,8 @@ extern "C" void swiftomniui_winui_text_set_text(SwiftOmniUIObjectRef handle, cha
         if (richWords(handle)) {
             auto border = borrow<controls::Border>(handle); border.Child(block); border.Tag(nullptr);
         }
-        borrow<controls::Border>(handle).Resources().Remove(winrt::box_value(L"SwiftOmniUIHasRuns"));
-        block.TextHighlighters().Clear();
+        auto highlighters = block.TextHighlighters();
+        if (highlighters.Size() > 0) highlighters.Clear();
         block.Text(text(utf8));
     } catch (...) {
         report("setting a label's words");

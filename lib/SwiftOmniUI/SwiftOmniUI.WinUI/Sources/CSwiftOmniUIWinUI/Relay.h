@@ -203,6 +203,12 @@ namespace swiftomniui {
         return winrt::to_hstring(std::string_view(utf8 ? utf8 : ""));
     }
 
+    /// Cached immutable solid-colour brush on the UI thread, avoiding per-call COM activation.
+    winrt::Microsoft::UI::Xaml::Media::SolidColorBrush solidBrush(uint32_t argb);
+
+    /// Cached immutable FontFamily on the UI thread.
+    winrt::Microsoft::UI::Xaml::Media::FontFamily cachedFontFamily(winrt::hstring const &name);
+
     /// A grid of rows, each given its height: `Auto` for one sized to what stands in it, a star for the rest.
     inline controls::Grid rows(std::initializer_list<bool> automatic) {
         controls::Grid grid;

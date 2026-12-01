@@ -79,19 +79,31 @@ enum ReadScope {
         _ build: () -> T
     ) -> T {
         let token = ObservationToken()
+        var sentinel: ObservationSentinel? = ObservationSentinel()
+        let fired = Atomic<Bool>(false)
 
         let value = withObservationTracking {
             collect(into: &reads, build)
-        } onChange: { [weak token] in
+        } onChange: { [weak token, sentinel] in
+            _ = sentinel
+            fired.store(true, ordering: .relaxed)
             guard let token else { return }
             Renderer.shared.stateChanged(token)
         }
 
-        Renderer.shared.arm(token)
-        reads.insert(ObjectIdentifier(token))
+        // `withObservationTracking` retains `onChange` only when `build` actually
+        // read at least one `@Observable` property. If `sentinel` is still uniquely
+        // referenced (and `onChange` did not fire inline), no model was observed, so
+        // we skip arming a dead token and polluting the renderer's reader index.
+        if !isKnownUniquelyReferenced(&sentinel) || fired.load(ordering: .relaxed) {
+            Renderer.shared.arm(token)
+            reads.insert(ObjectIdentifier(token))
+        }
         return value
     }
 }
+
+private final class ObservationSentinel: Sendable {}
 
 /// What an element's reads keep for the `@Observable` models its last build
 /// touched. `withObservationTracking` does not say which property moved, so a

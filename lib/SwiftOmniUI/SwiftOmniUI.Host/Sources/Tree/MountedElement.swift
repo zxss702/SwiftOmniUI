@@ -420,32 +420,61 @@ import CRT
             return
         }
         let before = children
-        let departingRooms = Dictionary(uniqueKeysWithValues: before.compactMap { child in
-            child.native.departingRoom.map { (ObjectIdentifier(child), $0) }
-        })
         // A replacement can share a key with the outgoing element. Match the
         // current element first while the older one finishes its transition.
-        let previous = Dictionary(before.map { ($0.id, $0) }) { first, second in
-            first.isDeparting ? second : first
+        var previous: [ElementId: MountedElement] = Dictionary(minimumCapacity: before.count)
+        for child in before {
+            if let existing = previous[child.id] {
+                if existing.isDeparting { previous[child.id] = child }
+            } else {
+                previous[child.id] = child
+            }
         }
 
-        var arranged = patches.map { patch in
+        // Identify staying children first so departing rooms are captured only for
+        // genuinely departing children before sibling patches arrange.
+        var staying = Set<ObjectIdentifier>(minimumCapacity: patches.count)
+        var matched: [MountedElement?] = []
+        matched.reserveCapacity(patches.count)
+        for patch in patches {
             if let child = previous[patch.id], child.type == patch.type, !patch.replace {
+                staying.insert(ObjectIdentifier(child))
+                matched.append(child)
+            } else {
+                matched.append(nil)
+            }
+        }
+        var departingRooms: [ObjectIdentifier: Rect] = [:]
+        for child in before where !staying.contains(ObjectIdentifier(child)) && !child.isDeparting {
+            if case .manual(let identity) = child.id, virtualized {
+                let key = child.lazyIdentity ?? identity
+                if lazyRows.map({ $0.position(of: key) != nil }) ?? lazyIdentities.contains(key) { continue }
+            }
+            if let room = child.native.departingRoom {
+                departingRooms[ObjectIdentifier(child)] = room
+            }
+        }
+
+        var arranged: [MountedElement] = []
+        arranged.reserveCapacity(patches.count)
+        for index in patches.indices {
+            let patch = patches[index]
+            if let child = matched[index] {
                 child.parent = self
                 // A lazy window's complete arrangement includes unchanged seats.
                 // Their native properties, effects and descendants need no update.
                 if !virtualized || !patch.isEmpty || child.isDeparting {
                     child.apply(patch)
                 }
-                return child
+                arranged.append(child)
+            } else {
+                arranged.append(MountedElement(patch, tree: tree, parent: self))
             }
-
-            return MountedElement(patch, tree: tree, parent: self)
         }
         // A child the patch drops begins its removal transition here where it
         // has one, and keeps its seat - and its view - until the last component
         // lands.
-        let staying = Set(arranged.map(ObjectIdentifier.init))
+        var leaving: [MountedElement] = []
         for child in before where !staying.contains(ObjectIdentifier(child)) {
             let recycling: Bool
             if case .manual(let identity) = child.id, virtualized {
@@ -454,7 +483,10 @@ import CRT
             } else {
                 recycling = false
             }
-            guard !recycling else { continue }
+            if recycling {
+                leaving.append(child)
+                continue
+            }
             if child.isDeparting {
                 arranged.append(child)
             } else if child.depart(
@@ -464,10 +496,14 @@ import CRT
             ) {
                 departureStartedAt = tree.motionTime
                 arranged.append(child)
+            } else {
+                leaving.append(child)
             }
         }
         children = arranged
-        leave(before)
+        for child in leaving {
+            child.leave()
+        }
     }
 
     /// Puts a grid's or a ZStack's children in the order they are drawn: by `zIndex`, ties in the order

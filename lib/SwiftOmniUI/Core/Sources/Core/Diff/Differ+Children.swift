@@ -45,6 +45,9 @@ extension Differ {
         hostClaimedIds: HostClaimedIds? = nil
     ) -> [RenderedNode] {
         let rendered = previous?.children ?? []
+        if node.children.isEmpty && rendered.isEmpty {
+            return []
+        }
         let hostClaimed = hostClaimedIds ?? HostClaimedIds()
 
         var byManualId: [String: RenderedNode] = [:]

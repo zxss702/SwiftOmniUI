@@ -5,6 +5,8 @@
 // render, and renders the typed patch a host applies.
 // Design: docs/design/core/render.md#one-renderer
 
+import Synchronization
+
 /// The one renderer: it holds the application and renders what changed for
 /// the host, which calls in from the thread it draws on.
 public final class Renderer: @unchecked Sendable {
@@ -70,14 +72,18 @@ public final class Renderer: @unchecked Sendable {
     private(set) var refusedWrites = 0
 
     /// How many rendered nodes are alive - the tally's `alive`.
-    private(set) var liveNodes = 0
+    private let _liveNodes = Atomic<Int>(0)
+
+    var liveNodes: Int {
+        _liveNodes.load(ordering: .relaxed)
+    }
 
     func nodeBorn() {
-        guarded.withLock { liveNodes += 1 }
+        _liveNodes.wrappingAdd(1, ordering: .relaxed)
     }
 
     func nodeGone() {
-        guarded.withLock { liveNodes -= 1 }
+        _liveNodes.wrappingSubtract(1, ordering: .relaxed)
     }
 
     let differ = Differ()
@@ -311,6 +317,47 @@ public final class Renderer: @unchecked Sendable {
 
     func unindex(_ node: RenderedNode, reading states: Set<ObjectIdentifier>) {
         index(node, adding: [], removing: states)
+    }
+
+    /// Registers a newly born node as a live reader and indexes it in a single lock hold.
+    func attachReader(_ node: RenderedNode, reading states: Set<ObjectIdentifier>) {
+        guard !states.isEmpty else { return }
+        let key = ObjectIdentifier(node)
+        guarded.withLock {
+            for state in states {
+                readers[state, default: 0] += 1
+                readingNodes[state, default: [:]][key] = WeakReader(node: node)
+            }
+        }
+    }
+
+    /// Unregisters a departing node's reads and preference indices in a single lock hold.
+    func detachReader(
+        _ node: RenderedNode,
+        reading states: Set<ObjectIdentifier>,
+        textPreference: ObjectIdentifier?,
+        anchorPreferences: [ObjectIdentifier]
+    ) {
+        guard !states.isEmpty || textPreference != nil || !anchorPreferences.isEmpty else { return }
+        let key = ObjectIdentifier(node)
+        guarded.withLock {
+            if let textPreference {
+                readingNodes[textPreference]?[key] = nil
+                if readingNodes[textPreference]?.isEmpty == true { readingNodes[textPreference] = nil }
+            }
+            for anchor in anchorPreferences {
+                readingNodes[anchor]?[key] = nil
+                if readingNodes[anchor]?.isEmpty == true { readingNodes[anchor] = nil }
+            }
+            for state in states {
+                if let count = readers[state] {
+                    readers[state] = count > 1 ? count - 1 : nil
+                    if count == 1 { observations[state] = nil }
+                }
+                readingNodes[state]?[key] = nil
+                if readingNodes[state]?.isEmpty == true { readingNodes[state] = nil }
+            }
+        }
     }
 
     /// The ownership paths to the changed readers; no search through the tree

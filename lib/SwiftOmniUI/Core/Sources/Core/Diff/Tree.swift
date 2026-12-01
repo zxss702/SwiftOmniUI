@@ -29,6 +29,21 @@ public enum ElementId: Hashable, Sendable {
     }
 }
 
+/// Immutable snapshot of the nearest environment objects in scope, allowing
+/// O(1) pointer-identity comparison when a carried view sees the same scope.
+final class ScopeSnapshot: Equatable, Sendable {
+    static let empty = ScopeSnapshot([:])
+    let map: [ObjectIdentifier: ObjectIdentifier]
+
+    init(_ map: [ObjectIdentifier: ObjectIdentifier]) {
+        self.map = map
+    }
+
+    static func == (lhs: ScopeSnapshot, rhs: ScopeSnapshot) -> Bool {
+        lhs === rhs || lhs.map == rhs.map
+    }
+}
+
 /// One element as it stands on the host - a class, so unchanged parts of one
 /// tree are shared into the next.
 final class RenderedNode {
@@ -135,7 +150,7 @@ final class RenderedNode {
 
     /// The nearest provided object per type when the composed view here was built,
     /// which a carry compares.
-    var seen: [ObjectIdentifier: ObjectIdentifier]
+    var seen: ScopeSnapshot
 
     /// The `.onChanged` values of its last build, in written order - the values
     /// only; the closures belong to their render.
@@ -258,7 +273,7 @@ final class RenderedNode {
         reads: Set<ObjectIdentifier> = [],
         builds: Int = 1,
         provided: [(key: ObjectIdentifier, object: AnyObject)] = [],
-        seen: [ObjectIdentifier: ObjectIdentifier] = [:],
+        seen: ScopeSnapshot = .empty,
         watched: [Any] = [],
         engines: [Int] = [],
         driven: [Prop: StateEntry] = [:],
@@ -290,8 +305,7 @@ final class RenderedNode {
         // A reader of what it read for as long as it lives; an element that read
         // nothing skips the lock.
         if !reads.isEmpty {
-            Renderer.shared.reading(reads)
-            Renderer.shared.index(self, adding: reads, removing: [])
+            Renderer.shared.attachReader(self, reading: reads)
         }
 
         // And one of the living, for the tally's `alive`.
@@ -299,11 +313,12 @@ final class RenderedNode {
     }
 
     deinit {
-        if let textLayoutBox { Renderer.shared.unindex(self, reading: [textLayoutBox.preferenceIdentity]) }
-        if !anchorBoxes.isEmpty { Renderer.shared.unindex(self, reading: Set(anchorBoxes.map(\.identity))) }
-        if !reads.isEmpty {
-            Renderer.shared.unreading(reads)
-            Renderer.shared.unindex(self, reading: reads)
+        if !reads.isEmpty || textLayoutBox != nil || !anchorBoxes.isEmpty {
+            Renderer.shared.detachReader(
+                self,
+                reading: reads,
+                textPreference: textLayoutBox?.preferenceIdentity,
+                anchorPreferences: anchorBoxes.isEmpty ? [] : anchorBoxes.map(\.identity))
         }
 
         Renderer.shared.nodeGone()

@@ -250,20 +250,43 @@ enum Input {
     if let comparable = value as? any Equatable {
         inputs.append((path: path, input: .value(comparable)))
         if value is any View {
-            var members: [(path: String, input: Input)] = []
-            for (offset, child) in Mirror(reflecting: value).children.enumerated() {
-                collectStateParts(
-                    in: child.value,
-                    at: "\(path).\(child.label ?? String(offset))\(storedViewType(of: child.value))",
-                    boxes: &boxes, slots: &slots, inputs: &members)
-            }
-            inputs.append(contentsOf: members.filter {
-                switch $0.input {
-                case .box, .slot: true
-                default: false
+            if let plan = StructFieldPlans.plan(for: type(of: value)) {
+                if plan.hasDynamicProperties {
+                    var members: [(path: String, input: Input)] = []
+                    plan.visit(value, at: path, boxes: &boxes, slots: &slots, inputs: &members)
+                    for member in members {
+                        switch member.input {
+                        case .box, .slot: inputs.append(member)
+                        default: break
+                        }
+                    }
                 }
-            })
+            } else {
+                var members: [(path: String, input: Input)] = []
+                for (offset, child) in Mirror(reflecting: value).children.enumerated() {
+                    collectStateParts(
+                        in: child.value,
+                        at: "\(path).\(child.label ?? String(offset))\(storedViewType(of: child.value))",
+                        boxes: &boxes, slots: &slots, inputs: &members)
+                }
+                inputs.append(contentsOf: members.filter {
+                    switch $0.input {
+                    case .box, .slot: true
+                    default: false
+                    }
+                })
+            }
         }
+        return
+    }
+
+    if let plan = StructFieldPlans.plan(for: type(of: value)) {
+        if plan.fields.isEmpty {
+            inputs.append((path: path, input: .parts(0)))
+            return
+        }
+        inputs.append((path: path, input: .parts(plan.fields.count)))
+        plan.visit(value, at: path, boxes: &boxes, slots: &slots, inputs: &inputs)
         return
     }
 
@@ -351,6 +374,269 @@ extension Dictionary: PlainStateCollection {
         let result = _openExistential(type, do: inspect)
         known[identity] = result
         return result
+    }
+}
+
+/// Per-struct compiled field reflection plan built once from Swift field metadata,
+/// avoiding `Mirror(reflecting:)`, temporary child arrays, and repeated path string
+/// interpolation on every view instantiation.
+@MainActor private enum StructFieldPlans {
+    private struct Probe<Member> { let member: Member }
+
+    typealias FieldVisitor = @MainActor (
+        UnsafeRawPointer,
+        String,
+        inout [(path: String, box: StateBox)],
+        inout [EnvironmentSlot],
+        inout [(path: String, input: Input)]
+    ) -> Void
+
+    @MainActor final class Plan {
+        let hasDynamicProperties: Bool
+        let fields: [FieldVisitor]
+        private let openAndVisit: @MainActor (
+            Any,
+            String,
+            inout [(path: String, box: StateBox)],
+            inout [EnvironmentSlot],
+            inout [(path: String, input: Input)]
+        ) -> Void
+
+        init(
+            hasDynamicProperties: Bool,
+            fields: [FieldVisitor],
+            openAndVisit: @escaping @MainActor (
+                Any,
+                String,
+                inout [(path: String, box: StateBox)],
+                inout [EnvironmentSlot],
+                inout [(path: String, input: Input)]
+            ) -> Void
+        ) {
+            self.hasDynamicProperties = hasDynamicProperties
+            self.fields = fields
+            self.openAndVisit = openAndVisit
+        }
+
+        func visit(
+            _ value: Any,
+            at path: String,
+            boxes: inout [(path: String, box: StateBox)],
+            slots: inout [EnvironmentSlot],
+            inputs: inout [(path: String, input: Input)]
+        ) {
+            openAndVisit(value, path, &boxes, &slots, &inputs)
+        }
+    }
+
+    private static var cache: [ObjectIdentifier: Plan?] = [:]
+
+    static func plan(for type: Any.Type) -> Plan? {
+        let key = ObjectIdentifier(type)
+        if let cached = cache[key] { return cached }
+        // Guard against recursive struct metadata lookups.
+        cache[key] = .some(nil)
+        if type is any CustomReflectable.Type { return nil }
+
+        func build<T>(_ t: T.Type) -> Plan? {
+            var isStruct = false
+            _ = _forEachField(of: Probe<T>.self) { _, _, _, kind in
+                isStruct = (kind == .struct)
+                return false
+            }
+            guard isStruct else { return nil }
+
+            var visitors: [FieldVisitor] = []
+            var hasDynamic = false
+            var index = 0
+            let completed = _forEachField(of: T.self) { namePtr, offset, declared, kind in
+                let rawLabel = String(cString: namePtr)
+                let label = rawLabel.isEmpty ? String(index) : rawLabel
+                index += 1
+                let (visitor, fieldDynamic) = makeVisitor(
+                    for: declared,
+                    kind: kind,
+                    offset: offset,
+                    label: label)
+                visitors.append(visitor)
+                if fieldDynamic { hasDynamic = true }
+                return true
+            }
+            guard completed else { return nil }
+
+            let fieldList = visitors
+            return Plan(hasDynamicProperties: hasDynamic, fields: fieldList) { value, path, boxes, slots, inputs in
+                let typed = value as! T
+                withUnsafePointer(to: typed) { ptr in
+                    let raw = UnsafeRawPointer(ptr)
+                    for visitor in fieldList {
+                        visitor(raw, path, &boxes, &slots, &inputs)
+                    }
+                }
+            }
+        }
+
+        let built = _openExistential(type, do: build)
+        cache[key] = built
+        return built
+    }
+
+    private static func makeVisitor(
+        for declared: Any.Type,
+        kind: _MetadataKind,
+        offset: Int,
+        label: String
+    ) -> (FieldVisitor, Bool) {
+        let dotLabel = ".\(label)"
+        let isUnderscored = label.hasPrefix("_")
+
+        // Function/closure fields are always `.opaque` and never own dynamic state.
+        if kind == .function {
+            let visitor: FieldVisitor = { _, path, _, _, inputs in
+                let fieldPath = path.isEmpty ? dotLabel : path + dotLabel
+                inputs.append((path: fieldPath, input: .opaque))
+            }
+            return (visitor, false)
+        }
+
+        func open<F>(_ fieldType: F.Type) -> (FieldVisitor, Bool) {
+            if let collectionType = F.self as? any PlainStateCollection.Type,
+               collectionType.hasPlainStateMembers {
+                let isEquatable = F.self is any Equatable.Type
+                let visitor: FieldVisitor = { raw, path, _, _, inputs in
+                    let val = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee
+                    let fieldPath = path.isEmpty ? dotLabel : path + dotLabel
+                    if isEquatable, let eq = val as? any Equatable {
+                        inputs.append((path: fieldPath, input: .value(eq)))
+                    } else {
+                        inputs.append((path: fieldPath, input: .plainCollection(val)))
+                    }
+                }
+                return (visitor, false)
+            }
+
+            if F.self is any Aiming.Type && !isUnderscored {
+                let visitor: FieldVisitor = { raw, path, _, _, inputs in
+                    let aim = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee as! Aiming
+                    let fieldPath = path.isEmpty ? dotLabel : path + dotLabel
+                    inputs.append((path: fieldPath, input: .borrowed(ObjectIdentifier(aim.box), nil)))
+                }
+                return (visitor, false)
+            }
+
+            if F.self is any StateBox.Type {
+                let visitor: FieldVisitor = { raw, path, boxes, _, inputs in
+                    let box = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee as! StateBox
+                    let fieldPath = path.isEmpty ? dotLabel : path + dotLabel
+                    boxes.append((path: fieldPath, box: box))
+                    box.named(fieldPath)
+                    inputs.append((path: fieldPath, input: .box(box)))
+                }
+                return (visitor, true)
+            }
+
+            if F.self is any EnvironmentSlot.Type {
+                let visitor: FieldVisitor = { raw, path, _, slots, inputs in
+                    let slot = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee as! EnvironmentSlot
+                    let fieldPath = path.isEmpty ? dotLabel : path + dotLabel
+                    slots.append(slot)
+                    inputs.append((path: fieldPath, input: .slot(slot)))
+                }
+                return (visitor, true)
+            }
+
+            if F.self is any BorrowedState.Type {
+                let visitor: FieldVisitor = { raw, path, _, _, inputs in
+                    let borrowed = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee as! BorrowedState
+                    let fieldPath = path.isEmpty ? dotLabel : path + dotLabel
+                    let lends = borrowed.lends
+                    inputs.append((
+                        path: fieldPath,
+                        input: lends.lender.map { .borrowed(ObjectIdentifier($0), lends.lent) } ?? .opaque))
+                }
+                return (visitor, false)
+            }
+
+            if F.self == Node.self {
+                let stored = ElementTypeNames.stored(Node.self)
+                let rootPath = "\(dotLabel)\(stored)"
+                let visitor: FieldVisitor = { _, path, _, _, inputs in
+                    let fieldPath = path.isEmpty ? rootPath : path + rootPath
+                    inputs.append((path: fieldPath, input: .opaque))
+                }
+                return (visitor, false)
+            }
+
+            if F.self is any ModifierContentCarrier.Type {
+                let stampPath = "\(dotLabel).stamp"
+                let visitor: FieldVisitor = { raw, path, _, _, inputs in
+                    let carrier = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee as! any ModifierContentCarrier
+                    let fieldPath = path.isEmpty ? stampPath : path + stampPath
+                    inputs.append((path: fieldPath, input: .reference(ObjectIdentifier(carrier.contentStamp))))
+                }
+                return (visitor, false)
+            }
+
+            if F.self == ModifierContentStamp.self {
+                let visitor: FieldVisitor = { _, _, _, _, _ in }
+                return (visitor, false)
+            }
+
+            if F.self is any LazyRowStateBoundary.Type {
+                let visitor: FieldVisitor = { _, path, _, _, inputs in
+                    let fieldPath = path.isEmpty ? dotLabel : path + dotLabel
+                    inputs.append((path: fieldPath, input: .opaque))
+                }
+                return (visitor, false)
+            }
+
+            // Plain Equatable value field (Int, String, Double, Bool, UUID, Color, etc.).
+            if let _ = F.self as? any Equatable.Type,
+               !(F.self is any View.Type),
+               F.self != Keyed.self,
+               kind != .existential,
+               kind != .class {
+                let stored = (F.self is any Element.Type) ? ElementTypeNames.stored(F.self) : ""
+                let rootPath = stored.isEmpty ? dotLabel : "\(dotLabel)\(stored)"
+                let visitor: FieldVisitor = { raw, path, _, _, inputs in
+                    let val = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee as! any Equatable
+                    let fieldPath = path.isEmpty ? rootPath : path + rootPath
+                    inputs.append((path: fieldPath, input: .value(val)))
+                }
+                return (visitor, false)
+            }
+
+            // Plain class reference (e.g. @Observable model or helper object, not StateBox/Slot/Equatable).
+            if kind == .class,
+               !(F.self is any Equatable.Type),
+               !(F.self is any Element.Type) {
+                let visitor: FieldVisitor = { raw, path, _, _, inputs in
+                    let obj = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee as AnyObject
+                    let fieldPath = path.isEmpty ? dotLabel : path + dotLabel
+                    inputs.append((path: fieldPath, input: .reference(ObjectIdentifier(obj))))
+                }
+                return (visitor, false)
+            }
+
+            // Fallback to recursive `collectStateParts` for nested structs, Views, Optionals, Enums, existentials, Keyed.
+            let isDynamicType = (kind == .existential)
+            let staticStored = (!isDynamicType && (F.self is any Element.Type)) ? ElementTypeNames.stored(F.self) : ""
+            let staticRootPath = staticStored.isEmpty ? dotLabel : "\(dotLabel)\(staticStored)"
+            let fieldDynamic = !PlainStateTypes.contains(F.self)
+            let visitor: FieldVisitor = { raw, path, boxes, slots, inputs in
+                let val = raw.advanced(by: offset).assumingMemoryBound(to: F.self).pointee
+                let fieldPath: String
+                if isDynamicType {
+                    fieldPath = "\(path)\(dotLabel)\(storedViewType(of: val))"
+                } else {
+                    fieldPath = path.isEmpty ? staticRootPath : path + staticRootPath
+                }
+                collectStateParts(in: val, at: fieldPath, boxes: &boxes, slots: &slots, inputs: &inputs)
+            }
+            return (visitor, fieldDynamic)
+        }
+
+        return _openExistential(declared, do: open)
     }
 }
 

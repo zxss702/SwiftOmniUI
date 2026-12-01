@@ -47,8 +47,15 @@ public struct EnvironmentValues {
         set { entries[ObjectIdentifier(Key.self)] = newValue }
     }
 
+    /// Whether an ancestor explicitly wrote an entry for `key`.
+    func hasEntry<Key: EnvironmentKey>(_ key: Key.Type) -> Bool {
+        entries[ObjectIdentifier(Key.self)] != nil
+    }
+
     /// This bag with `written`'s entries on top - the nearer write wins.
     func overlaid(with written: EnvironmentValues) -> EnvironmentValues {
+        if written.entries.isEmpty { return self }
+        if entries.isEmpty { return written }
         var merged = self
         for (key, value) in written.entries {
             merged.entries[key] = value

@@ -321,7 +321,7 @@ extern "C" double swiftomniui_winui_set_font(SwiftOmniUIObjectRef handle, double
             static_cast<uint16_t>(std::clamp(requestedWeight, 1.0, 1000.0))}
             : bold ? winrt::Microsoft::UI::Text::FontWeights::Bold() : winrt::Windows::UI::Text::FontWeight{font.weight};
         auto style = italic ? winrt::Windows::UI::Text::FontStyle::Italic : winrt::Windows::UI::Text::FontStyle::Normal;
-        auto named = family && *family ? media::FontFamily(text(family)) : media::FontFamily{nullptr};
+        auto named = family && *family ? cachedFontFamily(text(family)) : media::FontFamily{nullptr};
         double acceptedSize = 0;
         auto apply = [&](auto const &element, auto sizeProperty, auto familyProperty) {
             if (size > 0) element.FontSize(size);
@@ -358,11 +358,15 @@ extern "C" void swiftomniui_winui_set_foreground(SwiftOmniUIObjectRef handle, bo
                 // A background run without its own colour shares the label's
                 // brush. Keep that inheritance when the label changes colour;
                 // an explicit run owns a different brush, even for the same ARGB.
-                auto foreground = block.Foreground();
-                for (auto const &highlighter : block.TextHighlighters()) {
-                    if (highlighter.Foreground() == previous) highlighter.Foreground(foreground);
+                auto highlighters = block.TextHighlighters();
+                if (highlighters.Size() > 0) {
+                    auto foreground = block.Foreground();
+                    for (auto const &highlighter : highlighters) {
+                        if (highlighter.Foreground() == previous) highlighter.Foreground(foreground);
+                    }
                 }
                 if (auto rich = richWords(handle)) {
+                    auto foreground = block.Foreground();
                     for (auto const &highlighter : rich.TextHighlighters())
                         if (highlighter.Foreground() == previous) highlighter.Foreground(foreground);
                     for (auto const &value : rich.Blocks()) if (auto paragraph = value.try_as<documents::Paragraph>())
@@ -379,13 +383,16 @@ extern "C" void swiftomniui_winui_set_foreground(SwiftOmniUIObjectRef handle, bo
                 if (has) control.Foreground(brush);
                 else control.ClearValue(controls::Control::ForegroundProperty());
                 // A button's template draws its words in its own colour under the pointer and pressed.
+                bool const isToggle = static_cast<bool>(control.try_as<controls::Primitives::ToggleButton>());
+                bool const isButton = !isToggle && static_cast<bool>(control.try_as<controls::Button>());
+                if (!isToggle && !isButton) return;
                 auto resources = control.Resources();
                 auto keep = [&](wchar_t const *key) {
                     auto name = winrt::box_value(key);
                     if (resources.HasKey(name)) resources.Remove(name);
                     if (has) resources.Insert(name, brush);
                 };
-                if (control.try_as<controls::Primitives::ToggleButton>()) {
+                if (isToggle) {
                     // A toggle names every state it can sit in.
                     for (auto state : {L"", L"PointerOver", L"Pressed", L"Checked", L"CheckedPointerOver",
                                        L"CheckedPressed", L"Indeterminate", L"IndeterminatePointerOver",
@@ -394,7 +401,6 @@ extern "C" void swiftomniui_winui_set_foreground(SwiftOmniUIObjectRef handle, bo
                     }
                     return;
                 }
-                if (!control.try_as<controls::Button>()) return;
                 for (auto key : {L"ButtonForeground", L"ButtonForegroundPointerOver", L"ButtonForegroundPressed"}) {
                     keep(key);
                 }
@@ -593,10 +599,18 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
         namespace documents = winrt::Microsoft::UI::Xaml::Documents;
         using winrt::Windows::UI::Text::TextDecorations;
         auto block = labelWords(handle);
-        borrow<controls::Border>(handle).Resources().Insert(winrt::box_value(L"SwiftOmniUIHasRuns"), winrt::box_value(count > 0));
         bool needsRich = false;
-        for (int32_t i = 0; i < count; ++i)
-            needsRich = needsRich || runs[i].imagePixelWidth > 0 || (runs[i].image && *runs[i].image) || runs[i].baseline != 0;
+        bool allPlainRuns = true;
+        for (int32_t i = 0; i < count; ++i) {
+            auto const &run = runs[i];
+            auto const hasImage = run.imagePixelWidth > 0 || (run.image && *run.image);
+            if (hasImage || run.baseline != 0) {
+                needsRich = true;
+                allPlainRuns = false;
+            } else if (run.glyph && *run.glyph) {
+                allPlainRuns = false;
+            }
+        }
         auto rich = richWords(handle);
         if (needsRich && !rich) {
             rich = controls::RichTextBlock(); rich.UseLayoutRounding(false);
@@ -617,18 +631,55 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
             paragraph.TextDecorations(block.TextDecorations());
             rich.Blocks().Append(paragraph); inlines = paragraph.Inlines(); highlighters = rich.TextHighlighters();
         }
-        inlines.Clear();
-        highlighters.Clear();
         int32_t at = 0;
-        winrt::hstring plainText;
         auto paintBackground = [&](SwiftOmniUIWordsRun const &run, int32_t length) {
             if (!run.hasBackground || length <= 0) return;
             documents::TextHighlighter highlighter;
-            highlighter.Background(media::SolidColorBrush(color(run.background)));
+            highlighter.Background(solidBrush(run.background));
             highlighter.Foreground(run.hasColor ? media::SolidColorBrush(color(run.color)) : block.Foreground());
             highlighter.Ranges().Append(documents::TextRange{at, length});
             highlighters.Append(highlighter);
         };
+        if (!rich && allPlainRuns && inlines.Size() == static_cast<uint32_t>(count)) {
+            bool canReuse = true;
+            for (int32_t index = 0; index < count; ++index) {
+                if (!inlines.GetAt(static_cast<uint32_t>(index)).try_as<documents::Run>()) {
+                    canReuse = false;
+                    break;
+                }
+            }
+            if (canReuse) {
+                if (highlighters.Size() > 0) highlighters.Clear();
+                for (int32_t index = 0; index < count; ++index) {
+                    auto const &run = runs[index];
+                    auto piece = inlines.GetAt(static_cast<uint32_t>(index)).as<documents::Run>();
+                    auto words = text(run.text);
+                    if (piece.Text() != words) piece.Text(words);
+                    if (run.hasColor) piece.Foreground(solidBrush(run.color));
+                    else piece.ClearValue(documents::TextElement::ForegroundProperty());
+                    if (run.size > 0) piece.FontSize(run.size);
+                    else piece.ClearValue(documents::TextElement::FontSizeProperty());
+                    if (run.bold) piece.FontWeight(winrt::Microsoft::UI::Text::FontWeights::Bold());
+                    else piece.ClearValue(documents::TextElement::FontWeightProperty());
+                    if (run.italic) piece.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
+                    else piece.ClearValue(documents::TextElement::FontStyleProperty());
+                    auto lines = TextDecorations::None;
+                    if (run.underline) lines = lines | TextDecorations::Underline;
+                    if (run.strikethrough) lines = lines | TextDecorations::Strikethrough;
+                    piece.TextDecorations(lines);
+                    if (run.family && *run.family) piece.FontFamily(cachedFontFamily(text(run.family)));
+                    else piece.ClearValue(documents::TextElement::FontFamilyProperty());
+                    piece.CharacterSpacing(run.spacing);
+                    auto length = static_cast<int32_t>(words.size());
+                    paintBackground(run, length);
+                    at += length;
+                }
+                return;
+            }
+        }
+        inlines.Clear();
+        if (highlighters.Size() > 0) highlighters.Clear();
+        std::wstring plainText;
         for (int32_t index = 0; index < count; ++index) {
             auto const &run = runs[index];
             // Symbols are font glyphs, so retain TextBlock's native Run path.
@@ -637,14 +688,14 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
                 documents::Run mark;
                 auto glyph = text(run.glyph);
                 mark.Text(glyph);
-                mark.FontFamily(media::FontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets"));
+                mark.FontFamily(cachedFontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets"));
                 if (run.size > 0) mark.FontSize(run.size);
-                if (run.hasColor) mark.Foreground(media::SolidColorBrush(color(run.color)));
+                if (run.hasColor) mark.Foreground(solidBrush(run.color));
                 inlines.Append(mark);
                 auto length = static_cast<int32_t>(glyph.size());
                 paintBackground(run, length);
                 at += length;
-                plainText = plainText + glyph;
+                if (rich) plainText.append(glyph.c_str(), glyph.size());
                 continue;
             }
             auto hasImage = run.imagePixelWidth > 0 || (run.image && *run.image);
@@ -669,11 +720,12 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
                     auto height = std::max(0.0, static_cast<double>(picture.DesiredSize().Height) - run.baseline);
                     if (run.baseline == 0) holder.Child(picture);
                     else holder.Child(inlineHost(picture, height));
-                    plainText = plainText + L"\uFFFC";
+                    if (rich) plainText.push_back(L'\uFFFC');
                 } else {
                     controls::TextBlock part;
                     auto symbol = run.glyph && *run.glyph;
-                    part.Text(text(symbol ? run.glyph : run.text));
+                    auto partWords = text(symbol ? run.glyph : run.text);
+                    part.Text(partWords);
                     // InlineUIContainer does not inherit text formatting into
                     // its child. Apply the label's resolved look first.
                     part.FontFamily(block.FontFamily()); part.FontSize(block.FontSize());
@@ -681,12 +733,12 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
                     part.FontStretch(block.FontStretch()); part.Foreground(block.Foreground());
                     part.UseLayoutRounding(false);
                     part.Resources().Insert(winrt::box_value(L"SwiftOmniUIInlineInheritsForeground"), winrt::box_value(!run.hasColor));
-                    if (symbol) part.FontFamily(media::FontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets"));
-                    if (run.hasColor) part.Foreground(media::SolidColorBrush(color(run.color)));
+                    if (symbol) part.FontFamily(cachedFontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets"));
+                    if (run.hasColor) part.Foreground(solidBrush(run.color));
                     if (run.size > 0) part.FontSize(run.size);
                     if (run.bold) part.FontWeight(winrt::Microsoft::UI::Text::FontWeights::Bold());
                     if (run.italic) part.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
-                    if (!symbol && run.family && *run.family) part.FontFamily(media::FontFamily(text(run.family)));
+                    if (!symbol && run.family && *run.family) part.FontFamily(cachedFontFamily(text(run.family)));
                     part.CharacterSpacing(run.spacing);
                     auto decorations = TextDecorations::None;
                     if (run.underline) decorations = decorations | TextDecorations::Underline;
@@ -705,7 +757,7 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
                     auto host = inlineHost(room, height);
                     host.Tag(part);
                     holder.Child(host);
-                    plainText = plainText + part.Text();
+                    if (rich) plainText.append(partWords.c_str(), partWords.size());
                 }
                 inlines.Append(holder);
                 auto length = (run.glyph && *run.glyph) || hasImage ? 1
@@ -717,8 +769,8 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
             documents::Run piece;
             auto words = text(run.text);
             piece.Text(words);
-            plainText = plainText + words;
-            if (run.hasColor) piece.Foreground(media::SolidColorBrush(color(run.color)));
+            if (rich) plainText.append(words.c_str(), words.size());
+            if (run.hasColor) piece.Foreground(solidBrush(run.color));
             if (run.size > 0) piece.FontSize(run.size);
             if (run.bold) piece.FontWeight(winrt::Microsoft::UI::Text::FontWeights::Bold());
             if (run.italic) piece.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
@@ -726,7 +778,7 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
             if (run.underline) lines = lines | TextDecorations::Underline;
             if (run.strikethrough) lines = lines | TextDecorations::Strikethrough;
             if (lines != TextDecorations::None) piece.TextDecorations(lines);
-            if (run.family && *run.family) piece.FontFamily(media::FontFamily(text(run.family)));
+            if (run.family && *run.family) piece.FontFamily(cachedFontFamily(text(run.family)));
             piece.CharacterSpacing(run.spacing);
             inlines.Append(piece);
 
@@ -738,7 +790,7 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
         // The detached TextBlock remains the label's style/readback object.
         // Do not leave its previous document alive when RichTextBlock owns the
         // visible inlines, or generic text/automation reads see stale words.
-        if (rich) block.Text(plainText);
+        if (rich) block.Text(winrt::hstring(plainText));
     } catch (...) {
         report("setting a label's runs of words");
     }

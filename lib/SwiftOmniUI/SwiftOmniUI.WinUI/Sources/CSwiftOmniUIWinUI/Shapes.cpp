@@ -7,6 +7,7 @@
 
 #include "Figure.h"
 
+#include <unordered_map>
 #include <winrt/Windows.UI.h>
 #include <winrt/Microsoft.UI.Xaml.Markup.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
@@ -38,11 +39,37 @@ namespace {
 }
 
 namespace swiftomniui {
+    media::SolidColorBrush solidBrush(uint32_t argb) {
+        static thread_local std::unordered_map<uint32_t, media::SolidColorBrush> cache;
+        if (auto found = cache.find(argb); found != cache.end()) {
+            return found->second;
+        }
+        if (cache.size() >= 512) {
+            cache.clear();
+        }
+        media::SolidColorBrush made(color(argb));
+        cache.emplace(argb, made);
+        return made;
+    }
+
+    media::FontFamily cachedFontFamily(winrt::hstring const &name) {
+        static thread_local std::unordered_map<winrt::hstring, media::FontFamily> cache;
+        if (auto found = cache.find(name); found != cache.end()) {
+            return found->second;
+        }
+        if (cache.size() >= 128) {
+            cache.clear();
+        }
+        media::FontFamily made(name);
+        cache.emplace(name, made);
+        return made;
+    }
+
     media::Brush brush(SwiftOmniUIBrush const &brush) {
         auto const *g = brush.geometry;
         switch (brush.kind) {
         case 1:
-            return media::SolidColorBrush(color(brush.count > 0 ? brush.colors[0] : 0));
+            return solidBrush(brush.count > 0 ? brush.colors[0] : 0);
         case 2: {
             media::LinearGradientBrush linear;
             linear.StartPoint(point(g[0], g[1]));
@@ -118,7 +145,7 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_color_box_make(int64_t view) {
 extern "C" void swiftomniui_winui_color_box_set(SwiftOmniUIObjectRef handle, uint32_t fill, double const *corners) {
     try {
         auto box = borrow<controls::Grid>(handle);
-        box.Background(media::SolidColorBrush(color(fill)));
+        box.Background(solidBrush(fill));
         box.CornerRadius({corners[0], corners[1], corners[2], corners[3]});
     } catch (...) {
         report("painting a colour box");

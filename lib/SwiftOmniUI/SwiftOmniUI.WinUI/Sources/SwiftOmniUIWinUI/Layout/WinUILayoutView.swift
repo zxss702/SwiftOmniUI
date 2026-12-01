@@ -459,6 +459,7 @@ class WinUILayoutView: WinUIView {
 
     /// The box's outline, its shape, and whether it cuts what the layout shows to that shape.
     func setOutline(stroke: HostValue?, width: Double?, shape: HostValue?, clips: Bool) {
+        guard box.stroke != stroke || box.width != width || box.shape != shape || box.clips != clips else { return }
         box.stroke = stroke
         box.width = width
         box.shape = shape
@@ -476,6 +477,8 @@ class WinUILayoutView: WinUIView {
         let stroke = WinUIBrush(box.stroke)
         let width = BoxArithmetic.outlineWidth(stroke: box.stroke, width: box.width)
 
+        let previousBoxView = boxView
+        let wasLayoutOnly = isLayoutOnly
         if !fill.drawsInk, !stroke.drawsInk || width == 0 {
             boxView = nil
         } else {
@@ -486,7 +489,9 @@ class WinUILayoutView: WinUIView {
         if (boxView != nil || box.clips), isLayoutOnly { setLayoutOnly(false) }
         // A brush/outline update must preserve the newest structural proposal,
         // including children waiting for the native layout pass to finish.
-        if !isLayoutOnly { setChildren(pendingChildren ?? attachedChildren) }
+        if !isLayoutOnly, (boxView !== previousBoxView || wasLayoutOnly) {
+            setChildren(pendingChildren ?? attachedChildren)
+        }
     }
 
     /// Asks WinUI to arrange the children again: a place in the air lands in the pass it asks for.
@@ -533,6 +538,11 @@ class WinUILayoutView: WinUIView {
     /// affected layout while ordinary changes still recurse as above.
     func invalidateOwnMeasurements() {
         invalidateMeasure()
+        // A panel whose DesiredSize stays unchanged (notably every SOUI-allocated
+        // panel returning .zero from MeasureOverride) does not get IsArrangeDirty
+        // set by XAML's Measure pass. Request Arrange explicitly so child frames
+        // still update when this panel's own bounds do not move.
+        invalidateArrange()
         // A promoted bar keeps its logical placingLayout, but its actual XAML
         // parent has an independent size cache. Invalidate both ownership paths
         // when descendants change, even before a new logical place is reported.

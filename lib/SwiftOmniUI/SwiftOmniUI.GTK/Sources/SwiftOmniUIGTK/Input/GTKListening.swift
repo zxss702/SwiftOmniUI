@@ -81,7 +81,7 @@ final class GTKListening {
             guard let controller, x.isFinite, y.isFinite, x != 0 || y != 0 else { return 0 }
             let unit = gtk_event_controller_scroll_get_unit(OpaquePointer(controller))
             let scale: Double = unit == GDK_SCROLL_UNIT_WHEEL ? 40 : 1
-            Self.tell(.scroll(Point(x: x * scale, y: y * scale)), to: viewNumber(data))
+            GTKListening.tell(.scroll(Point(x: x * scale, y: y * scale)), to: viewNumber(data))
             return 1
         }
         return scroll
