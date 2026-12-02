@@ -18,10 +18,19 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace swiftomniui;
 using Entries = winrt::Windows::Foundation::Collections::IVector<controls::MenuFlyoutItemBase>;
+
+namespace {
+    std::unordered_set<int64_t> contextMenuViews;
+}
+
+bool swiftomniui::hasContextMenu(int64_t view) {
+    return contextMenuViews.count(view) != 0;
+}
 
 extern "C" void swiftomniui_winui_menu_set_shortcuts(
     SwiftOmniUIObjectRef handle, int64_t view, int32_t const *keys,
@@ -221,14 +230,28 @@ extern "C" void swiftomniui_winui_set_context_menu(
     try {
         auto element = as<xaml::UIElement>(handle);
         if (count == 0) {
-            element.ContextFlyout(nullptr);
+            if (contextMenuViews.erase(view) > 0) {
+                if (auto flyout = element.ContextFlyout().try_as<controls::Primitives::FlyoutBase>()) {
+                    flyout.Hide();
+                }
+                element.ContextFlyout(nullptr);
+                holdHitArea(element, view);
+            }
+            return;
         } else {
+            contextMenuViews.insert(view);
             auto flyout = element.ContextFlyout().try_as<controls::MenuFlyout>();
             if (!flyout) {
                 flyout = controls::MenuFlyout();
-                flyout.Opening(guarded("requesting context menu contents", [view](auto const &, auto const &) {
-                    if (callbacks.menuContentRequested) callbacks.menuContentRequested(view, 0);
-                }));
+                flyout.Opening(guarded("requesting context menu contents",
+                    [view, weakElement = winrt::make_weak(element)](IInspectable const &sender, auto const &) {
+                        auto target = weakElement.get();
+                        if (!target || !target.XamlRoot()) {
+                            if (auto menu = sender.try_as<controls::Primitives::FlyoutBase>()) menu.Hide();
+                            return;
+                        }
+                        if (callbacks.menuContentRequested) callbacks.menuContentRequested(view, 0);
+                    }));
                 // The menu standing over the pointer: what is under it holds its hover until it goes.
                 flyout.Opened(guarded("handling a context menu's Opened",
                     [view](auto const &, auto const &) { callbacks.presented(view, true); }));

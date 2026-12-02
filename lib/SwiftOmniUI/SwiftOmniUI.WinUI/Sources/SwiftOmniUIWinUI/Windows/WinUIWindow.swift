@@ -129,7 +129,7 @@ final class WinUIWindow {
     private func requestSafeBarFrame() {
         guard !safeBarFramePending else { return }
         safeBarFramePending = true
-        WinUIDoorbell.afterPass { [weak self] in
+        WinUIDoorbell.afterInitialLayout { [weak self] in
             guard let self else { return }
             self.safeBarFramePending = false
             self.updateSafeBarFrame()

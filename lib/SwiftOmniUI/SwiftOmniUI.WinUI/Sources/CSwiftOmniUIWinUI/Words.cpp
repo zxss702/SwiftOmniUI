@@ -316,13 +316,14 @@ extern "C" uint64_t swiftomniui_winui_text_spacing_probes(void) { return spacing
 extern "C" double swiftomniui_winui_set_font(SwiftOmniUIObjectRef handle, double size, bool bold, bool italic,
                                            char const *family, int32_t textStyle, double requestedWeight) {
     try {
-        auto font = textFontDefaults(textStyle);
+        const bool needDefaults = size <= 0 || (requestedWeight <= 0 && !bold);
+        TextFontDefaults font = needDefaults ? textFontDefaults(textStyle) : TextFontDefaults{};
         auto weight = requestedWeight > 0 ? winrt::Windows::UI::Text::FontWeight{
             static_cast<uint16_t>(std::clamp(requestedWeight, 1.0, 1000.0))}
             : bold ? winrt::Microsoft::UI::Text::FontWeights::Bold() : winrt::Windows::UI::Text::FontWeight{font.weight};
         auto style = italic ? winrt::Windows::UI::Text::FontStyle::Italic : winrt::Windows::UI::Text::FontStyle::Normal;
         auto named = family && *family ? cachedFontFamily(text(family)) : media::FontFamily{nullptr};
-        double acceptedSize = 0;
+        double acceptedSize = size > 0 ? size : (textStyle >= 0 ? font.size : 0);
         auto apply = [&](auto const &element, auto sizeProperty, auto familyProperty) {
             if (size > 0) element.FontSize(size);
             else if (textStyle >= 0) element.FontSize(font.size);
@@ -331,7 +332,7 @@ extern "C" double swiftomniui_winui_set_font(SwiftOmniUIObjectRef handle, double
             element.FontStyle(style);
             if (named) element.FontFamily(named);
             else element.ClearValue(familyProperty);
-            acceptedSize = element.FontSize();
+            if (acceptedSize <= 0) acceptedSize = element.FontSize();
         };
         either(handle,
             [&](controls::TextBlock const &block) {
@@ -349,7 +350,7 @@ extern "C" double swiftomniui_winui_set_font(SwiftOmniUIObjectRef handle, double
 
 extern "C" void swiftomniui_winui_set_foreground(SwiftOmniUIObjectRef handle, bool has, uint32_t argb) {
     try {
-        auto brush = has ? media::SolidColorBrush(color(argb)) : media::SolidColorBrush{nullptr};
+        auto brush = has ? solidBrush(argb) : media::SolidColorBrush{nullptr};
         either(handle,
             [&](controls::TextBlock const &block) {
                 auto previous = block.Foreground();
@@ -531,65 +532,94 @@ void swiftomniui::invalidateWordsMeasurement(SwiftOmniUIObjectRef handle) {
     if (resources.HasKey(key)) resources.Lookup(key).as<SpacingDecisions>().Clear();
 }
 
-void swiftomniui::measureWords(SwiftOmniUIObjectRef handle, winrt::Windows::Foundation::Size available) {
-    if (!wordsUseSpacing(handle)) return;
+bool swiftomniui::measureWords(SwiftOmniUIObjectRef handle, winrt::Windows::Foundation::Size available) {
+    if (!wordsUseSpacing(handle)) return false;
     auto border = as<IInspectable>(handle).try_as<controls::Border>();
-    if (!border) return;
+    if (!border) return false;
     auto resources = border.Resources();
     auto key = winrt::box_value(L"SwiftOmniUITextBaselineAdvance");
-    if (!resources.HasKey(key)) return;
+    if (!resources.HasKey(key)) return false;
     auto requested = winrt::unbox_value<double>(resources.Lookup(key));
     auto block = labelWords(handle);
     auto singleKey = winrt::box_value(L"SwiftOmniUITextSingleLineHeight");
     auto single = resources.HasKey(singleKey) ? winrt::unbox_value<double>(resources.Lookup(singleKey)) : 0;
     auto maximum = block.MaxLines();
     auto height = requested;
+    bool measuredUnbounded = false;
     SpacingDecisions decisions{nullptr};
     if (requested != single && maximum != 1) decisions = spacingDecisions(border, block);
     if (decisions && decisions.HasKey(available.Width)) {
         height = decisions.Lookup(available.Width);
     } else if (decisions) {
         ++spacingProbes;
-        // Use the same native paragraph and the same width for both probes.
-        // MaxLines is WinUI's own first-line measurement, including styled
-        // runs and inline images. No glyph scanning, guessed font heights,
-        // Arrange/UpdateLayout calls or replacement visual lines are used.
+        // Measure the first-line height once per paragraph (keyed at -1.0 in
+        // decisions so any typography/text invalidation clears it automatically).
+        // Subsequent resize widths need only ONE unbounded Measure with
+        // LineHeight = requested and zero MaxLines mutations.
         auto probe = available;
         probe.Height = INFINITY;
         if (block.LineHeight() != requested) block.LineHeight(requested);
-        syncRichWords(handle);
-        border.Measure(probe);
-        auto full = border.DesiredSize().Height;
-        try {
-            block.MaxLines(1);
+        if (auto rich = richWords(handle); rich && (rich.LineHeight() != requested || rich.MaxLines() != maximum))
             syncRichWords(handle);
+        double firstLineH = 0;
+        if (decisions.HasKey(-1.0)) {
+            firstLineH = decisions.Lookup(-1.0);
             border.Measure(probe);
-            if (full <= border.DesiredSize().Height) height = single;
-        } catch (...) {
+            auto full = border.DesiredSize().Height;
+            // In BaselineToBaseline mode, any 2+ line paragraph is at least
+            // firstLineH + requested tall. Only borderline heights below that
+            // threshold need the exact MaxLines(1) probe at this width.
+            if (full >= firstLineH + requested * 0.75) {
+                measuredUnbounded = true;
+            } else {
+                try {
+                    block.MaxLines(1);
+                    syncRichWords(handle);
+                    border.Measure(probe);
+                    if (full <= border.DesiredSize().Height) height = single;
+                } catch (...) {
+                    block.MaxLines(maximum);
+                    syncRichWords(handle);
+                    throw;
+                }
+                block.MaxLines(maximum);
+            }
+        } else {
+            border.Measure(probe);
+            auto full = border.DesiredSize().Height;
+            try {
+                block.MaxLines(1);
+                syncRichWords(handle);
+                border.Measure(probe);
+                firstLineH = border.DesiredSize().Height;
+                if (full <= firstLineH) height = single;
+            } catch (...) {
+                block.MaxLines(maximum);
+                syncRichWords(handle);
+                throw;
+            }
             block.MaxLines(maximum);
-            syncRichWords(handle);
-            throw;
+            decisions.Insert(-1.0, firstLineH);
         }
-        block.MaxLines(maximum);
-        // Cache the line-height decision, not DesiredSize: the final native
-        // Measure still consumes the caller's actual height constraint. Keep
-        // only a few proposals per paragraph, independent of document length.
-        if (decisions.Size() >= 4) decisions.Remove(decisions.First().Current().Key());
+        // Keep only a few width decisions per paragraph, independent of document length.
+        if (decisions.Size() >= 6) {
+            for (auto const &entry : decisions) {
+                if (entry.Key() >= 0.0) { decisions.Remove(entry.Key()); break; }
+            }
+        }
         decisions.Insert(available.Width, height);
     } else if (maximum == 1) {
         height = single;
     }
-    // BaselineToBaseline already trims the outer leading for multiple
-    // lines. WinUI leaves trailing leading on a single line, so only that
-    // case removes the additive value, before the final native Measure.
-    // Text can be prepared at its animation destination while an ancestor
-    // is arranging. Even an equal LineHeight write invalidates TextBlock's
-    // layout, restarting that ancestor's Arrange indefinitely.
-    if (block.LineHeight() != height) block.LineHeight(height);
-    // A rich paragraph may still need MaxLines restored after the first-line
-    // probe, even when its final line height did not change.
-    if (auto rich = richWords(handle); rich && (rich.LineHeight() != height || rich.MaxLines() != maximum))
+    if (block.LineHeight() != height) {
+        block.LineHeight(height);
+        measuredUnbounded = false;
+    }
+    if (auto rich = richWords(handle); rich && (rich.LineHeight() != height || rich.MaxLines() != maximum)) {
         syncRichWords(handle);
+        measuredUnbounded = false;
+    }
+    return measuredUnbounded;
 }
 
 extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, SwiftOmniUIWordsRun const *runs, int32_t count) {
@@ -1470,7 +1500,75 @@ static int32_t readInlineRunGeometry(
     UINT32 curLineEnd = dwLineCount > 0 ? lines[0].length : static_cast<UINT32>(fullText.size());
     size_t attrIdx = 0;
 
-    for (UINT32 pos = 0; pos < static_cast<UINT32>(fullText.size()) && outCount < capacity; ++pos) {
+    // Fast O(1)-COM path for LTR, left-aligned paragraphs without nested inline TextBlocks:
+    // a single GetClusterMetrics call supplies every cluster's exact advance width and
+    // UTF-16 length, avoiding N separate HitTestTextPosition COM calls per paragraph.
+    bool hasInlineText = false;
+    for (auto const &a : attrs) {
+        if (a.inlineText) { hasInlineText = true; break; }
+    }
+    bool usedClusterFastPath = false;
+    if (!hasInlineText && dwLineCount > 0
+        && (align == xaml::TextAlignment::Start || align == xaml::TextAlignment::Left)
+        && block.FlowDirection() == xaml::FlowDirection::LeftToRight
+        && capacity >= static_cast<int32_t>(fullText.size())) {
+        UINT32 clusterCount = 0;
+        if (layout->GetClusterMetrics(nullptr, 0, &clusterCount) == E_NOT_SUFFICIENT_BUFFER && clusterCount > 0) {
+            std::vector<DWRITE_CLUSTER_METRICS> clusters(clusterCount);
+            if (SUCCEEDED(layout->GetClusterMetrics(clusters.data(), clusterCount, &clusterCount))) {
+                bool allLTR = true;
+                for (UINT32 ci = 0; ci < clusterCount; ++ci) {
+                    if (clusters[ci].isRightToLeft) { allLTR = false; break; }
+                }
+                if (allLTR) {
+                    usedClusterFastPath = true;
+                    double lineTop = 0.0;
+                    double curX = 0.0;
+                    UINT32 lineIdx = 0;
+                    UINT32 lineRemaining = lines[0].length;
+                    double lineH = static_cast<double>(lines[0].height);
+                    double lineY = lineTop + (lineIdx < lineYOffset.size() ? lineYOffset[lineIdx] : 0.0);
+                    for (UINT32 ci = 0; ci < clusterCount && outCount < capacity; ++ci) {
+                        auto const &c = clusters[ci];
+                        UINT32 clen = c.length;
+                        if (lineRemaining == 0 && lineIdx + 1 < dwLineCount) {
+                            lineTop += static_cast<double>(lines[lineIdx].height);
+                            ++lineIdx;
+                            lineRemaining = lines[lineIdx].length;
+                            lineH = static_cast<double>(lines[lineIdx].height);
+                            lineY = lineTop + (lineIdx < lineYOffset.size() ? lineYOffset[lineIdx] : 0.0);
+                            curX = 0.0;
+                        }
+                        double x = curX * singleLineScaleX;
+                        double w = static_cast<double>(c.width) * singleLineScaleX;
+                        for (UINT32 u = 0; u < clen && outCount < capacity; ++u) {
+                            double ux = u == 0 ? x : (x + w);
+                            double uw = u == 0 ? w : 0.0;
+                            double rx = pad.Left + ux;
+                            double ry = pad.Top + lineY;
+                            if (translation) {
+                                rx += translation->X;
+                                ry += translation->Y;
+                            } else {
+                                auto topLeft = transform.TransformPoint({static_cast<float>(rx), static_cast<float>(ry)});
+                                rx = topLeft.X;
+                                ry = topLeft.Y;
+                            }
+                            rectangles[outCount * 4] = rx;
+                            rectangles[outCount * 4 + 1] = ry;
+                            rectangles[outCount * 4 + 2] = uw;
+                            rectangles[outCount * 4 + 3] = lineH;
+                            ++outCount;
+                        }
+                        curX += static_cast<double>(c.width);
+                        lineRemaining = lineRemaining > clen ? (lineRemaining - clen) : 0;
+                    }
+                }
+            }
+        }
+    }
+
+    for (UINT32 pos = 0; !usedClusterFastPath && pos < static_cast<UINT32>(fullText.size()) && outCount < capacity; ++pos) {
         while (curLine + 1 < dwLineCount && pos >= curLineEnd) {
             ++curLine;
             curLineEnd += lines[curLine].length;

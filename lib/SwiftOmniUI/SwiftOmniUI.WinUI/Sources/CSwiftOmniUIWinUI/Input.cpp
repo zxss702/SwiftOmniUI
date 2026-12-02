@@ -297,7 +297,7 @@ namespace swiftomniui {
     void holdHitArea(xaml::UIElement const &element, int64_t view) {
         auto panel = element.try_as<controls::Panel>();
         if (!panel) return;
-        bool wanted = listening.count(view) || element.ContextFlyout();
+        bool wanted = listening.count(view) || hasContextMenu(view);
         auto background = panel.Background();
         if (wanted && !background) panel.Background(clear());
         else if (!wanted && background == clear()) panel.Background(nullptr);

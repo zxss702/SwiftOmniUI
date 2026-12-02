@@ -16,8 +16,14 @@ final class WinUIShapeView: WinUIView {
 
     init(ellipse: Bool) {
         isEllipse = ellipse
-        super.init { _ in swiftomniui_winui_shape_make(ellipse ? SwiftOmniUIOutlineEllipse : SwiftOmniUIOutlineRectangle) }
+        super.init(reportsAllocationFromArrange: true) { _ in
+            swiftomniui_winui_shape_make(ellipse ? SwiftOmniUIOutlineEllipse : SwiftOmniUIOutlineRectangle)
+        }
     }
+
+    /// Background/border shapes stretch to their arranged bounds and carry no intrinsic size.
+    override func measure(width: Double?, height: Double?) -> LayoutSize { .zero }
+    override func prepareMeasure(width: Double, height: Double? = nil) {}
 
     /// Paints the shape, written only where it differs from what was.
     func paint(radius: Double, fill: WinUIBrush, stroke: WinUIBrush, width: Double) {

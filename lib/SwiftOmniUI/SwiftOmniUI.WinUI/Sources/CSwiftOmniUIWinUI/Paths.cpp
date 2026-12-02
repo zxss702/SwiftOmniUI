@@ -89,9 +89,20 @@ namespace {
                 static_cast<uint8_t>(argb >> 8), static_cast<uint8_t>(argb)};
     }
 
-    composition::CompositionBrush paint(composition::Compositor const &compositor, SwiftOmniUIBrush const &value) {
+    composition::CompositionBrush paint(
+        composition::Compositor const &compositor,
+        SwiftOmniUIBrush const &value,
+        composition::CompositionBrush const &existing
+    ) {
         if (value.kind == 0) return nullptr;
-        if (value.kind == 1) return compositor.CreateColorBrush(color(value.count > 0 ? value.colors[0] : 0));
+        if (value.kind == 1) {
+            auto nextColor = color(value.count > 0 ? value.colors[0] : 0);
+            if (auto solid = existing.try_as<composition::CompositionColorBrush>()) {
+                solid.Color(nextColor);
+                return solid;
+            }
+            return compositor.CreateColorBrush(nextColor);
+        }
         auto const *g = value.geometry;
         composition::CompositionGradientBrush brush{nullptr};
         if (value.kind == 2) {
@@ -175,8 +186,8 @@ extern "C" void swiftomniui_winui_path_paint(
         auto panel = as<controls::Panel>(handle);
         auto shape = winrt::get_self<PathPanel>(panel.as<xaml::IFrameworkElementOverrides>())->prepareDrawing();
         auto compositor = shape.Compositor();
-        shape.FillBrush(paint(compositor, fill));
-        shape.StrokeBrush(paint(compositor, stroke));
+        shape.FillBrush(paint(compositor, fill, shape.FillBrush()));
+        shape.StrokeBrush(paint(compositor, stroke, shape.StrokeBrush()));
         shape.StrokeThickness(static_cast<float>(width));
         auto pattern = shape.StrokeDashArray();
         pattern.Clear();
@@ -210,6 +221,46 @@ extern "C" void swiftomniui_winui_path_draw(
     double const *placement, double width, double height, double inset
 ) {
     try {
+        auto panel = as<controls::Panel>(handle);
+        auto pathPanel = winrt::get_self<PathPanel>(panel.as<xaml::IFrameworkElementOverrides>());
+        auto shape = pathPanel->prepareDrawing();
+
+        // Fast GPU path: native DirectComposition geometries avoid D2D path tessellation on every resize.
+        if (!placement && kind == 0 && radii) {
+            float r0 = static_cast<float>(std::isfinite(radii[0]) ? radii[0] : 0.0);
+            float r1 = static_cast<float>(std::isfinite(radii[1]) ? radii[1] : 0.0);
+            float r2 = static_cast<float>(std::isfinite(radii[2]) ? radii[2] : 0.0);
+            float r3 = static_cast<float>(std::isfinite(radii[3]) ? radii[3] : 0.0);
+            if (r0 == r1 && r1 == r2 && r2 == r3) {
+                float w = static_cast<float>(std::max(0.0, width - 2.0 * inset));
+                float h = static_cast<float>(std::max(0.0, height - 2.0 * inset));
+                float r = std::clamp(r0, 0.0f, std::min(w, h) * 0.5f);
+                auto geom = shape.Geometry().try_as<composition::CompositionRoundedRectangleGeometry>();
+                if (!geom) {
+                    geom = shape.Compositor().CreateRoundedRectangleGeometry();
+                    shape.Geometry(geom);
+                }
+                geom.Offset({static_cast<float>(inset), static_cast<float>(inset)});
+                geom.Size({w, h});
+                geom.CornerRadius({r, r});
+                pathPanel->transformedFigure = {};
+                pathPanel->placeDrawing({static_cast<float>(width), static_cast<float>(height)});
+                return;
+            }
+        } else if (!placement && kind == 1) {
+            auto geom = shape.Geometry().try_as<composition::CompositionEllipseGeometry>();
+            if (!geom) {
+                geom = shape.Compositor().CreateEllipseGeometry();
+                shape.Geometry(geom);
+            }
+            geom.Center({static_cast<float>(width * 0.5), static_cast<float>(height * 0.5)});
+            geom.Radius({static_cast<float>(std::max(0.0, width * 0.5 - inset)),
+                         static_cast<float>(std::max(0.0, height * 0.5 - inset))});
+            pathPanel->transformedFigure = {};
+            pathPanel->placeDrawing({static_cast<float>(width), static_cast<float>(height)});
+            return;
+        }
+
         winrt::com_ptr<ID2D1Geometry> geometry;
         if (kind == 0) geometry = rounded(width, height, inset, radii);
         else if (kind == 1) {
@@ -233,9 +284,6 @@ extern "C" void swiftomniui_winui_path_draw(
             moved = matrix._11 != 1 || matrix._12 != 0 || matrix._21 != 0 || matrix._22 != 1
                 || matrix._31 != 0 || matrix._32 != 0;
         }
-        auto panel = as<controls::Panel>(handle);
-        auto pathPanel = winrt::get_self<PathPanel>(panel.as<xaml::IFrameworkElementOverrides>());
-        auto shape = pathPanel->prepareDrawing();
         D2D1_RECT_F bounds{};
         if (moved && (FAILED(geometry->GetBounds(nullptr, &bounds)) || !std::isfinite(bounds.left)
             || !std::isfinite(bounds.top) || !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom)
@@ -244,6 +292,11 @@ extern "C" void swiftomniui_winui_path_draw(
         // still authored and painted by the same composition sprite.
         pathPanel->transformedFigure = bounds;
         pathPanel->placeDrawing({static_cast<float>(width), static_cast<float>(height)});
-        shape.Geometry().as<composition::CompositionPathGeometry>().Path(compositionPath(geometry, evenOdd));
+        auto pathGeom = shape.Geometry().try_as<composition::CompositionPathGeometry>();
+        if (!pathGeom) {
+            pathGeom = shape.Compositor().CreatePathGeometry();
+            shape.Geometry(pathGeom);
+        }
+        pathGeom.Path(compositionPath(geometry, evenOdd));
     } catch (...) { report("drawing a shape"); }
 }

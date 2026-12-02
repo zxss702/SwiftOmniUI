@@ -199,7 +199,6 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_text_make(void) {
         controls::Border label;
         label.Background(clearGround());
         label.Child(block);
-        followLabel(label);
         return detach(label);
     } catch (...) {
         report("making a label");

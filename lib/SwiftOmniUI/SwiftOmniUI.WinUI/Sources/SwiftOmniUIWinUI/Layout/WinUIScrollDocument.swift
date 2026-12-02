@@ -16,11 +16,19 @@ final class WinUIScrollDocument: WinUILayoutView {
 
     /// The room inside the scroller's own edge, in DIPs.
     var padding = EdgeInsets(0) {
-        didSet { if padding != oldValue { invalidateMeasurements() } }
+        didSet {
+            guard padding != oldValue else { return }
+            // When WinUIScrollView commits `layoutPadding` after a pass that
+            // already measured and arranged this document with that exact
+            // padding, skip redundant native invalidation.
+            if padding == layoutPadding, arrangedLayoutPadding == padding { return }
+            invalidateMeasurements()
+        }
     }
 
     /// The pass's resolved padding; assigning it has no native side effects.
     var layoutPadding = EdgeInsets(0)
+    private var arrangedLayoutPadding: EdgeInsets?
     var consumedInsets = EdgeInsets(0)
 
     var orientation = Axis.vertical {
@@ -39,6 +47,7 @@ final class WinUIScrollDocument: WinUILayoutView {
     }
 
     override var hasNativeProposals: Bool { true }
+    override var retainsArithmeticOnNativeMeasure: Bool { true }
     override func nativeProposals(width: Double?, size: LayoutSize) -> [NativeProposal] {
         guard let item = items.first, item.isShown else { return [] }
         let arranged = ScrollArithmetic.arrange(item, padding: layoutPadding, orientation: orientation,
@@ -57,6 +66,7 @@ final class WinUIScrollDocument: WinUILayoutView {
 
     /// Its own size is the document's: never smaller than the viewport, which the scroller sees to.
     override func arrange(in bounds: Rect) {
+        arrangedLayoutPadding = layoutPadding
         for proposal in preparedLayoutPlan(in: bounds) { proposal.view?.layout(proposal.place) }
         scrollView?.onGeometryChanged?()
     }

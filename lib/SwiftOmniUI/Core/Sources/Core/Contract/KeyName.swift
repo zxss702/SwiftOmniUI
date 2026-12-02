@@ -8,11 +8,13 @@ import Synchronization
 /// number's; keys order by name.
 /// Design: docs/design/core/contracts.md#a-key-is-a-number
 struct KeyName: Hashable, Comparable, Sendable, CustomStringConvertible {
-    /// What defines the key.
-    let name: String
-
     /// What the key is worked by.
     let number: UInt64
+
+    /// What defines the key.
+    var name: String {
+        Self.taken.withLock { $0[number] ?? "" }
+    }
 
     /// The key of `name`. No two names of one number are keys in one process: the second stops it.
     init(_ name: String) {
@@ -28,7 +30,6 @@ struct KeyName: Hashable, Comparable, Sendable, CustomStringConvertible {
         }
         precondition(holder == nil, "the keys `\(name)` and `\(holder ?? "")` share the number \(number)")
 
-        self.name = name
         self.number = number
     }
 

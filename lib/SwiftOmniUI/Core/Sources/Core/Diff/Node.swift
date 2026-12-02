@@ -224,6 +224,136 @@ public typealias ValueEventHandler<each Value> = nonisolated(nonsending) (repeat
 /// A type no host resolves draws the unknown-control marker rather than hiding
 /// the rest of the interface.
 public struct Node {
+    /// Inherited members retained for content built after its parent was written.
+    struct InheritedMember: Equatable {
+        let owner: ObjectIdentifier
+        let value: PropValue
+        var isDefault = false
+    }
+
+    /// A transparent fragment's content before it is expanded. Node modifiers keep this
+    /// source, so a lazy container can still ask for individual rows through them.
+    enum LazyContent {
+        case rows(any LazyRows)
+        case elements([Element])
+    }
+
+    /// A page `.navigationDestination(item:)` presents while its item is set.
+    /// Design: docs/design/views/pages.md#navigation-destinations
+    struct ItemDestination {
+        /// The pushed page's node, or nil while the item is nil.
+        var make: () -> Node?
+
+        /// What a way back off the pushed page runs - clears the item.
+        var dismiss: @Sendable () -> Void
+    }
+
+    /// CoW storage for cold per-node modifiers so common leaves and stacks stay ~88 bytes.
+    final class RareStorage {
+        var lazyIdentity: String?
+        var lazyGridSectionLayout: LazyVGridSectionLayout?
+        var buildLazyGridSection: ((LazyVGridSectionLayout) -> Node)?
+        var aim: AimBox?
+        var samples: [(image: HostStorage, into: ObjectIdentifier, asks: Asks, take: @Sendable () -> Void)] = []
+        var environments: [(key: ObjectIdentifier, object: AnyObject)] = []
+        var environmentValues = EnvironmentValues()
+        var focusedValues = FocusedValues()
+        var sceneFocusedValues = FocusedValues()
+        var session: ElementSession?
+        var inheritedMembers: [Prop: InheritedMember] = [:]
+        var distributedClone: (() -> Node)?
+        var lazyContent: LazyContent?
+        var lazyWindow: ObjectIdentifier?
+        var lazyRequestWindow: ObjectIdentifier?
+        var lazyRequestGenerationValue: (() -> Int)?
+        var lazyProducer: (([String: String]) -> [Node])?
+        var lazyRowReadings: LazyRowReadings?
+        var lazyRows: HostLazySource?
+        var lazyRequestGeneration: Int?
+        var visualStates: [DeclaredState] = []
+        var visualStateListeners: [VisualStateListener] = []
+        var events: [Event: EventHandler] = [:]
+        var driven: [Prop: StateRegistration] = [:]
+        var animation: AnimationPlan?
+        var watches: [Watch] = []
+        var created: [EventHandler] = []
+        var destroying: [EventHandler] = []
+        var tasks: [TaskDeclaration] = []
+        var destinations: [ObjectIdentifier: (Any) -> Node] = [:]
+        var itemDestination: ItemDestination?
+        var preferenceSeeds: [PreferenceSeed] = []
+        var anchorBoxes: [AnchorBox] = []
+        var tapGestures: [(count: Int, explicit: Bool, handler: EventHandler)] = []
+        var preferenceObservers: [PreferenceObserver] = []
+        var preferenceTransforms: [PreferenceTransform] = []
+        var textRenderer: (any TextRenderer)?
+        var textLayoutBox: TextLayoutBox?
+        var customLayout: LayoutBox?
+        var canvas: CanvasBox?
+        var shapePath: ((Size) -> [Double])?
+        var layoutValues: [ObjectIdentifier: Any] = [:]
+        var engines: [EngineDeclaration] = []
+        var keptState: [Stateful] = []
+
+        init() {}
+
+        func copy() -> RareStorage {
+            let clone = RareStorage()
+            clone.lazyIdentity = lazyIdentity
+            clone.lazyGridSectionLayout = lazyGridSectionLayout
+            clone.buildLazyGridSection = buildLazyGridSection
+            clone.aim = aim
+            clone.samples = samples
+            clone.environments = environments
+            clone.environmentValues = environmentValues
+            clone.focusedValues = focusedValues
+            clone.sceneFocusedValues = sceneFocusedValues
+            clone.session = session
+            clone.inheritedMembers = inheritedMembers
+            clone.distributedClone = distributedClone
+            clone.lazyContent = lazyContent
+            clone.lazyWindow = lazyWindow
+            clone.lazyRequestWindow = lazyRequestWindow
+            clone.lazyRequestGenerationValue = lazyRequestGenerationValue
+            clone.lazyProducer = lazyProducer
+            clone.lazyRowReadings = lazyRowReadings
+            clone.lazyRows = lazyRows
+            clone.lazyRequestGeneration = lazyRequestGeneration
+            clone.visualStates = visualStates
+            clone.visualStateListeners = visualStateListeners
+            clone.events = events
+            clone.driven = driven
+            clone.animation = animation
+            clone.watches = watches
+            clone.created = created
+            clone.destroying = destroying
+            clone.tasks = tasks
+            clone.destinations = destinations
+            clone.itemDestination = itemDestination
+            clone.preferenceSeeds = preferenceSeeds
+            clone.anchorBoxes = anchorBoxes
+            clone.tapGestures = tapGestures
+            clone.preferenceObservers = preferenceObservers
+            clone.preferenceTransforms = preferenceTransforms
+            clone.textRenderer = textRenderer
+            clone.textLayoutBox = textLayoutBox
+            clone.customLayout = customLayout
+            clone.canvas = canvas
+            clone.shapePath = shapePath
+            clone.layoutValues = layoutValues
+            clone.engines = engines
+            clone.keptState = keptState
+            return clone
+        }
+    }
+
+    private enum Flag {
+        static let explicitFontBasis: UInt8 = 1 << 0
+        static let frameWrapper: UInt8 = 1 << 1
+        static let wrapsFragmentChildren: UInt8 = 1 << 2
+        static let stopsFragmentDistribution: UInt8 = 1 << 3
+    }
+
     /// The element's SwiftOmniUI type token, such as `.text`,
     /// `.vStack`, or an application's own registered type.
     public internal(set) var type: NodeType
@@ -233,39 +363,6 @@ public struct Node {
     /// a collection's rows need one.
     public var id: String?
 
-    /// The owning lazy source row, independent of a view's explicit identity.
-    var lazyIdentity: String?
-
-    /// The immediate LazyVGrid's columns, carried through transparent views.
-    var lazyGridSectionLayout: LazyVGridSectionLayout?
-    var buildLazyGridSection: ((LazyVGridSectionLayout) -> Node)?
-
-    /// The aim put on this view with `.aim(_:)`: a box the differ fills with the
-    /// element's key. It takes no part in matching and never crosses.
-    var aim: AimBox?
-
-    /// The readings asked for with `.samples(_:into:_:)`, for the differ to put on
-    /// the values they read. Never crosses (Sampling.swift).
-    var samples: [(image: HostStorage, into: ObjectIdentifier, asks: Asks, take: @Sendable () -> Void)] = []
-
-    /// The objects `.environment()` wrote here, in writing order, provided to this
-    /// element and its subtree by type. Never crosses.
-    var environments: [(key: ObjectIdentifier, object: AnyObject)] = []
-
-    /// The keyed values `.environment(\.key, _)` wrote here, provided to this
-    /// element and its subtree, nearer writes winning. Never crosses.
-    var environmentValues = EnvironmentValues()
-
-    /// What `.focusedValue` publishes while the focus is here. Never crosses.
-    var focusedValues = FocusedValues()
-
-    /// What `.focusedSceneValue` publishes scene-wide. Never crosses.
-    var sceneFocusedValues = FocusedValues()
-
-    /// What this element holds for its life, where it asks for something - a page's
-    /// session (ElementSession.swift). Never crosses.
-    var session: ElementSession?
-
     /// Where this node was written among its siblings - the builder path: which
     /// statement, which branch. Never crosses; the differ matches children by it.
     /// Design: docs/design/core/identity-and-diffing.md#keys
@@ -274,37 +371,134 @@ public struct Node {
     /// The element's properties, by token.
     var props: [Prop: PropValue]
 
-    /// Inherited members retained for content built after its parent was written.
-    struct InheritedMember: Equatable {
-        let owner: ObjectIdentifier
-        let value: PropValue
-        var isDefault = false
-    }
-    var inheritedMembers: [Prop: InheritedMember] = [:]
-    var hasExplicitFontBasis = false
-
     /// Nested nodes: the slot children modifiers append. A container's own content
     /// waits in its producer until the differ describes the element.
     public var children: [Node]
 
+    /// The container's content, run when the differ describes this element; nil once
+    /// run.
+    /// Design: docs/design/core/identity-and-diffing.md#containers-run-their-own-content
+    var producer: (() -> [Node])?
+
+    /// Set on a placeholder for a composed view whose body is not built yet
+    /// (Stateful.swift). Stored inline (8-byte ref) so composed views allocate no RareStorage.
+    var stateful: Stateful?
+
+    /// Cold per-node modifiers; nil on the vast majority of nodes.
+    var rare: RareStorage?
+
+    private var flags: UInt8 = 0
+    private var _fragmentContentIndex: Int8 = -1
+
+    @inline(__always)
+    private mutating func ensureRare() -> RareStorage {
+        if rare == nil {
+            let storage = RareStorage()
+            rare = storage
+            return storage
+        }
+        if !isKnownUniquelyReferenced(&rare) {
+            rare = rare!.copy()
+        }
+        return rare!
+    }
+
+    var hasExplicitFontBasis: Bool {
+        get { (flags & Flag.explicitFontBasis) != 0 }
+        set { if newValue { flags |= Flag.explicitFontBasis } else { flags &= ~Flag.explicitFontBasis } }
+    }
+
     /// A fixed frame owns view modifiers while its content keeps control members.
-    var isFrameWrapper = false
+    var isFrameWrapper: Bool {
+        get { (flags & Flag.frameWrapper) != 0 }
+        set { if newValue { flags |= Flag.frameWrapper } else { flags &= ~Flag.frameWrapper } }
+    }
 
     /// Child slot index of a distributing modifier wrapper (`0` for frame/clip/overlay,
     /// `1` for background, `nil` when the container does not distribute over fragments).
-    var fragmentContentIndex: Int?
+    var fragmentContentIndex: Int? {
+        get { _fragmentContentIndex < 0 ? nil : Int(_fragmentContentIndex) }
+        set { _fragmentContentIndex = newValue.map { Int8($0) } ?? -1 }
+    }
 
     /// Single-slot containers wrap multi-child (or decorated) `.fragment` children in an implicit stack.
-    var wrapsFragmentChildren = false
+    var wrapsFragmentChildren: Bool {
+        get { (flags & Flag.wrapsFragmentChildren) != 0 }
+        set { if newValue { flags |= Flag.wrapsFragmentChildren } else { flags &= ~Flag.wrapsFragmentChildren } }
+    }
 
     /// A composed container (such as a lazy stack or grid) that must keep its own element boundary
     /// when enclosing wrappers probe for `.fragment` children.
-    var stopsFragmentDistribution = false
+    var stopsFragmentDistribution: Bool {
+        get { (flags & Flag.stopsFragmentDistribution) != 0 }
+        set { if newValue { flags |= Flag.stopsFragmentDistribution } else { flags &= ~Flag.stopsFragmentDistribution } }
+    }
 
-    /// Produces a sibling copy with independent `@State` / `AnchorBox` storage when a
-    /// wrapper (such as `.background { GeometryReader { ... } }`) is distributed across
-    /// multiple `.fragment` leaves.
-    var distributedClone: (() -> Node)?
+    var lazyIdentity: String? {
+        get { rare?.lazyIdentity }
+        set { if newValue != nil || rare != nil { ensureRare().lazyIdentity = newValue } }
+    }
+
+    var lazyGridSectionLayout: LazyVGridSectionLayout? {
+        get { rare?.lazyGridSectionLayout }
+        set { if newValue != nil || rare != nil { ensureRare().lazyGridSectionLayout = newValue } }
+    }
+
+    var buildLazyGridSection: ((LazyVGridSectionLayout) -> Node)? {
+        get { rare?.buildLazyGridSection }
+        set { if newValue != nil || rare != nil { ensureRare().buildLazyGridSection = newValue } }
+    }
+
+    var aim: AimBox? {
+        get { rare?.aim }
+        set { if newValue != nil || rare != nil { ensureRare().aim = newValue } }
+    }
+
+    var samples: [(image: HostStorage, into: ObjectIdentifier, asks: Asks, take: @Sendable () -> Void)] {
+        get { rare?.samples ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().samples = newValue } }
+        _modify { yield &ensureRare().samples }
+    }
+
+    var environments: [(key: ObjectIdentifier, object: AnyObject)] {
+        get { rare?.environments ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().environments = newValue } }
+        _modify { yield &ensureRare().environments }
+    }
+
+    var environmentValues: EnvironmentValues {
+        get { rare?.environmentValues ?? EnvironmentValues() }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().environmentValues = newValue } }
+        _modify { yield &ensureRare().environmentValues }
+    }
+
+    var focusedValues: FocusedValues {
+        get { rare?.focusedValues ?? FocusedValues() }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().focusedValues = newValue } }
+        _modify { yield &ensureRare().focusedValues }
+    }
+
+    var sceneFocusedValues: FocusedValues {
+        get { rare?.sceneFocusedValues ?? FocusedValues() }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().sceneFocusedValues = newValue } }
+        _modify { yield &ensureRare().sceneFocusedValues }
+    }
+
+    var session: ElementSession? {
+        get { rare?.session }
+        set { if newValue != nil || rare != nil { ensureRare().session = newValue } }
+    }
+
+    var inheritedMembers: [Prop: InheritedMember] {
+        get { rare?.inheritedMembers ?? [:] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().inheritedMembers = newValue } }
+        _modify { yield &ensureRare().inheritedMembers }
+    }
+
+    var distributedClone: (() -> Node)? {
+        get { rare?.distributedClone }
+        set { if newValue != nil || rare != nil { ensureRare().distributedClone = newValue } }
+    }
 
     @MainActor mutating func setDistributedClone(_ make: @escaping () -> Node) {
         distributedClone = make
@@ -338,75 +532,105 @@ public struct Node {
         return copy
     }
 
-    /// The container's content, run when the differ describes this element; nil once
-    /// run.
-    /// Design: docs/design/core/identity-and-diffing.md#containers-run-their-own-content
-    var producer: (() -> [Node])?
-
-    /// A transparent fragment's content before it is expanded. Node modifiers keep this
-    /// source, so a lazy container can still ask for individual rows through them.
-    enum LazyContent {
-        case rows(any LazyRows)
-        case elements([Element])
+    var lazyContent: LazyContent? {
+        get { rare?.lazyContent }
+        set { if newValue != nil || rare != nil { ensureRare().lazyContent = newValue } }
     }
-    var lazyContent: LazyContent?
 
-    /// Only this state changing can reuse a lazy container's prepared source.
-    var lazyWindow: ObjectIdentifier?
+    var lazyWindow: ObjectIdentifier? {
+        get { rare?.lazyWindow }
+        set { if newValue != nil || rare != nil { ensureRare().lazyWindow = newValue } }
+    }
 
-    /// A host acknowledgement of a viewport request changes only the request
-    /// bookkeeping, not the identity or measured size of any row.
-    var lazyRequestWindow: ObjectIdentifier?
+    var lazyRequestWindow: ObjectIdentifier? {
+        get { rare?.lazyRequestWindow }
+        set { if newValue != nil || rare != nil { ensureRare().lazyRequestWindow = newValue } }
+    }
 
-    /// Read the current request generation without rebuilding the lazy view's
-    /// body when its viewport acknowledgement is the only changed state.
-    var lazyRequestGenerationValue: (() -> Int)?
+    var lazyRequestGenerationValue: (() -> Int)? {
+        get { rare?.lazyRequestGenerationValue }
+        set { if newValue != nil || rare != nil { ensureRare().lazyRequestGenerationValue = newValue } }
+    }
 
-    /// A viewport-only materialization can name retained rows before calling
-    /// their builders. Values are their existing manual ids, including explicit ids.
-    var lazyProducer: (([String: String]) -> [Node])?
-    var lazyRowReadings: LazyRowReadings?
-    var lazyRows: HostLazySource?
+    var lazyProducer: (([String: String]) -> [Node])? {
+        get { rare?.lazyProducer }
+        set { if newValue != nil || rare != nil { ensureRare().lazyProducer = newValue } }
+    }
 
-    /// The viewport request this lazy node has represented in a patch.
-    var lazyRequestGeneration: Int?
+    var lazyRowReadings: LazyRowReadings? {
+        get { rare?.lazyRowReadings }
+        set { if newValue != nil || rare != nil { ensureRare().lazyRowReadings = newValue } }
+    }
+
+    var lazyRows: HostLazySource? {
+        get { rare?.lazyRows }
+        set { if newValue != nil || rare != nil { ensureRare().lazyRows = newValue } }
+    }
+
+    var lazyRequestGeneration: Int? {
+        get { rare?.lazyRequestGeneration }
+        set { if newValue != nil || rare != nil { ensureRare().lazyRequestGeneration = newValue } }
+    }
 
     /// Runs the producer, if pending, filing its nodes ahead of the slots. Idempotent.
     mutating func materialize(reusing rows: [String: String] = [:]) {
-        lazyContent = nil
-        if let make = lazyProducer {
-            lazyProducer = nil
-            producer = nil
-            children = make(rows) + children
+        if let rare {
+            if rare.lazyContent != nil {
+                ensureRare().lazyContent = nil
+            }
+            if let make = rare.lazyProducer {
+                ensureRare().lazyProducer = nil
+                producer = nil
+                children = make(rows) + children
+            } else if let make = producer {
+                producer = nil
+                children = make() + children
+            }
+            let members = rare.inheritedMembers
+            if !members.isEmpty {
+                for (property, member) in members {
+                    for index in children.indices {
+                        children[index].inherit(property, member: member)
+                    }
+                }
+            }
         } else if let make = producer {
             producer = nil
             children = make() + children
         }
-        for (property, member) in inheritedMembers {
-            for index in children.indices {
-                children[index].inherit(property, member: member)
-            }
-        }
     }
 
-    /// The visual states it declares, its style's merged in by the differ; and what
-    /// `.onVisualStateChanged` runs (DeclaredState.swift).
-    var visualStates: [DeclaredState] = []
-    var visualStateListeners: [VisualStateListener] = []
+    var visualStates: [DeclaredState] {
+        get { rare?.visualStates ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().visualStates = newValue } }
+        _modify { yield &ensureRare().visualStates }
+    }
 
-    /// Each event's handler; the ids belong to the element, assigned by the differ.
-    var events: [Event: EventHandler]
+    var visualStateListeners: [VisualStateListener] {
+        get { rare?.visualStateListeners ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().visualStateListeners = newValue } }
+        _modify { yield &ensureRare().visualStateListeners }
+    }
 
-    /// The properties driven by a state and how each crosses - what `.opacity($fade)`
-    /// records instead of a value (StateAttachment.swift).
-    var driven: [Prop: StateRegistration] = [:]
+    var events: [Event: EventHandler] {
+        get { rare?.events ?? [:] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().events = newValue } }
+        _modify { yield &ensureRare().events }
+    }
+
+    var driven: [Prop: StateRegistration] {
+        get { rare?.driven ?? [:] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().driven = newValue } }
+        _modify { yield &ensureRare().driven }
+    }
 
     /// Whether an external frame consumer requires the element's size to arrive.
     /// A GeometryReader instead consumes the current layout sample as input.
     var reportsFrame: Bool {
-        events[.frameChanged] != nil || driven[.frame] != nil
+        guard let rare else { return false }
+        return rare.events[.frameChanged] != nil || rare.driven[.frame] != nil
             || (props[.isGeometryReader]?.bool != true
-                && (events[.namedFramesChanged] != nil || events[.safeAreaInsetsChanged] != nil))
+                && (rare.events[.namedFramesChanged] != nil || rare.events[.safeAreaInsetsChanged] != nil))
     }
 
     /// Whether this layout's children take their sizes at once: it or one of them is
@@ -415,98 +639,126 @@ public struct Node {
         reportsFrame || children.contains(where: \.reportsFrame)
     }
 
-    /// How this element's values animate - what `.animation(_:)` wrote - or nil for the
-    /// application's. Per node, never inherited (Animation.swift).
-    var animation: AnimationPlan?
-
-    /// The values `.onChanged` watches, in written order (Changes.swift).
-    var watches: [Watch] = []
-
-    /// What `.onAppear` runs, in written order (Lifetime.swift).
-    var created: [EventHandler] = []
-
-    /// What `.onDisappear` runs, in written order.
-    var destroying: [EventHandler] = []
-
-    /// Async jobs declared by `.task`; their handles live on the rendered element.
-    var tasks: [TaskDeclaration] = []
-
-    /// The pages `.navigationDestination` registered on this node: a page
-    /// factory per presented value's type, and one an item binding drives.
-    /// The enclosing navigation stack reads them from its root. Never crosses.
-    var destinations: [ObjectIdentifier: (Any) -> Node] = [:]
-    var itemDestination: ItemDestination?
-
-    /// The `.preference`/`.anchorPreference` writes this node offers upward,
-    /// in written order. Folded by the differ, never crossing the wire
-    /// (Preferences.swift).
-    var preferenceSeeds: [PreferenceSeed] = []
-
-    /// Frame anchors owned by this element, in modifier order. Reconciliation
-    /// preserves their storage when the authored value is rebuilt.
-    var anchorBoxes: [AnchorBox] = []
-
-    /// Tap handlers registered on this node paired with their required tap counts.
-    var tapGestures: [(count: Int, explicit: Bool, handler: EventHandler)] = []
-
-    /// The `.onPreferenceChange` listeners this node carries, in written
-    /// order; the differ fires each whose key's folded answer moved.
-    var preferenceObservers: [PreferenceObserver] = []
-
-    /// The `.transformPreference` rewrites of what this node's subtree
-    /// answers, applied after its own and its children's offers fold.
-    var preferenceTransforms: [PreferenceTransform] = []
-
-    /// A custom text renderer `.textRenderer` attached. A code object riding
-    /// the node like `destinations` do - never crosses the wire; the prop
-    /// `textRenderer` carries the `"custom"` marker hosts declare against.
-    var textRenderer: (any TextRenderer)?
-
-    /// 文本自定义属性；仅在读取 LayoutKey 时连接布局报告。
-    var textLayoutBox: TextLayoutBox?
-
-    /// A custom `Layout` object the element arranges its children by. A code
-    /// object like `textRenderer` - registered with the differ so a host can
-    /// pull it by the element's id; nothing of it crosses.
-    var customLayout: LayoutBox?
-
-    /// A size-dependent Canvas renderer, retained in the core and pulled by
-    /// the host at the control's actual allocation.
-    var canvas: CanvasBox?
-    var shapePath: ((Size) -> [Double])?
-
-    /// The `.layoutValue` tags this child carries for a custom `Layout`,
-    /// by the key's identity; pulled by a host building `LayoutSubview`s.
-    var layoutValues: [ObjectIdentifier: Any] = [:]
-
-    /// A page `.navigationDestination(item:)` presents while its item is set.
-    /// Design: docs/design/views/pages.md#navigation-destinations
-    struct ItemDestination {
-        /// The pushed page's node, or nil while the item is nil.
-        var make: () -> Node?
-
-        /// What a way back off the pushed page runs - clears the item.
-        var dismiss: @Sendable () -> Void
+    var animation: AnimationPlan? {
+        get { rare?.animation }
+        set { if newValue != nil || rare != nil { ensureRare().animation = newValue } }
     }
 
-    /// The engines this element runs, in written order; the differ registers them
-    /// under numbers the element keeps (Engine.swift).
-    var engines: [EngineDeclaration] = []
+    var watches: [Watch] {
+        get { rare?.watches ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().watches = newValue } }
+        _modify { yield &ensureRare().watches }
+    }
 
-    /// Set on a placeholder for a composed view whose body is not built yet
-    /// (Stateful.swift).
-    var stateful: Stateful?
+    var created: [EventHandler] {
+        get { rare?.created ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().created = newValue } }
+        _modify { yield &ensureRare().created }
+    }
 
-    /// The stateful shells `.built` expanded to reach this node, kept so their
-    /// `@State` boxes outlive the tree; a render keeps them on its record.
-    var keptState: [Stateful] = []
+    var destroying: [EventHandler] {
+        get { rare?.destroying ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().destroying = newValue } }
+        _modify { yield &ensureRare().destroying }
+    }
+
+    var tasks: [TaskDeclaration] {
+        get { rare?.tasks ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().tasks = newValue } }
+        _modify { yield &ensureRare().tasks }
+    }
+
+    var destinations: [ObjectIdentifier: (Any) -> Node] {
+        get { rare?.destinations ?? [:] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().destinations = newValue } }
+        _modify { yield &ensureRare().destinations }
+    }
+
+    var itemDestination: ItemDestination? {
+        get { rare?.itemDestination }
+        set { if newValue != nil || rare != nil { ensureRare().itemDestination = newValue } }
+    }
+
+    var preferenceSeeds: [PreferenceSeed] {
+        get { rare?.preferenceSeeds ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().preferenceSeeds = newValue } }
+        _modify { yield &ensureRare().preferenceSeeds }
+    }
+
+    var anchorBoxes: [AnchorBox] {
+        get { rare?.anchorBoxes ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().anchorBoxes = newValue } }
+        _modify { yield &ensureRare().anchorBoxes }
+    }
+
+    var tapGestures: [(count: Int, explicit: Bool, handler: EventHandler)] {
+        get { rare?.tapGestures ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().tapGestures = newValue } }
+        _modify { yield &ensureRare().tapGestures }
+    }
+
+    var preferenceObservers: [PreferenceObserver] {
+        get { rare?.preferenceObservers ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().preferenceObservers = newValue } }
+        _modify { yield &ensureRare().preferenceObservers }
+    }
+
+    var preferenceTransforms: [PreferenceTransform] {
+        get { rare?.preferenceTransforms ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().preferenceTransforms = newValue } }
+        _modify { yield &ensureRare().preferenceTransforms }
+    }
+
+    var textRenderer: (any TextRenderer)? {
+        get { rare?.textRenderer }
+        set { if newValue != nil || rare != nil { ensureRare().textRenderer = newValue } }
+    }
+
+    var textLayoutBox: TextLayoutBox? {
+        get { rare?.textLayoutBox }
+        set { if newValue != nil || rare != nil { ensureRare().textLayoutBox = newValue } }
+    }
+
+    var customLayout: LayoutBox? {
+        get { rare?.customLayout }
+        set { if newValue != nil || rare != nil { ensureRare().customLayout = newValue } }
+    }
+
+    var canvas: CanvasBox? {
+        get { rare?.canvas }
+        set { if newValue != nil || rare != nil { ensureRare().canvas = newValue } }
+    }
+
+    var shapePath: ((Size) -> [Double])? {
+        get { rare?.shapePath }
+        set { if newValue != nil || rare != nil { ensureRare().shapePath = newValue } }
+    }
+
+    var layoutValues: [ObjectIdentifier: Any] {
+        get { rare?.layoutValues ?? [:] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().layoutValues = newValue } }
+        _modify { yield &ensureRare().layoutValues }
+    }
+
+    var engines: [EngineDeclaration] {
+        get { rare?.engines ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().engines = newValue } }
+        _modify { yield &ensureRare().engines }
+    }
+
+    var keptState: [Stateful] {
+        get { rare?.keptState ?? [] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().keptState = newValue } }
+        _modify { yield &ensureRare().keptState }
+    }
 
     /// Adds a handler beside any the event already has, never instead of it.
     /// Design: docs/design/core/identity-and-diffing.md#handlers-and-their-ids
     mutating func addHandler(_ event: Event, _ handler: @escaping EventHandler) {
-        let existing = events[event]
+        let storage = ensureRare()
+        let existing = storage.events[event]
 
-        events[event] = {
+        storage.events[event] = {
             try await existing?()
             try await handler()
         }
@@ -525,7 +777,11 @@ public struct Node {
         self.id = id
         self.props = props
         self.children = children
-        self.events = events
+        if !events.isEmpty {
+            let storage = RareStorage()
+            storage.events = events
+            self.rare = storage
+        }
     }
 
     /// A node of an element's own type: how every element's view begins.

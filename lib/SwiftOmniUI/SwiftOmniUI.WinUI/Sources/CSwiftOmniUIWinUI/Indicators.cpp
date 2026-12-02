@@ -26,6 +26,15 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_progress_bar_make(void) {
         controls::ProgressBar bar;
         bar.Minimum(0);
         bar.Maximum(1);
+        // A value assigned before WinUI loads the template can leave its
+        // determinate indicator at zero width. Reapply it once the template is
+        // attached so every bar paints its initial fraction.
+        bar.Loaded(guarded("presenting a loaded progress bar", [](IInspectable const &sender, auto const &) {
+            auto loaded = sender.as<controls::ProgressBar>();
+            auto value = loaded.Value();
+            loaded.Value(value == loaded.Minimum() ? loaded.Maximum() : loaded.Minimum());
+            loaded.Value(value);
+        }));
         return detach(bar);
     } catch (...) {
         report("making a progress bar");

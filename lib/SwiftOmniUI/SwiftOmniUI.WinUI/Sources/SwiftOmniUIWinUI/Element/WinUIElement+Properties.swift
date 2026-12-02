@@ -44,7 +44,7 @@ extension WinUIElement {
         }
         if type == .menuButton, standsInToolbar { return WinUIMenuButtonView(toolbar: true) }
         if element.isLayoutDivider {
-            return WinUIDividerView()
+            return WinUIRecyclePool.dequeueDivider()
         }
         if type == .list, let host {
             return WinUIItemsView(cells: ItemsCells(element, in: host.runtime), reducesMotion: { [weak host] in

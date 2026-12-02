@@ -150,7 +150,24 @@ class WinUILayoutView: WinUIView {
             && attachedChildren.isEmpty && !hasNativeMeasurement && !hasNativeArrangement
     }
 
+    var canRecycleLayout: Bool {
+        canRecycleBase && rootSafeAreaContext == nil
+            && !hasPathClip && heldBox == nil
+    }
+
     func resetLayoutForRecycle() {
+        if !attachedChildren.isEmpty {
+            attachedChildren.removeAll(keepingCapacity: true)
+            swiftomniui_winui_panel_set_children(handle, nil, 0)
+        }
+        if boxView != nil || box.fill != nil || box.stroke != nil || box.clips {
+            setBackground(nil)
+            setOutline(stroke: nil, width: nil, shape: nil, clips: false)
+        }
+        // Keep `hasNativeMeasurement` intact: XAML still retains the previous
+        // DesiredSize on this recycled SwiftOmniUIPanel, so future changes must
+        // still invalidate its native measure.
+        hasNativeArrangement = false
         items.removeAll(keepingCapacity: true)
         itemMeasurementRevisions.removeAll(keepingCapacity: true)
         measurements.invalidate()
@@ -330,15 +347,20 @@ class WinUILayoutView: WinUIView {
     /// Recursively collects the real native views contributed by `proposed`
     /// in exact back-to-front drawing order, lifting children out of any
     /// flattened (`isLayoutOnly`) pure layout containers.
-    private func flattenedNativeViews(from proposed: [WinUIView]) -> [WinUIView] {
+    private func flattenedNativeViews(from proposed: [WinUIView], owner: WinUILayoutView? = nil) -> [WinUIView] {
+        let nativeOwner = owner ?? self
         var result: [WinUIView] = []
         result.reserveCapacity(proposed.count)
         for view in proposed {
+            guard !view.isDetached, !view.isPooled else { continue }
             guard allowsNativeSafeBars || view.nativeSafeBarOwner == nil else { continue }
             if !view.isLayoutOnly {
+                if let host = view.nearestNativeHost, host !== nativeOwner, !host.isDetached, !host.isPooled {
+                    continue
+                }
                 result.append(view)
             } else if let layout = view as? WinUILayoutView {
-                result.append(contentsOf: layout.flattenedNativeViews(from: layout.heldViews()))
+                result.append(contentsOf: layout.flattenedNativeViews(from: layout.heldViews(), owner: nativeOwner))
             }
         }
         return result
@@ -450,6 +472,29 @@ class WinUILayoutView: WinUIView {
         swiftomniui_winui_panel_set_children(handle, handles, Int32(handles.count))
     }
 
+    /// Updates background, outline, shape, and clip together so `paintBox()`
+    /// and native child synchronization run at most once per patch.
+    func setBox(fill: HostValue?, fillChanged: Bool,
+                stroke: HostValue?, width: Double?, shape: HostValue?, clips: Bool, outlineChanged: Bool) {
+        let actualFillChanged = fillChanged && box.fill != fill
+        let actualOutlineChanged = outlineChanged
+            && (box.stroke != stroke || box.width != width || box.shape != shape || box.clips != clips)
+        guard actualFillChanged || actualOutlineChanged else { return }
+        if actualFillChanged { box.fill = fill }
+        let clipsChanged = actualOutlineChanged && box.clips != clips
+        if actualOutlineChanged {
+            box.stroke = stroke
+            box.width = width
+            box.shape = shape
+            box.clips = clips
+        }
+        paintBox()
+        if actualOutlineChanged,
+           allocatedBounds.width > 0 || allocatedBounds.height > 0 || (clipsChanged && !clips) {
+            writeCut(width: allocatedBounds.width, height: allocatedBounds.height)
+        }
+    }
+
     /// What fills the box: a colour or a brush; nil for nothing.
     func setBackground(_ value: HostValue?) {
         guard box.fill != value else { return }
@@ -460,12 +505,15 @@ class WinUILayoutView: WinUIView {
     /// The box's outline, its shape, and whether it cuts what the layout shows to that shape.
     func setOutline(stroke: HostValue?, width: Double?, shape: HostValue?, clips: Bool) {
         guard box.stroke != stroke || box.width != width || box.shape != shape || box.clips != clips else { return }
+        let clipsChanged = box.clips != clips
         box.stroke = stroke
         box.width = width
         box.shape = shape
         box.clips = clips
         paintBox()
-        writeCut(width: allocatedBounds.width, height: allocatedBounds.height)
+        if allocatedBounds.width > 0 || allocatedBounds.height > 0 || (clipsChanged && !clips) {
+            writeCut(width: allocatedBounds.width, height: allocatedBounds.height)
+        }
     }
 
     /// Paint-only changes update the existing shape. Adding or replacing the
@@ -707,7 +755,6 @@ class WinUILayoutView: WinUIView {
             // Layouts without that dependency/preparation contract still need
             // to recompute when entered directly by their native owner.
             if nativePreparationDepth == 0 && !retainsArithmeticOnNativeMeasure { forgetMeasurements() }
-            _ = boxView?.measure(width: width, height: height)
             var size: LayoutSize?
             if hasNativeProposals {
                 size = prepareNaturalLayout(proposal: proposal, needsNaturalSize: previous != nil)
@@ -876,10 +923,11 @@ class WinUILayoutView: WinUIView {
         WinUILayoutUpdates.readLayoutCache(self)
         layoutPlans.removeAll { $0.bounds == bounds }
         if layoutPlans.count == 4 { layoutPlans.removeFirst() }
+        let safeArea = usesSafeAreaForLayout ? layoutSafeArea(in: bounds) : SafeAreaContext(bounds: Rect(0, 0, 0, 0))
         layoutPlans.append(LayoutPlan(
             bounds: bounds, revision: measurementRevision, hierarchy: hierarchyRevision,
             values: sourceElement?.winUI.resolvedLayoutValues ?? LayoutValues(),
-            safeArea: layoutSafeArea(in: bounds), proposals: proposals,
+            safeArea: safeArea, proposals: proposals,
             dependencies: proposals.compactMap { $0.view.map { Dependency($0) } }))
     }
 
@@ -890,7 +938,8 @@ class WinUILayoutView: WinUIView {
         guard let plan = layoutPlans.first(where: { $0.bounds == bounds }),
               plan.revision == measurementRevision, plan.hierarchy == hierarchyRevision,
               plan.values == (sourceElement?.winUI.resolvedLayoutValues ?? LayoutValues()),
-              plan.safeArea == layoutSafeArea(in: bounds), plan.dependencies.allSatisfy({ $0.isCurrent })
+              (!usesSafeAreaForLayout || plan.safeArea == layoutSafeArea(in: bounds)),
+              plan.dependencies.allSatisfy({ $0.isCurrent })
         else { return nil }
         return plan
     }
@@ -1177,6 +1226,11 @@ class WinUILayoutView: WinUIView {
     }
     private var lastSafeAreaInput: SafeAreaInput?
 
+    /// Whether this layout's intrinsic size or child placement arithmetic
+    /// depends on `safeAreaContext`. Pure stacks and grids only forward safe
+    /// area to descendants during Arrange (or extend an unshaped background).
+    var usesSafeAreaForLayout: Bool { true }
+
     override func safeAreaChanged() {
         // Safe-area context is Swift layout input, invisible to XAML's cached
         // Arrange rectangle. A page swap can change it at the same size. Ask
@@ -1211,6 +1265,18 @@ class WinUILayoutView: WinUIView {
         // External assignment must still request the first native layout;
         // nonzero insets and root-provided contexts keep normal invalidation.
         if initialUnrestrictedProposal { return }
+        if !usesSafeAreaForLayout, hasNativeArrangement,
+           allocatedBounds.width > 0 || allocatedBounds.height > 0 {
+            // Intrinsic sizes and stack/grid child plans do not depend on safe
+            // area insets. When receiving context synchronously during an active
+            // Arrange pass, the enclosing parent is already arranging us now;
+            // otherwise request Arrange to propagate the new context without
+            // wiping measurement caches during bar/window resize.
+            if !(isReceivingLayoutContext && WinUIView.arranging > 0) {
+                invalidateArrange()
+            }
+            return
+        }
         layoutContextChanged()
         // Different native proposals can project the same environment to
         // different insets (a closed SplitView pane is measured at width 0).

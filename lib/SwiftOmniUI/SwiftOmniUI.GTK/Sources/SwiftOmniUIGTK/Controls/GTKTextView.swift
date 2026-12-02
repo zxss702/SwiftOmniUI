@@ -156,11 +156,39 @@ class GTKTextView: GTKPanelView {
         gtk_label_set_yalign(label.opaque, 0)
     }
 
+    private var measuredSizes: [(width: Double?, size: LayoutSize)] = []
+    private var measuredScale: Int32 = 0
+
+    override func measure(width: Double?, height: Double?) -> LayoutSize {
+        let scale = max(gtk_widget_get_scale_factor(widget), 1)
+        if scale != measuredScale {
+            measuredSizes.removeAll(keepingCapacity: true)
+            measuredScale = scale
+        }
+        let offered = width.map { $0.rounded(.down) }
+        if height == nil {
+            if let hit = measuredSizes.first(where: { $0.width == offered }) {
+                return hit.size
+            }
+            if let w = offered,
+               let enclosing = measuredSizes.first(where: { $0.size.width <= w && ($0.width == nil || w <= $0.width!) }) {
+                return enclosing.size
+            }
+        }
+        let size = super.measure(width: width, height: height)
+        if height == nil {
+            if measuredSizes.count == 4 { measuredSizes.removeFirst() }
+            measuredSizes.append((offered, size))
+        }
+        return size
+    }
+
     /// The label's own words, shown while it shows no runs.
     func setText(_ text: String) {
         guard ownText != text else { return }
         ownText = text
         lastLayoutSerial = nil
+        measuredSizes.removeAll(keepingCapacity: true)
         if runs == nil { gtk_label_set_text(label.opaque, text) }
         shownWordsChanged()
     }
@@ -170,6 +198,7 @@ class GTKTextView: GTKPanelView {
     func setRuns(_ runs: [TextRun]?) {
         guard self.runs != runs else { return }
         self.runs = runs
+        measuredSizes.removeAll(keepingCapacity: true)
         gtk_label_set_text(label.opaque, runs.map { $0.map { $0.image == nil ? $0.text : "\u{FFFC}" }.joined() } ?? ownText)
         rebuildInlineImages()
         writeLook()
@@ -196,6 +225,7 @@ class GTKTextView: GTKPanelView {
     private func writeLook() {
         imageBaselineSerial = nil
         lastLayoutSerial = nil
+        measuredSizes.removeAll(keepingCapacity: true)
         let list = pango_attr_list_new()!
         if let runs {
             let imagesByByte = Dictionary(uniqueKeysWithValues: inlineImages.map { ($0.byte, $0) })
@@ -238,6 +268,7 @@ class GTKTextView: GTKPanelView {
     func setLines(breaking: LineBreak, maximum: Int?) {
         imageBaselineSerial = nil
         lastLayoutSerial = nil
+        measuredSizes.removeAll(keepingCapacity: true)
         let label = self.label.opaque
         let lines = breaking.lines(maximum: maximum)
         let cut: PangoEllipsizeMode = switch breaking {

@@ -79,12 +79,19 @@ final class WinUIWindowController {
     }
     private var sizingDependencies: [SizingDependency] = []
     private var sizedResizability: Int32?
+    private var sizedWindowBounds: WindowBounds?
 
     private func boundContent(_ element: MountedElement, requested: WindowFrame?, quiet: Bool, keepingSizing: Bool) {
         let sizing: WindowContentSizing
         let resizability = element.value(.resizability)?.enumeration
+        let currentBounds = WindowBounds(of: element)
+        let isMinSizedSplit = (resizability == nil
+            || resizability == WindowResizability.automatic.rawValue
+            || resizability == WindowResizability.contentMinSize.rawValue)
+            && presentation.arrangement?.winUI.layoutItem?.view is WinUISplitView
         let unchanged = sizingDependencies.allSatisfy { $0.view?.measurementRevision == $0.revision }
-        if quiet, resizability == sizedResizability, keepingSizing || unchanged, let sized { sizing = sized } else {
+        if quiet, resizability == sizedResizability, currentBounds == sizedWindowBounds,
+           keepingSizing || unchanged || isMinSizedSplit, let sized { sizing = sized } else {
             var asked: [Double?: [ObjectIdentifier: LayoutSize]] = [:]
             var dependencies: [Int64: SizingDependency] = [:]
             sizing = WindowContentSizing(of: element, content: presentation.arrangement, measureMinimum: { node in
@@ -108,6 +115,7 @@ final class WinUIWindowController {
             }
             sized = sizing
             sizedResizability = resizability
+            sizedWindowBounds = currentBounds
             sizingDependencies = Array(dependencies.values)
         }
         if let traits { window.apply(traits, isResizable: sizing.isResizable) }

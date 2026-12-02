@@ -103,6 +103,7 @@ namespace swiftomniui {
         std::array<winrt::com_ptr<ColumnAcrylic>, 3> columns;
         std::array<winrt::Windows::Foundation::Numerics::float2, 3> lastColumnSizes{};
         winrt::Windows::Foundation::Numerics::float2 lastGridSize{};
+        uint64_t lastMaterialGeneration = 0;
         std::vector<ChromeMaterialRegion> lastChrome;
         // Diagnostics are a snapshot only; never use them to draw another union.
         std::vector<winrt::Windows::Foundation::Rect> regions;
@@ -200,7 +201,8 @@ namespace swiftomniui {
                             for (auto const &bar : stack.Children()) append(bar.as<xaml::FrameworkElement>());
                         } else if (!isLayer(element) && controls::Grid::GetRow(element) < 3) append(element);
                     }
-                    if (afterLayout && !isAcrylicMaterialDirty() && !regions.empty()
+                    const uint64_t currentGen = acrylicMaterialGeneration();
+                    if (afterLayout && lastMaterialGeneration == currentGen && !regions.empty()
                         && gridSize == lastGridSize && chrome == lastChrome) {
                         bool columnSizeChanged = false;
                         for (size_t index = 0; index < columns.size(); ++index) {
@@ -217,6 +219,7 @@ namespace swiftomniui {
                             return;
                         }
                     }
+                    lastMaterialGeneration = currentGen;
                     lastGridSize = gridSize;
                     lastChrome = chrome;
                     const auto sources = acrylicWindowColumns(grid);

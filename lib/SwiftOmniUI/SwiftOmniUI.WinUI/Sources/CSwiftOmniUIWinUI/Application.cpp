@@ -35,6 +35,38 @@
 
 namespace swiftomniui {
     SwiftOmniUIWinUICallbacks callbacks{};
+    bool layoutTraceEnabled = false;
+
+    namespace {
+        struct LayoutTraceEntry {
+            char kind;
+            int64_t id;
+            double a, b, c, d;
+        };
+        constexpr size_t layoutTraceCapacity = 96;
+        LayoutTraceEntry layoutTraceRing[layoutTraceCapacity]{};
+        size_t layoutTraceWrite = 0;
+        size_t layoutTraceCount = 0;
+    }
+
+    void traceLayoutEvent(char kind, int64_t id, double a, double b, double c, double d) {
+        if (!layoutTraceEnabled) return;
+        layoutTraceRing[layoutTraceWrite] = {kind, id, a, b, c, d};
+        layoutTraceWrite = (layoutTraceWrite + 1) % layoutTraceCapacity;
+        if (layoutTraceCount < layoutTraceCapacity) ++layoutTraceCount;
+    }
+
+    void dumpLayoutTrace() {
+        if (!layoutTraceEnabled || layoutTraceCount == 0) return;
+        std::fprintf(stderr, "SwiftOmniUI WinUI: last %zu layout events:\n", layoutTraceCount);
+        size_t start = layoutTraceCount < layoutTraceCapacity ? 0 : layoutTraceWrite;
+        for (size_t i = 0; i < layoutTraceCount; ++i) {
+            auto const &e = layoutTraceRing[(start + i) % layoutTraceCapacity];
+            std::fprintf(stderr, "  [%02zu] %c id=%lld (%.2f, %.2f) -> (%.2f, %.2f)\n",
+                         i, e.kind, static_cast<long long>(e.id), e.a, e.b, e.c, e.d);
+        }
+        std::fflush(stderr);
+    }
 
     namespace {
         winrt::Microsoft::UI::Dispatching::DispatcherQueue queue{nullptr};
@@ -220,12 +252,14 @@ namespace swiftomniui {
             explicit SwiftOmniUIApplication(bool embedded) : embedded(embedded) {
                 wchar_t trace[2]{};
                 if (GetEnvironmentVariableW(L"SWIFTOMNIUI_LAYOUT_TRACE", trace, 2) == 1 && trace[0] == L'1') {
+                    layoutTraceEnabled = true;
                     DebugSettings().LayoutCycleTracingLevel(xaml::LayoutCycleTracingLevel::High);
                 }
                 UnhandledException(guarded("reporting an unhandled XAML exception",
                     [](IInspectable const &, xaml::UnhandledExceptionEventArgs const &args) {
                         std::fprintf(stderr, "SwiftOmniUI WinUI: unhandled XAML exception 0x%08x: %s\n",
                                      static_cast<unsigned>(args.Exception()), winrt::to_string(args.Message()).c_str());
+                        dumpLayoutTrace();
                         std::fflush(stderr);
                     }));
             }

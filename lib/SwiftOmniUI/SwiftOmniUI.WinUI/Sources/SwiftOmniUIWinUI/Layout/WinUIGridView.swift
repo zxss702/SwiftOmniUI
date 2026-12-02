@@ -103,6 +103,7 @@ final class WinUIGridView: WinUITravellingLayout {
 
     override var hasNativeProposals: Bool { true }
     override var retainsArithmeticOnNativeMeasure: Bool { true }
+    override var usesSafeAreaForLayout: Bool { false }
     override func nativeProposals(width: Double?, size: LayoutSize) -> [NativeProposal] {
         let bounds = Rect(0, 0, width ?? size.width, size.height)
         let places = childPlaces(in: bounds)

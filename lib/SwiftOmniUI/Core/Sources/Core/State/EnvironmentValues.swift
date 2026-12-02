@@ -47,6 +47,9 @@ public struct EnvironmentValues {
         set { entries[ObjectIdentifier(Key.self)] = newValue }
     }
 
+    /// Whether any entry was written into this bag.
+    var isEmpty: Bool { entries.isEmpty }
+
     /// Whether an ancestor explicitly wrote an entry for `key`.
     func hasEntry<Key: EnvironmentKey>(_ key: Key.Type) -> Bool {
         entries[ObjectIdentifier(Key.self)] != nil

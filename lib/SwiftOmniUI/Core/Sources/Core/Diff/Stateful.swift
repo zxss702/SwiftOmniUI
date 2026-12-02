@@ -668,7 +668,7 @@ extension Dictionary: PlainStateCollection {
 
 extension Node {
     /// A subtree nobody has built yet, and what it takes to build it right.
-    struct Stateful {
+    final class Stateful {
         /// The composed view's module-qualified type, which decides whose state it keeps.
         let viewType: String
 
@@ -692,6 +692,24 @@ extension Node {
 
         /// The scene this view is, where it is one (SceneRecord.swift).
         let scene: SceneRecord?
+
+        init(
+            viewType: String,
+            boxes: [(path: String, box: StateBox)],
+            slots: [EnvironmentSlot],
+            inputs: [(path: String, input: Input)],
+            build: @escaping () -> Node,
+            bodyType: Any.Type,
+            scene: SceneRecord?
+        ) {
+            self.viewType = viewType
+            self.boxes = boxes
+            self.slots = slots
+            self.inputs = inputs
+            self.build = build
+            self.bodyType = bodyType
+            self.scene = scene
+        }
 
         /// Fills every slot with the nearest provided object of its type, and
         /// every keyed slot from the values above it; a slot nobody provided

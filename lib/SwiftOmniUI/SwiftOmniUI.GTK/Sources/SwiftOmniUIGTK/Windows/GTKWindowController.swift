@@ -26,6 +26,11 @@ final class GTKWindowController {
     /// The header currently hosting commands, including one in a tab that may become inactive.
     private weak var commandsFrame: GTKPageFrame?
 
+    private var sized: WindowContentSizing?
+    private var sizedResizability: Int32?
+    private var sizedArrangement: ObjectIdentifier?
+    private var sizedWindowBounds: WindowBounds?
+
     /// The arrangement of pages the window shows.
     var arrangement: MountedElement? { presentation.arrangement }
 
@@ -35,7 +40,7 @@ final class GTKWindowController {
     }
 
     /// Shows what the element asks for now, the window it belongs to found by `windowOf`.
-    func present(_ element: MountedElement, in runtime: HostRuntime, windowOf: (MountedElement) -> GTKWindow?) {
+    func present(_ element: MountedElement, in runtime: HostRuntime, keepingSizing: Bool = false, windowOf: (MountedElement) -> GTKWindow?) {
         self.element = element
 
         let changes = presentation.show(element, in: runtime.lifecycle)
@@ -55,9 +60,29 @@ final class GTKWindowController {
         if let overlay = changes.overlay { window.showOverlay(overlay?.gtk.view) }
         if let pages = changes.sheets { showSheets(pages, in: runtime) }
         refreshChrome()
-        let sizing = WindowContentSizing(of: element, content: presentation.arrangement) { node, width in
-            guard let item = node.gtk.layoutItem else { return nil }
-            return SingleChildArithmetic.size(of: item, padding: EdgeInsets(0), width: width)
+        let resizability = element.value(.resizability)?.enumeration
+        let arrangementID = arrangement.map(ObjectIdentifier.init)
+        let currentBounds = WindowBounds(of: element)
+        let quiet = changes.owner == nil && changes.hidden == nil && changes.overlay == nil && changes.sheets == nil
+        let sizing: WindowContentSizing
+        if keepingSizing, quiet, resizability == sizedResizability,
+           arrangementID == sizedArrangement, currentBounds == sizedWindowBounds,
+           let cached = sized {
+            sizing = cached
+        } else {
+            var asked: [Double?: [ObjectIdentifier: LayoutSize]] = [:]
+            sizing = WindowContentSizing(of: element, content: presentation.arrangement) { node, width in
+                let key = ObjectIdentifier(node)
+                if let hit = asked[width]?[key] { return hit }
+                guard let item = node.gtk.layoutItem else { return nil }
+                let measured = SingleChildArithmetic.size(of: item, padding: EdgeInsets(0), width: width)
+                asked[width, default: [:]][key] = measured
+                return measured
+            }
+            sized = sizing
+            sizedResizability = resizability
+            sizedArrangement = arrangementID
+            sizedWindowBounds = currentBounds
         }
         window.apply(sizing)
         window.setSize(width: element.value(.width)?.number, height: element.value(.height)?.number)

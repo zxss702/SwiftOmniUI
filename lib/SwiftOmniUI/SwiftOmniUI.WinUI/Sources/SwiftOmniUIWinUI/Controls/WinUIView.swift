@@ -70,7 +70,13 @@ class WinUIView {
     }
 
     /// Logical ancestry survives native toolbar hosting.
-    weak var sourceElement: MountedElement?
+    weak var sourceElement: MountedElement? {
+        didSet {
+            if sourceElement?.readsOwnFrame == true {
+                ensureSizeChangedSubscribed()
+            }
+        }
+    }
     /// Empty layout seats or flattened pure containers need no XAML attachment.
     /// A later drawing/input change restores the same native handle, so the mounted identity stays.
     private(set) var isLayoutOnly = false
@@ -283,7 +289,10 @@ class WinUIView {
         WinUILayoutUpdates.rearmAncestorWalks()
         hierarchyRevision &+= 1
         cachedInsideScroller = nil
-        if !isStrictlyInsideScroller {
+        if nativeContentOwner != nil || nativeLayoutOwner != nil || nativeSafeBarOwner != nil {
+            ensureSizeChangedSubscribed()
+        }
+        if isAttached, !isStrictlyInsideScroller {
             swiftomniui_winui_material_mark_dirty()
         }
         discardMeasurementResults()
@@ -403,10 +412,14 @@ class WinUIView {
 
     private static let live = LiveViews<WinUIView>()
 
+    private let reportsAllocationFromArrange: Bool
+    private var sizeChangedSubscribed = false
+
     /// Takes the next number and holds the element `make` makes, handed that number.
     init(allocation: ((SwiftOmniUIObjectRef) -> SwiftOmniUIObjectRef?)? = nil,
          reportsAllocationFromArrange: Bool = false,
          _ make: (_ number: Int64) -> SwiftOmniUIObjectRef?) {
+        self.reportsAllocationFromArrange = reportsAllocationFromArrange
         number = Self.live.reserve()
         guard let handle = make(number) else { fatalError("the relay made no element - its log says why") }
         self.handle = handle
@@ -419,16 +432,22 @@ class WinUIView {
         // Design: docs/design/platforms/winui/layout.md#a-place-filled
         swiftomniui_winui_fill_place(handle)
         if let nativeAllocation { swiftomniui_winui_fill_place(nativeAllocation) }
-        // System controls do not expose ArrangeOverride to Swift. Their
-        // committed size notification publishes drawing geometry directly;
-        // SOUI-owned slots have already committed it during parent Arrange.
-        if !reportsAllocationFromArrange {
-            swiftomniui_winui_on_size_changed(nativeAllocation ?? handle, number) { number, width, height in
-                MainActor.assumeIsolated {
-                    guard let view = WinUIView.find(number) else { return }
-                    if view.placingLayout == nil { view.commitNativeAllocation(width: width, height: height) }
-                    view.nativeFrameChanged()
-                }
+        // System controls do not expose ArrangeOverride to Swift. Subscribe lazily
+        // only when owned outside a SOUI layout or reading their own frame so
+        // hundreds of SOUI-arranged leaves skip WinRT SizeChanged registration.
+        if nativeAllocation != nil {
+            ensureSizeChangedSubscribed()
+        }
+    }
+
+    func ensureSizeChangedSubscribed() {
+        guard !reportsAllocationFromArrange, !sizeChangedSubscribed else { return }
+        sizeChangedSubscribed = true
+        swiftomniui_winui_on_size_changed(nativeAllocation ?? handle, number) { number, width, height in
+            MainActor.assumeIsolated {
+                guard let view = WinUIView.find(number) else { return }
+                if view.placingLayout == nil { view.commitNativeAllocation(width: width, height: height) }
+                view.nativeFrameChanged()
             }
         }
     }
@@ -738,6 +757,10 @@ class WinUIView {
         requestNativeMeasure()
     }
 
+    func clearLastNativeMeasure() {
+        lastNativeMeasure = nil
+    }
+
     func discardMeasurementResults() {
         measurementRevision &+= 1
         measuredSizes.removeAll(keepingCapacity: true)
@@ -790,22 +813,20 @@ class WinUIView {
         let previous = measuredSizes.filter { includingAttached || !$0.attached }
         guard !previous.isEmpty else { return false }
         measuredSizes.removeAll { includingAttached || !$0.attached }
-        // Re-read XAML's answer after attachment. Native resource/property
-        // changes already invalidate its measure; forcing invalidation here
-        // makes every newly realized label repeat a completed layout pass.
+        // Re-read XAML's answer after attachment only for the active/last proposal
+        // rather than re-probing stale detached WindowContentSizing widths (nil / 0).
         var changed = false
-        for proposal in previous {
-            let current = measure(width: proposal.width, height: proposal.height)
-            if current != proposal.size { changed = true }
-        }
+        let active = previous.last(where: { ($0.width ?? 0) > 0 }) ?? previous.last!
+        let current = measure(width: active.width, height: active.height)
+        if current != active.size { changed = true }
         if changed { measurementRevision &+= 1 }
         return changed
     }
 
     /// The exact native Measure proposal and answer currently held by XAML's
-    /// UIElement within the current layout pass, valid while
-    /// `revision == measurementRevision` and `pass == Self.attachmentPass`.
-    private var lastNativeMeasure: (width: Double?, height: Double?, size: LayoutSize, revision: Int, pass: UInt64)?
+    /// UIElement, valid until content/hierarchy/attachment changes or
+    /// `invalidateNativeMeasure()` clears it.
+    private var lastNativeMeasure: (width: Double?, height: Double?, size: LayoutSize, revision: Int, hierarchy: Int, attached: Bool)?
 
     /// Select the real native allocation independently of intrinsic answers.
     /// A parent's Arrange may prepare children that have not entered Arrange.
@@ -813,11 +834,24 @@ class WinUIView {
         guard !isLayoutOnly else { return }
         precondition(!isNativeArranging, "an arranging view cannot measure itself")
         if cachesIntrinsicMeasurements, !nativeMeasurePending, let last = lastNativeMeasure,
-           last.revision == measurementRevision, last.pass == Self.attachmentPass {
+           last.revision == measurementRevision, last.hierarchy == hierarchyRevision {
             let w = Double(Float(width))
             let h = height.map { Double(Float($0)) }
-            if last.width == w && last.height == h {
-                return
+            let attachedNow = isAttached
+            if last.attached == attachedNow {
+                if last.width == w && last.height == h {
+                    return
+                }
+                if attachedNow, supportsMonotonicWidthCache, (last.size.width > 0 || last.size.height > 0) {
+                    let widthMatches = last.width == w
+                        || (last.size.width <= w && (last.width == nil || w <= last.width!))
+                    let heightMatches = last.height == h
+                        || ((last.height == nil || (h != nil && last.height! >= h!))
+                            && h != nil && last.size.height <= h!)
+                    if widthMatches && heightMatches {
+                        return
+                    }
+                }
             }
         }
         _ = measureNative(width: width, height: height, preparing: true)
@@ -842,6 +876,12 @@ class WinUIView {
     /// allocation before Arrange. Stateful native controls keep their own path.
     var cachesIntrinsicMeasurements: Bool { false }
 
+    /// Whether measuring at `(offeredW, offeredH)` with result `(rw, rh)` proves
+    /// identical sizing for any `(w, h)` in `[rw, offeredW] x [rh, offeredH]`.
+    /// False for `RichTextBlock` with `InlineUIContainer` whose unconstrained
+    /// XAML measure does not bound finite-width wrapping.
+    var supportsMonotonicWidthCache: Bool { cachesIntrinsicMeasurements }
+
     /// A native template may own the validity of both its native and enclosing intrinsic answers.
     var retainsIntrinsicSizeAnswers: Bool { true }
 
@@ -852,11 +892,29 @@ class WinUIView {
         // produced by an unrelated width or height.
         let width = width.map { Double(Float($0)) }
         let height = height.map { Double(Float($0)) }
-        if retainsIntrinsicSizeAnswers, !preparing, WinUILayoutView.queryingSize > 0 || cachesIntrinsicMeasurements,
-           let measured = measuredSizes.first(where: {
-               $0.width == width && $0.height == height
-           }) {
-            return measured.size
+        if retainsIntrinsicSizeAnswers, !preparing, WinUILayoutView.queryingSize > 0 || cachesIntrinsicMeasurements {
+            if let measured = measuredSizes.first(where: {
+                $0.width == width && $0.height == height
+            }) {
+                return measured.size
+            }
+            // Monotonic wrapping theorem: if measuring an intrinsic leaf (Text/Image)
+            // at `(offeredW, offeredH)` produced `(rw, rh)` with `rw <= w <= offeredW`,
+            // then width `w` cannot break any existing line nor pull a wrapped word up.
+            // Likewise, if `rh <= h <= offeredH` (or `offeredH == nil`), finite height
+            // `h` cannot clip/trim any line, so the intrinsic size is identical.
+            if supportsMonotonicWidthCache, let w = width {
+                let attachedNow = isAttached
+                if let enclosing = measuredSizes.first(where: {
+                    $0.attached == attachedNow && ($0.size.width > 0 || $0.size.height > 0)
+                        && $0.size.width <= w && ($0.width == nil || w <= $0.width!)
+                        && (height == nil
+                            ? $0.height == nil
+                            : (($0.height == nil || $0.height! >= height!) && $0.size.height <= height!))
+                }) {
+                    return enclosing.size
+                }
+            }
         }
         precondition(!isNativeArranging, "native size probes cannot reenter an arranging view")
         if nativeMeasurePending {
@@ -884,7 +942,7 @@ class WinUIView {
             measurementRevision &+= 1
             Self.nativeSizeRevision &+= 1
         }
-        lastNativeMeasure = (width, height, measured, measurementRevision, Self.attachmentPass)
+        lastNativeMeasure = (width, height, measured, measurementRevision, hierarchyRevision, attached)
         if WinUILayoutView.queryingSize > 0 {
             // A new intrinsic proposal changed XAML's last measurement. Only
             // native preparation is stale; arithmetic answers by width remain valid.
@@ -1272,11 +1330,15 @@ class WinUIView {
 
     /// What the items of the menus the view offers do, in their order: its context menu's, or a menu bar's.
     var menuActions: [() -> Void] = []
+    private var hasNativeContextMenu = false
 
     /// Gives the view `menu` as its context menu; an empty one takes it away.
     /// Design: docs/design/platforms/winui/pages.md#menus
     func setContextMenu(_ menu: WinUIMenu) {
         menuActions = menu.actions
+        let empty = menu.kinds.isEmpty
+        if empty && !hasNativeContextMenu { return }
+        hasNativeContextMenu = !empty
         WinUIStrings.withCStrings(menu.titles) { titles in
             WinUIStrings.withCStrings(menu.identifiers) { identifiers in
                 menu.kinds.withUnsafeBufferPointer { kinds in
@@ -1398,6 +1460,10 @@ class WinUIView {
         // The popups it presented stood with it, and their going settles what they held.
         WinUIHoverHold.ended(self)
         if let blurPresenter { swiftomniui_winui_blur_clear(blurPresenter) }
+        if hasNativeContextMenu {
+            hasNativeContextMenu = false
+            swiftomniui_winui_set_context_menu(handle, number, nil, nil, nil, nil, nil, 0)
+        }
         hear([]) { _ in }
         setFocusChanged(nil)
         menuActions = []
@@ -1408,9 +1474,9 @@ class WinUIView {
         !isDetached && !isPooled && isShown && hasIdentityDrawing && !multiplyBlend
             && writtenOpacity == 1 && writtenZIndex == 0 && !writtenRightToLeft && writtenTip == nil
             && hearing.isEmpty && nativeContentOwner == nil && nativeLayoutOwner == nil
-            && nativeSafeBarOwner == nil && paintsBySize.isEmpty && menuActions.isEmpty
+            && nativeSafeBarOwner == nil && paintsBySize.isEmpty && menuActions.isEmpty && !hasNativeContextMenu
             && selectionInput == nil && enabled && !ignoresInput && nativeAllocation == nil
-            && !watchingNativeHeight && !isToolbarControl
+            && !watchingNativeHeight && !isToolbarControl && blurPresenter == nil
     }
 
     var canRecycle: Bool {
@@ -1419,12 +1485,13 @@ class WinUIView {
 
     func prepareForRecycle() {
         isPooled = true
-        if let host = nearestNativeHost {
+        if let host = nearestNativeHost, !host.isPooled {
             host.noteRecycledChildDetached()
         } else {
             var ancestor = sourceElement?.parent
             while let current = ancestor {
-                if let layout = (current.native as? WinUIElement)?.view as? WinUILayoutView, !layout.isLayoutOnly {
+                if let layout = (current.native as? WinUIElement)?.view as? WinUILayoutView,
+                   !layout.isLayoutOnly, !layout.isPooled {
                     layout.noteRecycledChildDetached()
                     break
                 }
@@ -1463,6 +1530,7 @@ final class WinUIRecyclePool {
     private(set) static var totalCount = 0
 
     private var labels: [WinUILabelView] = []
+    private var dividers: [WinUIDividerView] = []
     private var images: [WinUIImageView] = []
     private var paths: [WinUIPathView] = []
     private var vStacks: [WinUIStackView] = []
@@ -1470,7 +1538,16 @@ final class WinUIRecyclePool {
     private var grids: [WinUIGridView] = []
 
     var count: Int {
-        labels.count + images.count + paths.count + vStacks.count + hStacks.count + grids.count
+        labels.count + dividers.count + images.count + paths.count + vStacks.count + hStacks.count + grids.count
+    }
+
+    static func dequeueDivider() -> WinUIDividerView {
+        if let pool = current, let reused = pool.dividers.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIDividerView()
     }
 
     static func dequeueLabel() -> WinUILabelView {
@@ -1536,6 +1613,12 @@ final class WinUIRecyclePool {
             Self.totalCount += 1
             return true
         }
+        if let divider = view as? WinUIDividerView {
+            divider.prepareForRecycle()
+            dividers.append(divider)
+            Self.totalCount += 1
+            return true
+        }
         if let image = view as? WinUIImageView {
             image.prepareForRecycle()
             images.append(image)
@@ -1581,6 +1664,12 @@ final class WinUIRecyclePool {
             label.detach()
         }
         labels.removeAll(keepingCapacity: false)
+        for divider in dividers {
+            divider.reclaimFromPool()
+            divider.owningRecyclePool = nil
+            divider.detach()
+        }
+        dividers.removeAll(keepingCapacity: false)
         for image in images {
             image.reclaimFromPool()
             image.owningRecyclePool = nil

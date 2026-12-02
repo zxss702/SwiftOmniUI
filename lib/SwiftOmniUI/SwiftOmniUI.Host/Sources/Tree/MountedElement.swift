@@ -545,13 +545,7 @@ import CRT
     /// The layouts whose children can overlap, drawn in `zIndex` order.
     private static let layered: Set<NodeType> = [.grid, .zStack]
 
-    /// Detaches every one of `previous` that is no longer a child.
-    private func leave(_ previous: [MountedElement]) {
-        let staying = Set(children.map(ObjectIdentifier.init))
-        for child in previous where !staying.contains(ObjectIdentifier(child)) {
-            child.leave()
-        }
-    }
+    private static let aspectFitProp = Prop("aspectFit")
 
     /// A departure that landed: the child leaves, and its parent's layout drops
     /// its view.
@@ -837,13 +831,35 @@ import CRT
     /// Hosts with dependency-tracked layout inputs can reuse each child's
     /// resolved values instead of recursively describing the subtree again.
     public func layoutValues(readingChildren readChild: (MountedElement) -> LayoutValues) -> LayoutValues {
-        var values = LayoutValues()
-        if let sides = value(.padding)?.numbers, sides.count >= 4 {
-            values.margin = insets(.padding)
+        let direct = driven.isEmpty && (tree?.hasPropertyMotions(on: mount) ?? false) == false
+        @inline(__always) func raw(_ property: Prop) -> PropValue? {
+            direct ? properties[property] : value(property)
         }
-        values.flex = stated(.flex)
-        values.isFrameContent = bool(.isFrameContent) ?? false
-        values.isLayoutDecoration = bool(.isLayoutDecoration) ?? false
+        @inline(__always) func rawNumber(_ property: Prop) -> Double? {
+            direct ? properties[property]?.number : number(property)
+        }
+        @inline(__always) func rawBool(_ property: Prop) -> Bool? {
+            direct ? properties[property]?.bool : bool(property)
+        }
+        @inline(__always) func rawStated(_ property: Prop) -> Double? {
+            guard let v = rawNumber(property), v.isFinite, v >= 0 else { return nil }
+            return v
+        }
+        @inline(__always) func rawWhole(_ property: Prop) -> Int? {
+            guard let v = rawNumber(property) else { return nil }
+            return Int(v)
+        }
+
+        var values = LayoutValues()
+        let hasProps = !direct || !properties.isEmpty
+        if hasProps {
+            if let sides = raw(.padding)?.numbers, sides.count >= 4 {
+                values.margin = EdgeInsets(sides[0], sides[1], sides[2], sides[3])
+            }
+            values.flex = rawStated(.flex)
+            values.isFrameContent = rawBool(.isFrameContent) ?? false
+            values.isLayoutDecoration = rawBool(.isLayoutDecoration) ?? false
+        }
         switch type {
         case _ where isGeometryReader:
             // Its content cannot change the reader's ideal size or scroll axes.
@@ -851,8 +867,8 @@ import CRT
         case .rectangle, .ellipse, .path, .canvas:
             if values.flex == nil { values.expandingAxes = .both }
         case .image:
-            if value(ImageContract.isResizable.token)?.bool == true {
-                let aspect = value(ImageElementContract.aspect.token)?.enumeration
+            if hasProps, raw(ImageContract.isResizable.token)?.bool == true {
+                let aspect = raw(ImageElementContract.aspect.token)?.enumeration
                     .flatMap(ContentMode.init(rawValue:)) ?? .stretch
                 if aspect == .fit {
                     values.scalesToFit = true
@@ -865,12 +881,12 @@ import CRT
         case .textEditor:
             values.expandingAxes = .both
         case .scrollView:
-            values.scrollAxes = value(.orientation)?.enumeration.flatMap(Axis.init(rawValue:)) ?? .vertical
+            values.scrollAxes = (hasProps ? raw(.orientation)?.enumeration.flatMap(Axis.init(rawValue:)) : nil) ?? .vertical
             values.expandingAxes = values.scrollAxes == .vertical ? .both : values.scrollAxes
         case .list:
             // A native list consumes a viewport even with no realized rows.
             // Its cells must not supply the enclosing stack's ideal height.
-            if case .row? = value(.itemsLayout).flatMap(ItemsLayout.init(propValue:)) {
+            if hasProps, case .row? = raw(.itemsLayout).flatMap(ItemsLayout.init(propValue:)) {
                 values.scrollAxes = .horizontal
             } else {
                 values.scrollAxes = .vertical
@@ -882,7 +898,7 @@ import CRT
             // An arrangement is a viewport: it takes the room it is given and
             // lays out its own pages and bars inside it.
             values.expandingAxes = .both
-        case .customLayout where bool(Prop("aspectFit")) == true:
+        case .customLayout where hasProps && rawBool(Self.aspectFitProp) == true:
             var horizontal = false, vertical = false, scalesToFit = false
             for child in currentChildren {
                 let childValues = readChild(child)
@@ -946,54 +962,68 @@ import CRT
             break
         }
         if values.scrollAxes != .neither { values.safeBarSizingAxes = safeBarSizingAxes }
-        values.horizontal = value(.horizontalAlignment)?.enumeration
-            ?? value(.horizontalAlignmentDefault)?.enumeration ?? 3
-        values.vertical = value(.verticalAlignment)?.enumeration
-            ?? value(.verticalAlignmentDefault)?.enumeration ?? 3
-        values.width = stated(.width)
-        values.height = stated(.height)
-        if isLayoutDivider {
-            values.expandingAxes = dividerAxis
-            values.scalesToFit = false
-            if dividerAxis == .vertical { values.width = values.width ?? 1 }
-            else { values.height = values.height ?? 1 }
+        if hasProps {
+            let hAlign = raw(.horizontalAlignment)?.enumeration
+            let vAlign = raw(.verticalAlignment)?.enumeration
+            values.horizontal = hAlign ?? raw(.horizontalAlignmentDefault)?.enumeration ?? 3
+            values.vertical = vAlign ?? raw(.verticalAlignmentDefault)?.enumeration ?? 3
+            values.width = rawStated(.width)
+            values.height = rawStated(.height)
+            if isLayoutDivider {
+                values.expandingAxes = dividerAxis
+                values.scalesToFit = false
+                if dividerAxis == .vertical { values.width = values.width ?? 1 }
+                else { values.height = values.height ?? 1 }
+            }
+            let across = values.margin.left + values.margin.right
+            let down = values.margin.top + values.margin.bottom
+            values.minimumWidth = rawStated(.minimumWidth).map { max(0, $0 - across) }
+            values.minimumHeight = rawStated(.minimumHeight).map { max(0, $0 - down) }
+            values.maximumWidth = rawNumber(.maximumWidth).flatMap { $0 >= 0 ? max(0, $0 - across) : nil }
+            values.maximumHeight = rawNumber(.maximumHeight).flatMap { $0 >= 0 ? max(0, $0 - down) : nil }
+            if values.width != nil || values.height != nil
+                || (values.maximumWidth.map { $0 < .infinity } ?? false)
+                || (values.maximumHeight.map { $0 < .infinity } ?? false) {
+                values.scalesToFit = false
+            }
+            let expandsAcross = values.width == nil && (values.maximumWidth == .infinity
+                || hAlign == AxisAlignment.fill.rawValue
+                || values.expandingAxes == .horizontal || values.expandingAxes == .both
+                || values.scrollAxes == .horizontal || values.scrollAxes == .both)
+            let expandsDown = values.height == nil && (values.maximumHeight == .infinity
+                || vAlign == AxisAlignment.fill.rawValue
+                || values.expandingAxes == .vertical || values.expandingAxes == .both
+                || values.scrollAxes == .vertical || values.scrollAxes == .both)
+            values.expandingAxes = expandsAcross && expandsDown ? .both : expandsAcross ? .horizontal
+                : expandsDown ? .vertical : .neither
+            values.row = rawWhole(.gridRow) ?? 0
+            values.column = rawWhole(.gridColumn) ?? 0
+            values.priority = rawStated(.layoutPriority) ?? 0
+            if let guide = raw(.horizontalGuide)?.numbers, guide.count >= 2 {
+                values.horizontalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
+            }
+            if let guide = raw(.verticalGuide)?.numbers, guide.count >= 2 {
+                values.verticalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
+            }
+            values.rowSpan = max(rawWhole(.gridRowSpan) ?? 1, 1)
+            values.columnSpan = max(rawWhole(.gridColumnSpan) ?? 1, 1)
+            values.area = raw(.area).flatMap(Area.init(propValue:))
+        } else {
+            values.horizontal = 3
+            values.vertical = 3
+            if isLayoutDivider {
+                values.expandingAxes = dividerAxis
+                values.scalesToFit = false
+                if dividerAxis == .vertical { values.width = 1 }
+                else { values.height = 1 }
+            }
+            let expandsAcross = values.expandingAxes == .horizontal || values.expandingAxes == .both
+                || values.scrollAxes == .horizontal || values.scrollAxes == .both
+            let expandsDown = values.expandingAxes == .vertical || values.expandingAxes == .both
+                || values.scrollAxes == .vertical || values.scrollAxes == .both
+            values.expandingAxes = expandsAcross && expandsDown ? .both : expandsAcross ? .horizontal
+                : expandsDown ? .vertical : .neither
         }
-        // A bound covers the padding written before it - the view `.frame(min:)`
-        // wraps in SwiftUI holds the padding inside - so the margin stands
-        // inside the bound, the way the offered room already does.
-        let across = values.margin.left + values.margin.right
-        let down = values.margin.top + values.margin.bottom
-        values.minimumWidth = stated(.minimumWidth).map { max(0, $0 - across) }
-        values.minimumHeight = stated(.minimumHeight).map { max(0, $0 - down) }
-        values.maximumWidth = number(.maximumWidth).flatMap { $0 >= 0 ? max(0, $0 - across) : nil }
-        values.maximumHeight = number(.maximumHeight).flatMap { $0 >= 0 ? max(0, $0 - down) : nil }
-        if values.width != nil || values.height != nil
-            || (values.maximumWidth.map { $0 < .infinity } ?? false)
-            || (values.maximumHeight.map { $0 < .infinity } ?? false) {
-            values.scalesToFit = false
-        }
-        let expandsAcross = values.width == nil && (values.maximumWidth == .infinity
-            || value(.horizontalAlignment)?.enumeration == AxisAlignment.fill.rawValue
-            || values.expandingAxes == .horizontal || values.expandingAxes == .both
-            || values.scrollAxes == .horizontal || values.scrollAxes == .both)
-        let expandsDown = values.height == nil && (values.maximumHeight == .infinity
-            || value(.verticalAlignment)?.enumeration == AxisAlignment.fill.rawValue
-            || values.expandingAxes == .vertical || values.expandingAxes == .both
-            || values.scrollAxes == .vertical || values.scrollAxes == .both)
-        values.expandingAxes = expandsAcross && expandsDown ? .both : expandsAcross ? .horizontal
-            : expandsDown ? .vertical : .neither
-        values.row = whole(.gridRow) ?? 0
-        values.column = whole(.gridColumn) ?? 0
-        values.priority = stated(.layoutPriority) ?? 0
-        if let guide = value(.horizontalGuide)?.numbers, guide.count >= 2 {
-            values.horizontalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
-        }
-        if let guide = value(.verticalGuide)?.numbers, guide.count >= 2 {
-            values.verticalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
-        }
-        values.rowSpan = max(whole(.gridRowSpan) ?? 1, 1)
-        values.columnSpan = max(whole(.gridColumnSpan) ?? 1, 1)
-        values.area = value(.area).flatMap(Area.init(propValue:))
         return values
     }
 

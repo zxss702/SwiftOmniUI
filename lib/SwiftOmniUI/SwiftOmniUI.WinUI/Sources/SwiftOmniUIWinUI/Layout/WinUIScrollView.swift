@@ -275,19 +275,23 @@ final class WinUIScrollView: WinUILayoutView {
         }
         let padding = SafeAreaArithmetic.physicalInsets(writtenPadding, direction: direction) + insets
         if document.layoutPadding != padding {
+            let horizontalChanged = document.layoutPadding.left != padding.left
+                || document.layoutPadding.right != padding.right
             document.layoutPadding = padding
             // Resolved padding belongs to this proposal. Commit its native
             // contribution once after layout; selecting another plan must not
             // dirty an ancestor that is still measuring or arranging us.
             document.layoutContextChanged()
             document.forgetMeasurements()
-            wrapper.forgetMeasurements()
+            if horizontalChanged {
+                wrapper.forgetMeasurements()
+            }
         }
         if barsInsets != insets || document.padding != padding { pendingInsets = insets }
         barsInsets = insets
         if pendingInsets != nil, !commitPending {
             commitPending = true
-            WinUIDoorbell.afterPass { [weak self] in
+            WinUIDoorbell.afterInitialLayout { [weak self] in
                 guard let self else { return }
                 self.commitPending = false
                 guard !self.detached, let insets = self.pendingInsets else { return }

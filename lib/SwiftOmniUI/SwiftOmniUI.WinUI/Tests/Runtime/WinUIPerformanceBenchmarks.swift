@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import CSwiftOmniUIWinUI
 import Foundation
 import Observation
 import XCTest
@@ -186,6 +187,129 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
                 }
             }
             XCTAssertGreaterThan(ms, 0)
+        }
+    }
+
+    func testWindowResizeDenseLayoutThroughput() {
+        onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1000, height: 700)) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(0..<40, id: \.self) { i in
+                            WinUIBenchChatRow(index: i)
+                        }
+                    }
+                    .padding(12)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    HStack {
+                        Text("Footer Status").font(.system(size: 12))
+                        Spacer()
+                        Text("Ready").font(.system(size: 12))
+                    }
+                    .padding(8)
+                }
+            }
+            host.settle { host.views(WinUILabelView.self).count >= 120 }
+            guard let window = host.window else {
+                XCTFail("window not found")
+                return
+            }
+            let rootPanel = host.views(WinUILayoutView.self).first
+            let sizingsBefore = WinUILayoutView.sizings
+            var reqMs = 0.0, stepMs = 0.0, updMs = 0.0, frmMs = 0.0
+            let clock = ContinuousClock()
+            func toMs(_ d: Duration) -> Double {
+                Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
+            }
+            let ms = Self.measureMs("WindowResize(20 steps / 40 rich rows)") {
+                for step in 1...20 {
+                    let w = 1000.0 - Double(step) * 12.0
+                    reqMs += toMs(clock.measure { window.request(WindowFrame(width: w, height: 700.0 - Double(step) * 4.0)) })
+                    stepMs += toMs(clock.measure { host.step() })
+                    updMs += toMs(clock.measure { if let rootPanel { swiftomniui_winui_update_layout(rootPanel.handle) } })
+                    frmMs += toMs(clock.measure { host.frame() })
+                }
+            }
+            let sizingsDelta = WinUILayoutView.sizings - sizingsBefore
+            print("[BENCH][WinUI]   -> WindowResize sizings=\(sizingsDelta) (\(sizingsDelta / 20)/step) | req=\((reqMs*10).rounded()/10)ms step=\((stepMs*10).rounded()/10)ms upd=\((updMs*10).rounded()/10)ms frame=\((frmMs*10).rounded()/10)ms")
+            XCTAssertGreaterThan(ms, 0)
+        }
+    }
+
+    func testSplitSidebarAndBottomBarResizeThroughput() {
+        onUIThread {
+            let barHeight = State(wrappedValue: 220.0)
+            let columns = State(wrappedValue: NavigationSplitViewVisibility.all)
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1200, height: 750)) {
+                NavigationSplitView(columnVisibility: columns.projectedValue) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(0..<30, id: \.self) { i in
+                                HStack {
+                                    Text("ChangedFile_\(i).swift").font(.system(size: 12))
+                                    Spacer()
+                                    Text("M").font(.system(size: 11))
+                                }
+                                .padding(4)
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .safeAreaInset(edge: .bottom) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(0..<25, id: \.self) { i in
+                                    HStack {
+                                        Text("commit \(i)").font(.system(size: 12, weight: .bold))
+                                        Text("Fix layout resize performance").font(.system(size: 11))
+                                    }
+                                    .padding(3)
+                                }
+                            }
+                            .padding(6)
+                        }
+                        .frame(height: barHeight.wrappedValue)
+                    }
+                } detail: {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(0..<30, id: \.self) { i in
+                                WinUIBenchChatRow(index: i)
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+            }
+            host.settle { host.views(WinUILabelView.self).count >= 120 }
+            guard let split = host.views(WinUISplitView.self).first else {
+                XCTFail("split not found")
+                return
+            }
+            let sidebarSizingsBefore = WinUILayoutView.sizings
+            let sidebarMs = Self.measureMs("SidebarResize(20 steps / 30+25+30 rows)") {
+                for step in 1...20 {
+                    swiftomniui_winui_split_resize(split.sidebar.handle, step % 2 == 0 ? 8 : -4)
+                    swiftomniui_winui_update_layout(split.handle)
+                    host.frame()
+                }
+            }
+            let sidebarSizings = WinUILayoutView.sizings - sidebarSizingsBefore
+            print("[BENCH][WinUI]   -> SidebarResize sizings=\(sidebarSizings) (\(sidebarSizings / 20)/step)")
+
+            let barSizingsBefore = WinUILayoutView.sizings
+            let barMs = Self.measureMs("BottomBarHeightResize(20 steps / 30+25+30 rows)") {
+                for step in 1...20 {
+                    barHeight.wrappedValue = 220.0 + Double(step) * 8.0
+                    host.runtime.pump.turn()
+                    swiftomniui_winui_update_layout(split.handle)
+                    host.frame()
+                }
+            }
+            let barSizings = WinUILayoutView.sizings - barSizingsBefore
+            print("[BENCH][WinUI]   -> BottomBarHeightResize sizings=\(barSizings) (\(barSizings / 20)/step)")
+            XCTAssertGreaterThan(sidebarMs + barMs, 0)
         }
     }
 }

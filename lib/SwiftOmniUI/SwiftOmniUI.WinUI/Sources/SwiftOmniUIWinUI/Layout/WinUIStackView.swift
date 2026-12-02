@@ -99,6 +99,7 @@ final class WinUIStackView: WinUITravellingLayout {
 
     override var hasNativeProposals: Bool { true }
     override var retainsArithmeticOnNativeMeasure: Bool { true }
+    override var usesSafeAreaForLayout: Bool { false }
 
     override func prepareAllocation(in bounds: Rect) {
         // For an attached stack the native Arrange callback owns the child

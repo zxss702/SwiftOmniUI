@@ -829,9 +829,11 @@ class WinUILazyView: WinUITravellingLayout {
                 let remaining = min(targetExtent, missingBefore + missingAfter)
                 let observed = cells.measuredRunExtent(perRun: perRun, grid: grid,
                                                        forward: missingAfter >= missingBefore)
-                // Start with one measured run, then grow only as far as both
-                // nearby measured density and the still-unfilled target justify.
-                expansionRuns = max(1, min(known, Int((remaining / observed).rounded(.up))))
+                // Grow quickly once at least one run in the target window is measured so
+                // scroll jumps fill the visible viewport in 1-2 batches instead of 5+.
+                let needed = Int((remaining / observed).rounded(.up))
+                let cap = known > 0 ? max(known * 4, 8) : 1
+                expansionRuns = max(1, min(cap, needed))
             }
             let requestStarted = WinUIElement.workObserver == nil ? 0 : WinUIFrameClock.monotonic()
             tellWindow(span ?? 0..<0, realize: realize ?? 0..<0, demand: demand,

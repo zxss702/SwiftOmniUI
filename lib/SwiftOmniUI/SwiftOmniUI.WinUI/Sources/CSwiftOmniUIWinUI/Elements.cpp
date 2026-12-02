@@ -41,14 +41,18 @@ extern "C" void swiftomniui_winui_measure(SwiftOmniUIObjectRef handle, double wi
     try {
         auto element = as<xaml::UIElement>(handle);
         auto proposal = Size(static_cast<float>(width), static_cast<float>(height));
-        measureWords(handle, proposal);
+        bool measuredUnbounded = measureWords(handle, proposal);
         // For BaselineToBaseline text, XAML's finite-height formatter can
         // trim the last line even at its own exact natural height: the
         // desired size excludes outer leading but the fit check counts it.
         // If the whole paragraph fits, retain the unbounded native measure
         // result. Smaller explicit allocations still use native trimming.
         bool measured = false;
-        if (std::isfinite(proposal.Height)) {
+        if (measuredUnbounded) {
+            if (!std::isfinite(proposal.Height) || element.DesiredSize().Height <= proposal.Height) {
+                measured = true;
+            }
+        } else if (std::isfinite(proposal.Height)) {
             if (auto words = wordsOf(as<IInspectable>(handle));
                 words && words.LineHeight() > 0 && words.MaxLines() != 1
                 && words.TextWrapping() != xaml::TextWrapping::NoWrap
@@ -61,6 +65,9 @@ extern "C" void swiftomniui_winui_measure(SwiftOmniUIObjectRef handle, double wi
         auto desired = element.DesiredSize();
         size[0] = desired.Width;
         size[1] = desired.Height;
+        if (layoutTraceEnabled) {
+            traceLayoutEvent('m', reinterpret_cast<int64_t>(handle), width, height, desired.Width, desired.Height);
+        }
     } catch (...) {
         report("measuring");
     }
@@ -109,6 +116,7 @@ extern "C" void swiftomniui_winui_arrange(SwiftOmniUIObjectRef handle, double x,
 
 extern "C" void swiftomniui_winui_invalidate_measure(SwiftOmniUIObjectRef handle) {
     try {
+        if (layoutTraceEnabled) traceLayoutEvent('i', reinterpret_cast<int64_t>(handle), 0, 0, 0, 0);
         invalidateWordsMeasurement(handle);
         as<xaml::UIElement>(handle).InvalidateMeasure();
     } catch (...) {

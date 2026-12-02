@@ -10,6 +10,7 @@ import CSwiftOmniUIWinUI
 @MainActor
 class WinUITextView: WinUIView {
     override func measure(width: Double?, height: Double?) -> LayoutSize {
+        if !isAttached { ensureLoadedSubscribed() }
         var measured = super.measure(width: width, height: height)
         if measured.width == 0 {
             let whitespace = swiftomniui_winui_text_whitespace_width(handle)
@@ -38,6 +39,8 @@ class WinUITextView: WinUIView {
     private var bound: Rect?
     private var wrapsWithoutLineLimit = false
     var refreshesAttachedInlineMeasurements: Bool { false }
+    override var supportsMonotonicWidthCache: Bool { cachesIntrinsicMeasurements && !refreshesAttachedInlineMeasurements }
+    private var loadedSubscribed = false
     private var loadedMeasurePending = false
     private var attachmentGeneration = 0
     private var measuredAttachmentGeneration = -1
@@ -52,6 +55,11 @@ class WinUITextView: WinUIView {
 
     init() {
         super.init { _ in swiftomniui_winui_text_make() }
+    }
+
+    func ensureLoadedSubscribed() {
+        guard !loadedSubscribed else { return }
+        loadedSubscribed = true
         swiftomniui_winui_text_on_loaded(handle, number) { number in
             MainActor.assumeIsolated {
                 guard let text = WinUIView.find(number) as? WinUITextView else { return }
@@ -99,6 +107,7 @@ class WinUITextView: WinUIView {
 
     var onTextLayout: ((TextLayoutReport) -> Void)? {
         didSet {
+            if onTextLayout != nil { ensureLoadedSubscribed() }
             requestTextLayout()
         }
     }
@@ -299,6 +308,7 @@ class WinUITextView: WinUIView {
         guard selectable != writtenSelectable else { return }
         writtenSelectable = selectable
         swiftomniui_winui_text_set_selectable(handle, selectable)
+        clearLastNativeMeasure()
     }
 
     /// The words shown.

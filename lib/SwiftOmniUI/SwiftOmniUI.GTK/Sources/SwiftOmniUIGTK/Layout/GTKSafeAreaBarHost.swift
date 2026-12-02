@@ -35,7 +35,7 @@ final class GTKSafeAreaBarHost: GTKLayoutView {
         contribution = metric
         guard !measurePending else { return }
         measurePending = true
-        GTKDoorbell.afterLayout { [weak self] in
+        GTKDoorbell.beforePaint { [weak self] in
             guard let self else { return }
             self.measurePending = false
             guard !self.released else { return }

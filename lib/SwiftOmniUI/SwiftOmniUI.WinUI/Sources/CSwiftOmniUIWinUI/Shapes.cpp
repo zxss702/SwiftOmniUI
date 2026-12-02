@@ -102,13 +102,22 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_shape_make(SwiftOmniUIOutline 
     }
 }
 
+namespace {
+    xaml::Style const &dividerStyle() {
+        // Parse the ThemeResource setter once per process rather than running XamlReader::Load on every Divider.
+        // XAML still owns light/dark and high-contrast updates for this native separator.
+        static auto const *style = new std::optional<xaml::Style>(xaml::Markup::XamlReader::Load(
+            LR"(<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Rectangle">
+                    <Setter Property="Fill" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                </Style>)").as<xaml::Style>());
+        return **style;
+    }
+}
+
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_divider_make(void) {
     try {
-        // Keep the ThemeResource expression on Fill: a one-time resource lookup would freeze the brush to the
-        // startup theme. XAML owns light/dark and high-contrast updates for this native separator.
-        auto line = xaml::Markup::XamlReader::Load(
-            LR"(<Rectangle xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                           Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />)").as<shapes::Rectangle>();
+        shapes::Rectangle line;
+        line.Style(dividerStyle());
         return detach(line);
     } catch (...) {
         report("making a divider");

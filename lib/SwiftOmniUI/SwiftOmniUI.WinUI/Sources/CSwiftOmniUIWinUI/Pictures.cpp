@@ -142,17 +142,18 @@ namespace {
 
     /// The pixels of the picture at `path`, decoded to premultiplied RGBA by the platform's imaging component;
     /// nil where the file is no bitmap it reads - an SVG, or a format it does not know.
+    IWICImagingFactory *sharedWicFactory();
+
     DecodedPixels const *decodedPixels(std::wstring const &path) {
         static std::map<std::wstring, std::optional<DecodedPixels>> decoded;
         if (auto kept = decoded.find(path); kept != decoded.end())
             return kept->second ? &*kept->second : nullptr;
         std::optional<DecodedPixels> result;
-        winrt::com_ptr<IWICImagingFactory> factory;
+        auto factory = sharedWicFactory();
         winrt::com_ptr<IWICBitmapDecoder> decoder;
         winrt::com_ptr<IWICBitmapFrameDecode> frame;
         winrt::com_ptr<IWICFormatConverter> converted;
-        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                      IID_PPV_ARGS(factory.put())))
+        if (factory
             && SUCCEEDED(factory->CreateDecoderFromFilename(
                 path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, decoder.put()))
             && SUCCEEDED(decoder->GetFrame(0, frame.put()))
@@ -172,19 +173,30 @@ namespace {
     }
 
     /// The system WIC decoder finishes reading the bitmap before XAML receives
-    /// its pixels. No URI, stream-source setter or later ImageOpened is involved.
+    /// its pixels. Decodes directly to 32bppPBGRA straight into WriteableBitmap
+    /// with zero intermediate buffer and zero CPU RGBA->BGRA swizzle.
     imaging::WriteableBitmap bitmapSource(std::wstring const &path) {
         static std::map<std::wstring, imaging::WriteableBitmap> decoded;
         if (auto kept = decoded.find(path); kept != decoded.end()) return kept->second;
-        auto pixels = decodedPixels(path);
-        if (!pixels) winrt::throw_hresult(WINCODEC_ERR_BADIMAGE);
-        imaging::WriteableBitmap source(pixels->width, pixels->height);
+        auto factory = sharedWicFactory();
+        winrt::com_ptr<IWICBitmapDecoder> decoder;
+        winrt::com_ptr<IWICBitmapFrameDecode> frame;
+        winrt::com_ptr<IWICFormatConverter> converted;
+        UINT width = 0, height = 0;
+        if (!factory
+            || FAILED(factory->CreateDecoderFromFilename(
+                path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, decoder.put()))
+            || FAILED(decoder->GetFrame(0, frame.put()))
+            || FAILED(factory->CreateFormatConverter(converted.put()))
+            || FAILED(converted->Initialize(frame.get(), GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))
+            || FAILED(converted->GetSize(&width, &height)) || width == 0 || height == 0) {
+            winrt::throw_hresult(WINCODEC_ERR_BADIMAGE);
+        }
+        imaging::WriteableBitmap source(static_cast<int32_t>(width), static_cast<int32_t>(height));
         auto buffer = source.PixelBuffer().data();
-        for (size_t at = 0; at < pixels->rgba.size(); at += 4) {
-            buffer[at] = pixels->rgba[at + 2];
-            buffer[at + 1] = pixels->rgba[at + 1];
-            buffer[at + 2] = pixels->rgba[at];
-            buffer[at + 3] = pixels->rgba[at + 3];
+        if (FAILED(converted->CopyPixels(nullptr, width * 4, width * height * 4, buffer))) {
+            winrt::throw_hresult(WINCODEC_ERR_BADIMAGE);
         }
         source.Invalidate();
         decoded.emplace(path, source);
@@ -605,9 +617,7 @@ extern "C" void swiftomniui_winui_image_set_tint(SwiftOmniUIObjectRef handle, bo
         auto state = imageState(imageGrid(handle));
         auto glyph = state->symbol;
         if (!glyph) return;
-        if (has) glyph.Foreground(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{
-            static_cast<uint8_t>(argb >> 24), static_cast<uint8_t>(argb >> 16),
-            static_cast<uint8_t>(argb >> 8), static_cast<uint8_t>(argb)}));
+        if (has) glyph.Foreground(solidBrush(argb));
         else glyph.ClearValue(controls::IconElement::ForegroundProperty());
     } catch (...) {
         report("tinting a symbol");
@@ -727,13 +737,19 @@ extern "C" bool swiftomniui_winui_image_content_frame(SwiftOmniUIObjectRef handl
     return false;
 }
 
+namespace {
+    void setMemoryPictureLogicalSize(controls::Image const &image, double width, double height);
+}
+
 extern "C" void swiftomniui_winui_image_place(SwiftOmniUIObjectRef handle, double width, double height) {
     try {
         // Called while the panel is arranging. Dependency-property writes on
         // its child would dirty the parent and restart XAML layout once per
         // newly visible icon. A dense lazy window can exhaust that countdown.
         // The custom panel owns the slot already; no Width/Height DP is needed.
-        imageState(imageGrid(handle))->placement = {static_cast<float>(width), static_cast<float>(height)};
+        auto state = imageState(imageGrid(handle));
+        state->placement = {static_cast<float>(width), static_cast<float>(height)};
+        if (state->image) setMemoryPictureLogicalSize(state->image, width, height);
     } catch (...) {
         report("placing a picture");
     }
@@ -805,7 +821,9 @@ xaml::Media::ImageSource swiftomniui::memoryPicture(uint8_t const *rgba, int32_t
 
 namespace {
     using MemoryPictureState = winrt::Windows::Foundation::Collections::IMap<int32_t, IInspectable>;
-    enum MemoryPictureSlot : int32_t { MemoryOriginal, MemoryCurrent, MemoryRoot, MemoryRootToken };
+    enum MemoryPictureSlot : int32_t {
+        MemoryOriginal, MemoryCurrent, MemoryRoot, MemoryRootToken, MemoryLogicalWidth, MemoryLogicalHeight
+    };
 
     auto memoryPictureKey() { return winrt::box_value(L"SwiftOmniUIMemoryPictureState"); }
 
@@ -813,6 +831,23 @@ namespace {
         auto resources = image.Resources();
         auto key = memoryPictureKey();
         return resources.HasKey(key) ? resources.Lookup(key).as<MemoryPictureState>() : MemoryPictureState{nullptr};
+    }
+
+    void setMemoryPictureLogicalSize(controls::Image const &image, double width, double height) {
+        if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0) return;
+        if (auto state = memoryPictureState(image)) {
+            state.Insert(MemoryLogicalWidth, winrt::box_value(width));
+            state.Insert(MemoryLogicalHeight, winrt::box_value(height));
+        }
+    }
+
+    IWICImagingFactory *sharedWicFactory() {
+        static thread_local winrt::com_ptr<IWICImagingFactory> factory;
+        if (!factory) {
+            winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                                  IID_PPV_ARGS(factory.put())));
+        }
+        return factory.get();
     }
 
     void refreshMemoryPicture(controls::Image const &image) {
@@ -829,11 +864,24 @@ namespace {
         auto root = image.XamlRoot();
         if (!root) return;
         auto scale = root.RasterizationScale();
-        auto width = image.ActualWidth() > 0 ? image.ActualWidth() : image.Width();
-        auto height = image.ActualHeight() > 0 ? image.ActualHeight() : image.Height();
+        // Prefer authored logical dimensions over ActualWidth/ActualHeight:
+        // XAML Image computes ActualSize by multiplying its current BitmapSource
+        // pixel dimensions by the Stretch transform in float32, which can round
+        // exact integer pixel products (e.g. 28.0 * 1.75 = 49.0 -> 49.000003)
+        // upward and oscillate SizeChanged <-> image.Source(...) indefinitely.
+        double width = image.Width();
+        double height = image.Height();
+        if ((!std::isfinite(width) || width <= 0) && state.HasKey(MemoryLogicalWidth)) {
+            width = winrt::unbox_value<double>(state.Lookup(MemoryLogicalWidth));
+        }
+        if ((!std::isfinite(height) || height <= 0) && state.HasKey(MemoryLogicalHeight)) {
+            height = winrt::unbox_value<double>(state.Lookup(MemoryLogicalHeight));
+        }
+        if (!std::isfinite(width) || width <= 0) width = image.ActualWidth();
+        if (!std::isfinite(height) || height <= 0) height = image.ActualHeight();
         if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0) return;
-        auto across = std::max(1.0, std::ceil(width * scale));
-        auto down = std::max(1.0, std::ceil(height * scale));
+        auto across = std::max(1.0, std::ceil(width * scale - 1e-4));
+        auto down = std::max(1.0, std::ceil(height * scale - 1e-4));
         // Retain the original for enlargements; prefilter only minification.
         auto targetWidth = static_cast<UINT>(std::min(across, static_cast<double>(original.PixelWidth())));
         auto targetHeight = static_cast<UINT>(std::min(down, static_cast<double>(original.PixelHeight())));
@@ -845,9 +893,7 @@ namespace {
             auto check = [](HRESULT result, wchar_t const *operation) {
                 if (FAILED(result)) throw winrt::hresult_error(result, operation);
             };
-            winrt::com_ptr<IWICImagingFactory> factory;
-            check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_PPV_ARGS(factory.put())), L"creating the WIC imaging factory");
+            auto *factory = sharedWicFactory();
             winrt::com_ptr<IWICBitmap> bitmap;
             auto input = original.PixelBuffer();
             auto stride = static_cast<UINT>(original.PixelWidth()) * 4;
@@ -932,6 +978,8 @@ extern "C" bool swiftomniui_winui_image_set_pixels(SwiftOmniUIObjectRef handle, 
         image.ClearValue(xaml::FrameworkElement::WidthProperty());
         image.ClearValue(xaml::FrameworkElement::HeightProperty());
         setMemoryPicture(image, source);
+        setMemoryPictureLogicalSize(image, logicalWidth, logicalHeight);
+        if (image.IsLoaded()) refreshMemoryPicture(image);
         auto state = imageState(grid); state->path.clear(); state->svg = false;
         state->size = {static_cast<float>(logicalWidth), static_cast<float>(logicalHeight)};
         return true;

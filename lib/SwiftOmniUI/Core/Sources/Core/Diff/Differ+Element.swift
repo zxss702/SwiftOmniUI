@@ -153,37 +153,40 @@ extension Differ {
         let key = node.key
 
         // An aim takes the key this element settled on (Aim.swift).
-        let written = node.aim
-        written?.attach(id, walk: walkStamp)
-
-        // The readings asked for here, keyed by their target and held by this element
-        // (Sampling.swift).
+        let written = node.rare?.aim
         var readings: [Sampling] = []
-
-        for (image, into, asks, take) in node.samples {
-            readings.append(image.sample(into: into, every: asks.window, take: take))
-        }
-
-        // What `.environment()` provided here joins the scope before anything below
-        // resolves; the count is kept for the clean walk.
-        var pushed = node.environments.count
+        var pushed = 0
         defer { pass.pushed = pushed }
-        envValues = envValues.overlaid(with: node.environmentValues)
-        var inputIsEnabled = envValues.isEnabled
-        if !node.environments.isEmpty { scope.append(contentsOf: node.environments) }
-
-        // What the element holds for its life - a page's session - handed back on every
-        // build (ElementSession.swift).
         var session: AnyObject?
+        var inputIsEnabled = envValues.isEnabled
 
-        if let request = node.session {
-            let same = rendered?.views.first?.type == node.stateful?.viewType
-            let object = (same ? rendered?.session : nil) ?? request.make()
+        if let rare = node.rare {
+            if let written {
+                written.attach(id, walk: walkStamp)
+            }
+            if !rare.samples.isEmpty {
+                readings.reserveCapacity(rare.samples.count)
+                for (image, into, asks, take) in rare.samples {
+                    readings.append(image.sample(into: into, every: asks.window, take: take))
+                }
+            }
+            if !rare.environments.isEmpty {
+                pushed = rare.environments.count
+                scope.append(contentsOf: rare.environments)
+            }
+            if !rare.environmentValues.isEmpty {
+                envValues = envValues.overlaid(with: rare.environmentValues)
+                inputIsEnabled = envValues.isEnabled
+            }
+            if let request = rare.session {
+                let same = rendered?.views.first?.type == node.stateful?.viewType
+                let object = (same ? rendered?.session : nil) ?? request.make()
 
-            request.object = object
-            session = object
-            scope.append((key: request.type, object: object))
-            pushed += 1
+                request.object = object
+                session = object
+                scope.append((key: request.type, object: object))
+                pushed += 1
+            }
         }
 
         // And which views this element enters, for the containers under it.
@@ -894,8 +897,17 @@ extension Differ {
         // come first, in property order. A replacement must arm new engines after
         // forgetting the old ones, rather than retaining IDs that forget disarms.
         // Design: docs/design/core/identity-and-diffing.md#engines-on-an-element
-        let converting: [EngineDeclaration] = node.driven.isEmpty ? [] : node.driven.keys.sorted().compactMap { node.driven[$0]!.conversion }.flatMap { $0.declarations() }
-        let engines = arm(converting + node.engines, previous: previous?.engines)
+        let nodeDriven = node.rare?.driven
+        let nodeEngines = node.rare?.engines
+        let engines: [Int]
+        if (nodeDriven?.isEmpty ?? true) && (nodeEngines?.isEmpty ?? true) && (previous?.engines.isEmpty ?? true) {
+            engines = []
+        } else {
+            let converting: [EngineDeclaration] = (nodeDriven?.isEmpty ?? true)
+                ? []
+                : nodeDriven!.keys.sorted().compactMap { nodeDriven![$0]!.conversion }.flatMap { $0.declarations() }
+            engines = arm(converting + (nodeEngines ?? []), previous: previous?.engines)
+        }
 
         var patch = HostPatch(id: id, type: node.type)
         patch.replace = replace
@@ -1000,8 +1012,8 @@ extension Differ {
         // `.onChanged` against what this continuing element carried last time; a
         // different count starts over.
         // Design: docs/design/core/identity-and-diffing.md#watching-values
-        if let previous = previous, previous.watched.count == node.watches.count {
-            for (index, watch) in node.watches.enumerated() {
+        if let previous = previous, let watches = node.rare?.watches, !watches.isEmpty, previous.watched.count == watches.count {
+            for (index, watch) in watches.enumerated() {
                 let old = previous.watched[index]
 
                 // Nil: the stored value is of another type, and the slot starts over.
@@ -1014,11 +1026,14 @@ extension Differ {
 
         // `.onAppear` for an element that was not here.
         // Design: docs/design/core/identity-and-diffing.md#created-and-destroying
-        if previous == nil {
-            node.created.forEach(fire)
+        if previous == nil, let created = node.rare?.created, !created.isEmpty {
+            created.forEach(fire)
         }
 
-        let tasks = reconcileTasks(node.tasks, previous: previous?.tasks ?? [])
+        let nodeTasks = node.rare?.tasks
+        let tasks = (nodeTasks?.isEmpty ?? true) && (previous?.tasks.isEmpty ?? true)
+            ? []
+            : reconcileTasks(nodeTasks ?? [], previous: previous?.tasks ?? [])
 
         // Every property when there is nothing to compare against, or on a resync.
         let changed = previous.map { was in
@@ -1050,14 +1065,24 @@ extension Differ {
         // Handler ids are kept per event, assigned in name order.
         // Design: docs/design/core/identity-and-diffing.md#handlers-and-their-ids
         var events: [Event: Int] = [:]
-        for (name, handler) in node.events.sorted(by: { $0.key < $1.key }) {
-            let handlerId = previous?.events[name] ?? allocateHandlerId()
-            events[name] = handlerId
-            handlers[handlerId] = handler
-            handlerEnvironments[handlerId] = envValues
+        if let nodeEvents = node.rare?.events, !nodeEvents.isEmpty {
+            events.reserveCapacity(nodeEvents.count)
+            if nodeEvents.count == 1, let (name, handler) = nodeEvents.first {
+                let handlerId = previous?.events[name] ?? allocateHandlerId()
+                events[name] = handlerId
+                handlers[handlerId] = handler
+                handlerEnvironments[handlerId] = envValues
+            } else {
+                for (name, handler) in nodeEvents.sorted(by: { $0.key < $1.key }) {
+                    let handlerId = previous?.events[name] ?? allocateHandlerId()
+                    events[name] = handlerId
+                    handlers[handlerId] = handler
+                    handlerEnvironments[handlerId] = envValues
+                }
+            }
         }
 
-        if let previous = previous {
+        if let previous = previous, !previous.events.isEmpty {
             // An event this element no longer handles takes its id with it.
             for (name, handlerId) in previous.events where events[name] == nil {
                 handlers.removeValue(forKey: handlerId)
@@ -1066,9 +1091,14 @@ extension Differ {
         }
 
         // Sent when the handled set changed; an empty map only for a continuing element.
-        let eventsChanged = describeAll || previous == nil
-            ? !events.isEmpty
-            : Set(events.keys) != Set(previous!.events.keys)
+        let eventsChanged: Bool
+        if describeAll || previous == nil {
+            eventsChanged = !events.isEmpty
+        } else {
+            let prevEvents = previous!.events
+            eventsChanged = events.count != prevEvents.count
+                || (!events.isEmpty && events.keys.contains { prevEvents[$0] == nil })
+        }
 
         if eventsChanged {
             patch.events = .replace(events.mapValues { Int32($0) })
@@ -1079,26 +1109,29 @@ extension Differ {
         // Design: docs/design/core/identity-and-diffing.md#driven-properties
         var driven: [Prop: StateEntry] = [:]
 
-        for key in node.driven.keys.sorted() {
-            let registration = node.driven[key]!
-            let state = registration.state
+        if let nodeDriven, !nodeDriven.isEmpty {
+            driven.reserveCapacity(nodeDriven.count)
+            for key in nodeDriven.keys.sorted() {
+                let registration = nodeDriven[key]!
+                let state = registration.state
 
-            // What `.inherited` means on this value can be answered only here; the answer
-            // stays on the state and is read at the crossing.
-            let mine = travel(key.facts.moves.union(registration.values))
+                // What `.inherited` means on this value can be answered only here; the answer
+                // stays on the state and is read at the crossing.
+                let mine = travel(key.facts.moves.union(registration.values))
 
-            state.inherited = mine
-            state.door = registration.kind
+                state.inherited = mine
+                state.door = registration.kind
 
-            driven[key] = StateEntry(
-                number: Renderer.shared.number(for: state),
-                mode: registration.mode,
-                kind: registration.kind)
+                driven[key] = StateEntry(
+                    number: Renderer.shared.number(for: state),
+                    mode: registration.mode,
+                    kind: registration.kind)
+            }
         }
 
         let tiesChanged = describeAll || previous == nil
             ? !driven.isEmpty
-            : driven != previous!.driven
+            : ((!driven.isEmpty || !previous!.driven.isEmpty) && driven != previous!.driven)
 
         if tiesChanged {
             patch.driven = .replace(driven.mapValues(HostStateBinding.init))

@@ -71,10 +71,9 @@ extension PropertyContainer {
 
 extension PropertyContainer where Modified == Self {
     /// A copy with one property changed. What every modifier on a control or a
-    /// style is built from.
-    public func modified(_ change: (inout Node) -> Void) -> Self {
-        var copy = self
-        change(&copy.node)
-        return copy
+    /// style is built from. Consuming self enables in-place mutation across modifier chains.
+    public consuming func modified(_ change: (inout Node) -> Void) -> Self {
+        change(&self.node)
+        return self
     }
 }

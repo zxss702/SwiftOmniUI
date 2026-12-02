@@ -56,6 +56,16 @@ final class GTKCanvasView: GTKPanelView {
     private var instructions: [CanvasInstruction] = []
     private var drawnCommands: [DrawCommand]?
     private var requestedSize: (element: ElementId, size: Size)?
+    private var cachedRenderNode: OpaquePointer?
+    private var cachedRenderSize: Size?
+
+    private func clearCachedRenderNode() {
+        if let node = cachedRenderNode {
+            gsk_render_node_unref(node)
+            cachedRenderNode = nil
+            cachedRenderSize = nil
+        }
+    }
 
     override var hasBlendContent: Bool { !instructions.isEmpty }
 
@@ -103,6 +113,7 @@ final class GTKCanvasView: GTKPanelView {
         guard commands != drawnCommands else { return }
         drawnCommands = commands
         instructions = CanvasInstruction.instructions(commands)
+        clearCachedRenderNode()
         refreshBlendMode()
         gtk_widget_queue_draw(widget)
     }
@@ -151,6 +162,30 @@ final class GTKCanvasView: GTKPanelView {
     }
 
     override func draw(_ snapshot: OpaquePointer, width: Double, height: Double) {
+        guard !instructions.isEmpty else { return }
+        if self === Self.bitmapCanvas {
+            record(into: snapshot, width: width, height: height)
+            return
+        }
+        let size = Size(width, height)
+        if let node = cachedRenderNode, cachedRenderSize == size {
+            gtk_snapshot_append_node(snapshot, node)
+            return
+        }
+        clearCachedRenderNode()
+        if let offscreen = gtk_snapshot_new() {
+            record(into: offscreen, width: width, height: height)
+            if let node = gtk_snapshot_free_to_node(offscreen) {
+                cachedRenderNode = node
+                cachedRenderSize = size
+                gtk_snapshot_append_node(snapshot, node)
+            }
+            return
+        }
+        record(into: snapshot, width: width, height: height)
+    }
+
+    private func record(into snapshot: OpaquePointer, width: Double, height: Double) {
         var bounds = Self.rect(0, 0, width, height)
         gtk_snapshot_push_clip(snapshot, &bounds)
         defer { gtk_snapshot_pop(snapshot) }
@@ -177,6 +212,7 @@ final class GTKCanvasView: GTKPanelView {
     }
 
     override func detach() {
+        clearCachedRenderNode()
         super.detach()
         requestedSize = nil
         drawnCommands = nil

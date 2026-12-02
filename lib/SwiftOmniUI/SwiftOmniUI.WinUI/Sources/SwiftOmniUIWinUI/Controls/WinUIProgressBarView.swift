@@ -17,12 +17,14 @@ final class WinUIProgressBarView: WinUIView {
 
     override func measure(width: Double?, height: Double?) -> LayoutSize {
         let native = super.measure(width: width, height: height)
-        // Before loading its template XAML can report no height for a
-        // determinate bar. Reserve the standard track rather than letting its
-        // container clip the real native track to a zero-height slot.
-        guard !circular, native.height <= 0 else { return native }
-        let available = height.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
-        return LayoutSize(width: native.width, height: min(swiftomniui_winui_track_minimum_height(handle, false), max(0, available)))
+        guard !circular else { return native }
+        // WinUI's detached ProgressBar may report no size until its template is
+        // loaded. Give the track its offered width and reserve its standard
+        // height meanwhile.
+        let trackWidth = width.flatMap { $0.isFinite ? $0 : nil } ?? native.width
+        let offeredHeight = height.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
+        let trackHeight = native.height > 0 ? native.height : min(swiftomniui_winui_track_minimum_height(handle, false), max(0, offeredHeight))
+        return LayoutSize(width: max(0, trackWidth), height: trackHeight)
     }
 
     /// How far along, from 0 to 1: a share past either end standing at that end.

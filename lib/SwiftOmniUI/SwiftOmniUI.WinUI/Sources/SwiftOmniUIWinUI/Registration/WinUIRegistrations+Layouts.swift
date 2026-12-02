@@ -216,16 +216,20 @@ extension WinUIRegistrations {
         if values.changed(LayoutContract.clipPath) || values.changed(LayoutContract.clipFillRule) {
             view.setPathClip(values[LayoutContract.clipPath], evenOdd: (values[LayoutContract.clipFillRule] ?? .nonzero) == .evenOdd)
         }
-        if values.changed(VisualElementContract.background) {
-            view.setBackground(values[VisualElementContract.background]?.propValue)
-        }
-        if values.changed(BorderElementContract.stroke) || values.changed(BorderElementContract.strokeWidth)
-            || values.changed(BorderElementContract.shape) || values.changed(LayoutContract.clipsContent) {
-            view.setOutline(
-                stroke: values[BorderElementContract.stroke]?.propValue,
-                width: values[BorderElementContract.strokeWidth],
-                shape: values[BorderElementContract.shape]?.propValue,
-                clips: values[LayoutContract.clipsContent] ?? false)
+        let fillChanged = values.changed(VisualElementContract.background)
+        let outlineChanged = values.changed(BorderElementContract.stroke)
+            || values.changed(BorderElementContract.strokeWidth)
+            || values.changed(BorderElementContract.shape)
+            || values.changed(LayoutContract.clipsContent)
+        if fillChanged || outlineChanged {
+            view.setBox(
+                fill: fillChanged ? values[VisualElementContract.background]?.propValue : nil,
+                fillChanged: fillChanged,
+                stroke: outlineChanged ? values[BorderElementContract.stroke]?.propValue : nil,
+                width: outlineChanged ? values[BorderElementContract.strokeWidth] : nil,
+                shape: outlineChanged ? values[BorderElementContract.shape]?.propValue : nil,
+                clips: outlineChanged ? (values[LayoutContract.clipsContent] ?? false) : false,
+                outlineChanged: outlineChanged)
         }
     }
 

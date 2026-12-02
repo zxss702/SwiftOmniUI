@@ -61,6 +61,7 @@ namespace swiftomniui {
     /// Whether the view numbered `view` listens for taps; and a press assistive technology made on it, told as
     /// a tap.
     bool hearsTaps(int64_t view);
+    bool hasContextMenu(int64_t view);
     void press(int64_t view);
 
     /// Whether the keyboard's focus is on `element` or on what stands in it.
@@ -95,7 +96,7 @@ namespace swiftomniui {
     void wordsUseSpacing(SwiftOmniUIObjectRef handle, bool usesSpacing);
     /// Resolve additive line spacing using XAML's native measurements before
     /// the caller measures the label at its final constraint.
-    void measureWords(SwiftOmniUIObjectRef handle, winrt::Windows::Foundation::Size available);
+    bool measureWords(SwiftOmniUIObjectRef handle, winrt::Windows::Foundation::Size available);
     void invalidateWordsMeasurement(SwiftOmniUIObjectRef handle);
     controls::TextBlock labelWords(SwiftOmniUIObjectRef handle);
 
@@ -136,6 +137,11 @@ namespace swiftomniui {
 
     /// Keeps what was handed to Windows to launch, which a test reads back (`swiftomniui_winui_launched`).
     void launched(std::string const &target);
+
+    /// Ring-buffer layout event tracing, active only when `SWIFTOMNIUI_LAYOUT_TRACE=1`.
+    extern bool layoutTraceEnabled;
+    void traceLayoutEvent(char kind, int64_t id, double a, double b, double c, double d);
+    void dumpLayoutTrace();
 
     /// The file dialog showing in the process, and the field its file's name is typed in; null for none.
     HWND fileDialog();

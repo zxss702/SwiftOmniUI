@@ -336,6 +336,7 @@ final class WinUIElement: NativeElement {
         }
         refreshContextMenu()
         if let view, readsFrame || isFollowingFrame {
+            if readsFrame { view.ensureSizeChangedSubscribed() }
             isFollowingFrame = readsFrame
             host?.runtime.frames.follow(self, order: view.number, reads: readsFrame)
         }
@@ -470,8 +471,9 @@ final class WinUIElement: NativeElement {
                 || element.value(.allowDrop)?.bool == true
                 || !MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
             if !element.isDeparting, !hasCustomChrome,
-               let pool = activeRecyclePool(), pool.recycle(view) {
-                return
+               let pool = activeRecyclePool() {
+                if view.owningRecyclePool == nil { view.owningRecyclePool = pool }
+                if pool.recycle(view) { return }
             }
             view.detach()
         }

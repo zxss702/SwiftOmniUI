@@ -33,9 +33,16 @@ final class WinUILabelView: WinUITextView {
     }
 
     override func prepareForRecycle() {
+        let hadRuns = runs != nil || hasEverUsedRuns
         ownText = ""
+        runs = nil
         runsLook = nil
+        hasEverUsedRuns = false
+        setBackground(nil)
         setVerticalAlignment(.start)
+        if hadRuns {
+            super.setText("")
+        }
         super.prepareForRecycle()
     }
 
@@ -159,6 +166,7 @@ final class WinUILabelView: WinUITextView {
             }
         }
         if !repainted {
+            if refreshesAttachedInlineMeasurements { ensureLoadedSubscribed() }
             prepareTextLayout()
             invalidateMeasure()
         }

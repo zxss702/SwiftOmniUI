@@ -20,6 +20,7 @@ namespace swiftomniui {
     void markAcrylicMaterialDirty() noexcept;
     bool isAcrylicMaterialDirty() noexcept;
     bool takeAcrylicMaterialDirty() noexcept;
+    uint64_t acrylicMaterialGeneration() noexcept;
     void scheduleAcrylicMaterialCommit(xaml::FrameworkElement const &element);
     void presentAcrylicScenes();
     std::vector<xaml::FrameworkElement> acrylicWindowRoots();

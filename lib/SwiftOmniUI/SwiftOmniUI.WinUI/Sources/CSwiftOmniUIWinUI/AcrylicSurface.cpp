@@ -50,16 +50,43 @@ namespace swiftomniui {
             line.StartAnimation(L"Opacity", progress);
         }
         if (regions != next || scaleChanged) {
-            std::vector<double> fillPath, linePath;
-            for (auto rect : next) {
-                appendRect(fillPath, rect);
+            if (next.size() == 1) {
+                auto rect = next[0];
+                tint.RelativeSizeAdjustment({0, 0});
+                tint.Offset({rect.X, rect.Y, 0});
+                tint.Size({rect.Width, rect.Height});
+                if (tint.Clip()) tint.Clip(nullptr);
+                // Keep D2D path clip for the 0.5-physical-pixel hairline so
+                // DirectComposition applies exact D2D sub-pixel coverage.
+                line.BorderMode(composition::CompositionBorderMode::Inherit);
+                line.RelativeSizeAdjustment({1, 1});
+                line.Offset({0, 0, 0});
+                line.Size({0, 0});
+                std::vector<double> linePath;
                 const float height = std::min(rect.Height, lineHeight);
                 if (upper) rect.Y += rect.Height - height;
                 rect.Height = height;
                 appendRect(linePath, rect);
+                line.Clip(materialClip(compositor, linePath, false));
+            } else {
+                tint.RelativeSizeAdjustment({1, 1});
+                tint.Offset({0, 0, 0});
+                tint.Size({0, 0});
+                line.BorderMode(composition::CompositionBorderMode::Inherit);
+                line.RelativeSizeAdjustment({1, 1});
+                line.Offset({0, 0, 0});
+                line.Size({0, 0});
+                std::vector<double> fillPath, linePath;
+                for (auto rect : next) {
+                    appendRect(fillPath, rect);
+                    const float height = std::min(rect.Height, lineHeight);
+                    if (upper) rect.Y += rect.Height - height;
+                    rect.Height = height;
+                    appendRect(linePath, rect);
+                }
+                tint.Clip(materialClip(compositor, fillPath, false));
+                line.Clip(materialClip(compositor, linePath, false));
             }
-            tint.Clip(materialClip(compositor, fillPath, false));
-            line.Clip(materialClip(compositor, linePath, false));
             regions = std::move(next);
         }
         if (visible == show) return;
@@ -215,8 +242,16 @@ namespace swiftomniui {
                 }
             }
             if (insetOk && clipR >= clipL && clipB >= clipT) {
-                Preview::GetElementVisual(sharp).Clip(compositor.CreateInsetClip(
-                    clipL, clipT, std::max(0.0f, extent.x - clipR), std::max(0.0f, extent.y - clipB)));
+                auto sharpVisual = Preview::GetElementVisual(sharp);
+                auto clip = sharpVisual.Clip().try_as<composition::InsetClip>();
+                if (!clip) {
+                    clip = compositor.CreateInsetClip();
+                    sharpVisual.Clip(clip);
+                }
+                clip.LeftInset(clipL);
+                clip.TopInset(clipT);
+                clip.RightInset(std::max(0.0f, extent.x - clipR));
+                clip.BottomInset(std::max(0.0f, extent.y - clipB));
             } else {
                 std::vector<double> path;
                 for (auto const &rect : next) appendRect(path, rect);

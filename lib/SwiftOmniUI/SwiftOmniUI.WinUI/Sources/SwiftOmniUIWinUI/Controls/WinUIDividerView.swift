@@ -10,7 +10,7 @@ import CSwiftOmniUIWinUI
 @MainActor
 final class WinUIDividerView: WinUIView {
     init() {
-        super.init { _ in swiftomniui_winui_divider_make() }
+        super.init(reportsAllocationFromArrange: true) { _ in swiftomniui_winui_divider_make() }
     }
 
     /// The separator takes its allocated room without adding an intrinsic size to the containing stack.

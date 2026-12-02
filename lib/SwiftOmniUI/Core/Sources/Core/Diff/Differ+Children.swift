@@ -48,6 +48,111 @@ extension Differ {
         if node.children.isEmpty && rendered.isEmpty {
             return []
         }
+
+        // Cold-load fast path: no previous children to match, no lazy rows to retain,
+        // and no enclosing fragment host claiming ids.
+        if rendered.isEmpty && !keepingLazyRows && hostClaimedIds == nil {
+            var children: [RenderedNode] = []
+            var patches: [HostPatch] = []
+            children.reserveCapacity(node.children.count)
+            patches.reserveCapacity(node.children.count)
+            var manualSeen: [String: Int]? = nil
+            var hostClaimed: HostClaimedIds? = nil
+
+            for childNode in node.children {
+                var childNode = childNode
+                let localAuthoredId: String?
+                let id: ElementId
+                if let rawId = childNode.id {
+                    var seen = manualSeen ?? [:]
+                    let occurrence = seen[rawId, default: 0]
+                    seen[rawId] = occurrence + 1
+                    manualSeen = seen
+                    if occurrence > 0 {
+                        let disambiguated = "\(rawId)\u{0}\(occurrence)"
+                        childNode.id = disambiguated
+                        localAuthoredId = disambiguated
+                        id = .manual(disambiguated)
+                    } else {
+                        localAuthoredId = rawId
+                        id = .manual(rawId)
+                    }
+                    if let claimed = hostClaimed, claimed.used.contains(id) {
+                        var step = claimed.variantCounts[localAuthoredId!, default: 1]
+                        var candidate = ElementId.manual("\(localAuthoredId!)\u{0}\(step)")
+                        while claimed.used.contains(candidate) {
+                            step += 1
+                            candidate = .manual("\(localAuthoredId!)\u{0}\(step)")
+                        }
+                        claimed.variantCounts[localAuthoredId!] = step + 1
+                        let resolved = candidate
+                        let (child, childPatch) = element(
+                            id: resolved, rendered: nil, node: childNode,
+                            sizesArrive: sizesArrive, wrapFragmentChildren: wrapFragmentChildren,
+                            hostClaimedIds: hostClaimed)
+                        child.authoredManualId = localAuthoredId
+                        if child.type == .fragment {
+                            let hc = hostClaimed ?? HostClaimedIds()
+                            hostClaimed = hc
+                            for mountedId in mountedIds(of: [child]) { hc.used.insert(mountedId) }
+                            children.append(child)
+                            let nested: [HostPatch] = switch childPatch.children {
+                            case .arranged(let list), .changed(let list): list
+                            case .unchanged: []
+                            }
+                            let byID = Dictionary(nested.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                            patches.append(contentsOf: flattened(of: child.children).map {
+                                byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
+                            })
+                        } else {
+                            claimed.used.insert(child.id)
+                            children.append(child)
+                            patches.append(childPatch)
+                        }
+                        continue
+                    }
+                } else {
+                    localAuthoredId = nil
+                    id = .auto(allocateElementId())
+                }
+
+                let (child, childPatch) = element(
+                    id: id, rendered: nil, node: childNode,
+                    sizesArrive: sizesArrive, wrapFragmentChildren: wrapFragmentChildren,
+                    hostClaimedIds: hostClaimed)
+                child.authoredManualId = localAuthoredId
+
+                if child.type == .fragment {
+                    let hc = hostClaimed ?? HostClaimedIds()
+                    if hostClaimed == nil {
+                        for existing in children where existing.type != .fragment { hc.used.insert(existing.id) }
+                        hostClaimed = hc
+                    }
+                    for mountedId in mountedIds(of: [child]) { hc.used.insert(mountedId) }
+                    children.append(child)
+                    let nested: [HostPatch] = switch childPatch.children {
+                    case .arranged(let list), .changed(let list): list
+                    case .unchanged: []
+                    }
+                    let byID = Dictionary(nested.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    patches.append(contentsOf: flattened(of: child.children).map {
+                        byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
+                    })
+                } else {
+                    hostClaimed?.used.insert(child.id)
+                    children.append(child)
+                    patches.append(childPatch)
+                }
+            }
+
+            if describeAll || !patches.isEmpty {
+                patch.children = .arranged(patches)
+            } else {
+                patch.children = .unchanged
+            }
+            return children
+        }
+
         let hostClaimed = hostClaimedIds ?? HostClaimedIds()
 
         var byManualId: [String: RenderedNode] = [:]
@@ -206,7 +311,7 @@ extension Differ {
         // arranges is the PATCH list: a fragment's children stand in it
         // directly, so the sequence to compare is the one the host was last
         // told, not the one `children` keeps (which holds the fragments).
-        if describeAll || patches.map(\.id) != mountedIds(of: rendered) {
+        if describeAll || !sameMountedIds(patches: patches, rendered: rendered) {
             patch.children = .arranged(patches)
         } else {
             let changed = patches.filter { !$0.isEmpty }
@@ -214,6 +319,23 @@ extension Differ {
         }
 
         return children
+    }
+
+    /// Allocation-free check of whether `patches.map(\.id) == mountedIds(of: rendered)`.
+    private func sameMountedIds(patches: [HostPatch], rendered: [RenderedNode]) -> Bool {
+        var index = 0
+        func check(_ nodes: [RenderedNode]) -> Bool {
+            for node in nodes {
+                if node.type == .fragment {
+                    if !check(node.children) { return false }
+                } else {
+                    if index >= patches.count || patches[index].id != node.id { return false }
+                    index += 1
+                }
+            }
+            return true
+        }
+        return check(rendered) && index == patches.count
     }
 
     /// The ids a host was told this list holds: a fragment mounts nothing of

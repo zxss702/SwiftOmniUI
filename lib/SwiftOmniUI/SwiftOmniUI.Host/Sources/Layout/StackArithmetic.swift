@@ -37,29 +37,33 @@
         of items: [Child], axis: Axis, spacing: Double?, padding: EdgeInsets, width offered: Double?,
         height offeredHeight: Double? = nil
     ) -> LayoutSize {
-        let visible = items.filter(\.isShown)
-        let gaps = Self.gaps(of: visible, axis: axis, spacing: spacing).reduce(0, +)
         var along = 0.0
         var across = 0.0
 
         switch axis {
         case .vertical:
             let childWidth = offered.map { max(0, $0 - padding.left - padding.right) }
-            for item in visible {
-                let margin = item.values.margin
+            var visibleCount = 0
+            for item in items where item.isShown {
+                visibleCount += 1
+                let values = item.values
+                let margin = values.margin
                 let available = childWidth.map { max(0, $0 - margin.left - margin.right) }
                 let size = item.size(offered: available)
-                along += max(size.height, item.values.flex ?? 0) + margin.top + margin.bottom
-                let scrollsAcross = item.values.scrollAxes == .horizontal || item.values.scrollAxes == .both
-                let viewport = scrollsAcross && item.values.width == nil
-                    ? item.values.boundedWidth(available ?? size.width, available: available) : size.width
+                along += max(size.height, values.flex ?? 0) + margin.top + margin.bottom
+                let scrollsAcross = values.scrollAxes == .horizontal || values.scrollAxes == .both
+                let viewport = scrollsAcross && values.width == nil
+                    ? values.boundedWidth(available ?? size.width, available: available) : size.width
                 across = max(across, viewport + margin.left + margin.right)
             }
+            let gaps = visibleCount > 1 ? (spacing ?? automaticSpacing) * Double(visibleCount - 1) : 0
             return LayoutSize(
                 width: padding.left + padding.right + across,
                 height: padding.top + padding.bottom + gaps + along)
 
         case .horizontal:
+            let visible = items.filter(\.isShown)
+            let gaps = visible.count > 1 ? (spacing ?? automaticSpacing) * Double(visible.count - 1) : 0
             let availableHeight = offeredHeight.flatMap { $0.isFinite ? max(0, $0 - padding.top - padding.bottom) : nil }
             let ideal = visible.map { item -> LayoutSize in
                 guard let availableHeight else { return item.size(offered: nil) }
@@ -79,7 +83,8 @@
                 // A row's height belongs to the widths it actually gives its
                 // children. In particular, a text column beside an icon and
                 // Spacer must wrap during measurement, before placement.
-                let margin = item.values.margin
+                let values = item.values
+                let margin = values.margin
                 let size: LayoutSize
                 if let widths {
                     if let availableHeight {
@@ -91,11 +96,11 @@
                 } else {
                     size = ideal[index]
                 }
-                along += (widths?[index] ?? max(size.width, item.values.flex ?? 0)) + margin.left + margin.right
-                let slot = item.values.vertical
+                along += (widths?[index] ?? max(size.width, values.flex ?? 0)) + margin.left + margin.right
+                let slot = values.vertical
                 if slot == 4 || slot == 5 {
                     hasBaseline = true
-                    let line = guide(item.values.verticalGuide, in: item, size: size, slot: slot)
+                    let line = guide(values.verticalGuide, in: item, size: size, slot: slot)
                     maxAscent = max(maxAscent, margin.top + line)
                     maxDescent = max(maxDescent, size.height - line + margin.bottom)
                 } else {
@@ -116,8 +121,9 @@
         of items: [Child], axis: Axis, spacing: Double?, padding: EdgeInsets, in bounds: Rect,
         direction: LayoutDirection
     ) -> [Rect?] {
-        leftToRight(of: items, axis: axis, spacing: spacing, padding: padding, in: bounds)
-            .map { $0.map { direction.places($0, in: bounds) } }
+        let result = leftToRight(of: items, axis: axis, spacing: spacing, padding: padding, in: bounds)
+        if direction == .leftToRight { return result }
+        return result.map { $0.map { direction.places($0, in: bounds) } }
     }
 
     /// The places as a layout written left to right has them.

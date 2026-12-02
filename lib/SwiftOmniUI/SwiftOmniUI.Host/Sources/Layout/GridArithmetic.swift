@@ -21,10 +21,9 @@
         }
         let flowing = !flow.isEmpty
         let flowColumns = flowing ? resolvedFlow(flow, width: offered, spacing: columnSpacing) : []
-        let columnCount = flowing ? max(flowColumns.count, 1)
-            : counts(items, rows: rows, columns: columns).columns
-        let rowCount = flowing ? max((items.count + columnCount - 1) / columnCount, rows.count)
-            : counts(items, rows: rows, columns: columns).rows
+        let fixedCounts = flowing ? nil : counts(items, rows: rows, columns: columns)
+        let columnCount = flowing ? max(flowColumns.count, 1) : fixedCounts!.columns
+        let rowCount = flowing ? max((items.count + columnCount - 1) / columnCount, rows.count) : fixedCounts!.rows
         let cells = flowing ? flowCells(items.count, columns: columnCount) : nil
         let columnDefinitions = flowing ? flowColumns.map(\.track) : completed(columns, count: columnCount)
         let rowDefinitions = flowing
@@ -72,10 +71,11 @@
            item.values.rowSpan == 1, item.values.columnSpan == 1 {
             return [item.isShown ? SingleChildArithmetic.place(of: item, in: bounds, padding: padding, direction: direction) : nil]
         }
-        return leftToRight(
+        let result = leftToRight(
             of: items, rows: rows, columns: columns, rowSpacing: rowSpacing,
             columnSpacing: columnSpacing, padding: padding, in: bounds, flow: flow)
-            .map { $0.map { direction.places($0, in: bounds) } }
+        if direction == .leftToRight { return result }
+        return result.map { $0.map { direction.places($0, in: bounds) } }
     }
 
     /// The places as a grid written left to right has them.
@@ -88,10 +88,9 @@
         let content = bounds.inset(padding)
         let flowing = !flow.isEmpty
         let flowColumns = flowing ? resolvedFlow(flow, width: content.width, spacing: columnSpacing) : []
-        let columnCount = flowing ? max(flowColumns.count, 1)
-            : counts(items, rows: rows, columns: columns).columns
-        let rowCount = flowing ? max((items.count + columnCount - 1) / columnCount, rows.count)
-            : counts(items, rows: rows, columns: columns).rows
+        let fixedCounts = flowing ? nil : counts(items, rows: rows, columns: columns)
+        let columnCount = flowing ? max(flowColumns.count, 1) : fixedCounts!.columns
+        let rowCount = flowing ? max((items.count + columnCount - 1) / columnCount, rows.count) : fixedCounts!.rows
         let cells = flowing ? flowCells(items.count, columns: columnCount) : nil
         let columnSizes = trackSizes(
             items,

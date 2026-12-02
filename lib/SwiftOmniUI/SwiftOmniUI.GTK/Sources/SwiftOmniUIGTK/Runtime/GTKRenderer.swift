@@ -192,7 +192,7 @@ final class GTKRenderer {
     /// Shows every window element in a GTK window of its own, in the tree's order - a window the tree no longer
     /// holds closes - and tells each, once, in its turn, that it was made.
     /// Design: docs/design/platforms/gtk/runtime.md#the-window
-    private func showWindows() {
+    private func showWindows(keepingSizing: Bool = false) {
         roster.update(
             root: runtime.tree.root,
             make: { element in
@@ -223,7 +223,8 @@ final class GTKRenderer {
             GTKEnvironment.reportDisplay(to: runtime.core, window: widget)
         }
         for (element, controller) in roster.windows {
-            controller.present(element, in: runtime, windowOf: { [roster] in roster.controller(of: $0)?.window })
+            controller.present(element, in: runtime, keepingSizing: keepingSizing,
+                               windowOf: { [roster] in roster.controller(of: $0)?.window })
         }
     }
 
@@ -267,7 +268,7 @@ extension GTKRenderer: FramePresenter {
 
     func present(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>]) {
         let impact = runtime.tree.present(states: states, properties: properties)
-        if impact.windowChrome { showWindows() }
+        if impact.windowChrome { showWindows(keepingSizing: true) }
     }
 
     func renderIfNeeded() {

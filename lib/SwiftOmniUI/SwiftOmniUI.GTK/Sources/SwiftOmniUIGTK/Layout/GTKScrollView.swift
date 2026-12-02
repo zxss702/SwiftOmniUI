@@ -160,7 +160,7 @@ final class GTKScrollView: GTKLayoutView {
         barsInsets = insets
         if pendingInsets != nil, !commitPending {
             commitPending = true
-            GTKDoorbell.afterLayout { [weak self] in
+            GTKDoorbell.beforePaint { [weak self] in
                 guard let self else { return }
                 self.commitPending = false
                 guard !self.detached, let insets = self.pendingInsets else { return }

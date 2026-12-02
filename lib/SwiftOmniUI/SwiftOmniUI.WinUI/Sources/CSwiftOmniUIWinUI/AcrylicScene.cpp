@@ -35,6 +35,7 @@ namespace swiftomniui {
         std::vector<std::weak_ptr<AcrylicScene>> scenes;
         uint64_t generation = 0;
         bool materialDirty = true;
+        uint64_t materialGeneration = 1;
         xaml::Media::CompositionTarget::Rendering_revoker materialCommit;
         constexpr float edgeTolerance = 0.5f;
 
@@ -182,8 +183,9 @@ namespace swiftomniui {
         return false;
     }
 
-    void markAcrylicMaterialDirty() noexcept { materialDirty = true; }
+    void markAcrylicMaterialDirty() noexcept { materialDirty = true; ++materialGeneration; }
     bool isAcrylicMaterialDirty() noexcept { return materialDirty; }
+    uint64_t acrylicMaterialGeneration() noexcept { return materialGeneration; }
     bool takeAcrylicMaterialDirty() noexcept {
         const bool was = materialDirty;
         materialDirty = false;
@@ -614,8 +616,9 @@ namespace swiftomniui {
     }
 
     void acrylicStructureChanged(Element const &element) noexcept {
-        if (scenes.empty()) return;
+        if (scenes.empty() || !element) return;
         try {
+            if (auto fe = element.try_as<xaml::FrameworkElement>(); fe && !fe.IsLoaded()) return;
             for (auto const &entry : scenes) if (auto scene = entry.lock()) {
                 auto source = scene->content.get();
                 if (!source || !descendant(element, source) || insideScroller(element, source)) continue;

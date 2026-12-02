@@ -140,7 +140,10 @@ final class GTKWindow {
         guard let layoutClock else { return }
         g_object_ref(UnsafeMutableRawPointer(layoutClock))
         let callback: GTKSignalHandler = { _, _ in
-            MainActor.assumeIsolated { GTKRenderer.shared?.runtime.frames.commitLayout() }
+            MainActor.assumeIsolated {
+                GTKDoorbell.commitBeforePaint()
+                GTKRenderer.shared?.runtime.frames.commitLayout()
+            }
         }
         layoutSignal = g_signal_connect_data(UnsafeMutableRawPointer(layoutClock), "layout",
             unsafeBitCast(callback, to: GCallback.self), nil, nil, G_CONNECT_AFTER)

@@ -49,12 +49,13 @@ final class WinUISafeAreaBarHost: WinUILayoutView {
     /// Logical contribution changes are committed outside native layout.
     func sourcePlaced(_ frame: Rect) {
         onSourcePlaced?()
-        let metric = [frame.width, frame.height, spacing]
-        guard metric != contribution else { return }
+        let metric = [frame.height, spacing]
+        let widthMatches = allocatedBounds.width > 0 && abs(allocatedBounds.width - frame.width) <= 0.5
+        guard metric != contribution || !widthMatches else { return }
         contribution = metric
         guard !measurePending else { return }
         measurePending = true
-        WinUIDoorbell.afterPass { [weak self] in
+        WinUIDoorbell.afterInitialLayout { [weak self] in
             guard let self else { return }
             self.measurePending = false
             guard !self.released else { return }

@@ -93,15 +93,117 @@ namespace {
         return true;
     }
 
-    // A structural branch can move an existing UIElement from an HStack panel
-    // into a VStack panel. XAML rejects insertion while the old panel still
-    // owns it; detach that exact child before synchronizing the new parent.
-    void detachFromForeignPanel(controls::Panel const &target, xaml::UIElement const &child) {
-        auto parent = xaml::Media::VisualTreeHelper::GetParent(child);
-        auto panel = parent.try_as<controls::Panel>();
-        if (!panel || panel == target) return;
+    // Detach an element from any previous XAML parent — both visual
+    // (VisualTreeHelper::GetParent) and logical (FrameworkElement::Parent,
+    // which persists on unloaded/off-tree Pages and ContentControls) — before
+    // installing it as a navigated Page's Content; otherwise Page::Content
+    // throws E_INVALIDARG (0x80070057) and leaves the navigated page blank.
+    void detachFromOwner(xaml::DependencyObject const &owner, xaml::UIElement const &child) {
+        if (!owner) return;
+        if (auto ownerPanel = owner.try_as<controls::Panel>()) {
+            uint32_t index;
+            if (ownerPanel.Children().IndexOf(child, index)) ownerPanel.Children().RemoveAt(index);
+            return;
+        }
+        if (auto border = owner.try_as<controls::Border>()) {
+            if (border.Child() == child) border.Child(nullptr);
+            return;
+        }
+        if (auto userControl = owner.try_as<controls::UserControl>()) {
+            if (userControl.Content() == child) userControl.Content(nullptr);
+            return;
+        }
+        if (auto contentControl = owner.try_as<controls::ContentControl>()) {
+            if (contentControl.Content() == child) contentControl.Content(nullptr);
+            return;
+        }
+        for (auto ancestor = owner; ancestor; ancestor = xaml::Media::VisualTreeHelper::GetParent(ancestor)) {
+            if (auto userControl = ancestor.try_as<controls::UserControl>();
+                userControl && userControl.Content() == child) {
+                userControl.Content(nullptr);
+                return;
+            }
+            if (auto contentControl = ancestor.try_as<controls::ContentControl>();
+                contentControl && contentControl.Content() == child) {
+                contentControl.Content(nullptr);
+                return;
+            }
+        }
+    }
+
+    // Exact O(1) weak owner table for every UIElement placed into a Panel's
+    // Children(). In WinUI 3, once a Panel leaves the visual tree (e.g. during
+    // tab/sidebar/navigation swaps), BOTH VisualTreeHelper::GetParent and
+    // FrameworkElement::Parent return nullptr even while oldPanel.Children()
+    // still owns the element and throws 0x800f1000 on reuse/recycling.
+    std::unordered_map<::IUnknown *, winrt::weak_ref<controls::Panel>> &childPanelOwners() {
+        static std::unordered_map<::IUnknown *, winrt::weak_ref<controls::Panel>> owners;
+        return owners;
+    }
+
+    void recordChildPanelOwner(controls::Panel const &owner, xaml::UIElement const &child) {
+        if (!owner || !child) return;
+        childPanelOwners()[child.as<::IUnknown>().get()] = winrt::make_weak(owner);
+    }
+
+    void clearChildPanelOwner(xaml::UIElement const &child, controls::Panel const &expectedOwner = nullptr) {
+        if (!child) return;
+        auto &owners = childPanelOwners();
+        auto found = owners.find(child.as<::IUnknown>().get());
+        if (found == owners.end()) return;
+        if (!expectedOwner) {
+            owners.erase(found);
+            return;
+        }
+        auto existing = found->second.get();
+        if (!existing || existing == expectedOwner) owners.erase(found);
+    }
+
+    void detachFromTrackedPanel(xaml::UIElement const &child, controls::Panel const &exceptTarget = nullptr) {
+        if (!child) return;
+        auto &owners = childPanelOwners();
+        auto found = owners.find(child.as<::IUnknown>().get());
+        if (found == owners.end()) return;
+        auto oldPanel = found->second.get();
+        if (!oldPanel) {
+            owners.erase(found);
+            return;
+        }
+        if (exceptTarget && oldPanel == exceptTarget) return;
+        owners.erase(found);
         uint32_t index;
-        if (panel.Children().IndexOf(child, index)) panel.Children().RemoveAt(index);
+        if (oldPanel.Children().IndexOf(child, index)) oldPanel.Children().RemoveAt(index);
+    }
+
+    void detachFromAnyParent(xaml::UIElement const &child) {
+        if (!child) return;
+        detachFromTrackedPanel(child);
+        if (auto fe = child.try_as<xaml::FrameworkElement>()) {
+            if (auto logicalParent = fe.Parent()) {
+                detachFromOwner(logicalParent, child);
+            }
+        }
+        if (auto visualParent = xaml::Media::VisualTreeHelper::GetParent(child)) {
+            detachFromOwner(visualParent, child);
+        }
+    }
+
+    // A structural branch or recycled view can still belong to a previous XAML
+    // owner — including an unloaded/off-tree Panel, Border, or ContentControl
+    // where BOTH VisualTreeHelper::GetParent and FrameworkElement::Parent return
+    // null. Check our weak panel-owner table first, then logical/visual parents.
+    void detachFromForeignPanel(controls::Panel const &target, xaml::UIElement const &child) {
+        if (!child) return;
+        detachFromTrackedPanel(child, target);
+        if (auto fe = child.try_as<xaml::FrameworkElement>()) {
+            if (auto logicalParent = fe.Parent(); logicalParent && logicalParent != target) {
+                detachFromOwner(logicalParent, child);
+            }
+        }
+        if (auto visualParent = xaml::Media::VisualTreeHelper::GetParent(child);
+            visualParent && visualParent != target) {
+            detachFromOwner(visualParent, child);
+        }
     }
 
     std::optional<uint32_t> focusedChildIndex(controls::Panel const &owner) {
@@ -135,10 +237,14 @@ namespace {
         while (prefix < oldCount && prefix < newCount && items.GetAt(prefix) == held[prefix]) ++prefix;
         if (prefix == oldCount && prefix == newCount) return EdgeSyncResult::Unchanged;
         if (prefix == std::min(oldCount, newCount)) {
-            while (items.Size() > prefix) items.RemoveAtEnd();
+            while (items.Size() > prefix) {
+                clearChildPanelOwner(items.GetAt(items.Size() - 1), owner);
+                items.RemoveAtEnd();
+            }
             for (uint32_t index = prefix; index < newCount; ++index) {
                 detachFromForeignPanel(owner, held[index]);
                 items.Append(held[index]);
+                recordChildPanelOwner(owner, held[index]);
             }
             return EdgeSyncResult::Synced;
         }
@@ -155,10 +261,14 @@ namespace {
                 // A transition can move a retained input to the other edge.
                 // Let the general reorder keep its native subtree attached.
                 if (auto focused = focusedChildIndex(owner); focused && *focused < oldStart) return EdgeSyncResult::Fallback;
-                for (uint32_t index = 0; index < oldStart; ++index) items.RemoveAt(0);
+                for (uint32_t index = 0; index < oldStart; ++index) {
+                    clearChildPanelOwner(items.GetAt(0), owner);
+                    items.RemoveAt(0);
+                }
                 for (uint32_t index = overlap; index < newCount; ++index) {
                     detachFromForeignPanel(owner, held[index]);
                     items.Append(held[index]);
+                    recordChildPanelOwner(owner, held[index]);
                 }
                 return EdgeSyncResult::Synced;
             }
@@ -176,10 +286,14 @@ namespace {
                 }
                 if (equal) {
                     if (auto focused = focusedChildIndex(owner); focused && *focused >= overlap) return EdgeSyncResult::Fallback;
-                    while (items.Size() > overlap) items.RemoveAtEnd();
+                    while (items.Size() > overlap) {
+                        clearChildPanelOwner(items.GetAt(items.Size() - 1), owner);
+                        items.RemoveAtEnd();
+                    }
                     for (uint32_t index = offset; index > 0; --index) {
                         detachFromForeignPanel(owner, held[index - 1]);
                         items.InsertAt(0, held[index - 1]);
+                        recordChildPanelOwner(owner, held[index - 1]);
                     }
                     return EdgeSyncResult::Synced;
                 }
@@ -189,7 +303,7 @@ namespace {
     }
 
     void removeUnused(winrt::Windows::Foundation::Collections::IVector<xaml::UIElement> const &items,
-                      std::vector<xaml::UIElement> const &held) {
+                      std::vector<xaml::UIElement> const &held, controls::Panel const &owner = nullptr) {
         // Canonical COM identity avoids O(old * new) projected comparisons
         // when a lazy jump replaces an entire viewport. Both lists keep the
         // objects alive throughout this local membership check.
@@ -197,7 +311,11 @@ namespace {
         retained.reserve(held.size());
         for (auto const &child : held) retained.insert(child.as<::IUnknown>().get());
         for (uint32_t index = items.Size(); index > 0; --index) {
-            if (!retained.contains(items.GetAt(index - 1).as<::IUnknown>().get())) items.RemoveAt(index - 1);
+            auto current = items.GetAt(index - 1);
+            if (!retained.contains(current.as<::IUnknown>().get())) {
+                clearChildPanelOwner(current, owner);
+                items.RemoveAt(index - 1);
+            }
         }
     }
 
@@ -209,6 +327,7 @@ namespace {
             if (index == items.Size()) {
                 if (owner) detachFromForeignPanel(owner, held[index]);
                 items.Append(held[index]);
+                if (owner) recordChildPanelOwner(owner, held[index]);
                 continue;
             }
             if (items.GetAt(index) == held[index]) continue;
@@ -217,13 +336,17 @@ namespace {
                 // Reorder neighbors around a retained input. Removing its
                 // ancestor from Children unloads the native focus scope.
                 if (holdsFocus(held[index])) {
-                    while (previous-- > index) items.RemoveAt(index);
+                    while (previous-- > index) {
+                        clearChildPanelOwner(items.GetAt(index), owner);
+                        items.RemoveAt(index);
+                    }
                     continue;
                 }
                 items.RemoveAt(previous);
             }
             if (owner) detachFromForeignPanel(owner, held[index]);
             items.InsertAt(index, held[index]);
+            if (owner) recordChildPanelOwner(owner, held[index]);
         }
     }
 
@@ -314,10 +437,10 @@ namespace {
             }
             // Remove from both parents before a child's role changes; intersecting
             // children remain attached so updating a mask never remounts content.
-            removeUnused(content.Children(), source);
-            removeUnused(mask.Children(), alpha);
-            insertInOrder(content.Children(), source);
-            insertInOrder(mask.Children(), alpha);
+            removeUnused(content.Children(), source, content);
+            removeUnused(mask.Children(), alpha, mask);
+            insertInOrder(content.Children(), source, content);
+            insertInOrder(mask.Children(), alpha, mask);
             brush.Mask(maskElement ? alphaBrush : nullptr);
         }
 
@@ -385,11 +508,13 @@ namespace {
             if (alphaMask) alphaMask->measure(available);
             double size[2] = {0, 0};
             callbacks.measure(view, available.Width, available.Height, size);
+            if (layoutTraceEnabled) traceLayoutEvent('M', view, available.Width, available.Height, size[0], size[1]);
             if (navigationViewport) navigationViewport.Measure({available.Width, available.Height + navigationTop + navigationBottom});
             return Size(static_cast<float>(size[0]), static_cast<float>(size[1]));
         }
 
         Size ArrangeOverride(Size final) {
+            if (layoutTraceEnabled) traceLayoutEvent('A', view, final.Width, final.Height, 0, 0);
             EditorLayoutPass editors;
             if (alphaMask) alphaMask->arrange(final);
             callbacks.arrange(view, final.Width, final.Height);
@@ -412,6 +537,11 @@ namespace {
         float navigationTop = 0;
         float navigationBottom = 0;
         xaml::UIElement navigationContent{nullptr};
+        // Unloaded Pages can still retain their Content after Frame navigates
+        // away even when both VisualTreeHelper::GetParent and FrameworkElement::Parent
+        // return null. Track live Pages weakly so re-hosting a retained element
+        // always releases its previous Page cleanly before Page::Content(next).
+        std::vector<winrt::weak_ref<controls::Page>> hostedPages;
 
         /// Whether assistive technology meets none of what stands in the panel.
         bool childrenHidden = false;
@@ -509,7 +639,22 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_navigation_make(int64_t view) 
                 xaml::Media::Animation::TransitionCollection pageTransitions;
                 pageTransitions.Append(xaml::Media::Animation::NavigationThemeTransition());
                 page.Transitions(pageTransitions);
-                page.Content(args.Parameter().as<xaml::UIElement>());
+                auto content = args.Parameter().as<xaml::UIElement>();
+                if (auto ownerPanel = navigation.get()) {
+                    auto *navOwner = panel(ownerPanel);
+                    auto &pages = navOwner->hostedPages;
+                    pages.erase(std::remove_if(pages.begin(), pages.end(), [&](auto const &weakPage) {
+                        auto oldPage = weakPage.get();
+                        if (!oldPage) return true;
+                        if (oldPage != page && oldPage.Content() == content) {
+                            oldPage.Content(nullptr);
+                        }
+                        return false;
+                    }), pages.end());
+                    pages.push_back(winrt::make_weak(page));
+                }
+                detachFromAnyParent(content);
+                page.Content(content);
                 page.Loaded([navigation](auto const &, auto const &) {
                     if (auto owner = navigation.get()) acrylicStructureChanged(owner);
                 });
@@ -553,13 +698,7 @@ extern "C" int32_t swiftomniui_winui_navigation_set(
             acrylicStructureChanged(held);
             return 0;
         }
-        for (auto parent = xaml::Media::VisualTreeHelper::GetParent(next); parent;
-             parent = xaml::Media::VisualTreeHelper::GetParent(parent)) {
-            if (auto page = parent.try_as<controls::Page>(); page && page.Content() == next) {
-                page.Content(nullptr);
-                break;
-            }
-        }
+        detachFromAnyParent(next);
         using namespace xaml::Media::Animation;
         NavigationTransitionInfo transition{nullptr};
         const bool useAnimation = animated && swiftomniui_winui_animations_enabled()
@@ -585,6 +724,10 @@ extern "C" void swiftomniui_winui_navigation_clear(SwiftOmniUIObjectRef handle) 
     try {
         auto owner = panel(as<xaml::UIElement>(handle));
         auto held = as<controls::Panel>(handle);
+        for (auto const &weakPage : owner->hostedPages) {
+            if (auto oldPage = weakPage.get()) oldPage.Content(nullptr);
+        }
+        owner->hostedPages.clear();
         if (owner->navigation) owner->navigation.Content(nullptr);
         owner->navigationContent = nullptr;
         owner->navigation = nullptr;
@@ -645,21 +788,7 @@ extern "C" void swiftomniui_winui_masked_panel_clear(SwiftOmniUIObjectRef handle
 extern "C" void swiftomniui_winui_detach_from_parent(SwiftOmniUIObjectRef handle) {
     try {
         if (!handle) return;
-        auto child = as<xaml::UIElement>(handle);
-        auto parent = xaml::Media::VisualTreeHelper::GetParent(child);
-        if (!parent) return;
-        if (auto panel = parent.try_as<controls::Panel>()) {
-            uint32_t index;
-            if (panel.Children().IndexOf(child, index)) panel.Children().RemoveAt(index);
-            return;
-        }
-        if (auto border = parent.try_as<controls::Border>()) {
-            if (border.Child() == child) border.Child(nullptr);
-            return;
-        }
-        if (auto content = parent.try_as<controls::ContentControl>()) {
-            if (auto current = content.Content().try_as<xaml::UIElement>(); current == child) content.Content(nullptr);
-        }
+        detachFromAnyParent(as<xaml::UIElement>(handle));
     } catch (...) {
         report("detaching a recycled view from its parent");
     }
@@ -681,7 +810,7 @@ extern "C" void swiftomniui_winui_panel_set_children(
         auto sync = syncEdgeChildren(owner, items, held);
         if (sync == EdgeSyncResult::Unchanged) return;
         if (sync == EdgeSyncResult::Fallback) {
-            removeUnused(items, held);
+            removeUnused(items, held, owner);
             insertInOrder(items, held, owner);
         }
         acrylicStructureChanged(owner);

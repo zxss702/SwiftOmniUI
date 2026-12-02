@@ -348,6 +348,33 @@ final class WinUIImageViewTests: XCTestCase {
         }
     }
 
+    func testSupersampledMemoryImageAtExactPhysicalIntegerHeightDoesNotOscillate() throws {
+        try onUIThread {
+            // Regression: at 1.75x DPI, 28.0 * 1.75 == 49.0 exactly. Reading
+            // Image.ActualHeight() after Stretch::Fill produced 28.0000019f via
+            // float32 round-trip (49 * (28f / 49f)), flipping ceil(height * 1.75)
+            // between 49 and 50 on every SizeChanged until XAML raised a layout cycle.
+            let pixelWidth = 692, pixelHeight = 112
+            let rgba = [UInt8](repeating: 255, count: pixelWidth * pixelHeight * 4)
+            let bitmap = try XCTUnwrap(BitmapImage(
+                pixels: PicturePixels(width: pixelWidth, height: pixelHeight, rgba: rgba),
+                scale: 4, size: Size(172.74, 28.0)))
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                Image(ImageSource(bitmap: bitmap))
+            }
+            let image = try XCTUnwrap(host.views(WinUIImageView.self).first)
+            host.layOut()
+            host.step()
+            let first = try Self.decoded(image)
+            host.layOut()
+            host.step()
+            let second = try Self.decoded(image)
+            XCTAssertEqual(first.width, second.width)
+            XCTAssertEqual(first.height, second.height)
+            XCTAssertLessThanOrEqual(first.height, pixelHeight)
+        }
+    }
+
     /// Inspect decoded bytes directly, before the UI queue has any chance to
     /// finish a load. Metadata or a later rendered screenshot alone cannot prove this.
     @MainActor

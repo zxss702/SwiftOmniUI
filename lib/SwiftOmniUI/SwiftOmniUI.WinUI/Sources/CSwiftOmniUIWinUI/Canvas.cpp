@@ -287,10 +287,17 @@ namespace {
                 return;
             resource = std::move(next);
         }
-        // A layer cut by the box, where a clip would take the box's bounds once the canvas is turned.
-        context->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), resource.edges.get()), nullptr);
-        context->DrawTextLayout(point(at[0], at[1]), resource.layout.get(), brush);
-        context->PopLayer();
+        // Axis-aligned text uses PushAxisAlignedClip directly on the GPU without an offscreen layer;
+        // rotated/skewed text uses a geometry-masked layer.
+        if (pen.transform.m12 == 0.0f && pen.transform.m21 == 0.0f) {
+            context->PushAxisAlignedClip(box(at), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            context->DrawTextLayout(point(at[0], at[1]), resource.layout.get(), brush);
+            context->PopAxisAlignedClip();
+        } else {
+            context->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), resource.edges.get()), nullptr);
+            context->DrawTextLayout(point(at[0], at[1]), resource.layout.get(), brush);
+            context->PopLayer();
+        }
     }
 
     /// Replays `drawing` on `context`, over `base`, which places the canvas on its surface.

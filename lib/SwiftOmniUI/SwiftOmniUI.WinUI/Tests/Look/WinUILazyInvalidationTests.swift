@@ -369,4 +369,216 @@ final class WinUILazyInvalidationTests: XCTestCase {
             XCTAssertEqual(follower.placedFrame.y, before, accuracy: 1)
         }
     }
+
+    func testScrollingRichMarkdownWithInlineImagesDividersAndTablesDoesNotCycle() throws {
+        try onUIThread {
+            let inlineBitmap = Image(systemName: "\u{E8A5}")
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 900, height: 650)) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(0..<80, id: \.self) { index in
+                            if index % 10 == 0 {
+                                Divider().padding(.horizontal, 8)
+                            } else if index % 7 == 0 {
+                                ScrollView(.horizontal) {
+                                    Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                                        GridRow {
+                                            Text("维度").bold().padding(8).frame(maxHeight: .infinity)
+                                            Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 0.5)
+                                            Text("编排型MAS").bold().padding(8).frame(maxHeight: .infinity)
+                                            Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 0.5)
+                                            Text("单体ACI").bold().padding(8).frame(maxHeight: .infinity)
+                                            Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 0.5)
+                                            Text("TP-MAS").bold().padding(8).frame(maxHeight: .infinity)
+                                        }
+                                        Divider()
+                                        ForEach(0..<5, id: \.self) { row in
+                                            GridRow {
+                                                Text("列\(row)").padding(8).frame(maxHeight: .infinity)
+                                                Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 0.5)
+                                                Text("中心调度或流水线，随编排轮次持续重写").padding(8).frame(maxHeight: .infinity)
+                                                Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 0.5)
+                                                Text("单节点，仅追加").padding(8).frame(maxHeight: .infinity)
+                                                Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 0.5)
+                                                (Text("复杂度 ") + Text(inlineBitmap).baselineOffset(-3)).padding(8).frame(maxHeight: .infinity)
+                                            }
+                                            if row < 4 { Divider() }
+                                        }
+                                    }
+                                }
+                                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                            } else if index % 3 == 0 {
+                                (Text("**分量\(index)**: ").bold()
+                                    + Text("将终端任务建模为六元组 ")
+                                    + Text(inlineBitmap).baselineOffset(-3)
+                                    + Text(" 其中状态空间与观测空间即标准输出、标准错误与退出码，若某机制在前缀位置 ")
+                                    + Text(inlineBitmap).baselineOffset(-2)
+                                    + Text(" 重写可变区域，则其后全部 token 的缓存将失效并重算。"))
+                                .lineSpacing(6)
+                                .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                            } else {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("段落 \(index)：终端任务的求解本质上是高熵状态空间中的长程试错搜索。单次推理无法预知全部状态依赖，智能体须依靠高频反馈循环逐步逼近正确解。")
+                                        .lineSpacing(4)
+                                        .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                                }
+                                .padding(10)
+                                .background(Color("#FAFAFA"))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            host.settle { host.views(WinUILabelView.self).count >= 8 }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            for offset in stride(from: 200.0, through: 5000.0, by: 250.0) {
+                scroll.scroller.move(to: Point(0, offset))
+                host.step()
+                host.frame()
+            }
+            for offset in stride(from: 4800.0, through: 0.0, by: -300.0) {
+                scroll.scroller.move(to: Point(0, offset))
+                host.step()
+                host.frame()
+            }
+            XCTAssertGreaterThan(host.views(WinUILabelView.self).count, 0)
+        }
+    }
+
+    func testRapidScrollThenClearNavigationPathKeepsSidebarAndNextPagesRendered() throws {
+        try onUIThread {
+            enum Route: Hashable {
+                case chat(Int)
+                case markdown
+            }
+            @MainActor final class NavModel {
+                var setPath: (([Route]) -> Void)?
+                var toggleSidebarRows: (() -> Void)?
+            }
+            struct Harness: View {
+                let model: NavModel
+                @State private var sidebarVisible = true
+                @State private var path: [Route] = [.chat(1)]
+                @State private var sidebarOffset = 0
+
+                var body: some View {
+                    let _ = {
+                        model.setPath = { path = $0 }
+                        model.toggleSidebarRows = { sidebarOffset += 1 }
+                    }()
+                    NavigationSplitView($sidebarVisible) {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 4) {
+                                ForEach(0..<40, id: \.self) { index in
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "\u{E8B7}")
+                                        Text("Folder-\(sidebarOffset)-\(index)")
+                                            .lineLimit(1)
+                                    }
+                                    .frame(height: 28)
+                                }
+                            }
+                            .padding(8)
+                        }
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 320)
+                    } detail: {
+                        NavigationStack(path: $path) {
+                            Text("Root")
+                        }
+                        .navigationDestination(for: Route.self) { route in
+                            Group {
+                                switch route {
+                                case .chat(let session):
+                                    Group {
+                                        ScrollView {
+                                            LazyVStack(alignment: .leading, spacing: 12) {
+                                                ForEach(0..<150, id: \.self) { index in
+                                                    HStack(spacing: 6) {
+                                                        Image(systemName: "\u{E8A5}")
+                                                        Text("Session \(session) message \(index) with enough text to wrap across lines in the conversation history")
+                                                            .lineSpacing(6)
+                                                    }
+                                                }
+                                                Color.clear.frame(height: 128)
+                                            }
+                                            .padding(16)
+                                        }
+                                    }
+                                    .defaultScrollAnchor(.bottom)
+                                case .markdown:
+                                    ScrollView {
+                                        LazyVStack(alignment: .leading, spacing: 10) {
+                                            ForEach(0..<80, id: \.self) { index in
+                                                Text("Markdown paragraph \(index): 终端任务的求解本质上是高熵状态空间中的长程试错搜索。")
+                                                    .lineSpacing(4)
+                                            }
+                                        }
+                                        .padding(16)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let model = NavModel()
+            let host = WinUIRenderer.running(reducesMotion: false, room: LayoutSize(width: 960, height: 640)) {
+                Harness(model: model)
+            }
+            host.settle { host.views(WinUILabelView.self).count >= 15 }
+
+            // Rapidly scroll the detail chat ScrollView and leave it actively held (mid-scroll)
+            let scrolls = host.views(WinUIScrollView.self)
+            XCTAssertGreaterThanOrEqual(scrolls.count, 2)
+            let detailScroll = try XCTUnwrap(scrolls.max(by: { $0.scroller.standing.reach.y < $1.scroller.standing.reach.y }))
+            let reach = detailScroll.scroller.standing.reach.y
+            XCTAssertGreaterThan(reach, 500)
+
+            detailScroll.scroller.onHeld?(true)
+            for step in 0..<8 {
+                let y = max(0, reach - Double(step) * 350.0)
+                detailScroll.scroller.move(to: Point(0, y))
+                host.step()
+                host.frame()
+            }
+
+            // BEFORE scroll stops (still held!), click "New Conversation" -> replace path!
+            model.setPath?([.chat(2)])
+            host.step()
+            host.frame()
+            // Wait for navigation and layout to settle
+            for _ in 0..<24 { host.step(); host.frame() }
+
+            // Now navigate to Markdown preview (like clicking 初稿.md)
+            model.setPath?([.markdown])
+            for _ in 0..<24 { host.step(); host.frame() }
+
+            let mdLabels = host.views(WinUILabelView.self).filter { $0.text.hasPrefix("Markdown paragraph") }
+            XCTAssertGreaterThan(mdLabels.count, 3, "Markdown page must realize visible paragraphs")
+            for label in mdLabels {
+                XCTAssertTrue(label.isAttached, "Markdown label must be attached: \(label.text)")
+                XCTAssertGreaterThan(label.laidOutFrame.width, 10, "Markdown label width > 0: \(label.text)")
+                XCTAssertGreaterThan(label.laidOutFrame.height, 10, "Markdown label height > 0: \(label.text)")
+                XCTAssertGreaterThan(label.opacity, 0.9, "Markdown label opacity == 1: \(label.text)")
+            }
+
+            // Now update sidebar rows (triggering dequeues from recycle pool) and switch back to chat
+            model.toggleSidebarRows?()
+            model.setPath?([.chat(3)])
+            for _ in 0..<24 { host.step(); host.frame() }
+
+            let sidebarLabels = host.views(WinUILabelView.self).filter { $0.text.hasPrefix("Folder-1-") }
+            XCTAssertGreaterThan(sidebarLabels.count, 5, "Sidebar must realize visible folder labels")
+            for label in sidebarLabels {
+                XCTAssertTrue(label.isAttached, "Sidebar label must be attached: \(label.text)")
+                XCTAssertGreaterThan(label.laidOutFrame.width, 10, "Sidebar label width > 0: \(label.text)")
+                XCTAssertGreaterThan(label.laidOutFrame.height, 10, "Sidebar label height > 0: \(label.text)")
+                let nativeText = WinUIView.words(of: label.handle)
+                XCTAssertEqual(nativeText, label.text, "Native TextBlock text must match Swift text")
+            }
+        }
+    }
 }
