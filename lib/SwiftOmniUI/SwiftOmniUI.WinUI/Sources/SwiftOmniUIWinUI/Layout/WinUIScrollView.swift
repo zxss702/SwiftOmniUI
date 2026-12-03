@@ -220,9 +220,14 @@ final class WinUIScrollView: WinUILayoutView {
                 anchoredOnce = true
             } else {
                 waitingForDefaultAnchor = true
-                document.setOpacity(0)
+                // Keep a transitioning scroll view visible from frame 0 so its
+                // insertion transition (e.g. .transition(.offset(...))) is not
+                // hidden behind opacity 0 while the initial scroll anchor settles.
+                if sourceElement?.transition == nil {
+                    document.setOpacity(0)
+                }
                 refreshLayoutWatch()
-                WinUIDoorbell.afterPass { [weak self] in self?.resolveDefaultAnchor() }
+                WinUIDoorbell.afterInitialLayout { [weak self] in self?.resolveDefaultAnchor() }
             }
         }
     }
