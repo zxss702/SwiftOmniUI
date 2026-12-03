@@ -117,10 +117,16 @@ class WinUITravellingLayout: WinUILayoutView {
                 layoutMotion?.clearMatchedGeometrySource(for: key, serial: source.serial)
             }
         }
+        var immediate: AnimationLanes = []
+        if item.element?.wrapsTransitioningGeometryReader == true {
+            let current = item.view.placedFrame
+            if place.width > current.width + 0.5 { immediate.insert(.width) }
+            if place.height > current.height + 0.5 { immediate.insert(.height) }
+        }
         let previous = placingPresentedChild
         placingPresentedChild = (item.view, arrangingLanes.union(arrangingItems[item.mount] ?? []))
         defer { placingPresentedChild = previous }
         places.place(item.view, mount: item.mount, at: place, values: item.values,
-                     fadeIn: item.fadeIn, arrivedFrom: resolvedOrigin)
+                     fadeIn: item.fadeIn, arrivedFrom: resolvedOrigin, immediateLanes: immediate)
     }
 }

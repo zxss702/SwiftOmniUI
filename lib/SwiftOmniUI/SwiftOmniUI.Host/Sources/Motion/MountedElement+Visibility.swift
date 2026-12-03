@@ -96,6 +96,68 @@ extension MountedElement {
         return cachedTransition
     }
 
+    /// When a container's (or its enclosing `.frame(width:/height:)` wrapper's)
+    /// stated width or height is animating (e.g. a `GeometryReader` with
+    /// `.frame(width: expanded ? 304 : 24)`), a transitioning child is laid out
+    /// at the destination extent rather than crushed through every intermediate
+    /// width while its transition slides in.
+    public func transitionDestinationBounds(in bounds: Rect) -> Rect {
+        guard let tree else { return bounds }
+        var width = bounds.width
+        var height = bounds.height
+        var foundWidth = false
+        var foundHeight = false
+        var current: MountedElement? = self
+        while let element = current, (!foundWidth || !foundHeight) {
+            if tree.hasPropertyMotions(on: element.mount) {
+                if !foundWidth,
+                   tree.presentedPropertyValue(mount: element.mount, property: .width) != nil,
+                   let target = element.resolvedValue(.width)?.number, target.isFinite, target >= 0 {
+                    width = target
+                    foundWidth = true
+                }
+                if !foundHeight,
+                   tree.presentedPropertyValue(mount: element.mount, property: .height) != nil,
+                   let target = element.resolvedValue(.height)?.number, target.isFinite, target >= 0 {
+                    height = target
+                    foundHeight = true
+                }
+            }
+            guard let parent = element.parent,
+                  parent.type != .scrollView, parent.type != .list,
+                  !NodeType.pageTypes.contains(parent.type) else { break }
+            // Only climb through single-content wrappers (e.g. `.frame(width:)`).
+            let contentChildren = parent.children.reduce(0) { count, child in
+                count + (!child.isDeparting && child.bool(.isLayoutDecoration) != true ? 1 : 0)
+            }
+            guard contentChildren == 1 else { break }
+            current = parent
+        }
+        return Rect(x: bounds.x, y: bounds.y, width: width, height: height)
+    }
+
+    /// Whether this element is a `GeometryReader` (or a single-content wrapper
+    /// around one) whose active child carries a `.transition(...)`. When such a
+    /// reader expands its own frame, arriving immediately at the expanded extent
+    /// avoids clipping the sliding child and avoids per-frame reader rebuilds.
+    public var wrapsTransitioningGeometryReader: Bool {
+        var current: MountedElement? = self
+        while let element = current {
+            if element.isGeometryReader {
+                return element.children.contains { !$0.isDeparting && $0.transition != nil }
+            }
+            guard element.type != .scrollView, element.type != .list,
+                  !NodeType.pageTypes.contains(element.type) else { return false }
+            var next: MountedElement?
+            for child in element.children where !child.isDeparting && child.bool(.isLayoutDecoration) != true {
+                if next != nil { return false }
+                next = child
+            }
+            current = next
+        }
+        return false
+    }
+
     /// Whether the element carries an authored or driven pivot/rotation that a transition pivot must interpolate against.
     private var hasExplicitPivotOrRotation: Bool {
         properties[.pivotX] != nil || properties[.pivotY] != nil || properties[.rotation] != nil

@@ -94,14 +94,15 @@
     public func place(
         _ view: any PlacedView, mount: UInt64, at place: Rect, values: LayoutValues,
         fadeIn: ((Animation, Rect) -> Void)?,
-        arrivedFrom: Rect? = nil
+        arrivedFrom: Rect? = nil,
+        immediateLanes: AnimationLanes = []
     ) {
         guard commitsArrangement, let layoutMotion else {
             view.placedFrame = place
             return
         }
 
-        var stated: AnimationLanes = []
+        var stated: AnimationLanes = immediateLanes
         // A filling background/overlay gets its extent from this allocation.
         // Its parent already presents that geometry; a second placement-size
         // journey leaves the decoration behind the content's current bounds.

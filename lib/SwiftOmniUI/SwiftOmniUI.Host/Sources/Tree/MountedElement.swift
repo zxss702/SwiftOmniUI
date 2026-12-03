@@ -375,12 +375,15 @@ import CRT
         for property in motionProperties {
             let hasDrivenPresentation = driven[property].map { $0.mode != .in } ?? false
             let defersToLayout = layoutAnimatedAbove && Self.layoutTransitionInputs.contains(property)
+            let expandsTransitioningReader = (property == .width || property == .height)
+                && wrapsTransitioningGeometryReader
+                && (resolvedValue(property)?.number ?? 0) > (standing[property]?.number ?? .infinity)
             tree.receiveProperty(
                 mount: mount,
                 property: property,
                 standing: standing[property],
                 target: resolvedValue(property),
-                animation: hasDrivenPresentation || defersToLayout || !native.animates(property)
+                animation: hasDrivenPresentation || defersToLayout || expandsTransitioningReader || !native.animates(property)
                     ? nil
                     : patch.transitions[property]?.animation)
         }

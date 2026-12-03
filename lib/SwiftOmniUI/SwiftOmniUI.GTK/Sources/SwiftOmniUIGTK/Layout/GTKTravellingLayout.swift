@@ -72,7 +72,13 @@ class GTKTravellingLayout: GTKLayoutView {
 
     /// Stands `item` at `place`, or on its way there.
     func place(_ item: GTKLayoutItem, at place: Rect, arrivedFrom: Rect? = nil) {
+        var immediate: AnimationLanes = []
+        if item.element?.wrapsTransitioningGeometryReader == true {
+            let current = item.view.placedFrame
+            if place.width > current.width + 0.5 { immediate.insert(.width) }
+            if place.height > current.height + 0.5 { immediate.insert(.height) }
+        }
         places.place(item.view, mount: item.mount, at: place, values: item.values,
-                     fadeIn: item.fadeIn, arrivedFrom: arrivedFrom)
+                     fadeIn: item.fadeIn, arrivedFrom: arrivedFrom, immediateLanes: immediate)
     }
 }

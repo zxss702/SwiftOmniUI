@@ -1475,6 +1475,115 @@ final class WinUILayoutMotionTests: XCTestCase {
             _ = try capture("clear", expectedBoxH: 44, expectedTeH: 20)
         }
     }
+
+    func testGeometryReaderConditionalScrollViewOffsetTransition() throws {
+        try onUIThread {
+            struct CommandOverlayView: View {
+                @State var onHover = false
+                let trigger: (Bool) -> Void
+                var body: some View {
+                    GeometryReader { geometry in
+                        if onHover {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 0) {
+                                    Text("Expanded Card 1").frame(width: 256, height: 40)
+                                    Text("Expanded Card 2").frame(width: 256, height: 40)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+                            }
+                            .setValue(ScrollViewContract.defaultScrollAnchor, UnitPoint.bottom)
+                            .scrollIndicators(.hidden)
+                            .transition(OffsetTransition(Point(-320, 0)))
+                        } else {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    Text("Dot 1").frame(width: 7, height: 7)
+                                    Text("Dot 2").frame(width: 7, height: 7)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+                                .padding(.horizontal, 4)
+                            }
+                            .setValue(ScrollViewContract.defaultScrollAnchor, UnitPoint.bottom)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .scrollIndicators(.hidden)
+                            .transition(OffsetTransition(Point(-24, 0)))
+                        }
+                    }
+                    .frame(width: onHover ? 304 : 24)
+                    .onHover { bool in
+                        withAnimation(.snappy.speed(2)) {
+                            onHover = bool
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: LayoutSize(width: 600, height: 400)) {
+                ScrollView {
+                    VStack {
+                        Text("Main Dialogue").frame(height: 300)
+                    }
+                }
+                .overlay {
+                    CommandOverlayView(trigger: { _ in })
+                }
+            }
+            host.settle { host.views(WinUIScrollView.self).count == 2 }
+            let geoGrid = try XCTUnwrap(host.views(WinUIGridView.self).first { $0.sourceElement?.isGeometryReader == true })
+            let collapsed = try XCTUnwrap(host.views(WinUIScrollView.self).first { $0.sourceElement?.parent?.parent === geoGrid.sourceElement })
+            // Find the hover target (the frame around GeometryReader)
+            let hoverEl = try XCTUnwrap(geoGrid.sourceElement?.parent)
+            XCTAssertNotNil(hoverEl.events[.pointerEntered])
+
+            // Simulate hover-in event
+            hoverEl.winUI.send(.pointerEntered, [])
+            _ = host.runtime.core.runJobs()
+            host.runtime.pump.turn()
+            host.layOut()
+
+            let geoChildrenAfterIn = geoGrid.sourceElement?.children ?? []
+            let expandedEl = geoChildrenAfterIn.first { !$0.isDeparting }
+            let departingEl = geoChildrenAfterIn.first { $0.isDeparting }
+
+            // Simulate real display frames where GeometryReader's layoutFrameChanged feeds back into core.
+            for ms in [16.0, 32.0, 48.0, 64.0] {
+                clock.now = ms
+                host.frame()
+                host.layOut()
+                _ = host.runtime.core.runJobs()
+                host.runtime.pump.turn()
+                host.layOut()
+            }
+
+            XCTAssertNotNil(expandedEl)
+            XCTAssertNotNil(departingEl, "collapsed branch must ride its removal transition")
+            XCTAssertLessThan(expandedEl?.drawingTransform.translationX ?? 0, -50, "expanded branch must slide in from -320")
+            if let expandedScroll = expandedEl?.winUI.view as? WinUIScrollView {
+                XCTAssertEqual(expandedScroll.document.drawnOpacity, 1, "transitioning ScrollView with defaultScrollAnchor must remain visible during insertion slide")
+            }
+
+            // Settle hover-in
+            clock.now = 600
+            host.frame()
+            host.layOut()
+            host.settle { (geoGrid.sourceElement?.children.count ?? 0) == 1 }
+
+            // Simulate hover-out event
+            hoverEl.winUI.send(.pointerExited, [])
+            _ = host.runtime.core.runJobs()
+            host.runtime.pump.turn()
+            host.layOut()
+
+            clock.now = 660
+            host.frame()
+            host.layOut()
+            let departingExpanded = geoGrid.sourceElement?.children.first { $0.isDeparting }
+            XCTAssertNotNil(departingExpanded, "expanded branch must ride its removal transition on hover-out")
+            XCTAssertLessThan(departingExpanded?.drawingTransform.translationX ?? 0, -20, "expanded branch must slide out toward -320")
+            _ = collapsed
+        }
+    }
 }
 
 private struct WelcomeWindowTestApp: App {

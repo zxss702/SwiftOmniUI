@@ -166,8 +166,10 @@ final class WinUIGridView: WinUITravellingLayout {
                                                in: next, direction: direction)
             return items.map { $0.view === item.view ? place : nil }
         }
-        if sourceElement?.isGeometryReader == true {
-            return GeometryReaderArithmetic.places(of: items, in: bounds, direction: direction, safeArea: context) {
+        if let element = sourceElement, element.isGeometryReader {
+            let readerBounds = geometryReaderDestinationBounds(for: element, in: bounds)
+            let readerContext = readerBounds == bounds ? context : layoutSafeArea(in: readerBounds)
+            return GeometryReaderArithmetic.places(of: items, in: readerBounds, direction: direction, safeArea: readerContext) {
                 $0.element?.preservesSafeAreaProposal == true
             }
         }
@@ -175,6 +177,27 @@ final class WinUIGridView: WinUITravellingLayout {
             of: items, rows: implicitRows, columns: implicitColumns,
             rowSpacing: rowSpacing, columnSpacing: columnSpacing, padding: padding, in: bounds,
             direction: direction, flow: flowColumns)
+    }
+
+    /// When a `GeometryReader` (or its enclosing `.frame(...)` wrapper) is
+    /// animating its size, lay out a transitioning child at the destination
+    /// extent so its transition slides in at full size rather than being
+    /// crushed through every intermediate width.
+    private func geometryReaderDestinationBounds(for element: MountedElement, in bounds: Rect) -> Rect {
+        guard items.contains(where: { !$0.departing && $0.element?.transition != nil }) else { return bounds }
+        var current: WinUILayoutView? = self
+        while let layout = current {
+            if let room = layout.arrangementRoom {
+                return Rect(x: bounds.x, y: bounds.y, width: room.width, height: room.height)
+            }
+            guard let parent = layout.placingLayout else { break }
+            let contentChildren = parent.items.reduce(0) { count, item in
+                count + (!item.departing && !item.values.isLayoutDecoration ? 1 : 0)
+            }
+            guard contentChildren == 1 else { break }
+            current = parent
+        }
+        return element.transitionDestinationBounds(in: bounds)
     }
 
     override func context(for child: WinUIView, at place: Rect) -> SafeAreaContext {
