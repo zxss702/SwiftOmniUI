@@ -20,7 +20,11 @@ extension GTKElement: FrameReporter {
             element.reportDrawingSize(size, in: host.runtime)
             return
         }
-        guard let host, let numbers = view?.frameReport() else { return }
+        guard let host, var numbers = view?.frameReport() else { return }
+        if element.isGeometryReader, let safe = view?.safeAreaContext?.safe, numbers.count >= 4 {
+            numbers[2] = min(numbers[2], safe.width)
+            numbers[3] = min(numbers[3], safe.height)
+        }
         if let scroll = view as? GTKScrollView, element.events[.scrollGeometryChanged] != nil {
             element.reportScrollGeometry(scroll.scrollGeometryNumbers, in: host.runtime)
         }

@@ -17,10 +17,22 @@ extension WinUIElement: FrameReporter {
         guard let host, let view else { return }
         let layoutGeneration = host.runtime.frames.layoutGeneration
         guard view.isAttached(forLayoutGeneration: layoutGeneration) else { return }
-        let frame = view.laidOutFrame(forLayoutGeneration: layoutGeneration)
+        var frame = view.laidOutFrame(forLayoutGeneration: layoutGeneration)
         // Retained navigation pages have no current layout. Their temporary
         // empty attachment must not replace a reader's last real proposal.
-        if element.isGeometryReader, frame.width <= 0 || frame.height <= 0 { return }
+        if element.isGeometryReader {
+            if frame.width <= 0 || frame.height <= 0 { return }
+            // GeometryReader preserves the full safe-area proposal so inner
+            // ScrollViews can extend behind in-bounds safe-area bars, but
+            // GeometryProxy.size reports the safe region (matching SwiftUI)
+            // without double-subtracting outside window chrome.
+            if let safe = view.safeAreaContext?.safe {
+                frame = Rect(
+                    x: frame.x, y: frame.y,
+                    width: min(frame.width, safe.width),
+                    height: min(frame.height, safe.height))
+            }
+        }
         if element.readsOnlyDrawingSize {
             element.reportDrawingSize(Size(frame.width, frame.height), in: host.runtime)
             return
