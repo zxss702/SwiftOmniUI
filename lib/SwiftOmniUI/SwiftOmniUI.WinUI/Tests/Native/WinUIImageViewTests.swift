@@ -204,6 +204,44 @@ final class WinUIImageViewTests: XCTestCase {
         return swiftomniui_winui_image_content_frame(image.handle, &frame) ? frame : nil
     }
 
+    func testSystemSymbolUsesTheTextBaselineWhileAFileImageUsesItsBottomEdge() throws {
+        try onUIThread {
+            for (alignment, fontSize): (VerticalAlignment, Double) in [(.firstTextBaseline, 24), (.lastTextBaseline, 40)] {
+                let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                    HStack(alignment: alignment, spacing: 8) {
+                        Image(systemName: "\u{E8B7}")
+                        Text("H")
+                        Image("test_halves.svg").resizable().scaledToFit().frame(height: 12)
+                    }
+                    .font(.system(size: fontSize)).foregroundStyle(.black)
+                }
+                let images = host.views(WinUIImageView.self)
+                XCTAssertEqual(images.count, 2)
+                let symbol = try XCTUnwrap(images.first)
+                let file = try XCTUnwrap(images.last)
+                let text = try XCTUnwrap(host.views(WinUILabelView.self).first)
+                let row = try XCTUnwrap(symbol.placingLayout)
+                host.settle { symbol.laidOutFrame.height > 0 && text.laidOutFrame.height > 0 }
+                let symbolY = try XCTUnwrap(symbol.layoutOffset(relativeTo: row)).y
+                let textY = try XCTUnwrap(text.layoutOffset(relativeTo: row)).y
+                let fileY = try XCTUnwrap(file.layoutOffset(relativeTo: row)).y
+                let baseline = textY + swiftomniui_winui_text_baseline(text.handle, 0)
+                XCTAssertEqual(fileY + file.laidOutFrame.height, baseline, accuracy: 1)
+
+                @MainActor func inkMidline(of view: WinUIView) throws -> Double {
+                    let frame = view.laidOutFrame
+                    let columns = Array(stride(from: 0.5, to: frame.width, by: 1))
+                    let rows = Array(stride(from: 0.5, to: frame.height, by: 1))
+                    let pixels = view.pixels(at: rows.flatMap { y in columns.map { ($0, y) } })
+                    let ink = pixels.indices.compactMap { pixels[$0] >> 24 > 127 ? rows[$0 / columns.count] : nil }
+                    return try (XCTUnwrap(ink.first) + XCTUnwrap(ink.last)) / 2
+                }
+                // This square Fluent glyph and the capital H have symmetric ink in the vertical axis.
+                XCTAssertEqual(symbolY + (try inkMidline(of: symbol)), textY + (try inkMidline(of: text)), accuracy: 1.5)
+            }
+        }
+    }
+
     func testHeightOnlyFittedIconKeepsTheButtonLabelCompact() throws {
         try onUIThread {
             struct ToolFileIcon: View {

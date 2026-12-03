@@ -154,6 +154,16 @@ final class WinUIImageView: WinUIView {
             : intrinsic
     }
 
+    private static let systemCapHeightPerEm = WinUISystemFontMetrics.read(
+        .init(family: nil, size: 1, style: -1, weight: nil, design: 0, attributes: 0))?.capHeight
+
+    override func firstTextBaseline(in size: LayoutSize) -> Double? {
+        guard symbol, aspect == .center, let declared, let capHeight = Self.systemCapHeightPerEm else { return nil }
+        // Fluent icons are centered in an em square. Its font's baseline is the square's bottom,
+        // so use the baseline of capital letters centered on the same axis instead.
+        return (size.height + declared.height * capHeight) / 2
+    }
+
     override func commitGeometry(in place: Rect) {
         draw(in: place)
     }
