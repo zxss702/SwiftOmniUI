@@ -32,6 +32,8 @@ final class WinUIFrameClock: FrameClock {
     /// Whether WinUI's composed frames drive the clock; a clock a test winds gets its frames from the test.
     let ticksWithWinUI: Bool
 
+    var isLive: Bool { ticksWithWinUI }
+
     /// The one clock, which the relay's frame reaches.
     static var current: WinUIFrameClock?
 

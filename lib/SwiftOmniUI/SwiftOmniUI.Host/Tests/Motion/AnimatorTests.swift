@@ -78,4 +78,46 @@ final class AnimatorTests: XCTestCase {
         XCTAssertTrue(steps.allSatisfy(\.rested))
         XCTAssertFalse(animator.isMoving)
     }
+
+    /// On a live frame clock, a newly started animation anchors to its first
+    /// display frame, and re-writing an already-running target (such as
+    /// `LayoutMotion` yielding owned decoration lanes on every arrange pass)
+    /// must never re-anchor it back to elapsed 0.
+    @MainActor
+    func testLiveFirstFrameAnchoringDoesNotResetRunningTargetWhenUpdated() {
+        let animator = Animator()
+        animator.anchorsNewAnimationsToFirstFrame = true
+        let target = AnimationTarget.placed(42)
+
+        animator.start(
+            RunningAnimation(from: [-60, 0, 58, 32], destination: [0, 0, 58, 32],
+                             velocity: [0, 0, 0, 0], animation: .eased(200, .linear), began: 100),
+            for: target)
+
+        // Cold-mount took 80ms before the first display frame at t = 180.
+        animator.anchorPending(to: 180)
+        let frame1 = animator.advance(to: 180)
+        XCTAssertEqual(frame1.first?.value[0] ?? .nan, -60, accuracy: 1e-6)
+
+        // Simulate LayoutMotion yielding owned width/height lanes on arrange
+        // while keeping the running animation's original `began`.
+        let running = animator.animation(for: target)!
+        animator.start(
+            RunningAnimation(from: running.from, destination: running.destination,
+                             velocity: running.velocity, animation: running.animation,
+                             began: running.began, segmentBegan: running.segmentBegan),
+            for: target)
+
+        // Next frame at t = 280 must advance to halfway (-30), not freeze at -60.
+        animator.anchorPending(to: 280)
+        let frame2 = animator.advance(to: 280)
+        XCTAssertEqual(frame2.first?.value[0] ?? .nan, -30, accuracy: 1e-6)
+        XCTAssertEqual(frame2.first?.rested, false)
+
+        // Final frame at t = 380 must arrive at destination (0).
+        animator.anchorPending(to: 380)
+        let frame3 = animator.advance(to: 380)
+        XCTAssertEqual(frame3.first?.value[0] ?? .nan, 0, accuracy: 1e-6)
+        XCTAssertEqual(frame3.first?.rested, true)
+    }
 }

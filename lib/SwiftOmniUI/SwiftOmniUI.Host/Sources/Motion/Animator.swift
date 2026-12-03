@@ -147,6 +147,13 @@ private struct AnimatorKernelKey: Equatable {
     private var sortedTargets: [AnimationTarget] = []
     private var targetsDirty = false
     private var cachedKernels: [(key: AnimatorKernelKey, kernel: HostMotionKernel)] = []
+    private var unanchored: Set<AnimationTarget> = []
+
+    /// When driven by a live display clock, animations started during synchronous
+    /// patch/mount/layout work anchor their start time to the first display frame
+    /// that presents them (matching Core Animation commit timing), so cold-mount
+    /// work does not consume the animation's duration before frame 0 renders.
+    public var anchorsNewAnimationsToFirstFrame = false
 
     /// A animator with no animation under way.
     public init() {}
@@ -159,15 +166,41 @@ private struct AnimatorKernelKey: Equatable {
 
     /// Starts `animation` for `target`, in place of any animation it had.
     public func start(_ animation: RunningAnimation, for target: AnimationTarget) {
-        if animations.updateValue(animation, forKey: target) == nil {
+        let isNew = animations.updateValue(animation, forKey: target) == nil
+        if isNew {
             sortedTargets.append(target)
             targetsDirty = true
         }
+        if isNew && anchorsNewAnimationsToFirstFrame && animation.segmentBegan == animation.began {
+            unanchored.insert(target)
+        } else if !isNew && !unanchored.isEmpty && animation.segmentBegan != animation.began {
+            unanchored.remove(target)
+        }
+    }
+
+    /// Anchors newly started animations to the first live display frame's timestamp
+    /// so synchronous cold-mount and initial layout time does not eat into their duration.
+    public func anchorPending(to now: Double) {
+        guard !unanchored.isEmpty else { return }
+        for target in unanchored {
+            if let running = animations[target], now > running.began {
+                animations[target] = RunningAnimation(
+                    from: running.from,
+                    destination: running.destination,
+                    velocity: running.velocity,
+                    animation: running.animation,
+                    began: now,
+                    segmentBegan: now
+                )
+            }
+        }
+        unanchored.removeAll(keepingCapacity: true)
     }
 
     /// Ends `target`'s animation where it stands.
     public func halt(_ target: AnimationTarget) {
         animations.removeValue(forKey: target)
+        if !unanchored.isEmpty { unanchored.remove(target) }
     }
 
     /// Advances every animation to `now` in target order; with less animation, each one arrives.
@@ -246,6 +279,7 @@ private struct AnimatorKernelKey: Equatable {
     /// Keeps only the animations whose target `keep` still has.
     public func retain(where keep: (AnimationTarget) -> Bool) {
         animations = animations.filter { keep($0.key) }
+        if !unanchored.isEmpty { unanchored = unanchored.filter(keep) }
         targetsDirty = true
     }
 }

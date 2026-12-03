@@ -27,6 +27,8 @@ final class GTKFrameClock: FrameClock {
 
     /// Whether GTK's frames drive the clock; a test's hand-wound clock takes none.
     private let ticksWithGTK: Bool
+
+    var isLive: Bool { ticksWithGTK }
     private var tick: guint = 0
     private var tickedWidget: GTKWidget?
 

@@ -67,6 +67,7 @@
     public func frame(now: Double) {
         if !layingOut || time == -.infinity { time = max(time, now) }
         let now = time
+        animator.anchorPending(to: now)
         presenter?.commitUserReports(now: now)
         drain(now: now)
         presenter?.renderIfNeeded()

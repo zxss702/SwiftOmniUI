@@ -14,4 +14,13 @@
 
     /// What each display frame runs, at its time.
     var onFrame: ((Double) -> Void)? { get set }
+
+    /// Whether the clock is driven by a live display link (where real wall-clock
+    /// time elapses during synchronous view creation and layout) rather than a
+    /// deterministic test clock.
+    var isLive: Bool { get }
+}
+
+@_spi(Host) public extension FrameClock {
+    var isLive: Bool { false }
 }

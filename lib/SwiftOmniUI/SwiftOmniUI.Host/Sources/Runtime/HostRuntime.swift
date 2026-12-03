@@ -69,6 +69,7 @@
     ) {
         self.clock = clock
         self.reducesMotion = reducesMotion
+        animator.anchorsNewAnimationsToFirstFrame = clock.isLive
         stateChannels = StateChannels(animator: animator)
         describedMotion = DescribedMotion(animator: animator)
         layoutMotion = LayoutMotion(animator: animator, now: clock.now, reducesMotion: reducesMotion)
