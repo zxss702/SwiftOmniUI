@@ -39,4 +39,11 @@ class WinUIToggleView: WinUIView {
         super.detach()
         onToggled = nil
     }
+
+    override func prepareForRecycle() {
+        // Nil the handler first so turning off reports nothing to the old element.
+        onToggled = nil
+        setOn(false)
+        super.prepareForRecycle()
+    }
 }

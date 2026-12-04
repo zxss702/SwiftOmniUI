@@ -11,7 +11,6 @@
 #include "ChromeAcrylic.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -24,7 +23,6 @@
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.h>
-#include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
@@ -35,7 +33,6 @@ using winrt::Windows::System::VirtualKey;
 using winrt::Windows::System::VirtualKeyModifiers;
 
 namespace windowing = winrt::Microsoft::UI::Windowing;
-namespace dispatching = winrt::Microsoft::UI::Dispatching;
 
 namespace {
     controls::Grid root(xaml::Window const &window) {
@@ -409,89 +406,65 @@ namespace {
         }
     }
 
-    // WinUI can render before the HWND's first show. Keep that first native
-    // show for the moment when DWM can animate the window with its content.
+    // A hidden WinUI window can render before the HWND is shown. The first
+    // frame belongs to its content, not to a particular request to show it.
     struct WindowStartup : std::enable_shared_from_this<WindowStartup> {
-        winrt::weak_ref<xaml::Window> window;
         xaml::Media::CompositionTarget::Rendered_revoker rendered;
-        dispatching::DispatcherQueueTimer deadline{nullptr};
-        uint64_t attempt = 0;
-        bool activate = false;
-
-        explicit WindowStartup(xaml::Window const &window) : window(window) {}
+        std::optional<winrt::Windows::Graphics::SizeInt32> preparedSize;
+        std::optional<bool> showRequested;
+        bool waiting = false;
 
         void cancel() {
+            waiting = false;
             rendered.revoke();
-            if (deadline) deadline.Stop();
-            deadline = nullptr;
         }
 
-        bool pending(uint64_t generation) const { return deadline && attempt == generation; }
-
-        void start(bool requestActivation) {
-            if (deadline) {
-                activate |= requestActivation;
-                return;
-            }
-            activate = requestActivation;
-            auto queue = dispatching::DispatcherQueue::GetForCurrentThread();
-            auto weak = weak_from_this();
-            const auto generation = ++attempt;
-            deadline = queue.CreateTimer();
-            deadline.IsRepeating(false);
-            deadline.Interval(std::chrono::milliseconds(500));
-            deadline.Tick(guarded("showing a window when its first frame is unavailable",
-                [weak, generation](auto const &, auto const &) {
-                    if (auto startup = weak.lock()) startup->show(generation);
-                }));
-            rendered = xaml::Media::CompositionTarget::Rendered(winrt::auto_revoke,
-                guarded("waiting for a window's first frame", [weak, generation](auto const &, auto const &) {
-                    auto startup = weak.lock();
-                    if (!startup || !startup->pending(generation)) return;
-                    auto window = startup->window.get();
-                    if (!window) return;
-                    auto grid = root(window);
-                    // Rendered is shared across windows. This window's XAML root must have been laid out.
-                    if (!grid.IsLoaded() || grid.ActualWidth() <= 0 || grid.ActualHeight() <= 0) return;
-                    startup->show(generation);
-                }));
-            deadline.Start();
-            // The hidden site may already be idle if a previous show was canceled.
-            if (auto window = this->window.get()) root(window).InvalidateArrange();
-        }
-
-        void show(uint64_t generation);
+        void prepare(xaml::Window const &window);
+        void showIfRequested(xaml::Window const &window);
     };
 
     // Only windows that have yet to be shown need startup state.
     std::unordered_map<HWND, std::shared_ptr<WindowStartup>> windowStartups;
 
-    void WindowStartup::show(uint64_t generation) {
-        if (!pending(generation)) return;
-        cancel();
-        if (auto window = this->window.get()) {
-            windowStartups.erase(reinterpret_cast<HWND>(window.AppWindow().Id().Value));
-            showWindow(window, activate);
+    void WindowStartup::prepare(xaml::Window const &window) {
+        preparedSize.reset();
+        if (waiting) return;
+        rendered = xaml::Media::CompositionTarget::Rendered(winrt::auto_revoke,
+            guarded("waiting for a window's first frame", [weak = weak_from_this(), peer = winrt::make_weak(window)](auto const &, auto const &) {
+                auto startup = weak.lock();
+                auto window = peer.get();
+                if (!startup || !startup->waiting || !window) return;
+                auto grid = root(window);
+                // Rendered is shared across windows. This window's XAML root must have been laid out.
+                if (!grid.IsLoaded() || grid.ActualWidth() <= 0 || grid.ActualHeight() <= 0) return;
+                startup->preparedSize = window.AppWindow().ClientSize();
+                startup->cancel();
+                startup->showIfRequested(window);
+            }));
+        waiting = true;
+        try {
+            root(window).InvalidateArrange();
+        } catch (...) {
+            cancel();
+            throw;
         }
+    }
+
+    void WindowStartup::showIfRequested(xaml::Window const &window) {
+        if (!showRequested || !preparedSize) return;
+        auto activation = *showRequested;
+        windowStartups.erase(reinterpret_cast<HWND>(window.AppWindow().Id().Value));
+        showWindow(window, activation);
     }
 
     void requestWindowShow(xaml::Window const &window, bool activate) {
         auto hwnd = reinterpret_cast<HWND>(window.AppWindow().Id().Value);
-        auto grid = root(window);
-        if (grid.IsLoaded() && grid.ActualWidth() > 0 && grid.ActualHeight() > 0) {
-            showWindow(window, activate);
-            return;
-        }
         if (auto found = windowStartups.find(hwnd); found != windowStartups.end()) {
             auto startup = found->second;
-            try {
-                startup->start(activate);
-                return;
-            } catch (...) {
-                report("preparing a window's first frame");
-                startup->cancel();
-                windowStartups.erase(hwnd);
-            }
+            startup->showRequested = startup->showRequested.value_or(false) || activate;
+            if (startup->preparedSize == window.AppWindow().ClientSize()) startup->showIfRequested(window);
+            else startup->prepare(window);
+            return;
         }
         showWindow(window, activate);
     }
@@ -601,7 +574,7 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_window_make(int64_t number, bo
             }
             releaseOwned(hwnd);
         }));
-        windowStartups.emplace(hwnd, std::make_shared<WindowStartup>(window));
+        windowStartups.emplace(hwnd, std::make_shared<WindowStartup>());
         return detach(window);
     } catch (...) {
         report("making a window");
@@ -619,9 +592,14 @@ extern "C" void swiftomniui_winui_window_set_title(SwiftOmniUIObjectRef handle, 
 
 extern "C" void swiftomniui_winui_window_set_content(SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef content) {
     try {
-        auto grid = root(borrow<xaml::Window>(handle));
-        standInRow(grid, 3, content);
+        auto window = borrow<xaml::Window>(handle);
+        auto grid = root(window);
+        auto changed = standInRow(grid, 3, content);
         setAcrylicContentRoot(grid, content ? as<xaml::FrameworkElement>(content) : xaml::FrameworkElement{nullptr});
+        if (changed) {
+            auto hwnd = reinterpret_cast<HWND>(window.AppWindow().Id().Value);
+            if (auto startup = windowStartups.find(hwnd); startup != windowStartups.end()) startup->second->prepare(window);
+        }
     } catch (...) {
         report("filling a window");
     }
@@ -1011,7 +989,7 @@ extern "C" void swiftomniui_winui_window_set_shown(SwiftOmniUIObjectRef handle, 
         }
         auto app = window.AppWindow();
         auto hwnd = reinterpret_cast<HWND>(app.Id().Value);
-        if (auto found = windowStartups.find(hwnd); found != windowStartups.end()) found->second->cancel();
+        if (auto startup = windowStartups.find(hwnd); startup != windowStartups.end()) startup->second->showRequested.reset();
         if (app.IsVisible()) app.Hide();
     } catch (...) {
         report("showing or hiding a window");

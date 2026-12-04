@@ -152,6 +152,58 @@ final class WinUIWindowLayoutTests: XCTestCase {
         }
     }
 
+    func testFirstShowWaitsAgainAfterThePendingWindowIsHidden() {
+        onUIThread {
+            let window = WinUIWindow()
+            defer { window.close() }
+            let page = WindowLayoutProbe()
+            @MainActor func isVisible() -> Bool {
+                var frame = [Double](repeating: 0, count: 13)
+                swiftomniui_winui_window_frame(window.handle, &frame)
+                return frame[12] == 1
+            }
+
+            window.show(page)
+            swiftomniui_winui_window_activate(window.handle)
+            XCTAssertFalse(isVisible(), "a second request does not reveal an unfinished first frame")
+            window.setHidden(true)
+            WinUITestHost.pump()
+            XCTAssertFalse(isVisible(), "the cancelled first frame does not reveal the window")
+
+            window.setHidden(false)
+            for _ in 0..<50 where !isVisible() { WinUITestHost.pump(0.02) }
+            XCTAssertTrue(isVisible(), "a frame completed while hidden still allows the window to show")
+            XCTAssertGreaterThan(page.arrangements, 0)
+        }
+    }
+
+    func testFirstShowWaitsForReplacementContentAndSize() {
+        onUIThread {
+            let window = WinUIWindow()
+            defer { window.close() }
+            let before = WindowLayoutProbe()
+            let after = WindowLayoutProbe()
+            window.setHidden(true)
+            window.show(before)
+            for _ in 0..<50 where before.arrangements == 0 { WinUITestHost.pump(0.02) }
+            XCTAssertGreaterThan(before.arrangements, 0, "a window can prepare a frame before first show")
+
+            window.show(after)
+            window.request(WindowFrame(width: 540, height: 430))
+            window.setHidden(false)
+            @MainActor func isVisible() -> Bool {
+                var frame = [Double](repeating: 0, count: 13)
+                swiftomniui_winui_window_frame(window.handle, &frame)
+                return frame[12] == 1
+            }
+            XCTAssertFalse(isVisible(), "the old hidden frame cannot reveal replacement content")
+            for _ in 0..<50 where !isVisible() { WinUITestHost.pump(0.02) }
+            XCTAssertTrue(isVisible())
+            XCTAssertGreaterThan(after.arrangements, 0)
+            XCTAssertEqual(window.contentSize.width, 540, accuracy: 2)
+        }
+    }
+
     func testFirstAllocationIncludesTheDeclaredChromeBeforeActivation() {
         onUIThread {
             let window = WinUIWindow()

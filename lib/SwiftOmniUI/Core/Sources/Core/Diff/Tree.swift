@@ -50,6 +50,15 @@ final class RenderedNode {
     /// The live ownership path used to reach a state's readers without walking
     /// unrelated mounted rows, pages or windows.
     weak var parent: RenderedNode?
+
+    /// The dirty epoch whose marking pass last reached this node up its parent
+    /// chain. A clean walk visits a node only while this still names the current
+    /// walk's epoch; an unchanged subtree then carries on one integer compare
+    /// instead of membership in a set rebuilt from every affected path each frame.
+    /// Writes mark it at the renderer's epoch; the walk advances the epoch so the
+    /// marks it consumed expire without a sweep. `0` means never marked.
+    /// Design: docs/design/core/incremental-invalidation.md
+    var dirtyEpoch = 0
     /// Who this element is. Fixed for as long as it stays in the tree.
     let id: ElementId
 

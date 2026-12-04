@@ -37,6 +37,7 @@ namespace {
     struct HostedViewport : controls::PanelT<HostedViewport> {
         xaml::FrameworkElement control;
         xaml::Thickness outsets{};
+        Size lastArranged{0, 0};
         controls::Grid sharp{nullptr};
         controls::Border surface{nullptr};
         ViewportAcrylic material;
@@ -63,10 +64,26 @@ namespace {
             });
             registerAcrylicScroller(control);
         }
-        Size MeasureOverride(Size) { return {0, 0}; }
+        Size MeasureOverride(Size available) {
+            const float baseW = lastArranged.Width > 0 ? lastArranged.Width
+                : (std::isfinite(available.Width) ? available.Width : 0.0f);
+            const float baseH = lastArranged.Height > 0 ? lastArranged.Height
+                : (std::isfinite(available.Height) ? available.Height : 0.0f);
+            if (baseW > 0 && baseH > 0) {
+                const Size room{
+                    static_cast<float>(std::max(0.0, static_cast<double>(baseW) + outsets.Left + outsets.Right)),
+                    static_cast<float>(std::max(0.0, static_cast<double>(baseH) + outsets.Top + outsets.Bottom))};
+                for (auto const &child : Children()) {
+                    child.Measure(room);
+                }
+            }
+            return {0, 0};
+        }
         Size ArrangeOverride(Size final) {
-            const Size room{static_cast<float>(final.Width + outsets.Left + outsets.Right),
-                            static_cast<float>(final.Height + outsets.Top + outsets.Bottom)};
+            lastArranged = final;
+            const Size room{
+                static_cast<float>(std::max(0.0, static_cast<double>(final.Width) + outsets.Left + outsets.Right)),
+                static_cast<float>(std::max(0.0, static_cast<double>(final.Height) + outsets.Top + outsets.Bottom))};
             const Rect frame{static_cast<float>(-outsets.Left), static_cast<float>(-outsets.Top), room.Width, room.Height};
             for (auto const &child : Children()) {
                 child.Measure(room);
@@ -136,20 +153,20 @@ namespace {
     // tab/sidebar/navigation swaps), BOTH VisualTreeHelper::GetParent and
     // FrameworkElement::Parent return nullptr even while oldPanel.Children()
     // still owns the element and throws 0x800f1000 on reuse/recycling.
-    std::unordered_map<::IUnknown *, winrt::weak_ref<controls::Panel>> &childPanelOwners() {
-        static std::unordered_map<::IUnknown *, winrt::weak_ref<controls::Panel>> owners;
+    std::unordered_map<void *, winrt::weak_ref<controls::Panel>> &childPanelOwners() {
+        static std::unordered_map<void *, winrt::weak_ref<controls::Panel>> owners;
         return owners;
     }
 
     void recordChildPanelOwner(controls::Panel const &owner, xaml::UIElement const &child) {
         if (!owner || !child) return;
-        childPanelOwners()[child.as<::IUnknown>().get()] = winrt::make_weak(owner);
+        childPanelOwners()[winrt::get_abi(child)] = winrt::make_weak(owner);
     }
 
     void clearChildPanelOwner(xaml::UIElement const &child, controls::Panel const &expectedOwner = nullptr) {
         if (!child) return;
         auto &owners = childPanelOwners();
-        auto found = owners.find(child.as<::IUnknown>().get());
+        auto found = owners.find(winrt::get_abi(child));
         if (found == owners.end()) return;
         if (!expectedOwner) {
             owners.erase(found);
@@ -159,20 +176,24 @@ namespace {
         if (!existing || existing == expectedOwner) owners.erase(found);
     }
 
-    void detachFromTrackedPanel(xaml::UIElement const &child, controls::Panel const &exceptTarget = nullptr) {
-        if (!child) return;
+    bool detachFromTrackedPanel(xaml::UIElement const &child, controls::Panel const &exceptTarget = nullptr) {
+        if (!child) return false;
         auto &owners = childPanelOwners();
-        auto found = owners.find(child.as<::IUnknown>().get());
-        if (found == owners.end()) return;
+        auto found = owners.find(winrt::get_abi(child));
+        if (found == owners.end()) return false;
         auto oldPanel = found->second.get();
         if (!oldPanel) {
             owners.erase(found);
-            return;
+            return false;
         }
-        if (exceptTarget && oldPanel == exceptTarget) return;
+        if (exceptTarget && oldPanel == exceptTarget) return false;
         owners.erase(found);
         uint32_t index;
-        if (oldPanel.Children().IndexOf(child, index)) oldPanel.Children().RemoveAt(index);
+        if (oldPanel.Children().IndexOf(child, index)) {
+            oldPanel.Children().RemoveAt(index);
+            return true;
+        }
+        return false;
     }
 
     void detachFromAnyParent(xaml::UIElement const &child) {
@@ -194,7 +215,7 @@ namespace {
     // null. Check our weak panel-owner table first, then logical/visual parents.
     void detachFromForeignPanel(controls::Panel const &target, xaml::UIElement const &child) {
         if (!child) return;
-        detachFromTrackedPanel(child, target);
+        if (detachFromTrackedPanel(child, target)) return;
         if (auto fe = child.try_as<xaml::FrameworkElement>()) {
             if (auto logicalParent = fe.Parent(); logicalParent && logicalParent != target) {
                 detachFromOwner(logicalParent, child);

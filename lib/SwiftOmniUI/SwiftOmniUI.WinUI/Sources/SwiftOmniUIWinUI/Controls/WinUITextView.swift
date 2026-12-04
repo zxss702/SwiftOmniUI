@@ -10,7 +10,9 @@ import CSwiftOmniUIWinUI
 @MainActor
 class WinUITextView: WinUIView {
     override func measure(width: Double?, height: Double?) -> LayoutSize {
-        if !isAttached { ensureLoadedSubscribed() }
+        if !isAttached && (look.size == nil || refreshesAttachedInlineMeasurements) {
+            ensureLoadedSubscribed()
+        }
         var measured = super.measure(width: width, height: height)
         if measured.width == 0 {
             let whitespace = swiftomniui_winui_text_whitespace_width(handle)
@@ -123,6 +125,17 @@ class WinUITextView: WinUIView {
         requestTextLayout()
     }
 
+    private(set) var needsRecycleReset = false
+
+    private static let fontProps: Set<Prop> = [
+        FontElementContract.fontSize.token,
+        FontElementContract.fontAttributes.token,
+        FontElementContract.fontFamily.token,
+        FontElementContract.fontTextStyle.token,
+        FontElementContract.fontWeight.token,
+        FontElementContract.fontDesign.token,
+    ]
+
     override func prepareForRecycle() {
         onTextLayout = nil
         textLayoutPending = false
@@ -133,17 +146,34 @@ class WinUITextView: WinUIView {
         loadedMeasurePending = false
         measuredAttachmentGeneration = -1
         bound = nil
-        setSelectable(false)
-        setLines(breaking: .wordWrap, maximum: nil)
-        setAlignment(horizontal: .start)
-        setDecorations([])
-        setLineHeight(nil)
-        setLineSpacing(0)
-        setLetterSpacing(0)
-        setTextFont(TextLook())
-        setForeground(nil)
-        setPadding(nil)
+        needsRecycleReset = true
         super.prepareForRecycle()
+    }
+
+    /// Resets only the native text properties not written by the reclaiming
+    /// element, avoiding redundant COM round-trips when scrolling homogeneous
+    /// rows (e.g. Diff View / chat lists) with identical font, spacing, and padding.
+    func finishReclaim(applied: Set<Prop>, hasRuns: Bool) {
+        guard needsRecycleReset else { return }
+        needsRecycleReset = false
+        if !applied.contains(TextContract.selectable.token) { setSelectable(false) }
+        if !applied.contains(TextContract.lineBreak.token),
+           !applied.contains(TextContract.lineLimit.token) {
+            setLines(breaking: .wordWrap, maximum: nil)
+        }
+        if !applied.contains(TextAlignmentElementContract.multilineTextAlignment.token),
+           !applied.contains(ViewContract.horizontalContentAlignment.token) {
+            setAlignment(horizontal: .start)
+        }
+        if !applied.contains(DecorableTextElementContract.textDecorations.token) {
+            setDecorations([])
+        }
+        if !applied.contains(LineHeightElementContract.lineHeight.token) { setLineHeight(nil) }
+        if !applied.contains(LineHeightElementContract.lineSpacing.token) { setLineSpacing(0) }
+        if !applied.contains(TextStyleElementContract.characterSpacing.token) { setLetterSpacing(0) }
+        if applied.isDisjoint(with: Self.fontProps) { setTextFont(TextLook()) }
+        if !applied.contains(TextStyleElementContract.foregroundStyle.token) { setForeground(nil) }
+        if !applied.contains(PaddingElementContract.contentPadding.token) { setPadding(nil) }
     }
 
     func prepareTextLayout() {

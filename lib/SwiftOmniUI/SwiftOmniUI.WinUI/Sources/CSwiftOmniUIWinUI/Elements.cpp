@@ -81,14 +81,22 @@ extern "C" double swiftomniui_winui_track_minimum_height(SwiftOmniUIObjectRef ha
     try {
         auto element = as<xaml::FrameworkElement>(handle);
         if (auto minimum = element.MinHeight(); std::isfinite(minimum) && minimum > 0) return minimum;
-        auto key = winrt::box_value(slider ? L"SliderHorizontalHeight" : L"ProgressBarMinHeight");
+        static auto sliderKey = winrt::box_value(L"SliderHorizontalHeight");
+        static auto progressKey = winrt::box_value(L"ProgressBarMinHeight");
+        auto const &key = slider ? sliderKey : progressKey;
         auto read = [&](xaml::ResourceDictionary const &resources) {
             return resources && resources.HasKey(key) ? winrt::unbox_value_or<double>(resources.Lookup(key), 0) : 0.0;
         };
         if (auto local = read(element.Resources()); std::isfinite(local) && local > 0) return local;
-        if (auto application = xaml::Application::Current()) {
-            if (auto themed = read(application.Resources()); std::isfinite(themed) && themed > 0) return themed;
+        static double cachedThemed[2] = {-1.0, -1.0};
+        int const slot = slider ? 0 : 1;
+        if (cachedThemed[slot] < 0) {
+            if (auto application = xaml::Application::Current()) {
+                auto themed = read(application.Resources());
+                cachedThemed[slot] = (std::isfinite(themed) && themed > 0) ? themed : 0.0;
+            }
         }
+        if (cachedThemed[slot] > 0) return cachedThemed[slot];
     } catch (...) {
         report("reading the native track minimum height");
     }

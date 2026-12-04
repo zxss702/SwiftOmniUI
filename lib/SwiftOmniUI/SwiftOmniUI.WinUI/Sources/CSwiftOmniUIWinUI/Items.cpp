@@ -132,7 +132,7 @@ namespace {
         void dress(controls::ItemContainer const &container, int32_t kind) {
             bool interactive = kind == 0 && (selectionMode != 0 || invokable);
             auto resources = container.Resources();
-            auto clear = xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0});
+            auto clear = solidBrush(0);
             for (auto key : {L"ItemContainerPointerOverBackground", L"ItemContainerPressedBackground",
                              L"ItemContainerPointerOverBorderBrush", L"ItemContainerPressedBorderBrush"}) {
                 auto name = winrt::box_value(key);
@@ -351,11 +351,13 @@ extern "C" void swiftomniui_winui_items_set_choice(
                 mode == 2 ? controls::ItemsViewSelectionMode::Multiple
                     : mode == 1 ? controls::ItemsViewSelectionMode::Single : controls::ItemsViewSelectionMode::None);
             list.IsItemInvokedEnabled(invokable);
-            for (uint32_t place = 0; place < cells->source.Size(); ++place) {
-                auto want = wanted.count(identity(cells->source.GetAt(place))) > 0;
-                auto index = static_cast<int32_t>(place);
-                if (want != list.IsSelected(index)) {
-                    if (want) list.Select(index); else list.Deselect(index);
+            if (!wanted.empty() || list.SelectedItems().Size() > 0) {
+                for (uint32_t place = 0; place < cells->source.Size(); ++place) {
+                    auto want = wanted.count(identity(cells->source.GetAt(place))) > 0;
+                    auto index = static_cast<int32_t>(place);
+                    if (want != list.IsSelected(index)) {
+                        if (want) list.Select(index); else list.Deselect(index);
+                    }
                 }
             }
             cells->choosing = false;

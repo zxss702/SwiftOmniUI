@@ -138,10 +138,11 @@ namespace {
             // The measurement adapter keeps an unspaced line box separately
             // when it applies additive spacing. Read the live native advance,
             // not the adapter's requested (possibly inactive) multiline value.
-            auto base = border.Resources().TryLookup(winrt::box_value(L"SwiftOmniUITextSingleLineHeight"));
-            auto unspaced = base ? winrt::unbox_value<double>(base) : advance;
+            auto single = wordsSingleLineHeight(reinterpret_cast<SwiftOmniUIObjectRef>(winrt::get_abi(object)));
+            bool const hasSingle = single >= 0;
+            auto unspaced = hasSingle ? single : advance;
             if (what == "nativeLineHeightMultiple") return number((unspaced > 0 ? unspaced : natural) / natural);
-            return number(base && advance > 0 ? advance - (unspaced > 0 ? unspaced : natural) : 0);
+            return number(hasSingle && advance > 0 ? advance - (unspaced > 0 ? unspaced : natural) : 0);
         }
         if (what == "fontSize") return number(text ? text.FontSize() : control.FontSize());
         if (what == "fontWeight") return number(text ? text.FontWeight().Weight : control.FontWeight().Weight);

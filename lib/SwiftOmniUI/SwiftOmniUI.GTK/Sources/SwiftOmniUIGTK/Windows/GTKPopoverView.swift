@@ -40,7 +40,7 @@ final class GTKPopoverView: GTKSingleChildView {
 
     isolated deinit {
         stopWaiting()
-        if gtk_widget_get_parent(popover) != nil { gtk_widget_unparent(popover) }
+        GTKPanel.setPopoverParent(popover, to: nil)
         gtk_popover_set_child(popover.of(GtkPopover.self), nil)
         g_object_unref(popover)
     }
@@ -61,11 +61,7 @@ final class GTKPopoverView: GTKSingleChildView {
     private func show() {
         guard let anchor = anchor() else { return }
         stopWaiting()
-        let parent = gtk_widget_get_parent(popover)
-        if parent != anchor.widget {
-            if parent != nil { gtk_widget_unparent(popover) }
-            gtk_widget_set_parent(popover, anchor.widget)
-        }
+        GTKPanel.setPopoverParent(popover, to: anchor.widget)
         gtk_popover_set_position(popover.of(GtkPopover.self), Self.position(edge))
         guard gtk_widget_get_mapped(anchor.widget) != 0, gtk_widget_get_root(anchor.widget) != nil else {
             g_object_ref(anchor.widget)
@@ -129,6 +125,6 @@ final class GTKPopoverView: GTKSingleChildView {
         anchor = { nil }
         isOpen = false
         hide()
-        if gtk_widget_get_parent(popover) != nil { gtk_widget_unparent(popover) }
+        GTKPanel.setPopoverParent(popover, to: nil)
     }
 }

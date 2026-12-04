@@ -344,26 +344,21 @@ class WinUILayoutView: WinUIView {
         }
     }
 
-    /// Recursively collects the real native views contributed by `proposed`
-    /// in exact back-to-front drawing order, lifting children out of any
-    /// flattened (`isLayoutOnly`) pure layout containers.
-    private func flattenedNativeViews(from proposed: [WinUIView], owner: WinUILayoutView? = nil) -> [WinUIView] {
-        let nativeOwner = owner ?? self
-        var result: [WinUIView] = []
-        result.reserveCapacity(proposed.count)
+    /// Collects real native views directly in drawing order, lifting children
+    /// of layout-only containers into the same native host.
+    private func collectNativeViews(from proposed: [WinUIView], owner: WinUILayoutView, into result: inout [WinUIView]) {
         for view in proposed {
             guard !view.isDetached, !view.isPooled else { continue }
             guard allowsNativeSafeBars || view.nativeSafeBarOwner == nil else { continue }
             if !view.isLayoutOnly {
-                if let host = view.nearestNativeHost, host !== nativeOwner, !host.isDetached, !host.isPooled {
+                if let host = view.nearestNativeHost, host !== owner, !host.isDetached, !host.isPooled {
                     continue
                 }
                 result.append(view)
             } else if let layout = view as? WinUILayoutView {
-                result.append(contentsOf: layout.flattenedNativeViews(from: layout.heldViews(), owner: nativeOwner))
+                layout.collectNativeViews(from: layout.heldViews(), owner: owner, into: &result)
             }
         }
-        return result
     }
 
     /// Holds the views this layout shows now.
@@ -379,7 +374,11 @@ class WinUILayoutView: WinUIView {
     var allowsNativeSafeBars = false
 
     func setChildren(_ proposed: [WinUIView]) {
-        let views = isLayoutOnly ? [] : flattenedNativeViews(from: proposed)
+        var views: [WinUIView] = []
+        if !isLayoutOnly {
+            views.reserveCapacity(proposed.count)
+            collectNativeViews(from: proposed, owner: self, into: &views)
+        }
         let childrenChanged = views.count != attachedChildren.count || !zip(views, attachedChildren).allSatisfy({ $0 === $1 })
         let needsNativeSync = hasDetachedRecycledChild
         // Compare before deferring: an unchanged proposal completes no work,

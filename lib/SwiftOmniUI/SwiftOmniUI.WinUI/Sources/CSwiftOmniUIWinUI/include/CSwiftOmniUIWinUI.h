@@ -1199,8 +1199,9 @@ void swiftomniui_winui_tabs_set(SwiftOmniUIObjectRef tabs, char const *const *ti
 void swiftomniui_winui_tabs_choose_as_user(SwiftOmniUIObjectRef tabs, int32_t index);
 
 /// A group of the environment's facts, in UTF-8, each ended by the unit separator (0x1F); the display's are the
-/// screen `window` stands on. Answers the length the facts need, their end not counted.
-int32_t swiftomniui_winui_facts(SwiftOmniUIFacts kind, SwiftOmniUIObjectRef window, char *utf8, int32_t capacity);
+/// screen `window` stands on. The bytes are borrowed for the synchronous `receive` call only.
+void swiftomniui_winui_facts(SwiftOmniUIFacts kind, SwiftOmniUIObjectRef window, void *context,
+                            void (*receive)(void *context, char const *utf8, size_t length));
 
 /// Watches the theme, the power and the network, `environmentChanged` called in the UI thread's turn after each
 /// change; once.

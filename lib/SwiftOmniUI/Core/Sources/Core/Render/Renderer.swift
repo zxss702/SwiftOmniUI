@@ -23,6 +23,15 @@ public final class Renderer: @unchecked Sendable {
     /// `guarded`: a write may come from any thread.
     private var changed: Set<ObjectIdentifier> = []
 
+    /// The dirty-marking epoch. A write marks every ancestor path above each of
+    /// its live readers with this value; the clean walk reads a node as dirty
+    /// only while its `dirtyEpoch` still equals the epoch it walked under. The
+    /// walk advances the epoch under `guarded`, so the marks it consumed expire
+    /// without a sweep and the next writes land on the new value. Starts at 1:
+    /// `0` means a node has never been marked.
+    /// Design: docs/design/core/incremental-invalidation.md
+    var epoch = 1
+
     /// What each changed state is called, for `debugInfo()` and an inspector.
     private var names: [ObjectIdentifier: String] = [:]
 
@@ -200,6 +209,7 @@ public final class Renderer: @unchecked Sendable {
         guarded.withLock {
             dirty = true
             textPreferencesChanged.insert(box.preferenceIdentity)
+            markReadersDirty(box.preferenceIdentity)
         }
         UIThreadExecutor.shared.askForTurn()
     }
@@ -208,6 +218,7 @@ public final class Renderer: @unchecked Sendable {
         guarded.withLock {
             dirty = true
             textPreferencesChanged.insert(box.identity)
+            markReadersDirty(box.identity)
         }
         UIThreadExecutor.shared.askForTurn()
     }
@@ -244,6 +255,11 @@ public final class Renderer: @unchecked Sendable {
 
             dirty = true
             changed.insert(id)
+
+            // Mark the paths to this state's live readers now, at the current
+            // epoch, so the clean walk reaches them with an integer compare
+            // instead of rebuilding the affected set from each reader's chain.
+            markReadersDirty(id)
 
             // Native size reports can arrive after an animated state write but
             // before its render. They settle geometry; they must not replace
@@ -360,23 +376,32 @@ public final class Renderer: @unchecked Sendable {
         }
     }
 
-    /// The ownership paths to the changed readers; no search through the tree
-    /// or through every registered state is needed for a viewport report.
-    func affectedNodes(reading states: Set<ObjectIdentifier>) -> Set<ObjectIdentifier> {
-        let nodes: [RenderedNode] = guarded.withLock {
-            states.flatMap { state -> [RenderedNode] in
-                guard let entries = readingNodes[state] else { return [] }
-                return entries.values.compactMap { $0.node }
-            }
-        }
-        var affected: Set<ObjectIdentifier> = []
-        for node in nodes {
+    /// Marks every ancestor path above each live reader of `state` as dirty for
+    /// the current epoch, climbing up from each reader until it reaches a node
+    /// already marked this epoch - so the cost is the union of the changed paths,
+    /// not readers x depth, and it repeats nothing. Called with `guarded` held.
+    /// Design: docs/design/core/incremental-invalidation.md
+    func markReadersDirty(_ state: ObjectIdentifier) {
+        guard let entries = readingNodes[state] else { return }
+        for entry in entries.values {
+            guard let node = entry.node else { continue }
             var next: RenderedNode? = node
-            while let current = next, affected.insert(ObjectIdentifier(current)).inserted {
+            while let current = next, current.dirtyEpoch != epoch {
+                current.dirtyEpoch = epoch
                 next = current.parent
             }
         }
-        return affected
+    }
+
+    /// Starts a clean walk: hands back the epoch under which this render's causes
+    /// were marked, then advances it so any later write - the handlers the walk
+    /// fires included - marks the next one. Behind `guarded`.
+    func beginWalk() -> Int {
+        guarded.withLock {
+            let walked = epoch
+            epoch &+= 1
+            return walked
+        }
     }
 
     /// What the next render will act on - for tests driving a differ of their own.

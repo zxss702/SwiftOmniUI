@@ -282,9 +282,10 @@ final class WinUIRendererTests: XCTestCase {
     func testThePageReadsWindowsAndItsTheme() {
         onUIThread {
             let host = WinUIRenderer.running { EnvironmentPage() }
-            var bytes = [CChar](repeating: 0, count: 8)
-            _ = swiftomniui_winui_facts(SwiftOmniUIFactsTheme, nil, &bytes, 8)
-            let dark = bytes[0] == 0x31
+            var dark = false
+            swiftomniui_winui_facts(SwiftOmniUIFactsTheme, nil, &dark) { context, utf8, length in
+                context!.assumingMemoryBound(to: Bool.self).pointee = length > 0 && utf8?.pointee == 0x31
+            }
 
             XCTAssertEqual(host.views(WinUILabelView.self).map(\.text), ["Windows desktop", dark ? "dark" : "light"])
         }

@@ -4,7 +4,7 @@
 import HelloWorldUI
 import SwiftOmniUIWeb
 
-// Register the application module, then show it in the page; the browser
-// calls it from then on.
-swiftomniui_app_register()
+// Register the application, then show it in the page; the browser calls it from
+// then on.
+HelloWorldApp.main()
 SwiftOmniUIWeb.run(name: "HelloWorld")

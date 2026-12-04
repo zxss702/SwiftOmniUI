@@ -129,7 +129,7 @@
         entries[Realized.nodeType] = Entry(
             make: make,
             apply: { view, changed, read, carried in
-                guard let made = view as? Made else { return [] }
+                guard !changed.isEmpty, let made = view as? Made else { return [] }
 
                 var applied: Set<Prop> = []
 
@@ -142,7 +142,9 @@
 
                 for whole in wholes where !whole.keys.isDisjoint(with: changed) {
                     whole.apply(made, values)
-                    applied.formUnion(whole.keys.intersection(changed))
+                    for key in whole.keys where changed.contains(key) {
+                        applied.insert(key)
+                    }
                 }
 
                 return applied

@@ -89,35 +89,6 @@ namespace {
     uint64_t fontProbes = 0;
     uint64_t spacingProbes = 0;
 
-    using SpacingDecisions = winrt::Windows::Foundation::Collections::IMap<double, double>;
-    constexpr wchar_t spacingDecisionsKey[] = L"SwiftOmniUITextSpacingDecisions";
-
-    SpacingDecisions spacingDecisions(controls::Border const &border, controls::TextBlock const &block) {
-        auto resources = border.Resources();
-        auto key = winrt::box_value(spacingDecisionsKey);
-        if (resources.HasKey(key)) return resources.Lookup(key).as<SpacingDecisions>();
-        auto decisions = winrt::single_threaded_map<double, double>();
-        resources.Insert(key, decisions);
-        // Observe inherited typography too. These handlers retain only the
-        // small map, never the label. MaxLines/LineHeight are deliberately not
-        // observed: our first-line probe temporarily changes them. Their
-        // public setters explicitly discard these decisions instead.
-        for (auto const &property : {
-            controls::TextBlock::TextProperty(), controls::TextBlock::FontFamilyProperty(),
-            controls::TextBlock::FontSizeProperty(), controls::TextBlock::FontWeightProperty(),
-            controls::TextBlock::FontStyleProperty(), controls::TextBlock::FontStretchProperty(),
-            controls::TextBlock::CharacterSpacingProperty(), controls::TextBlock::TextWrappingProperty(),
-            controls::TextBlock::TextTrimmingProperty(), controls::TextBlock::TextLineBoundsProperty(),
-            controls::TextBlock::TextAlignmentProperty(), controls::TextBlock::OpticalMarginAlignmentProperty(),
-            controls::TextBlock::TextReadingOrderProperty(), controls::TextBlock::PaddingProperty(),
-            controls::TextBlock::IsTextScaleFactorEnabledProperty(),
-            xaml::FrameworkElement::LanguageProperty(), xaml::FrameworkElement::FlowDirectionProperty()}) {
-            block.RegisterPropertyChangedCallback(property, [decisions](auto const &, auto const &) { decisions.Clear(); });
-        }
-        border.Loaded([decisions](auto const &, auto const &) { decisions.Clear(); });
-        return decisions;
-    }
-
     // WinUI takes an Image/Panel's bottom edge as its inline baseline; only a
     // TextBlock/RichTextBlock can report a separate baseline and descent. Keep
     // the image in a native paragraph whose baseline comes from its margin,
@@ -353,6 +324,11 @@ extern "C" void swiftomniui_winui_set_foreground(SwiftOmniUIObjectRef handle, bo
         auto brush = has ? solidBrush(argb) : media::SolidColorBrush{nullptr};
         either(handle,
             [&](controls::TextBlock const &block) {
+                if (!wordsHasExtras(handle)) {
+                    if (has) block.Foreground(brush);
+                    else block.ClearValue(controls::TextBlock::ForegroundProperty());
+                    return;
+                }
                 auto previous = block.Foreground();
                 if (has) block.Foreground(brush);
                 else block.ClearValue(controls::TextBlock::ForegroundProperty());
@@ -493,85 +469,62 @@ extern "C" double swiftomniui_winui_text_minimum_line_height(SwiftOmniUIObjectRe
 
 extern "C" void swiftomniui_winui_text_set_spacing(SwiftOmniUIObjectRef handle, int32_t characterSpacing, double baselineAdvance, double singleLineHeight) {
     try {
-        invalidateWordsMeasurement(handle);
         auto block = labelWords(handle);
         block.CharacterSpacing(characterSpacing);
         auto baseline = std::isfinite(baselineAdvance) && baselineAdvance > 0 ? baselineAdvance : 0;
         auto single = std::isfinite(singleLineHeight) && singleLineHeight > 0 ? singleLineHeight : 0;
-        if (baseline != single || wordsUseSpacing(handle)) {
-            auto resources = borrow<controls::Border>(handle).Resources();
-            auto baselineKey = winrt::box_value(L"SwiftOmniUITextBaselineAdvance");
-            auto singleKey = winrt::box_value(L"SwiftOmniUITextSingleLineHeight");
-            if (baseline != single) {
-                // Text/font may have changed while the adapter was disabled.
-                // Do not reuse a width decision from that earlier paragraph.
-                auto decisionsKey = winrt::box_value(spacingDecisionsKey);
-                if (resources.HasKey(decisionsKey)) resources.Lookup(decisionsKey).as<SpacingDecisions>().Clear();
-                resources.Insert(baselineKey, winrt::box_value(baseline));
-                resources.Insert(singleKey, winrt::box_value(single));
-            } else {
-                // A constant line height needs no per-measure adapter.
-                if (resources.HasKey(baselineKey)) resources.Remove(baselineKey);
-                if (resources.HasKey(singleKey)) resources.Remove(singleKey);
-            }
-        }
-        wordsUseSpacing(handle, baseline != single);
+        wordsSetSpacingMetrics(handle, baseline, single);
         block.LineStackingStrategy(xaml::LineStackingStrategy::BaselineToBaseline);
         block.LineHeight(baseline);
-        syncRichWords(handle);
+        if (wordsHasExtras(handle)) syncRichWords(handle);
         borrow<controls::Border>(handle).InvalidateMeasure();
     } catch (...) { report("spacing a label's words"); }
 }
 
 void swiftomniui::invalidateWordsMeasurement(SwiftOmniUIObjectRef handle) {
-    if (!wordsUseSpacing(handle)) return;
-    auto border = as<IInspectable>(handle).try_as<controls::Border>();
-    if (!border) return;
-    auto key = winrt::box_value(spacingDecisionsKey);
-    auto resources = border.Resources();
-    if (resources.HasKey(key)) resources.Lookup(key).as<SpacingDecisions>().Clear();
+    wordsClearSpacingDecision(handle);
 }
 
 bool swiftomniui::measureWords(SwiftOmniUIObjectRef handle, winrt::Windows::Foundation::Size available) {
-    if (!wordsUseSpacing(handle)) return false;
+    double requested = 0, single = 0, decidedLineHeight = 0;
+    bool hasDecision = false;
+    if (!wordsSpacingMetrics(handle, available.Width, requested, single, hasDecision, decidedLineHeight)) return false;
     auto border = as<IInspectable>(handle).try_as<controls::Border>();
     if (!border) return false;
-    auto resources = border.Resources();
-    auto key = winrt::box_value(L"SwiftOmniUITextBaselineAdvance");
-    if (!resources.HasKey(key)) return false;
-    auto requested = winrt::unbox_value<double>(resources.Lookup(key));
     auto block = labelWords(handle);
-    auto singleKey = winrt::box_value(L"SwiftOmniUITextSingleLineHeight");
-    auto single = resources.HasKey(singleKey) ? winrt::unbox_value<double>(resources.Lookup(singleKey)) : 0;
     auto maximum = block.MaxLines();
     auto height = requested;
     bool measuredUnbounded = false;
-    SpacingDecisions decisions{nullptr};
-    if (requested != single && maximum != 1) decisions = spacingDecisions(border, block);
-    if (decisions && decisions.HasKey(available.Width)) {
-        height = decisions.Lookup(available.Width);
-    } else if (decisions) {
-        ++spacingProbes;
-        // Measure the first-line height once per paragraph (keyed at -1.0 in
-        // decisions so any typography/text invalidation clears it automatically).
-        // Subsequent resize widths need only ONE unbounded Measure with
-        // LineHeight = requested and zero MaxLines mutations.
-        auto probe = available;
-        probe.Height = INFINITY;
-        if (block.LineHeight() != requested) block.LineHeight(requested);
-        if (auto rich = richWords(handle); rich && (rich.LineHeight() != requested || rich.MaxLines() != maximum))
-            syncRichWords(handle);
-        double firstLineH = 0;
-        if (decisions.HasKey(-1.0)) {
-            firstLineH = decisions.Lookup(-1.0);
-            border.Measure(probe);
-            auto full = border.DesiredSize().Height;
-            // In BaselineToBaseline mode, any 2+ line paragraph is at least
-            // firstLineH + requested tall. Only borderline heights below that
-            // threshold need the exact MaxLines(1) probe at this width.
-            if (full >= firstLineH + requested * 0.75) {
-                measuredUnbounded = true;
+    if (maximum == 1) {
+        height = single;
+    } else if (requested != single) {
+        if (hasDecision) {
+            height = decidedLineHeight;
+        } else {
+            ++spacingProbes;
+            auto probe = available;
+            probe.Height = INFINITY;
+            if (!wordsHasExtras(handle) && single > 0) {
+                // Most code/UI lines are single-line: measure once at `single`.
+                // If it fits on one line, we keep this exact measurement with
+                // zero MaxLines mutations and zero second Measure calls.
+                if (block.LineHeight() != single) block.LineHeight(single);
+                border.Measure(probe);
+                auto padding = block.Padding();
+                auto full = border.DesiredSize().Height;
+                if (full < single + padding.Top + padding.Bottom + single * 0.5) {
+                    height = single;
+                    measuredUnbounded = true;
+                } else {
+                    height = requested;
+                    measuredUnbounded = false;
+                }
             } else {
+                if (block.LineHeight() != requested) block.LineHeight(requested);
+                if (auto rich = richWords(handle); rich && (rich.LineHeight() != requested || rich.MaxLines() != maximum))
+                    syncRichWords(handle);
+                border.Measure(probe);
+                auto full = border.DesiredSize().Height;
                 try {
                     block.MaxLines(1);
                     syncRichWords(handle);
@@ -584,40 +537,18 @@ bool swiftomniui::measureWords(SwiftOmniUIObjectRef handle, winrt::Windows::Foun
                 }
                 block.MaxLines(maximum);
             }
-        } else {
-            border.Measure(probe);
-            auto full = border.DesiredSize().Height;
-            try {
-                block.MaxLines(1);
-                syncRichWords(handle);
-                border.Measure(probe);
-                firstLineH = border.DesiredSize().Height;
-                if (full <= firstLineH) height = single;
-            } catch (...) {
-                block.MaxLines(maximum);
-                syncRichWords(handle);
-                throw;
-            }
-            block.MaxLines(maximum);
-            decisions.Insert(-1.0, firstLineH);
+            wordsRecordSpacingDecision(handle, available.Width, height);
         }
-        // Keep only a few width decisions per paragraph, independent of document length.
-        if (decisions.Size() >= 6) {
-            for (auto const &entry : decisions) {
-                if (entry.Key() >= 0.0) { decisions.Remove(entry.Key()); break; }
-            }
-        }
-        decisions.Insert(available.Width, height);
-    } else if (maximum == 1) {
-        height = single;
     }
     if (block.LineHeight() != height) {
         block.LineHeight(height);
         measuredUnbounded = false;
     }
-    if (auto rich = richWords(handle); rich && (rich.LineHeight() != height || rich.MaxLines() != maximum)) {
-        syncRichWords(handle);
-        measuredUnbounded = false;
+    if (wordsHasExtras(handle)) {
+        if (auto rich = richWords(handle); rich && (rich.LineHeight() != height || rich.MaxLines() != maximum)) {
+            syncRichWords(handle);
+            measuredUnbounded = false;
+        }
     }
     return measuredUnbounded;
 }
@@ -654,6 +585,11 @@ extern "C" void swiftomniui_winui_text_set_runs(SwiftOmniUIObjectRef handle, Swi
         } else if (!needsRich && rich) {
             auto border = borrow<controls::Border>(handle); border.Child(block); border.Tag(nullptr); rich = nullptr;
         }
+        bool anyBackground = false;
+        for (int32_t i = 0; i < count; ++i) {
+            if (runs[i].hasBackground) { anyBackground = true; break; }
+        }
+        wordsMarkExtras(handle, static_cast<bool>(rich), anyBackground);
         auto inlines = block.Inlines();
         auto highlighters = block.TextHighlighters();
         if (rich) {

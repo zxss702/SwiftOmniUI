@@ -14,6 +14,7 @@
     }
 
     private var entries: [Entry] = []
+    private var positions: [ObjectIdentifier: Int] = [:]
 
     /// No window yet.
     public init() {}
@@ -34,22 +35,39 @@
     public func update(
         root: MountedElement?, make: (MountedElement) -> Controller, close: (Controller) -> Void
     ) -> Bool {
-        let elements = root?.windows ?? []
-        for entry in entries.reversed() where !elements.contains(where: { $0 === entry.element }) {
+        update(windows: root?.windows ?? [], make: make, close: close)
+    }
+
+    /// Updates from the ordered windows when the host also needs them for its lifecycle.
+    @discardableResult
+    public func update(
+        windows elements: [MountedElement], make: (MountedElement) -> Controller, close: (Controller) -> Void
+    ) -> Bool {
+        var nextPositions: [ObjectIdentifier: Int] = [:]
+        nextPositions.reserveCapacity(elements.count)
+        for (position, element) in elements.enumerated() {
+            nextPositions[ObjectIdentifier(element)] = position
+        }
+        for entry in entries.reversed() {
+            if let element = entry.element, nextPositions[ObjectIdentifier(element)] != nil { continue }
             close(entry.controller)
         }
 
         let first = entries.isEmpty && !elements.isEmpty
         entries = elements.map { element in
-            entries.first { $0.element === element } ?? Entry(element: element, controller: make(element))
+            if let position = positions[ObjectIdentifier(element)], entries[position].element === element {
+                return entries[position]
+            }
+            return Entry(element: element, controller: make(element))
         }
+        positions = nextPositions
         return first
     }
 
     /// The controller of the window `element` stands in; nil for none.
     public func controller(of element: MountedElement) -> Controller? {
-        guard let window = element.enclosing(type: .windowScene) else { return nil }
-
-        return entries.first { $0.element === window }?.controller
+        guard let window = element.enclosing(type: .windowScene),
+              let position = positions[ObjectIdentifier(window)], entries[position].element === window else { return nil }
+        return entries[position].controller
     }
 }

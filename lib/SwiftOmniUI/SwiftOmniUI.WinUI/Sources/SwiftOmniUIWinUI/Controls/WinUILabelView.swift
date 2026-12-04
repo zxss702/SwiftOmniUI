@@ -15,7 +15,8 @@ final class WinUILabelView: WinUITextView {
     private var ownText = ""
     private var runs: [TextRun]?
     private var runsLook: TextLook?
-    private var hasEverUsedRuns = false
+    private var hasEverUsedRichText = false
+    private var hasStaleNativeText = false
 
     var minimumLineHeight: Double {
         guard runs == nil, !ownText.isEmpty else { return 0 }
@@ -29,25 +30,34 @@ final class WinUILabelView: WinUITextView {
     }
 
     override var canRecycle: Bool {
-        super.canRecycle && runs == nil && !hasEverUsedRuns && writtenBackground == nil
+        super.canRecycle && !hasEverUsedRichText && writtenBackground == nil
     }
 
     override func prepareForRecycle() {
-        let hadRuns = runs != nil || hasEverUsedRuns
+        hasStaleNativeText = hasStaleNativeText || runs != nil || !ownText.isEmpty
         ownText = ""
         runs = nil
         runsLook = nil
-        hasEverUsedRuns = false
-        setBackground(nil)
-        setVerticalAlignment(.start)
-        if hadRuns {
+        super.prepareForRecycle()
+    }
+
+    override func finishReclaim(applied: Set<Prop>, hasRuns: Bool) {
+        guard needsRecycleReset else { return }
+        if !applied.contains(VisualElementContract.background.token) { setBackground(nil) }
+        if !applied.contains(TextAlignmentElementContract.verticalTextAlignment.token),
+           !applied.contains(ViewContract.verticalContentAlignment.token) {
+            setVerticalAlignment(.start)
+        }
+        if hasStaleNativeText {
+            hasStaleNativeText = false
             super.setText("")
         }
-        super.prepareForRecycle()
+        super.finishReclaim(applied: applied, hasRuns: hasRuns)
     }
 
     override func setText(_ text: String) {
         ownText = text
+        hasStaleNativeText = false
         if runs == nil { super.setText(text) }
     }
 
@@ -78,7 +88,9 @@ final class WinUILabelView: WinUITextView {
     /// Runs of words shown in place of the label's own (`MountedElement.textRuns`), each in its own look over the
     /// label's; nil shows its own words again.
     func setRuns(_ runs: [TextRun]?) {
-        if runs != nil { hasEverUsedRuns = true }
+        if let runs, runs.contains(where: { $0.image != nil || ($0.look.baselineOffset ?? 0) != 0 }) {
+            hasEverUsedRichText = true
+        }
         invalidateCachedPlainText()
         let lookChanged = runsLook != look
         guard self.runs != runs || (runs != nil && lookChanged) else { return }
@@ -86,8 +98,14 @@ final class WinUILabelView: WinUITextView {
         self.runs = runs
         invalidateTextLayout()
         runsLook = look
+        hasStaleNativeText = false
         guard let runs else {
             super.setText(ownText)
+            invalidateMeasure()
+            return
+        }
+        if runs.isEmpty {
+            super.setText("")
             invalidateMeasure()
             return
         }
@@ -110,57 +128,95 @@ final class WinUILabelView: WinUITextView {
         }
 
         var repainted = false
-        WinUIStrings.withCStrings(runs.map(\.text)) { texts in
-            WinUIStrings.withCStrings(runs.map { $0.look.winUIFontFamily ?? "" }) { families in
-                WinUIStrings.withCStrings(runs.map { run in
-                    guard let source = run.image, source.symbol == nil else { return "" }
-                    if source.bitmap != nil { return "" }
-                    return PictureArithmetic.files(for: source.file).joined(separator: "\n")
-                }) { images in
-                    WinUIStrings.withCStrings(runs.map { $0.image?.symbol ?? "" }) { glyphs in
-                    var words = runs.indices.map { index in
-                        let run = runs[index]
-                        let look = run.look
-                        let color = look.color?.argb
-                        let background = look.background?.argb
-                        // The space between the letters in ems of the run's own size, its label's where it says none.
-                        let shown = look.over(self.look)
-                        let spacing = shown.letterSpacing(inEmsOf: shown.size ?? Self.platformFontSize)
-                        return SwiftOmniUIWordsRun(
-                            text: texts[index], color: color ?? 0, background: background ?? 0, size: look.size ?? 0,
-                            hasColor: color != nil, hasBackground: background != nil,
-                            bold: look.attributes.contains(.bold), italic: look.attributes.contains(.italic),
-                            underline: look.decorations.contains(.underline),
-                            strikethrough: look.decorations.contains(.strikethrough), family: families[index],
-                            spacing: Int32((spacing * 1000).rounded()),
-                            baseline: look.baselineOffset ?? 0, image: images[index],
-                            glyph: glyphs[index], imageRGBA: nil,
-                            imagePixelWidth: Int32(run.image?.bitmap?.pixels.width ?? 0),
-                            imagePixelHeight: Int32(run.image?.bitmap?.pixels.height ?? 0),
-                            imageWidth: run.image?.bitmap?.size.width ?? 0,
-                            imageHeight: run.image?.bitmap?.size.height ?? 0)
+        let plainTextRuns = !runs.contains { $0.image != nil || $0.look.winUIFontFamily != nil }
+        if plainTextRuns {
+            let baseLook = self.look
+            let baseSpacing = Int32((baseLook.letterSpacing(inEmsOf: baseLook.size ?? Self.platformFontSize) * 1000).rounded())
+            WinUIStrings.withCStrings(runs.map(\.text)) { texts in
+                var words: [SwiftOmniUIWordsRun] = []
+                words.reserveCapacity(runs.count)
+                for index in runs.indices {
+                    let run = runs[index]
+                    let look = run.look
+                    let color = look.color?.argb
+                    let background = look.background?.argb
+                    let spacing: Int32
+                    if look.letterSpacing == 0 && look.size == nil {
+                        spacing = baseSpacing
+                    } else {
+                        let shown = look.over(baseLook)
+                        spacing = Int32((shown.letterSpacing(inEmsOf: shown.size ?? Self.platformFontSize) * 1000).rounded())
                     }
-                    if paintOnly {
-                        repainted = swiftomniui_winui_text_recolor_runs(handle, words, Int32(words.count))
-                    }
-                    if !repainted {
-                        // Give XAML complete inline objects before it measures
-                        // the paragraph. Updating a source-less image after
-                        // insertion crosses the InlineUIContainer layout boundary.
-                        var pixels: [UInt8] = []
-                        pixels.reserveCapacity(runs.reduce(0) { $0 + ($1.image?.bitmap?.pixels.rgba.count ?? 0) })
-                        var offsets = [Int](repeating: 0, count: runs.count)
-                        for (index, run) in runs.enumerated() {
-                            offsets[index] = pixels.count
-                            if let bitmap = run.image?.bitmap { pixels.append(contentsOf: bitmap.pixels.rgba) }
+                    words.append(SwiftOmniUIWordsRun(
+                        text: texts[index], color: color ?? 0, background: background ?? 0, size: look.size ?? 0,
+                        hasColor: color != nil, hasBackground: background != nil,
+                        bold: look.attributes.contains(.bold), italic: look.attributes.contains(.italic),
+                        underline: look.decorations.contains(.underline),
+                        strikethrough: look.decorations.contains(.strikethrough), family: nil,
+                        spacing: spacing, baseline: look.baselineOffset ?? 0,
+                        image: nil, glyph: nil, imageRGBA: nil,
+                        imagePixelWidth: 0, imagePixelHeight: 0, imageWidth: 0, imageHeight: 0))
+                }
+                if paintOnly {
+                    repainted = swiftomniui_winui_text_recolor_runs(handle, words, Int32(words.count))
+                }
+                if !repainted {
+                    swiftomniui_winui_text_set_runs(handle, words, Int32(words.count))
+                }
+            }
+        } else {
+            WinUIStrings.withCStrings(runs.map(\.text)) { texts in
+                WinUIStrings.withCStrings(runs.map { $0.look.winUIFontFamily ?? "" }) { families in
+                    WinUIStrings.withCStrings(runs.map { run in
+                        guard let source = run.image, source.symbol == nil else { return "" }
+                        if source.bitmap != nil { return "" }
+                        return PictureArithmetic.files(for: source.file).joined(separator: "\n")
+                    }) { images in
+                        WinUIStrings.withCStrings(runs.map { $0.image?.symbol ?? "" }) { glyphs in
+                        var words = runs.indices.map { index in
+                            let run = runs[index]
+                            let look = run.look
+                            let color = look.color?.argb
+                            let background = look.background?.argb
+                            // The space between the letters in ems of the run's own size, its label's where it says none.
+                            let shown = look.over(self.look)
+                            let spacing = shown.letterSpacing(inEmsOf: shown.size ?? Self.platformFontSize)
+                            return SwiftOmniUIWordsRun(
+                                text: texts[index], color: color ?? 0, background: background ?? 0, size: look.size ?? 0,
+                                hasColor: color != nil, hasBackground: background != nil,
+                                bold: look.attributes.contains(.bold), italic: look.attributes.contains(.italic),
+                                underline: look.decorations.contains(.underline),
+                                strikethrough: look.decorations.contains(.strikethrough), family: families[index],
+                                spacing: Int32((spacing * 1000).rounded()),
+                                baseline: look.baselineOffset ?? 0, image: images[index],
+                                glyph: glyphs[index], imageRGBA: nil,
+                                imagePixelWidth: Int32(run.image?.bitmap?.pixels.width ?? 0),
+                                imagePixelHeight: Int32(run.image?.bitmap?.pixels.height ?? 0),
+                                imageWidth: run.image?.bitmap?.size.width ?? 0,
+                                imageHeight: run.image?.bitmap?.size.height ?? 0)
                         }
-                        pixels.withUnsafeBufferPointer { bytes in
-                            for index in words.indices where words[index].imagePixelWidth > 0 {
-                                words[index].imageRGBA = bytes.baseAddress?.advanced(by: offsets[index])
+                        if paintOnly {
+                            repainted = swiftomniui_winui_text_recolor_runs(handle, words, Int32(words.count))
+                        }
+                        if !repainted {
+                            // Give XAML complete inline objects before it measures
+                            // the paragraph. Updating a source-less image after
+                            // insertion crosses the InlineUIContainer layout boundary.
+                            var pixels: [UInt8] = []
+                            pixels.reserveCapacity(runs.reduce(0) { $0 + ($1.image?.bitmap?.pixels.rgba.count ?? 0) })
+                            var offsets = [Int](repeating: 0, count: runs.count)
+                            for (index, run) in runs.enumerated() {
+                                offsets[index] = pixels.count
+                                if let bitmap = run.image?.bitmap { pixels.append(contentsOf: bitmap.pixels.rgba) }
                             }
-                            swiftomniui_winui_text_set_runs(handle, words, Int32(words.count))
+                            pixels.withUnsafeBufferPointer { bytes in
+                                for index in words.indices where words[index].imagePixelWidth > 0 {
+                                    words[index].imageRGBA = bytes.baseAddress?.advanced(by: offsets[index])
+                                }
+                                swiftomniui_winui_text_set_runs(handle, words, Int32(words.count))
+                            }
                         }
-                    }
+                        }
                     }
                 }
             }

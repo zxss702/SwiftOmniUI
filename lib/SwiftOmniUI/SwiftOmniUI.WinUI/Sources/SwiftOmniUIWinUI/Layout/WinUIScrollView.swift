@@ -59,7 +59,7 @@ final class WinUIScrollView: WinUILayoutView {
     let document = WinUIScrollDocument()
 
     /// Holds the content in a stack where the scroller was given more than one child.
-    private let wrapper = WinUIStackView(axis: .vertical)
+    private var wrapper: WinUIStackView?
     private var wraps = false
 
     /// Where the program moved the scroller, until the scroller says it stands there.
@@ -98,7 +98,6 @@ final class WinUIScrollView: WinUILayoutView {
 
     override init() {
         super.init()
-        wrapper.spacing = 0
         movement.onFramesWanted = { [weak self] in self?.onFramesWanted?() }
         scroller.onScrolled = { [weak self] standing in
             guard let self else { return }
@@ -118,10 +117,17 @@ final class WinUIScrollView: WinUILayoutView {
 
         var changed = false
         if wraps {
-            changed = wrapper.setItems(items)
-            changed = document.setItems([WinUILayoutItem(view: wrapper)]) || changed
+            let stack = wrapper ?? {
+                let made = WinUIStackView(axis: .vertical)
+                made.spacing = 0
+                wrapper = made
+                return made
+            }()
+            changed = stack.setItems(items)
+            changed = document.setItems([WinUILayoutItem(view: stack)]) || changed
         } else {
             changed = document.setItems(items)
+            wrapper = nil
         }
         if changed { invalidateMeasurements() }
         return changed
@@ -130,7 +136,7 @@ final class WinUIScrollView: WinUILayoutView {
     override func forgetMeasurements() {
         super.forgetMeasurements()
         document.forgetMeasurements()
-        wrapper.forgetMeasurements()
+        wrapper?.forgetMeasurements()
     }
 
     /// A lazy descendant can change the document's extent without changing this
@@ -205,7 +211,7 @@ final class WinUIScrollView: WinUILayoutView {
         if document.layoutPadding != resolvedPadding {
             document.layoutPadding = resolvedPadding
             document.forgetMeasurements()
-            wrapper.forgetMeasurements()
+            wrapper?.forgetMeasurements()
         }
         document.orientation = orientation
         self.defaultAnchor = defaultAnchor.map { ($0.x, $0.y) }
@@ -289,7 +295,7 @@ final class WinUIScrollView: WinUILayoutView {
             document.layoutContextChanged()
             document.forgetMeasurements()
             if horizontalChanged {
-                wrapper.forgetMeasurements()
+                wrapper?.forgetMeasurements()
             }
         }
         if barsInsets != insets || document.padding != padding { pendingInsets = insets }

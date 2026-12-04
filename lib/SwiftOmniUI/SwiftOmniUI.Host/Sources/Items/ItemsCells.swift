@@ -45,6 +45,10 @@
     /// The entries the tree was last told to build: those within reach of the cells.
     private var built: Set<String> = []
 
+    /// O(1) index of mounted children by their manual identity, kept in sync by `childrenChanged()`.
+    private var childrenByIdentity: [String: MountedElement] = [:]
+    private var childrenIndexValid = false
+
     /// The cells of `element`, telling `runtime`.
     public init(_ element: MountedElement, in runtime: HostRuntime) {
         self.element = element
@@ -66,6 +70,7 @@
         }
         held = held.filter { positions[$0] != nil }
         built = built.filter { positions[$0] != nil }
+        childrenIndexValid = false
         return ItemsChanges(from: old, to: identities)
     }
 
@@ -112,9 +117,12 @@
         // only one the cells never asked for: a cell whose entry the tree let go
         // of - because the entries within its reach moved under it - stands empty
         // until it is built again, and nothing else would ask for it.
-        if !built.contains(identity) || item(identity) == nil { tell() }
-        let item = item(identity)
-        if holding.identity != identity || holding.shown !== item { holding.hold(identity, item) }
+        var mounted = item(identity)
+        if !built.contains(identity) || mounted == nil {
+            tell()
+            mounted = item(identity)
+        }
+        if holding.identity != identity || holding.shown !== mounted { holding.hold(identity, mounted) }
     }
 
     /// `holding` comes on screen showing the entry of `identity`: a collection shows again, without asking for it, a
@@ -135,14 +143,28 @@
     /// way, or built again after the one before was let go. Answers the cells that took another.
     @discardableResult
     public func childrenChanged() -> [any ItemsHolding] {
+        rebuildChildrenIndex()
         var changed: [any ItemsHolding] = []
-        for (identity, holding) in holders.sorted(by: { $0.key < $1.key }) where holding.identity == identity {
-            let item = item(identity)
+        for (identity, holding) in holders where holding.identity == identity {
+            let item = childrenByIdentity[identity]
             guard holding.shown !== item else { continue }
             holding.hold(identity, item)
             changed.append(holding)
         }
         return changed
+    }
+
+    private func rebuildChildrenIndex() {
+        childrenByIdentity.removeAll(keepingCapacity: true)
+        if let children = element?.children {
+            childrenByIdentity.reserveCapacity(children.count)
+            for child in children {
+                if case .manual(let id) = child.id {
+                    childrenByIdentity[id] = child
+                }
+            }
+        }
+        childrenIndexValid = true
     }
 
     /// The cell holding the entry of `identity`, where one does.
@@ -167,7 +189,14 @@
 
     /// The mounted subtree of `identity`, where there is one.
     public func item(_ identity: String) -> MountedElement? {
-        element?.children.first { $0.id == .manual(identity) }
+        if !childrenIndexValid { rebuildChildrenIndex() }
+        if let found = childrenByIdentity[identity] { return found }
+        // Fallback only if element.children was mutated without a childrenChanged() call.
+        if let count = element?.children.count, count != childrenByIdentity.count {
+            rebuildChildrenIndex()
+            return childrenByIdentity[identity]
+        }
+        return nil
     }
 
     /// The user chose `chosen` - every item chosen now - told in the order they show; what the program selects is
@@ -211,7 +240,7 @@
     /// Design: docs/design/host/items.md#within-reach
     private func tell() {
         guard let element, let runtime else { return }
-        let reach = max(8, held.count)
+        let reach = 8
         var within: [String] = []
         var end = -1
         for place in held.compactMap({ positions[$0] }).sorted() {
@@ -222,6 +251,7 @@
             end = last
         }
         built = Set(within)
+        childrenIndexValid = false
         element.send(.realizedChanged, [.strings(within)], in: runtime)
     }
 }

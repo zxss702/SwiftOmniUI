@@ -43,16 +43,12 @@ enum GTKPanel {
             widgetClass.pointee.size_allocate = { widget, width, height, _ in
                 let number = GTKPanel.number(of: widget)
                 MainActor.assumeIsolated {
-                    GTKPanel.view(number)?.allocate(width: Double(width), height: Double(height))
+                    let view = GTKPanel.view(number)
+                    view?.allocate(width: Double(width), height: Double(height))
                     GTKRenderer.shared?.runtime.frames.laidOut()
-                }
-                // A popover on a panel - a context menu - stands where the panel now stands.
-                var child = gtk_widget_get_first_child(widget)
-                while let each = child {
-                    if g_type_check_instance_is_a(each.of(GTypeInstance.self), gtk_popover_get_type()) != 0 {
-                        gtk_popover_present(each.of(GtkPopover.self))
+                    if let view {
+                        for popover in view.popovers { gtk_popover_present(popover.of(GtkPopover.self)) }
                     }
-                    child = gtk_widget_get_next_sibling(each)
                 }
             }
             widgetClass.pointee.snapshot = { widget, snapshot in
@@ -109,6 +105,20 @@ enum GTKPanel {
     /// Whether assistive technology can press `panel`.
     static func setPressable(_ panel: GTKWidget, _ pressable: Bool) {
         gtk_widget_action_set_enabled(panel, pressAction, pressable ? 1 : 0)
+    }
+
+    /// Parents a popover, recording it with a panel that presents it on allocation.
+    @MainActor static func setPopoverParent(_ popover: GTKWidget, to parent: GTKWidget?) {
+        let previous = gtk_widget_get_parent(popover)
+        guard previous != parent else { return }
+        if let previous {
+            view(number(of: previous))?.popovers.removeAll { $0 == popover }
+            gtk_widget_unparent(popover)
+        }
+        if let parent {
+            view(number(of: parent))?.popovers.append(popover)
+            gtk_widget_set_parent(popover, parent)
+        }
     }
 
     /// Whether `widget` is a panel.

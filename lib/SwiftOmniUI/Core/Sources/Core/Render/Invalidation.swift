@@ -58,7 +58,7 @@ enum ReadScope {
         _ build: () -> T
     ) -> T {
         let (value, found) = collect(build)
-        reads.formUnion(found)
+        if !found.isEmpty { reads.formUnion(found) }
         return value
     }
 

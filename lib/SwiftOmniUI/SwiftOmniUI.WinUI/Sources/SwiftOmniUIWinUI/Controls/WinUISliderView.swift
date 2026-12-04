@@ -45,4 +45,11 @@ final class WinUISliderView: WinUIValueView {
         let drag = self.maximum > self.minimum ? (self.maximum - self.minimum) / 10000 : 1
         swiftomniui_winui_slider_set(handle, value, self.minimum, self.maximum, steps.key, steps.page, drag)
     }
+
+    override func prepareForRecycle() {
+        // Nil before the thumb moves so a reset reaches no old element.
+        onValueChanged = nil
+        apply(value: 0, minimum: 0, maximum: 1)
+        super.prepareForRecycle()
+    }
 }

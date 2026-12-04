@@ -409,12 +409,15 @@ import CRT
 
     /// Reconciles a complete child arrangement by key.
     private func arrange(_ patches: [HostPatch], tree: MountedTree, virtualized: Bool) {
-        var addressed: Set<ElementId> = []
-        for patch in patches where !addressed.insert(patch.id).inserted {
-            // Reusing a live child twice would hand the same native view to
-            // two slots. Keep the current arrangement until intake resyncs.
-            tree.intake.drifted("an arrangement names child '\(patch.id)' twice under '\(id)'")
-            return
+        if patches.count > 1 {
+            var addressed: Set<ElementId> = []
+            addressed.reserveCapacity(patches.count)
+            for patch in patches where !addressed.insert(patch.id).inserted {
+                // Reusing a live child twice would hand the same native view to
+                // two slots. Keep the current arrangement until intake resyncs.
+                tree.intake.drifted("an arrangement names child '\(patch.id)' twice under '\(id)'")
+                return
+            }
         }
         // First realization has no identities to reconcile or departures to
         // retain. Compound lazy rows take this path for every nested wrapper.
@@ -689,15 +692,15 @@ import CRT
         properties propertiesByMount: [UInt64: Set<Prop>]
     ) -> FrameImpact {
         let affected = tree?.frameMounts(states: valuesByState, properties: propertiesByMount) ?? []
-        return applyFrame(states: valuesByState, properties: propertiesByMount, affected: affected)
+        return applyFrame(states: valuesByState, properties: propertiesByMount, affected: affected).impact
     }
 
     private func applyFrame(
         states valuesByState: [Int32: HostStateValue],
         properties propertiesByMount: [UInt64: Set<Prop>],
         affected: Set<UInt64>
-    ) -> FrameImpact {
-        guard affected.contains(mount) else { return .none }
+    ) -> (impact: FrameImpact, zIndexChanged: Bool) {
+        guard affected.contains(mount) else { return (.none, false) }
         var changed = propertiesByMount[mount] ?? []
 
         for (property, binding) in driven where binding.mode != .in {
@@ -708,21 +711,22 @@ import CRT
 
         let own = changed.isEmpty ? FrameImpact.none : presentFrame(changed)
         var descendants = FrameImpact.none
+        var childZIndexChanged = false
 
         for child in children where affected.contains(child.mount) {
-            descendants = descendants.union(child.applyFrame(
-                states: valuesByState, properties: propertiesByMount, affected: affected))
+            let result = child.applyFrame(states: valuesByState, properties: propertiesByMount, affected: affected)
+            descendants = descendants.union(result.impact)
+            childZIndexChanged = childZIndexChanged || result.zIndexChanged
         }
 
-        // A child's place is its parent's business; an element with no view passes it up.
-        let restacked = descendants.content ? restack() : false
+        // Only a direct child's z-index can change which siblings draw over it.
+        let restacked = childZIndexChanged && restack()
         // Opacity and drawing transforms already reach the native view in presentFrame.
         // Reassembling its children here would turn every transition tick into a layout update.
         let arrangesOwn = own.content && (!native.presentsView || !changed.isSubset(of: Self.drawingFrameProperties))
         if arrangesOwn || descendants.arrangement || restacked { native.arrangeChildren() }
-        guard native.presentsView else { return own.union(descendants) }
-        descendants.arrangement = false
-        return own.union(descendants)
+        if native.presentsView { descendants.arrangement = false }
+        return (own.union(descendants), changed.contains(.zIndex))
     }
 
     /// Properties presented directly by native views on animation ticks without per-type registry lookup or layout.

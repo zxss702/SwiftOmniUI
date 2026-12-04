@@ -198,19 +198,27 @@ extern "C" void swiftomniui_winui_field_set_style(SwiftOmniUIObjectRef handle, i
     try {
         auto box = boxOf(handle);
         if (kind == 0) kind = 1;
-        auto transparent = media::SolidColorBrush(winrt::Windows::UI::Colors::Transparent());
-        for (auto key : {L"TextControlBackgroundPointerOver", L"TextControlBackgroundFocused",
-                        L"TextControlBackgroundDisabled", L"TextControlBorderBrushPointerOver",
-                        L"TextControlBorderBrushFocused", L"TextControlBorderBrushDisabled"}) {
-            auto name = winrt::box_value(key);
-            if (kind == 1) box.Resources().Insert(name, transparent);
-            else if (box.Resources().HasKey(name)) box.Resources().Remove(name);
+        static auto const fieldKeys = [] {
+            std::vector<IInspectable> keys;
+            keys.reserve(6);
+            for (auto key : {L"TextControlBackgroundPointerOver", L"TextControlBackgroundFocused",
+                             L"TextControlBackgroundDisabled", L"TextControlBorderBrushPointerOver",
+                             L"TextControlBorderBrushFocused", L"TextControlBorderBrushDisabled"}) {
+                keys.push_back(winrt::box_value(key));
+            }
+            return keys;
+        }();
+        auto resources = box.Resources();
+        auto transparent = solidBrush(0);
+        for (auto const &name : fieldKeys) {
+            if (kind == 1) resources.Insert(name, transparent);
+            else if (resources.HasKey(name)) resources.Remove(name);
         }
         // Automatic and plain are bare text; explicit border styles retain the native box.
         if (kind == 1) {
             box.Padding({0, 0, 0, 0});
             box.BorderThickness({0, 0, 0, 0});
-            box.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Colors::Transparent()));
+            box.Background(transparent);
         } else {
             box.ClearValue(controls::Control::PaddingProperty());
             box.ClearValue(controls::Control::BorderThicknessProperty());
@@ -218,7 +226,7 @@ extern "C" void swiftomniui_winui_field_set_style(SwiftOmniUIObjectRef handle, i
         }
         if (kind == 3) box.CornerRadius({0, 0, 0, 0});
         else box.ClearValue(controls::Control::CornerRadiusProperty());
-        centerSingleLine(box);
+        if (box.IsLoaded()) centerSingleLine(box);
     } catch (...) {
         report("styling a field");
     }

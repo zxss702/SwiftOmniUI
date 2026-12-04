@@ -8,7 +8,6 @@
 
 #include "Relay.h"
 
-#include <cstring>
 #include <optional>
 #include <string>
 
@@ -136,7 +135,8 @@ namespace {
     }
 }
 
-extern "C" int32_t swiftomniui_winui_facts(SwiftOmniUIFacts kind, SwiftOmniUIObjectRef window, char *utf8, int32_t capacity) {
+extern "C" void swiftomniui_winui_facts(SwiftOmniUIFacts kind, SwiftOmniUIObjectRef window, void *context,
+                                      void (*receive)(void *, char const *, size_t)) {
     try {
         Facts facts;
         switch (kind) {
@@ -148,15 +148,9 @@ extern "C" int32_t swiftomniui_winui_facts(SwiftOmniUIFacts kind, SwiftOmniUIObj
         case SwiftOmniUIFactsTheme: theme(facts); break;
         case SwiftOmniUIFactsDisplay: display(facts, window); break;
         }
-        if (utf8 && capacity > 0) {
-            auto count = std::min<size_t>(facts.text.size(), static_cast<size_t>(capacity - 1));
-            std::memcpy(utf8, facts.text.data(), count);
-            utf8[count] = 0;
-        }
-        return static_cast<int32_t>(facts.text.size());
+        receive(context, facts.text.data(), facts.text.size());
     } catch (...) {
         report("reading the environment");
-        return 0;
     }
 }
 

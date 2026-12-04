@@ -29,7 +29,7 @@ final class GTKContextMenu {
         number = Self.nextNumber
         Self.nextNumber += 1
         popover = gtk_popover_menu_new_from_model(g_menu_model(menu.model))!
-        gtk_widget_set_parent(popover, widget)
+        GTKPanel.setPopoverParent(popover, to: widget)
         gtk_popover_set_has_arrow(popover.of(GtkPopover.self), 0)
         gtk_widget_set_halign(popover, GTK_ALIGN_START)
         gtk_widget_insert_action_group(widget, GTKMenu.actionGroup, OpaquePointer(menu.actions))
@@ -51,7 +51,7 @@ final class GTKContextMenu {
         for controller in controllers { gtk_widget_remove_controller(widget, controller) }
         controllers = []
         gtk_widget_insert_action_group(widget, GTKMenu.actionGroup, nil)
-        gtk_widget_unparent(popover)
+        GTKPanel.setPopoverParent(popover, to: nil)
         Self.shown[number] = nil
     }
 

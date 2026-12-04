@@ -378,17 +378,29 @@ private struct Greeted: View {
             props: [:], events: [:], reads: [ObjectIdentifier(first)], children: [])
         let oldParent = RenderedNode(id: .manual("old"), type: .vStack, props: [:], events: [:], children: [child!])
         let parent = RenderedNode(id: .manual("new"), type: .vStack, props: [:], events: [:], children: [child!])
-        let affected = Renderer.shared.affectedNodes(reading: [ObjectIdentifier(first)])
-        XCTAssertTrue(affected.contains(ObjectIdentifier(parent)))
-        XCTAssertFalse(affected.contains(ObjectIdentifier(oldParent)))
+
+        // The live path is child -> parent; `oldParent` holds the same object but
+        // the child's parent moved off it when `parent` took it last.
+        Renderer.shared.epoch = 7
+        Renderer.shared.markReadersDirty(ObjectIdentifier(first))
+        XCTAssertEqual(child!.dirtyEpoch, 7, "the reader itself is dirty")
+        XCTAssertEqual(parent.dirtyEpoch, 7, "and the path above it up to its parent")
+        XCTAssertNotEqual(oldParent.dirtyEpoch, 7, "but not the parent it was reparented away from")
+
+        // `first` no longer has a live reader once the child reads `second` alone.
         child!.reads = [ObjectIdentifier(second)]
-        XCTAssertTrue(Renderer.shared.affectedNodes(reading: [ObjectIdentifier(first)]).isEmpty)
+        Renderer.shared.epoch = 8
+        Renderer.shared.markReadersDirty(ObjectIdentifier(first))
+        XCTAssertNotEqual(parent.dirtyEpoch, 8, "a state nobody reads marks nothing")
+
         weak var departed = child
         oldParent.children = []
         parent.children = []
         child = nil
         XCTAssertNil(departed, "the reader index and parent links must not retain offscreen rows")
-        XCTAssertTrue(Renderer.shared.affectedNodes(reading: [ObjectIdentifier(second)]).isEmpty)
+        Renderer.shared.epoch = 9
+        Renderer.shared.markReadersDirty(ObjectIdentifier(second))
+        XCTAssertNotEqual(parent.dirtyEpoch, 9, "and a departed reader is no longer reachable")
     }
 
     func testAChangedStateRebuildsOnlyTheViewThatReadIt() {

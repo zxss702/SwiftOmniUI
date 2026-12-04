@@ -1464,7 +1464,7 @@ class WinUIView {
             hasNativeContextMenu = false
             swiftomniui_winui_set_context_menu(handle, number, nil, nil, nil, nil, nil, 0)
         }
-        hear([]) { _ in }
+        if !hearing.isEmpty { hear([]) { _ in } }
         setFocusChanged(nil)
         menuActions = []
         paintsBySize = [:]
@@ -1536,9 +1536,15 @@ final class WinUIRecyclePool {
     private var vStacks: [WinUIStackView] = []
     private var hStacks: [WinUIStackView] = []
     private var grids: [WinUIGridView] = []
+    private var buttons: [WinUIButtonView] = []
+    private var switches: [WinUISwitchView] = []
+    private var checkboxes: [WinUICheckBoxView] = []
+    private var sliders: [WinUISliderView] = []
+    private var progressBars: [WinUIProgressBarView] = []
 
     var count: Int {
         labels.count + dividers.count + images.count + paths.count + vStacks.count + hStacks.count + grids.count
+            + buttons.count + switches.count + checkboxes.count + sliders.count + progressBars.count
     }
 
     static func dequeueDivider() -> WinUIDividerView {
@@ -1605,6 +1611,51 @@ final class WinUIRecyclePool {
         return WinUIGridView()
     }
 
+    static func dequeueButton() -> WinUIButtonView {
+        if let pool = current, let reused = pool.buttons.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIButtonView()
+    }
+
+    static func dequeueSwitch() -> WinUISwitchView {
+        if let pool = current, let reused = pool.switches.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUISwitchView()
+    }
+
+    static func dequeueCheckBox() -> WinUICheckBoxView {
+        if let pool = current, let reused = pool.checkboxes.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUICheckBoxView()
+    }
+
+    static func dequeueSlider() -> WinUISliderView {
+        if let pool = current, let reused = pool.sliders.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUISliderView()
+    }
+
+    static func dequeueProgressBar() -> WinUIProgressBarView {
+        if let pool = current, let reused = pool.progressBars.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIProgressBarView()
+    }
+
     func recycle(_ view: WinUIView) -> Bool {
         guard view.canRecycle, view.owningRecyclePool === self else { return false }
         if let label = view as? WinUILabelView {
@@ -1650,6 +1701,36 @@ final class WinUIRecyclePool {
                 Self.totalCount += 1
                 return true
             }
+        }
+        if let button = view as? WinUIButtonView {
+            button.prepareForRecycle()
+            buttons.append(button)
+            Self.totalCount += 1
+            return true
+        }
+        if let toggle = view as? WinUISwitchView {
+            toggle.prepareForRecycle()
+            switches.append(toggle)
+            Self.totalCount += 1
+            return true
+        }
+        if let box = view as? WinUICheckBoxView {
+            box.prepareForRecycle()
+            checkboxes.append(box)
+            Self.totalCount += 1
+            return true
+        }
+        if let slider = view as? WinUISliderView {
+            slider.prepareForRecycle()
+            sliders.append(slider)
+            Self.totalCount += 1
+            return true
+        }
+        if let bar = view as? WinUIProgressBarView {
+            bar.prepareForRecycle()
+            progressBars.append(bar)
+            Self.totalCount += 1
+            return true
         }
         return false
     }
@@ -1700,6 +1781,16 @@ final class WinUIRecyclePool {
             stack.detach()
         }
         hStacks.removeAll(keepingCapacity: false)
+        for parked in buttons + switches + checkboxes + sliders + progressBars {
+            parked.reclaimFromPool()
+            parked.owningRecyclePool = nil
+            parked.detach()
+        }
+        buttons.removeAll(keepingCapacity: false)
+        switches.removeAll(keepingCapacity: false)
+        checkboxes.removeAll(keepingCapacity: false)
+        sliders.removeAll(keepingCapacity: false)
+        progressBars.removeAll(keepingCapacity: false)
     }
 }
 

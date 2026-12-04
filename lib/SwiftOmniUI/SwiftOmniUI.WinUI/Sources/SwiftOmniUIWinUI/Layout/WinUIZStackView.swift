@@ -88,10 +88,14 @@ class WinUIZStackView: WinUITravellingLayout {
         didSet { if padding != oldValue { invalidateMeasurements() } }
     }
 
+    private var hasCustomZIndex = false
+
     @discardableResult
     override func setItems(_ items: [WinUILayoutItem]) -> Bool {
-        defer { holdChildren(); holdInDrawingOrder() }
-        return super.setItems(items)
+        let changed = super.setItems(items)
+        if !changed, safeAreaBackground != nil { holdChildren() }
+        holdInDrawingOrder()
+        return changed
     }
 
     override func contentSize(width: Double?) -> LayoutSize {
@@ -300,7 +304,10 @@ class WinUIZStackView: WinUITravellingLayout {
     /// reaches them in too, with nothing moved and nothing laid out again.
     private func holdInDrawingOrder() {
         if isLayoutOnly {
-            for item in items { item.view.setZIndex(0) }
+            if hasCustomZIndex {
+                for item in items { item.view.setZIndex(0) }
+                hasCustomZIndex = false
+            }
             return
         }
         if sourceElement?.safeAreaInsetEdge != nil {
@@ -308,6 +315,7 @@ class WinUIZStackView: WinUITravellingLayout {
             // when a lazy file list installs/reorders transition presenters.
             // Give the material its own rank instead of tying it with the bar
             // and relying on child insertion order after deferred attachment.
+            hasCustomZIndex = true
             let top = Int32(items.count + 1)
             let bar = items.last(where: { !$0.departing })?.view
             for (index, item) in items.enumerated() {
@@ -317,7 +325,27 @@ class WinUIZStackView: WinUITravellingLayout {
             safeAreaBackground?.setZIndex(top)
             return
         }
-        let ordered = ZStackArithmetic.drawingOrder(of: items.count, placedBy: placement?.placements ?? [])
+        let placements = placement?.placements ?? []
+        if placements.isEmpty, !hasCustomZIndex {
+            // Native `heldViews()` keeps surviving children ahead of newly inserted
+            // ones (e.g. a `.background` pill inserted before an existing icon).
+            // Skip `Canvas::SetZIndex` only when native child order already matches
+            // logical `items` order.
+            let nativeChildren = attachedChildren
+            var nativeIndex = boxView != nil ? 1 : 0
+            var matchesOrder = true
+            for item in items {
+                guard nativeIndex < nativeChildren.count,
+                      nativeChildren[nativeIndex] === item.view else {
+                    matchesOrder = false
+                    break
+                }
+                nativeIndex += 1
+            }
+            if matchesOrder { return }
+        }
+        hasCustomZIndex = true
+        let ordered = ZStackArithmetic.drawingOrder(of: items.count, placedBy: placements)
         for (rank, index) in ordered.enumerated() {
             items[index].view.setZIndex(Int32(rank + 1))
         }

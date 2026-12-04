@@ -8,6 +8,6 @@ import SwiftOmniUIAndroid
 // the host, and the host registers the native methods its activity calls.
 @_cdecl("JNI_OnLoad")
 public func JNI_OnLoad(_ machine: UnsafeMutableRawPointer?, _ reserved: UnsafeMutableRawPointer?) -> Int32 {
-    swiftomniui_app_register()
+    MainActor.assumeIsolated { HelloWorldApp.main() }
     return SwiftOmniUIAndroid.load(machine)
 }

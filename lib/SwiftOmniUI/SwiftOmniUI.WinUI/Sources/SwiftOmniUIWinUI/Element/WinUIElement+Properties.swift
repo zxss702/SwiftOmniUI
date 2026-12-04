@@ -107,8 +107,37 @@ extension WinUIElement {
             reading: { [element] in element.value($0) },
             carriedIn: { [element] in element.driven[$0]?.mode == .in })
 
-        let own = changed.subtracting(taken)
-        for property in own {
+        var transformChanged = false
+        var accessibilityChanged = false
+        var registeredLayoutChanged = false
+        var ownPlacementChanged = false
+        var needsMeasureInvalidation = false
+        let ownPlacementRun = element.ownPlacementRun
+        let registeredPropsAffectSize = view.registeredPropertiesAffectSize
+        let registeredLayoutProps = view.registeredLayoutProperties
+
+        for property in changed {
+            if !registeredLayoutChanged, registeredLayoutProps.contains(property) {
+                registeredLayoutChanged = true
+            }
+            let isArranged = MountedElement.arrangedProperties.contains(property)
+            if !ownPlacementChanged, isArranged {
+                ownPlacementChanged = true
+            }
+            let isTaken = taken.contains(property)
+            if !needsMeasureInvalidation,
+               !ownPlacementRun.contains(property),
+               (registeredPropsAffectSize || !isTaken || isArranged),
+               !MountedElement.unmeasuredProperties.contains(property) {
+                needsMeasureInvalidation = true
+            }
+            guard !isTaken else { continue }
+            if !transformChanged, MountedElement.transformProperties.contains(property) {
+                transformChanged = true
+            }
+            if !accessibilityChanged, MountedElement.accessibilityProperties.contains(property) {
+                accessibilityChanged = true
+            }
             switch property {
             case .allowDrop: view.setFileDrop(value(.allowDrop)?.bool == true)
             case .opacity: view.setOpacity(value(.opacity)?.number ?? 1)
@@ -136,19 +165,14 @@ extension WinUIElement {
             default: break
             }
         }
-        if !own.isDisjoint(with: MountedElement.transformProperties) { view.setTransform(element.drawingTransform) }
-        if !own.isDisjoint(with: MountedElement.accessibilityProperties) {
+        if transformChanged { view.setTransform(element.drawingTransform) }
+        if accessibilityChanged {
             view.setAccessibility(element.accessibilityWords)
         }
         if let layers = view as? WinUIZStackView { layers.placement = element.placement }
 
-        var measuredChanges = changed.subtracting(element.ownPlacementRun)
-        if !view.registeredPropertiesAffectSize {
-            measuredChanges.subtract(taken.subtracting(MountedElement.arrangedProperties))
-        }
-        let registeredLayoutChanged = !changed.isDisjoint(with: view.registeredLayoutProperties)
-        if registeredLayoutChanged || !measuredChanges.isSubset(of: MountedElement.unmeasuredProperties) {
-            invalidateMeasurements(ownPlacementChanged: !changed.isDisjoint(with: MountedElement.arrangedProperties),
+        if registeredLayoutChanged || needsMeasureInvalidation {
+            invalidateMeasurements(ownPlacementChanged: ownPlacementChanged,
                                    followingPresentation: followingPresentation)
         }
     }

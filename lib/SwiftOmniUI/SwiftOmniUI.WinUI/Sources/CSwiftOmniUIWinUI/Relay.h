@@ -94,6 +94,14 @@ namespace swiftomniui {
     void followRichWordsLoaded(SwiftOmniUIObjectRef handle, controls::RichTextBlock const &rich);
     bool wordsUseSpacing(SwiftOmniUIObjectRef handle);
     void wordsUseSpacing(SwiftOmniUIObjectRef handle, bool usesSpacing);
+    void wordsSetSpacingMetrics(SwiftOmniUIObjectRef handle, double baselineAdvance, double singleLineHeight);
+    bool wordsSpacingMetrics(SwiftOmniUIObjectRef handle, double width, double &baselineAdvance,
+                             double &singleLineHeight, bool &hasDecision, double &decidedLineHeight);
+    void wordsRecordSpacingDecision(SwiftOmniUIObjectRef handle, double width, double lineHeight);
+    void wordsClearSpacingDecision(SwiftOmniUIObjectRef handle);
+    double wordsSingleLineHeight(SwiftOmniUIObjectRef handle);
+    bool wordsHasExtras(SwiftOmniUIObjectRef handle);
+    void wordsMarkExtras(SwiftOmniUIObjectRef handle, bool hasRich, bool hasHighlighters);
     /// Resolve additive line spacing using XAML's native measurements before
     /// the caller measures the label at its final constraint.
     bool measureWords(SwiftOmniUIObjectRef handle, winrt::Windows::Foundation::Size available);

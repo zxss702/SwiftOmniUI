@@ -48,4 +48,10 @@ final class WinUIProgressBarView: WinUIView {
         swiftomniui_winui_release(ring)
         return "ring"
     }
+
+    override func prepareForRecycle() {
+        setProgress(0)
+        setProgressStyle(nil)
+        super.prepareForRecycle()
+    }
 }

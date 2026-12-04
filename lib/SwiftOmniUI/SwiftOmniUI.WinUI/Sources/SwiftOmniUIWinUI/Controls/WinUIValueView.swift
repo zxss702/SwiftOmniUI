@@ -16,4 +16,9 @@ class WinUIValueView: WinUIView {
         super.detach()
         onValueChanged = nil
     }
+
+    override func prepareForRecycle() {
+        onValueChanged = nil
+        super.prepareForRecycle()
+    }
 }

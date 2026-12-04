@@ -208,11 +208,12 @@ final class WinUIRenderer {
     /// Shows every window element in a WinUI window of its own, in the tree's order - a window the tree no longer
     /// holds closes - and tells each, once, in its turn, that it was made.
     /// Design: docs/design/platforms/winui/runtime.md#the-window
-    private func showWindows(keepingSizing: Bool = false) {
-        let hasWindows = runtime.tree.root?.windows.isEmpty == false
+    private func showWindows(keepingSizing: Bool = false, updatingChrome: Bool = false) {
+        let elements = runtime.tree.root?.windows ?? []
+        let hasWindows = !elements.isEmpty
         if hasWindows { swiftomniui_winui_keep_scene_alive(true) }
         let first = roster.update(
-            root: runtime.tree.root, make: { WinUIWindowController($0) }, close: { $0.window.close() })
+            windows: elements, make: { WinUIWindowController($0) }, close: { $0.window.close() })
         if !hasWindows { swiftomniui_winui_keep_scene_alive(false) }
         if first, let window {
             // The screen is known once there is a window; what reads it renders in the turn after this one.
@@ -221,6 +222,7 @@ final class WinUIRenderer {
         }
         for (element, controller) in roster.windows where !controller.window.isClosed {
             controller.present(element, in: runtime, keepingSizing: keepingSizing,
+                               updatingChrome: updatingChrome || runtime.tree.chromeMayChange,
                                windowOf: { [roster] in roster.controller(of: $0)?.window })
         }
         runtime.tree.chromeMayChange = false
@@ -305,8 +307,7 @@ extension WinUIRenderer: FramePresenter {
     func present(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>]) {
         let impact = runtime.tree.present(states: states, properties: properties)
         if impact.windowChrome {
-            showWindows(keepingSizing: true)
-            refreshWindowChrome()
+            showWindows(keepingSizing: true, updatingChrome: true)
         }
         // Opacity/move/scale presentation does not require native layout.
         // Material and redirected controls commit the same sampled frame,

@@ -11,7 +11,13 @@ final class WinUIButtonView: WinUIView {
     override var takesDirection: Bool { true }
 
     private var hasViewLabel = false
+    private var loadedSubscribed = false
     private var attachmentMeasurePending = false
+    private var hasCustomLook = false
+    private var appliedStyle: ButtonStyleKind = .automatic
+    private var appliedCornerRadius: Double = -1
+    private var appliedOn: Bool? = nil
+    private var appliedShortcut: KeyboardShortcut? = nil
     private static var loadedButtons: [WinUIButtonView] = []
     private static var loadedButtonsPending = false
     private var caption = ""
@@ -79,6 +85,7 @@ final class WinUIButtonView: WinUIView {
         }
         hasViewLabel = face != nil
         if let face {
+            ensureLoadedSubscribed()
             swiftomniui_winui_button_set_face(handle, face.presentationHandle)
         } else if picture != nil && !isToolbarControl {
             showPicture()
@@ -86,6 +93,40 @@ final class WinUIButtonView: WinUIView {
             swiftomniui_winui_set_caption(handle, caption)
         }
         setOpacity(opacity)
+    }
+
+    private func ensureLoadedSubscribed() {
+        guard !isToolbarControl, !loadedSubscribed else { return }
+        loadedSubscribed = true
+        swiftomniui_winui_button_on_loaded(handle, number) { number in
+            MainActor.assumeIsolated {
+                guard let button = WinUIView.find(number) as? WinUIButtonView,
+                      button.hasViewLabel,
+                      !button.attachmentMeasurePending else { return }
+                button.attachmentMeasurePending = true
+                WinUIButtonView.loadedButtons.append(button)
+                guard !WinUIButtonView.loadedButtonsPending else { return }
+                WinUIButtonView.loadedButtonsPending = true
+                WinUIDoorbell.afterPass {
+                    let buttons = WinUIButtonView.loadedButtons
+                    WinUIButtonView.loadedButtons = []
+                    WinUIButtonView.loadedButtonsPending = false
+                    var changed: [WinUIView] = []
+                    for button in buttons {
+                        button.attachmentMeasurePending = false
+                        guard !button.isDetached, button.isAttached, button.hasViewLabel else { continue }
+                        // The platform template can add size after the custom
+                        // face's first proposal outside the live XAML tree.
+                        if button.refreshMeasurementsAfterAttachment() {
+                            changed.append(button)
+                        }
+                    }
+                    if !changed.isEmpty {
+                        WinUILayoutView.commitAttachedTextMeasurements(changed)
+                    }
+                }
+            }
+        }
     }
 
     /// What the button does when the user clicks it, holds it down and lets it go.
@@ -101,37 +142,6 @@ final class WinUIButtonView: WinUIView {
     init(toolbar: Bool = false) {
         super.init { number in toolbar ? swiftomniui_winui_toolbar_button_make(number) : swiftomniui_winui_button_make(number) }
         isToolbarControl = toolbar
-        if !toolbar {
-            swiftomniui_winui_button_on_loaded(handle, number) { number in
-                MainActor.assumeIsolated {
-                    guard let button = WinUIView.find(number) as? WinUIButtonView,
-                          button.hasViewLabel,
-                          !button.attachmentMeasurePending else { return }
-                    button.attachmentMeasurePending = true
-                    WinUIButtonView.loadedButtons.append(button)
-                    guard !WinUIButtonView.loadedButtonsPending else { return }
-                    WinUIButtonView.loadedButtonsPending = true
-                    WinUIDoorbell.afterPass {
-                        let buttons = WinUIButtonView.loadedButtons
-                        WinUIButtonView.loadedButtons = []
-                        WinUIButtonView.loadedButtonsPending = false
-                        var changed: [WinUIView] = []
-                        for button in buttons {
-                            button.attachmentMeasurePending = false
-                            guard !button.isDetached, button.isAttached, button.hasViewLabel else { continue }
-                            // The platform template can add size after the custom
-                            // face's first proposal outside the live XAML tree.
-                            if button.refreshMeasurementsAfterAttachment() {
-                                changed.append(button)
-                            }
-                        }
-                        if !changed.isEmpty {
-                            WinUILayoutView.commitAttachedTextMeasurements(changed)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// The caption.
@@ -176,6 +186,9 @@ final class WinUIButtonView: WinUIView {
 
     /// What fills and outlines the button; nil for the platform's own.
     func setLook(background: HostValue?, stroke: HostValue?, strokeWidth: Double?) {
+        if isToolbarControl { return }
+        if background == nil && stroke == nil && !hasCustomLook { return }
+        hasCustomLook = background != nil || stroke != nil
         let (fill, outline) = (WinUIBrush(background), WinUIBrush(stroke))
         let width = BoxArithmetic.outlineWidth(stroke: stroke, width: strokeWidth)
         paint("look", followsSize: fill.followsSize || outline.followsSize) { [weak self, handle] size in
@@ -201,18 +214,25 @@ final class WinUIButtonView: WinUIView {
         // backgrounds travelling between plain buttons via matched geometry.
         case nil: style == .plain ? 0 : -1
         }
+        guard radius != appliedCornerRadius else { return }
+        appliedCornerRadius = radius
         swiftomniui_winui_button_set_corner_radius(handle, radius)
     }
 
     /// The logical style, mapped to the theme style WinUI names for it.
     func setStyle(_ style: ButtonStyleKind?) {
         if isToolbarControl { return }
-        swiftomniui_winui_button_set_style(handle, (style ?? .automatic).rawValue)
+        let resolved = style ?? .automatic
+        guard resolved != appliedStyle else { return }
+        appliedStyle = resolved
+        swiftomniui_winui_button_set_style(handle, resolved.rawValue)
     }
 
     /// The keyboard shortcut, as the `VirtualKey` and `VirtualKeyModifiers`
     /// numbers used by native window key routing.
     func setShortcut(_ shortcut: KeyboardShortcut?) {
+        guard shortcut != appliedShortcut else { return }
+        appliedShortcut = shortcut
         let (key, modifiers) = shortcut.map(WinUIKeyboardShortcut.numbers) ?? (0, 0)
         swiftomniui_winui_button_set_shortcut(handle, number, key, modifiers)
     }
@@ -221,6 +241,8 @@ final class WinUIButtonView: WinUIView {
     /// again; worn at all the press keeps, and the user's flips come back
     /// through `onToggled`.
     func setOn(_ on: Bool?) {
+        guard on != appliedOn else { return }
+        appliedOn = on
         swiftomniui_winui_button_set_on(handle, on != nil ? 1 : 0, (on ?? false) ? 1 : 0)
     }
 
@@ -234,6 +256,31 @@ final class WinUIButtonView: WinUIView {
 
     override func held(_ holding: Bool) {
         (holding ? onPressed : onReleased)?()
+    }
+
+    /// Only a caption-only button is recycled: one wearing an authored label
+    /// owns a child view through `nativeContentOwner`, and detaching it would
+    /// strand that view. A plain button's whole face is re-applied on reuse.
+    override var canRecycle: Bool {
+        super.canRecycle && !hasViewLabel
+    }
+
+    override func prepareForRecycle() {
+        onClicked = nil
+        onPressed = nil
+        onReleased = nil
+        onToggled = nil
+        caption = ""
+        picture = nil
+        pictureSize = (nil, nil)
+        picturePosition = .leading
+        pictureSpacing = 8
+        pictureAspect = .fit
+        destinationWidth = nil
+        attachmentMeasurePending = false
+        setShortcut(nil)
+        setOn(nil)
+        super.prepareForRecycle()
     }
 
     override func detach() {

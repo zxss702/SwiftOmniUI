@@ -9,7 +9,7 @@ extension WinUIRegistrations {
     /// changed it, so a hand on the thumb or the spin buttons is never argued with.
     static func values(_ registry: Registry<WinUIView>) {
         registry.add(SliderContract.self, create: { reports in
-            let slider = WinUISliderView()
+            let slider = WinUIRecyclePool.dequeueSlider()
             slider.onValueChanged = { moved in
                 reports.report(SliderContract.value, moved, as: SliderContract.valueChanged)
             }

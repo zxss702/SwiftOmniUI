@@ -61,10 +61,13 @@ enum WinUIEnvironment {
 
     /// One group of facts, as the relay reads them.
     private static func facts(_ kind: SwiftOmniUIFacts, window: SwiftOmniUIObjectRef? = nil) -> [String] {
-        let length = Int(swiftomniui_winui_facts(kind, window, nil, 0))
-        var bytes = [CChar](repeating: 0, count: length + 1)
-        _ = swiftomniui_winui_facts(kind, window, &bytes, Int32(bytes.count))
-        let text = String(decoding: bytes.prefix(length).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        var text = ""
+        withUnsafeMutablePointer(to: &text) { output in
+            swiftomniui_winui_facts(kind, window, output) { context, utf8, length in
+                context!.assumingMemoryBound(to: String.self).pointee =
+                    String(decoding: UnsafeRawBufferPointer(start: utf8, count: length), as: UTF8.self)
+            }
+        }
         return text.split(separator: "\u{1F}", omittingEmptySubsequences: false).dropLast().map(String.init)
     }
 }

@@ -45,13 +45,24 @@ final class WindowRosterTests: XCTestCase {
         XCTAssertFalse(update())
         XCTAssertEqual(made, ["main", "note"], "the windows kept keep their controllers")
 
+        let noteController = roster.controller(of: note)
+        scene(["note", "main"])
+        XCTAssertFalse(update())
+        XCTAssertEqual(roster.controllers.map(\.name), ["note", "main"])
+        XCTAssertTrue(roster.controller(of: note) === noteController)
+        XCTAssertTrue(closed.isEmpty)
+
         scene(["main"])
         _ = update()
         XCTAssertEqual(closed, ["note"])
+        XCTAssertNil(roster.controller(of: note))
         XCTAssertEqual(roster.controllers.map(\.name), ["main"])
 
         scene(["main", "note", "fonts"])
         _ = update()
+        let reopened = try XCTUnwrap(runtime.tree.root?.first(id: .manual("note")))
+        XCTAssertEqual(roster.controller(of: reopened)?.name, "note")
+        XCTAssertFalse(roster.controller(of: reopened) === noteController)
         closed = []
         scene([])
         _ = update()

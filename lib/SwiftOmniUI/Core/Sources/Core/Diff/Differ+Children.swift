@@ -49,145 +49,44 @@ extension Differ {
             return []
         }
 
-        // Cold-load fast path: no previous children to match, no lazy rows to retain,
-        // and no enclosing fragment host claiming ids.
-        if rendered.isEmpty && !keepingLazyRows && hostClaimedIds == nil {
-            var children: [RenderedNode] = []
-            var patches: [HostPatch] = []
-            children.reserveCapacity(node.children.count)
-            patches.reserveCapacity(node.children.count)
-            var manualSeen: [String: Int]? = nil
-            var hostClaimed: HostClaimedIds? = nil
-
-            for childNode in node.children {
-                var childNode = childNode
-                let localAuthoredId: String?
-                let id: ElementId
-                if let rawId = childNode.id {
-                    var seen = manualSeen ?? [:]
-                    let occurrence = seen[rawId, default: 0]
-                    seen[rawId] = occurrence + 1
-                    manualSeen = seen
-                    if occurrence > 0 {
-                        let disambiguated = "\(rawId)\u{0}\(occurrence)"
-                        childNode.id = disambiguated
-                        localAuthoredId = disambiguated
-                        id = .manual(disambiguated)
-                    } else {
-                        localAuthoredId = rawId
-                        id = .manual(rawId)
-                    }
-                    if let claimed = hostClaimed, claimed.used.contains(id) {
-                        var step = claimed.variantCounts[localAuthoredId!, default: 1]
-                        var candidate = ElementId.manual("\(localAuthoredId!)\u{0}\(step)")
-                        while claimed.used.contains(candidate) {
-                            step += 1
-                            candidate = .manual("\(localAuthoredId!)\u{0}\(step)")
-                        }
-                        claimed.variantCounts[localAuthoredId!] = step + 1
-                        let resolved = candidate
-                        let (child, childPatch) = element(
-                            id: resolved, rendered: nil, node: childNode,
-                            sizesArrive: sizesArrive, wrapFragmentChildren: wrapFragmentChildren,
-                            hostClaimedIds: hostClaimed)
-                        child.authoredManualId = localAuthoredId
-                        if child.type == .fragment {
-                            let hc = hostClaimed ?? HostClaimedIds()
-                            hostClaimed = hc
-                            for mountedId in mountedIds(of: [child]) { hc.used.insert(mountedId) }
-                            children.append(child)
-                            let nested: [HostPatch] = switch childPatch.children {
-                            case .arranged(let list), .changed(let list): list
-                            case .unchanged: []
-                            }
-                            let byID = Dictionary(nested.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                            patches.append(contentsOf: flattened(of: child.children).map {
-                                byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
-                            })
-                        } else {
-                            claimed.used.insert(child.id)
-                            children.append(child)
-                            patches.append(childPatch)
-                        }
-                        continue
-                    }
-                } else {
-                    localAuthoredId = nil
-                    id = .auto(allocateElementId())
-                }
-
-                let (child, childPatch) = element(
-                    id: id, rendered: nil, node: childNode,
-                    sizesArrive: sizesArrive, wrapFragmentChildren: wrapFragmentChildren,
-                    hostClaimedIds: hostClaimed)
-                child.authoredManualId = localAuthoredId
-
-                if child.type == .fragment {
-                    let hc = hostClaimed ?? HostClaimedIds()
-                    if hostClaimed == nil {
-                        for existing in children where existing.type != .fragment { hc.used.insert(existing.id) }
-                        hostClaimed = hc
-                    }
-                    for mountedId in mountedIds(of: [child]) { hc.used.insert(mountedId) }
-                    children.append(child)
-                    let nested: [HostPatch] = switch childPatch.children {
-                    case .arranged(let list), .changed(let list): list
-                    case .unchanged: []
-                    }
-                    let byID = Dictionary(nested.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                    patches.append(contentsOf: flattened(of: child.children).map {
-                        byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
-                    })
-                } else {
-                    hostClaimed?.used.insert(child.id)
-                    children.append(child)
-                    patches.append(childPatch)
-                }
-            }
-
-            if describeAll || !patches.isEmpty {
-                patch.children = .arranged(patches)
-            } else {
-                patch.children = .unchanged
-            }
-            return children
-        }
-
-        let hostClaimed = hostClaimedIds ?? HostClaimedIds()
-
+        var hostClaimed: HostClaimedIds? = hostClaimedIds
         var byManualId: [String: RenderedNode] = [:]
         var byKey: [String: RenderedNode] = [:]
         var lazyRowsById: [ElementId: RenderedNode] = [:]
-        if keepingLazyRows, !rendered.isEmpty { lazyRowsById.reserveCapacity(rendered.count) }
-        // Nodes put in by hand are matched by position among themselves.
         var unkeyed: [RenderedNode] = []
+        let trackUsed = !rendered.isEmpty || node.children.count > 1 || hostClaimed != nil
         var used: Set<ElementId> = []
-        if !node.children.isEmpty { used.reserveCapacity(node.children.count) }
-        for child in rendered {
-            if keepingLazyRows, child.lazyIdentity != nil {
-                // A new row can enter before a retained row in source order.
-                // Reserve the old rows' mounted ids before building any new row.
-                // A transparent fragment's children share this same host.
-                if child.type == .fragment {
-                    used.insert(child.id)
-                    hostClaimed.used.formUnion(mountedIds(of: [child]))
-                } else {
-                    hostClaimed.used.insert(child.id)
-                }
-                lazyRowsById[child.id] = child
-                continue
-            }
-            if let raw = child.authoredManualId {
-                if byManualId[raw] == nil { byManualId[raw] = child }
-            } else if case .manual(let key) = child.id {
-                byManualId[key] = child
-            }
+        if trackUsed && !node.children.isEmpty { used.reserveCapacity(node.children.count) }
 
-            // First wins, so two elements claiming one path behave like a repeated `.id()`.
-            if let key = child.key, byKey[key] == nil {
-                byKey[key] = child
+        if !rendered.isEmpty {
+            if keepingLazyRows { lazyRowsById.reserveCapacity(rendered.count) }
+            for child in rendered {
+                if keepingLazyRows, child.lazyIdentity != nil {
+                    // A new row can enter before a retained row in source order.
+                    // Reserve the old rows' mounted ids before building any new row.
+                    // A transparent fragment's children share this same host.
+                    let hc = hostClaimed ?? { let created = HostClaimedIds(); hostClaimed = created; return created }()
+                    if child.type == .fragment {
+                        used.insert(child.id)
+                        hc.used.formUnion(mountedIds(of: [child]))
+                    } else {
+                        hc.used.insert(child.id)
+                    }
+                    lazyRowsById[child.id] = child
+                    continue
+                }
+                if let raw = child.authoredManualId {
+                    if byManualId[raw] == nil { byManualId[raw] = child }
+                } else if case .manual(let key) = child.id {
+                    byManualId[key] = child
+                }
+
+                // First wins, so two elements claiming one path behave like a repeated `.id()`.
+                if let key = child.key, byKey[key] == nil {
+                    byKey[key] = child
+                }
+                if child.key == nil { unkeyed.append(child) }
             }
-            if child.key == nil { unkeyed.append(child) }
         }
 
         var children: [RenderedNode] = []
@@ -196,7 +95,7 @@ extension Differ {
         if !node.children.isEmpty {
             children.reserveCapacity(node.children.count)
             patches.reserveCapacity(node.children.count)
-            claimed.reserveCapacity(min(rendered.count, node.children.count))
+            if !rendered.isEmpty { claimed.reserveCapacity(min(rendered.count, node.children.count)) }
         }
         var unkeyedSoFar = 0
         var manualSeen: [String: Int] = [:]
@@ -205,7 +104,7 @@ extension Differ {
             let isWindowRow = keepingLazyRows && childNode.lazyIdentity != nil
             // The lazy producer's placeholders carry the old mounted id. The
             // source identity also has to match, in case a new row authored that id.
-            let retainedRow = childNode.id.flatMap { lazyRowsById[.manual($0)] }.flatMap {
+            let retainedRow = lazyRowsById.isEmpty ? nil : childNode.id.flatMap { lazyRowsById[.manual($0)] }.flatMap {
                 $0.lazyIdentity == childNode.lazyIdentity ? $0 : nil
             }
             if let retainedRow, claimed.contains(retainedRow.id) { continue }
@@ -231,44 +130,54 @@ extension Differ {
                 localAuthoredId = nil
             }
 
-            let match = isWindowRow ? retainedRow : self.match(
-                childNode,
-                at: childNode.key == nil ? unkeyedSoFar : index,
-                rendered: unkeyed,
-                byManualId: byManualId,
-                byKey: byKey,
-                claimed: claimed)
+            let match: RenderedNode? = if rendered.isEmpty {
+                nil
+            } else if isWindowRow {
+                retainedRow
+            } else {
+                self.match(
+                    childNode,
+                    at: childNode.key == nil ? unkeyedSoFar : index,
+                    rendered: unkeyed,
+                    byManualId: byManualId,
+                    byKey: byKey,
+                    claimed: claimed)
+            }
 
-            if childNode.key == nil, !isWindowRow {
+            if !rendered.isEmpty, childNode.key == nil, !isWindowRow {
                 unkeyedSoFar += 1
             }
 
-            if let match = match {
+            if let match {
                 claimed.insert(match.id)
             }
 
             var id: ElementId
             if let retainedRow {
                 id = retainedRow.id
-            } else if let match, !used.contains(match.id), !hostClaimed.used.contains(match.id) {
+            } else if let match, !used.contains(match.id), hostClaimed?.used.contains(match.id) != true {
                 id = match.id
             } else {
                 id = identity(for: childNode)
-                if case .manual(let base) = id, used.contains(id) || hostClaimed.used.contains(id) {
-                    var step = hostClaimed.variantCounts[base, default: 1]
-                    var candidate = ElementId.manual("\(base)\u{0}\(step)")
-                    while used.contains(candidate) || hostClaimed.used.contains(candidate) {
-                        step += 1
-                        candidate = .manual("\(base)\u{0}\(step)")
+                let taken = (trackUsed && used.contains(id)) || hostClaimed?.used.contains(id) == true
+                if taken {
+                    if case .manual(let base) = id {
+                        let hc = hostClaimed ?? { let created = HostClaimedIds(); hostClaimed = created; return created }()
+                        var step = hc.variantCounts[base, default: 1]
+                        var candidate = ElementId.manual("\(base)\u{0}\(step)")
+                        while used.contains(candidate) || hc.used.contains(candidate) {
+                            step += 1
+                            candidate = .manual("\(base)\u{0}\(step)")
+                        }
+                        hc.variantCounts[base] = step + 1
+                        id = candidate
+                    } else {
+                        id = .auto(allocateElementId())
                     }
-                    hostClaimed.variantCounts[base] = step + 1
-                    id = candidate
-                } else if used.contains(id) || hostClaimed.used.contains(id) {
-                    id = .auto(allocateElementId())
                 }
             }
 
-            used.insert(id)
+            if trackUsed { used.insert(id) }
 
             let (child, childPatch) = if let retainedRow {
                 // Only the viewport moved. Keep the retained row's description,
@@ -286,25 +195,40 @@ extension Differ {
             // of them, an unchanged child as an empty patch, since an arranged
             // list the host reads as complete cannot silently drop a seat.
             if child.type == .fragment {
-                for mountedId in mountedIds(of: [child]) { hostClaimed.used.insert(mountedId) }
-                children.append(child)
-                let nested: [HostPatch] = switch childPatch.children {
-                case .arranged(let list), .changed(let list): list
-                case .unchanged: []
+                let hc: HostClaimedIds
+                if let existing = hostClaimed {
+                    hc = existing
+                } else {
+                    hc = HostClaimedIds()
+                    for prev in children where prev.type != .fragment { hc.used.insert(prev.id) }
+                    hostClaimed = hc
                 }
-                let byID = Dictionary(nested.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                patches.append(contentsOf: flattened(of: child.children).map {
-                    byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
-                })
+                for mountedId in mountedIds(of: [child]) { hc.used.insert(mountedId) }
+                children.append(child)
+                switch childPatch.children {
+                case .arranged(let list):
+                    patches.append(contentsOf: list)
+                case .changed(let list):
+                    let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    patches.append(contentsOf: flattened(of: child.children).map {
+                        byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
+                    })
+                case .unchanged:
+                    patches.append(contentsOf: flattened(of: child.children).map {
+                        HostPatch(id: $0.id, type: $0.type)
+                    })
+                }
             } else {
-                hostClaimed.used.insert(child.id)
+                hostClaimed?.used.insert(child.id)
                 children.append(child)
                 patches.append(childPatch)
             }
         }
 
-        for child in rendered where !claimed.contains(child.id) {
-            forget(child)
+        if !rendered.isEmpty {
+            for child in rendered where !claimed.contains(child.id) {
+                forget(child)
+            }
         }
 
         // The arrangement is sent only when it changed - and what the host
@@ -348,7 +272,19 @@ extension Differ {
     /// The children as the host holds them: fragments lifted out, their own
     /// children standing in their place however deep the nesting.
     func flattened(of rendered: [RenderedNode]) -> [RenderedNode] {
-        rendered.flatMap { $0.type == .fragment ? flattened(of: $0.children) : [$0] }
+        var mounted: [RenderedNode] = []
+        mounted.reserveCapacity(rendered.count)
+        func append(_ nodes: [RenderedNode]) {
+            for node in nodes {
+                if node.type == .fragment {
+                    append(node.children)
+                } else {
+                    mounted.append(node)
+                }
+            }
+        }
+        append(rendered)
+        return mounted
     }
 
     /// The rendered element a node continues: by the author's `.id()`, then by the

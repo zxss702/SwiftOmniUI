@@ -9,7 +9,7 @@ extension WinUIRegistrations {
     /// and the turn the user makes; a radio button's words beside it.
     static func toggles(_ registry: Registry<WinUIView>) {
         registry.add(SwitchContract.self, create: { reports in
-            let toggle = WinUISwitchView()
+            let toggle = WinUIRecyclePool.dequeueSwitch()
             toggle.onToggled = { on in reports.report(SwitchContract.isOn, on, as: SwitchContract.toggled) }
             return toggle
         }, members: { toggle in
@@ -22,7 +22,7 @@ extension WinUIRegistrations {
             toggle.raises(SwitchContract.toggled)
         })
         registry.add(CheckBoxContract.self, create: { reports in
-            let box = WinUICheckBoxView()
+            let box = WinUIRecyclePool.dequeueCheckBox()
             box.onToggled = { on in reports.report(CheckBoxContract.isOn, on, as: CheckBoxContract.toggled) }
             return box
         }, members: { box in

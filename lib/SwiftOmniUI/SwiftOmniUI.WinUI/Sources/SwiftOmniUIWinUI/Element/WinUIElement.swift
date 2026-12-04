@@ -29,6 +29,7 @@ final class WinUIElement: NativeElement {
     private var subtreeBlocksFlattening = false
     private var cachedInContextMenu: Bool?
     private var cachedInPopover: Bool?
+    private weak var cachedWindow: WinUIWindow?
 
     private var isInContextMenu: Bool {
         if let cached = cachedInContextMenu { return cached }
@@ -44,9 +45,16 @@ final class WinUIElement: NativeElement {
         return value
     }
 
+    private var owningWindow: WinUIWindow? {
+        if let cached = cachedWindow { return cached }
+        let found = parent?.owningWindow ?? host?.controller(of: element)?.window
+        cachedWindow = found
+        return found
+    }
+
     private func activeRecyclePool() -> WinUIRecyclePool? {
         guard !isInContextMenu, !isInPopover,
-              let window = host?.controller(of: element)?.window,
+              let window = owningWindow,
               !window.isClosed else { return nil }
         return window.recyclePool
     }
@@ -57,6 +65,7 @@ final class WinUIElement: NativeElement {
     private var cachedLayoutValues: LayoutValues?
     private var hasAppliedProperties = false
     private var hasLeftTree = false
+    private var isDepartingNavigationPage = false
     private(set) var layoutInputResolutions = 0
 
     private struct PendingLayout {
@@ -269,6 +278,9 @@ final class WinUIElement: NativeElement {
         if !element.children.isEmpty, let view, let host {
             element.applyDrawnChildren(to: view, through: WinUIRegistrations.registry, in: host.runtime)
         }
+        if let label = view as? WinUITextView, label.needsRecycleReset {
+            label.finishReclaim(applied: changed, hasRuns: hasRuns)
+        }
         configureGestures()
         updateSubtreeBlocksFlattening()
         if let path = view as? WinUIPathView {
@@ -407,8 +419,8 @@ final class WinUIElement: NativeElement {
 
     private var selfBlocksFlattening: Bool {
         switch type {
-        case .textEditor, .textField, .button, .menuButton, .checkBox, .picker, .slider,
-             .popover, .contextMenu, .scrollView, .lazyVStack, .lazyHStack, .lazyVGrid, .lazyHGrid:
+        case .textEditor, .textField, .menuButton,
+             .popover, .contextMenu, .scrollView, .list, .lazyVStack, .lazyHStack, .lazyVGrid, .lazyHGrid:
             return true
         default:
             return element.transition != nil || element.isDeparting || element.handler(.isFocusedChanged) != nil
@@ -461,6 +473,14 @@ final class WinUIElement: NativeElement {
         if !element.isDeparting { recordMatchedGeometrySourceIfNeeded() }
         if parent?.hasLeftTree != true { layoutItemChanged() }
         hasLeftTree = true
+        // When a NavigationStack pops or replaces its currently presented page
+        // with animation, WinUI's Frame animates that Page out via
+        // SlideNavigationTransitionInfo. Recycling its descendant views would
+        // synchronously detach every TextBlock from the sliding Page at t=0.
+        let departingNavPage = parent?.isDepartingNavigationPage == true
+            || ((parent?.view as? WinUINavigationView)?.presentedPage === view
+                && host?.runtime.reducesMotion() != true)
+        isDepartingNavigationPage = departingNavPage
         if let view {
             if isFollowingFrame {
                 isFollowingFrame = false
@@ -470,7 +490,7 @@ final class WinUIElement: NativeElement {
                 || element.value(.pointerStyle) != nil
                 || element.value(.allowDrop)?.bool == true
                 || !MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
-            if !element.isDeparting, !hasCustomChrome,
+            if !element.isDeparting, !departingNavPage, !hasCustomChrome,
                let pool = activeRecyclePool() {
                 if view.owningRecyclePool == nil { view.owningRecyclePool = pool }
                 if pool.recycle(view) { return }

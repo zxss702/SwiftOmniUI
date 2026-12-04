@@ -18,6 +18,7 @@
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Markup.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 
@@ -33,6 +34,14 @@ namespace {
         int64_t view = 0;
         void (*ready)(int64_t) = nullptr;
         bool usesSpacing = false;
+        bool hasRich = false;
+        bool hasHighlighters = false;
+        double baselineAdvance = 0;
+        double singleLineHeight = 0;
+        double spacingWidths[4] = {};
+        double spacingHeights[4] = {};
+        uint8_t spacingCount = 0;
+        uint8_t spacingNext = 0;
         ~LabelData() {
             if (auto entries = table.lock()) {
                 auto found = entries->find(handle);
@@ -78,20 +87,44 @@ namespace {
     /// Writes `value` under every look state a toggle's template names:
     /// `ToggleButton{property}{state}` - ordinary, pointed, pressed, and the
     /// checked and indeterminate ones a keeping button can sit in.
-    void keepToggleKeys(xaml::ResourceDictionary const &resources, wchar_t const *property,
-                        xaml::Media::Brush const &ordinary, xaml::Media::Brush const &pointed,
-                        xaml::Media::Brush const &pressed) {
-        struct Entry { wchar_t const *state; xaml::Media::Brush const *value; };
-        Entry entries[] = {
-            {L"", &ordinary}, {L"PointerOver", &pointed}, {L"Pressed", &pressed},
-            {L"Checked", &pressed}, {L"CheckedPointerOver", &pointed}, {L"CheckedPressed", &pressed},
-            {L"Indeterminate", &ordinary}, {L"IndeterminatePointerOver", &pointed},
-            {L"IndeterminatePressed", &pressed},
+    enum class ToggleKeyGroup { Background, BorderBrush, Foreground };
+
+    std::vector<IInspectable> const &toggleKeys(ToggleKeyGroup group) {
+        auto build = [](wchar_t const *property) {
+            std::vector<IInspectable> keys;
+            keys.reserve(9);
+            for (auto state : {L"", L"PointerOver", L"Pressed", L"Checked", L"CheckedPointerOver",
+                               L"CheckedPressed", L"Indeterminate", L"IndeterminatePointerOver",
+                               L"IndeterminatePressed"}) {
+                keys.push_back(winrt::box_value((std::wstring(L"ToggleButton") + property + state).c_str()));
+            }
+            return keys;
         };
-        for (auto const &entry : entries) {
-            auto name = winrt::box_value((std::wstring(L"ToggleButton") + property + entry.state).c_str());
-            if (resources.HasKey(name)) resources.Remove(name);
-            if (*entry.value) resources.Insert(name, *entry.value);
+        static auto bg = build(L"Background");
+        static auto border = build(L"BorderBrush");
+        static auto fg = build(L"Foreground");
+        return group == ToggleKeyGroup::Background ? bg
+             : group == ToggleKeyGroup::BorderBrush ? border : fg;
+    }
+
+    IInspectable const &buttonStyleResourceKey() {
+        static auto key = winrt::box_value(L"SwiftOmniUIButtonStyle");
+        return key;
+    }
+
+    void keepToggleKeys(xaml::ResourceDictionary const &resources, ToggleKeyGroup group,
+                        xaml::Media::Brush const &ordinary, xaml::Media::Brush const &pointed,
+                        xaml::Media::Brush const &pressed, bool skipRemove = false) {
+        auto const &keys = toggleKeys(group);
+        xaml::Media::Brush const *values[9] = {
+            &ordinary, &pointed, &pressed,
+            &pressed, &pointed, &pressed,
+            &ordinary, &pointed, &pressed,
+        };
+        for (size_t i = 0; i < 9; ++i) {
+            auto const &name = keys[i];
+            if (!skipRemove && resources.HasKey(name)) resources.Remove(name);
+            if (*values[i]) resources.Insert(name, *values[i]);
         }
     }
 
@@ -112,8 +145,8 @@ namespace {
         control.Background(transparent);
         control.BorderThickness({0, 0, 0, 0});
         control.CornerRadius({4, 4, 4, 4});
-        keepToggleKeys(resources, L"Background", transparent, pointed, pressed);
-        keepToggleKeys(resources, L"BorderBrush", transparent, transparent, transparent);
+        keepToggleKeys(resources, ToggleKeyGroup::Background, transparent, pointed, pressed);
+        keepToggleKeys(resources, ToggleKeyGroup::BorderBrush, transparent, transparent, transparent);
         struct State { wchar_t const *suffix; xaml::Media::Brush fill; };
         for (auto const &state : {State{L"", transparent}, State{L"PointerOver", pointed},
                                   State{L"Pressed", pressed}, State{L"Disabled", transparent}}) {
@@ -128,7 +161,90 @@ bool swiftomniui::wordsUseSpacing(SwiftOmniUIObjectRef handle) {
     return data && data->usesSpacing;
 }
 void swiftomniui::wordsUseSpacing(SwiftOmniUIObjectRef handle, bool usesSpacing) {
-    followLabel(borrow<controls::Border>(handle))->usesSpacing = usesSpacing;
+    if (!usesSpacing) {
+        if (auto data = labelData(handle)) {
+            data->usesSpacing = false;
+            data->baselineAdvance = 0;
+            data->singleLineHeight = 0;
+            data->spacingCount = 0;
+            data->spacingNext = 0;
+        }
+        return;
+    }
+    followLabel(borrow<controls::Border>(handle))->usesSpacing = true;
+}
+void swiftomniui::wordsSetSpacingMetrics(SwiftOmniUIObjectRef handle, double baselineAdvance, double singleLineHeight) {
+    if (baselineAdvance == singleLineHeight) {
+        if (auto data = labelData(handle)) {
+            data->usesSpacing = false;
+            data->baselineAdvance = 0;
+            data->singleLineHeight = 0;
+            data->spacingCount = 0;
+            data->spacingNext = 0;
+        }
+        return;
+    }
+    auto data = followLabel(borrow<controls::Border>(handle));
+    data->usesSpacing = true;
+    data->baselineAdvance = baselineAdvance;
+    data->singleLineHeight = singleLineHeight;
+    data->spacingCount = 0;
+    data->spacingNext = 0;
+}
+bool swiftomniui::wordsSpacingMetrics(SwiftOmniUIObjectRef handle, double width, double &baselineAdvance,
+                                      double &singleLineHeight, bool &hasDecision, double &decidedLineHeight) {
+    auto data = labelData(handle);
+    if (!data || !data->usesSpacing) return false;
+    baselineAdvance = data->baselineAdvance;
+    singleLineHeight = data->singleLineHeight;
+    hasDecision = false;
+    for (uint8_t i = 0; i < data->spacingCount; ++i) {
+        if (data->spacingWidths[i] == width) {
+            hasDecision = true;
+            decidedLineHeight = data->spacingHeights[i];
+            break;
+        }
+    }
+    return true;
+}
+void swiftomniui::wordsRecordSpacingDecision(SwiftOmniUIObjectRef handle, double width, double lineHeight) {
+    if (auto data = labelData(handle)) {
+        for (uint8_t i = 0; i < data->spacingCount; ++i) {
+            if (data->spacingWidths[i] == width) {
+                data->spacingHeights[i] = lineHeight;
+                return;
+            }
+        }
+        uint8_t slot = data->spacingCount < 4 ? data->spacingCount++ : (data->spacingNext++ & 3);
+        data->spacingWidths[slot] = width;
+        data->spacingHeights[slot] = lineHeight;
+    }
+}
+void swiftomniui::wordsClearSpacingDecision(SwiftOmniUIObjectRef handle) {
+    if (auto data = labelData(handle)) {
+        data->spacingCount = 0;
+        data->spacingNext = 0;
+    }
+}
+double swiftomniui::wordsSingleLineHeight(SwiftOmniUIObjectRef handle) {
+    auto data = labelData(handle);
+    return (data && data->usesSpacing) ? data->singleLineHeight : -1.0;
+}
+bool swiftomniui::wordsHasExtras(SwiftOmniUIObjectRef handle) {
+    auto data = labelData(handle);
+    return data && (data->hasRich || data->hasHighlighters);
+}
+void swiftomniui::wordsMarkExtras(SwiftOmniUIObjectRef handle, bool hasRich, bool hasHighlighters) {
+    if (!hasRich && !hasHighlighters) {
+        if (auto data = labelData(handle)) {
+            data->hasRich = false;
+            data->hasHighlighters = false;
+        }
+        return;
+    }
+    auto data = followLabel(borrow<controls::Border>(handle));
+    data->hasRich = hasRich;
+    data->hasHighlighters = hasHighlighters;
 }
 void swiftomniui::followRichWordsLoaded(SwiftOmniUIObjectRef handle, controls::RichTextBlock const &rich) {
     auto border = borrow<controls::Border>(handle);
@@ -220,11 +336,14 @@ extern "C" void swiftomniui_winui_text_set_text(SwiftOmniUIObjectRef handle, cha
     try {
         invalidateWordsMeasurement(handle);
         auto block = labelWords(handle);
-        if (richWords(handle)) {
-            auto border = borrow<controls::Border>(handle); border.Child(block); border.Tag(nullptr);
+        if (wordsHasExtras(handle)) {
+            if (richWords(handle)) {
+                auto border = borrow<controls::Border>(handle); border.Child(block); border.Tag(nullptr);
+            }
+            auto highlighters = block.TextHighlighters();
+            if (highlighters.Size() > 0) highlighters.Clear();
+            wordsMarkExtras(handle, false, false);
         }
-        auto highlighters = block.TextHighlighters();
-        if (highlighters.Size() > 0) highlighters.Clear();
         block.Text(text(utf8));
     } catch (...) {
         report("setting a label's words");
@@ -357,26 +476,35 @@ extern "C" void swiftomniui_winui_button_set_look(
     try {
         auto button = as<primitives::ToggleButton>(handle);
         auto resources = button.Resources();
-        auto styleKey = winrt::box_value(L"SwiftOmniUIButtonStyle");
+        auto const &styleKey = buttonStyleResourceKey();
         auto style = resources.HasKey(styleKey) ? winrt::unbox_value<int>(resources.Lookup(styleKey)) : 0;
         auto captionOnly = style == 3 || style == 4;
         auto hasStyledFill = style == 2 || captionOnly;
         // Under the pointer and pressed, the fill is drawn a little fainter each time, as WinUI's own buttons draw it.
         auto fill = brush(background);
-        auto faded = [&](double opacity) {
+        auto faded = [&](double opacity) -> xaml::Media::Brush {
+            if (background.kind == 1) {
+                uint32_t argb = background.count > 0 ? background.colors[0] : 0;
+                uint32_t a = static_cast<uint32_t>(std::clamp(((argb >> 24) & 0xFF) * opacity + 0.5, 0.0, 255.0));
+                return solidBrush((a << 24) | (argb & 0x00FFFFFFu));
+            }
             auto made = brush(background);
             if (made) made.Opacity(opacity);
             return made;
         };
         if (fill || !hasStyledFill) {
-            keepToggleKeys(resources, L"Background", fill, faded(underPointer), faded(pressed));
+            if (!captionOnly) {
+                keepToggleKeys(resources, ToggleKeyGroup::Background, fill, faded(underPointer), faded(pressed));
+            }
             if (fill) button.Background(fill);
             else button.ClearValue(controls::Control::BackgroundProperty());
         }
 
         auto outline = strokeWidth > 0 ? brush(stroke) : xaml::Media::Brush{nullptr};
         if (outline || !captionOnly) {
-            keepToggleKeys(resources, L"BorderBrush", outline, outline, outline);
+            if (!captionOnly) {
+                keepToggleKeys(resources, ToggleKeyGroup::BorderBrush, outline, outline, outline);
+            }
             if (outline) {
                 button.BorderBrush(outline);
                 button.BorderThickness({strokeWidth, strokeWidth, strokeWidth, strokeWidth});
@@ -594,76 +722,77 @@ extern "C" void swiftomniui_winui_toolbar_button_set_look(SwiftOmniUIObjectRef h
     } catch (...) { report("styling a toolbar button"); }
 }
 
+namespace {
+    /// Process-wide minimal ControlTemplate for `.plain` and `.borderless` buttons:
+    /// avoids WinUI's heavy default ToggleButton template (VisualStateManager,
+    /// Storyboards, and 24 per-instance ResourceDictionary inserts) while keeping
+    /// full native ToggleButton focus, click, keyboard, and Narrator UIA support.
+    xaml::Style const &minimalToggleStyle(bool plain) {
+        auto make = [](wchar_t const *paddingSetter) {
+            std::wstring markup =
+                LR"(<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="ToggleButton">)"
+                LR"(<Setter Property="Background" Value="#00000000" />)"
+                LR"(<Setter Property="BorderBrush" Value="#00000000" />)"
+                LR"(<Setter Property="BorderThickness" Value="0" />)"
+                LR"(<Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />)"
+                LR"(<Setter Property="HorizontalContentAlignment" Value="Center" />)"
+                LR"(<Setter Property="VerticalContentAlignment" Value="Center" />)";
+            markup += paddingSetter;
+            markup +=
+                LR"(<Setter Property="Template"><Setter.Value>)"
+                LR"(<ControlTemplate TargetType="ToggleButton">)"
+                LR"(<Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">)"
+                LR"(<ContentPresenter Name="ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />)"
+                LR"(</Border></ControlTemplate></Setter.Value></Setter></Style>)";
+            return new std::optional<xaml::Style>(xaml::Markup::XamlReader::Load(markup).as<xaml::Style>());
+        };
+        static auto const *plainStyle = make(
+            LR"(<Setter Property="Padding" Value="0" /><Setter Property="MinWidth" Value="0" /><Setter Property="MinHeight" Value="0" />)");
+        static auto const *borderlessStyle = make(
+            LR"(<Setter Property="Padding" Value="11,5,11,6" />)");
+        return plain ? **plainStyle : **borderlessStyle;
+    }
+}
+
 extern "C" void swiftomniui_winui_button_set_style(SwiftOmniUIObjectRef handle, int kind) {
     try {
         auto button = as<primitives::ToggleButton>(handle);
         auto resources = button.Resources();
-        // The kind is logical: the button is a toggle at heart, whose template reads
-        // the `ToggleButton*` look keys, so each kind writes the look directly -
-        // the accent style's fill is the system's accent under every state.
-        auto styleKey = winrt::box_value(L"SwiftOmniUIButtonStyle");
+        auto const &styleKey = buttonStyleResourceKey();
         auto previous = resources.HasKey(styleKey) ? winrt::unbox_value<int>(resources.Lookup(styleKey)) : 0;
-        if (previous != kind) {
+        if (previous == kind) return;
+        bool const fresh = previous == 0;
+        if (previous == 2) {
             xaml::Media::Brush nothing{nullptr};
-            if (previous == 2) {
-                button.ClearValue(controls::Control::ForegroundProperty());
-                keepToggleKeys(resources, L"Foreground", nothing, nothing, nothing);
-            }
-            if (previous == 2 || previous == 3 || previous == 4) {
-                // Remove the overrides before ClearValue can reveal the
-                // default style's ThemeResource setters again.
-                keepToggleKeys(resources, L"Background", nothing, nothing, nothing);
-                keepToggleKeys(resources, L"BorderBrush", nothing, nothing, nothing);
-                button.ClearValue(controls::Control::BackgroundProperty());
-                button.ClearValue(controls::Control::BorderBrushProperty());
-                button.ClearValue(controls::Control::BorderThicknessProperty());
-                button.ClearValue(controls::Control::PaddingProperty());
-                button.ClearValue(xaml::FrameworkElement::MinWidthProperty());
-                button.ClearValue(xaml::FrameworkElement::MinHeightProperty());
-                for (auto key : {L"ToggleButtonBackgroundDisabled", L"ToggleButtonBackgroundCheckedDisabled",
-                                 L"ToggleButtonBackgroundIndeterminateDisabled", L"ToggleButtonBorderBrushDisabled",
-                                 L"ToggleButtonBorderBrushCheckedDisabled", L"ToggleButtonBorderBrushIndeterminateDisabled"}) {
-                    auto name = winrt::box_value(key);
-                    if (resources.HasKey(name)) resources.Remove(name);
-                }
-            }
+            button.ClearValue(controls::Control::ForegroundProperty());
+            keepToggleKeys(resources, ToggleKeyGroup::Foreground, nothing, nothing, nothing);
+            keepToggleKeys(resources, ToggleKeyGroup::Background, nothing, nothing, nothing);
+            keepToggleKeys(resources, ToggleKeyGroup::BorderBrush, nothing, nothing, nothing);
+            button.ClearValue(controls::Control::BackgroundProperty());
+            button.ClearValue(controls::Control::BorderBrushProperty());
+            button.ClearValue(controls::Control::BorderThicknessProperty());
+            button.ClearValue(controls::Control::PaddingProperty());
+            button.ClearValue(xaml::FrameworkElement::MinWidthProperty());
+            button.ClearValue(xaml::FrameworkElement::MinHeightProperty());
+        } else if (previous == 3 || previous == 4) {
+            button.ClearValue(xaml::FrameworkElement::StyleProperty());
         }
         resources.Insert(styleKey, winrt::box_value(kind));
         if (kind == 2) {
-            winrt::Windows::UI::ViewManagement::UISettings settings;
+            static winrt::Windows::UI::ViewManagement::UISettings settings;
             auto accent = settings.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);
             xaml::Media::SolidColorBrush fill(accent);
             xaml::Media::SolidColorBrush lighter(accent), dimmer(accent);
             lighter.Opacity(0.9);
             dimmer.Opacity(0.8);
-            xaml::Media::SolidColorBrush words(winrt::Windows::UI::Color{255, 255, 255, 255});
+            auto words = solidBrush(0xFFFFFFFFu);
             button.Background(fill);
             button.Foreground(words);
-            keepToggleKeys(resources, L"Background", fill, lighter, dimmer);
-            keepToggleKeys(resources, L"Foreground", words, words, words);
+            keepToggleKeys(resources, ToggleKeyGroup::Background, fill, lighter, dimmer, fresh);
+            keepToggleKeys(resources, ToggleKeyGroup::Foreground, words, words, words, fresh);
         } else if (kind == 3 || kind == 4) {
-            // Borderless and plain show the caption on what stands beneath it.
-            auto transparent = clearGround();
-            button.Background(transparent);
-            button.BorderBrush(transparent);
-            button.BorderThickness({0, 0, 0, 0});
-            keepToggleKeys(resources, L"Background", transparent, transparent, transparent);
-            keepToggleKeys(resources, L"BorderBrush", transparent, transparent, transparent);
-            for (auto key : {L"ToggleButtonBackgroundDisabled", L"ToggleButtonBackgroundCheckedDisabled",
-                             L"ToggleButtonBackgroundIndeterminateDisabled", L"ToggleButtonBorderBrushDisabled",
-                             L"ToggleButtonBorderBrushCheckedDisabled", L"ToggleButtonBorderBrushIndeterminateDisabled"})
-                resources.Insert(winrt::box_value(key), transparent);
-            if (kind == 4) {
-                button.Padding({0, 0, 0, 0});
-                button.MinWidth(0);
-                button.MinHeight(0);
-            } else {
-                button.ClearValue(controls::Control::PaddingProperty());
-                button.ClearValue(xaml::FrameworkElement::MinWidthProperty());
-                button.ClearValue(xaml::FrameworkElement::MinHeightProperty());
-            }
-        } else {
-            // Anything else clears back to the platform's own look.
+            button.Style(minimalToggleStyle(kind == 4));
+        } else if (!fresh) {
             button.ClearValue(xaml::FrameworkElement::StyleProperty());
         }
     } catch (...) {

@@ -8,6 +8,9 @@ import CSwiftOmniUIGTK
 /// A view over a `SwiftOmniUIPanel`: what SwiftOmniUI measures, places and draws itself - a layout, a colour box.
 @MainActor
 class GTKPanelView: GTKView {
+    /// The popovers this panel parents, in attachment order. The panel presents them where it stands after allocation.
+    var popovers: [GTKWidget] = []
+
     /// Whether a click beside the panel's children goes on to what is under it: an overlay laid over a window's pages.
     var passesBeside = false
 

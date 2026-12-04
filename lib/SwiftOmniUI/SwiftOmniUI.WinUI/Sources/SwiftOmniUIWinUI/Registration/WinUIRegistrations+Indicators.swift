@@ -7,7 +7,7 @@
 extension WinUIRegistrations {
     /// What shows work: a ProgressBar, how far along, and an ActivityIndicator, whether it turns - each in its tint.
     static func indicators(_ registry: Registry<WinUIView>) {
-        registry.add(ProgressBarContract.self, create: { _ in WinUIProgressBarView() }) { bar in
+        registry.add(ProgressBarContract.self, create: { _ in WinUIRecyclePool.dequeueProgressBar() }) { bar in
             bar.property(ProgressBarContract.progress) { view, progress in view.setProgress(progress ?? 0) }
             bar.property(ProgressBarContract.progressStyle) { view, style in view.setProgressStyle(style) }
             bar.property(TintElementContract.tint) { view, tint in view.setTint(tint?.propValue) }

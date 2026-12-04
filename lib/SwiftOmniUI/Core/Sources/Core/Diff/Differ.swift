@@ -39,9 +39,11 @@ final class Differ {
 
     /// The states written since the tree the host holds was built.
     private(set) var changed: Set<ObjectIdentifier> = []
-    /// Nil for a fresh description; otherwise only the ownership paths whose
-    /// live readers intersect this clean walk's changes.
-    private var affected: Set<ObjectIdentifier>?
+    /// The dirty epoch whose paths this clean walk visits: a node is in the walk
+    /// only while its `dirtyEpoch` equals it. Nil walk (a fresh description) sets a
+    /// value no node carries, so the walk reaches nothing by that gate.
+    /// Design: docs/design/core/incremental-invalidation.md
+    private var walkEpoch = -1
 
     /// What each changed state is called, for `debugInfo()` (Builds.swift).
     var named: [ObjectIdentifier: String] = [:]
@@ -136,7 +138,7 @@ final class Differ {
         customLayoutsWithChangedValues.removeAll(keepingCapacity: true)
         self.describeAll = describeAll
         self.changed = changed
-        affected = nil
+        walkEpoch = -1
         stylesMoved = !StyleSheet.same(styles, self.styles)
         self.styles = styles
         walkStamp += 1
@@ -172,7 +174,10 @@ final class Differ {
         customLayoutsWithChangedValues.removeAll(keepingCapacity: true)
         describeAll = false
         self.changed = changed
-        affected = Renderer.shared.affectedNodes(reading: changed.union(refreshPreferences))
+        // Read the epoch the causes above were marked under; beginWalk advances it
+        // so a write after this point - a fired handler's included - lands on the
+        // next one. The walk then reaches a node with one integer compare.
+        walkEpoch = Renderer.shared.beginWalk()
         stylesMoved = false
         walkStamp += 1
         seedScope()
@@ -195,7 +200,7 @@ final class Differ {
         _ rendered: RenderedNode,
         walking: Bool = true
     ) -> (node: RenderedNode, patch: HostPatch) {
-        if let affected, !affected.contains(ObjectIdentifier(rendered)) {
+        if walkEpoch >= 0, rendered.dirtyEpoch != walkEpoch {
             return (rendered, HostPatch(id: rendered.id, type: rendered.type))
         }
         let windowOnly: Bool = {

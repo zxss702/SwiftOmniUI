@@ -31,6 +31,7 @@ final class WinUIWindowController {
     /// the page the user sees and the window made before the window is first shown, and so before it hears it came
     /// to the front.
     func present(_ element: MountedElement, in runtime: HostRuntime, keepingSizing: Bool = false,
+                 updatingChrome: Bool,
                  windowOf: (MountedElement) -> WinUIWindow?) {
         self.element = element
         let changes = presentation.show(element, in: runtime.lifecycle)
@@ -39,7 +40,7 @@ final class WinUIWindowController {
         if let (_, arrangement) = changes.arrangement { window.show(arrangement?.winUI.view, present: false) }
         showSheets(presentation.sheets)
         if let overlay = changes.overlay { window.showOverlay(overlay?.winUI.view) }
-        if runtime.tree.chromeMayChange || changes.arrangement != nil || changes.traits != nil { refreshChrome(in: runtime) }
+        if updatingChrome || changes.arrangement != nil || changes.traits != nil { refreshChrome(in: runtime) }
         let page = presentation.arrangement?.visiblePage
         // A navigation page's bars travel inside the page's native viewport.
         // Standalone split columns still use the native window bar host.

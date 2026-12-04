@@ -24,7 +24,7 @@ extension WinUIRegistrations {
         }
 
         registry.add(ButtonContract.self, create: { reports in
-            let button = WinUIButtonView()
+            let button = WinUIRecyclePool.dequeueButton()
             button.onClicked = { reports.raise(ButtonContract.clicked) }
             button.onToggled = { on in
                 reports.report(ButtonContract.isOn, on, as: ButtonContract.toggled)
