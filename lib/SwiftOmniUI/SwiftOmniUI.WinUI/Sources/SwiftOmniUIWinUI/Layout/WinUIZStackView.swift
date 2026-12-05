@@ -165,10 +165,14 @@ class WinUIZStackView: WinUITravellingLayout {
         if item.element?.bool(.backgroundExtendsSafeArea) == true {
             return layoutSafeArea(in: room).bounds
         }
-        guard item.values.isLayoutDecoration, let ignores = item.element?.ignoresSafeArea else { return nil }
+        guard item.values.isLayoutDecoration else { return nil }
+        let context = layoutSafeArea(in: room)
+        // A decoration that names no safe-area edge stands within the safe
+        // allocation, as SwiftUI layers it: content it scrolls never reaches
+        // under a bar it does not ignore.
+        guard let ignores = item.element?.ignoresSafeArea else { return context.safe }
         // The base can be placed in the safe allocation while this layer opts
         // into an inherited strip. Resolve that edge before aligning the layer.
-        let context = layoutSafeArea(in: room)
         let safe = context.safe
         let extended = context.ignoring(ignores).safe
         let x = extended.x < safe.x ? min(room.x, extended.x) : room.x
@@ -444,6 +448,18 @@ class WinUIZStackView: WinUITravellingLayout {
             // The inset's content receives the incoming edge proposal, not its
             // own contribution, so GeometryReader inside a bar cannot loop.
             return SafeAreaContext(bounds: Rect(0, 0, place.width, place.height))
+        }
+        // An overlay or background that names no safe-area edge must not
+        // inherit the enclosing bar's strip into its own context, or a scroller
+        // inside it lays its background under that bar and joins its blur.
+        // Truncate it to the safe allocation instead - SwiftUI's layering -
+        // while `.ignoresSafeArea` decorations and extending backgrounds keep
+        // the inherited strip through the ordinary path below.
+        if let item = items.first(where: { $0.view === child }),
+           item.values.isLayoutDecoration,
+           item.element?.ignoresSafeArea == nil,
+           item.element?.bool(.backgroundExtendsSafeArea) != true {
+            return layoutSafeArea(in: contextBounds).child(in: place, preservingOutsets: false)
         }
         return super.context(for: child, at: place)
     }

@@ -130,6 +130,27 @@ final class WinUILayoutContextTests: XCTestCase {
         }
     }
 
+    func testOverlayWithoutIgnoringStandsAtTheSafeEdge() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running {
+                HStack { Text("Sidebar"); Text("Grid") }
+                    .overlay(alignment: .topLeading) {
+                        Text("Navigation").frame(width: 80, height: 20)
+                    }
+            }
+            let stack = try XCTUnwrap(host.views(WinUIZStackView.self).first {
+                $0.items.contains { $0.values.isLayoutDecoration && $0.element?.ignoresSafeArea == nil }
+            })
+            let room = Rect(0, 0, 300, 200)
+            stack.safeAreaContext = SafeAreaContext(bounds: Rect(-16, -48, 316, 248), layout: room, container: room)
+            let proposals = stack.nativeProposals(width: room.width, size: LayoutSize(width: room.width, height: room.height))
+            let overlay = try XCTUnwrap(proposals.last?.place)
+            XCTAssertEqual(overlay.x, 0, "the leading inset is not reached")
+            XCTAssertEqual(overlay.y, 0, "the decoration stays at the safe edge, not under the bar")
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(proposals.first?.place.y), 0)
+        }
+    }
+
     func testAttachedLabelCorrectionsCrossTheirNativeButtonOwner() {
         onUIThread {
             let face = WinUISingleChildView()
