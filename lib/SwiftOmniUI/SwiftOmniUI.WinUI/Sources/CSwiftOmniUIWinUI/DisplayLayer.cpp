@@ -701,6 +701,10 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     EncodedDisplayCommands commands;
     imaging::SurfaceImageSource surface{nullptr};
     media::ImageBrush brush{nullptr};
+    // Maps a bucketed (larger) surface 1:1 onto the panel's top-left corner:
+    // Fill stretches the whole surface to the panel, this scales it back to
+    // the surface's own physical extent.
+    media::ScaleTransform brushScale{nullptr};
     controls::Border tileHost{nullptr};
     xaml::FrameworkElement::Loaded_revoker loadedRevoker;
     xaml::FrameworkElement::Unloaded_revoker unloadedRevoker;
@@ -827,6 +831,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             }
             surface = nullptr;
             brush = nullptr;
+            brushScale = nullptr;
             pixelW = pixelH = 0;
             dirty = false;
             return;
@@ -858,7 +863,14 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         // DXGI surface per pixel while preserving 1:1 physical pixel mapping.
         int32_t allocW = nextW;
         int32_t allocH = nextH;
-        if (viewportTiled) {
+        {
+            // Keep the backing DXGI SurfaceImageSource across incremental size
+            // changes (sidebar drag, window resize, variable-height rows): a
+            // resize repaints into the existing surface instead of allocating a
+            // new surface and brush for every panel at every intermediate width.
+            // Tiled document layers use coarse 256px buckets; ordinary panels use
+            // 64px buckets so short rows do not hold large surfaces.
+            const int32_t bucket = viewportTiled ? 256 : 64;
             bool reuseSurface = surface && deviceGen == dev.generation
                 && nextW <= pixelW && nextH <= pixelH
                 && nextW * 2 >= pixelW && nextH * 2 >= pixelH;
@@ -866,8 +878,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 allocW = pixelW;
                 allocH = pixelH;
             } else {
-                allocW = std::clamp((nextW + 255) & ~255, 256, 4096);
-                allocH = std::clamp((nextH + 255) & ~255, 256, 4096);
+                allocW = std::clamp((nextW + bucket - 1) / bucket * bucket, bucket, 4096);
+                allocH = std::clamp((nextH + bucket - 1) / bucket * bucket, bucket, 4096);
             }
         }
         if (viewportTiled) {
@@ -878,9 +890,21 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             tileHost.Measure(winrt::Windows::Foundation::Size{tileDipW, tileDipH});
             tileHost.Arrange(winrt::Windows::Foundation::Rect{originX, originY, tileDipW, tileDipH});
         }
+        auto mapSurface = [&](int32_t surfaceW, int32_t surfaceH) {
+            if (viewportTiled || !brush) return;
+            if (!brushScale) {
+                brushScale = media::ScaleTransform();
+                brush.Transform(brushScale);
+            }
+            double sx = (static_cast<double>(surfaceW) / nextScale) / paintW;
+            double sy = (static_cast<double>(surfaceH) / nextScale) / paintH;
+            if (brushScale.ScaleX() != sx) brushScale.ScaleX(sx);
+            if (brushScale.ScaleY() != sy) brushScale.ScaleY(sy);
+        };
         if (!dirty && surface && pixelW == allocW && pixelH == allocH
             && paintedW == nextW && paintedH == nextH && scale == nextScale
             && deviceGen == dev.generation && isDark == lastIsDark) {
+            mapSurface(pixelW, pixelH);
             return;
         }
 
@@ -943,12 +967,16 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     media::ImageBrush painted;
                     painted.ImageSource(target);
                     painted.Stretch(media::Stretch::Fill);
-                    owner.Background(painted);
                     brush = std::move(painted);
+                    brushScale = nullptr;
                     surface = std::move(target);
                     pixelW = allocW;
                     pixelH = allocH;
                     deviceGen = dev.generation;
+                    mapSurface(pixelW, pixelH);
+                    owner.Background(brush);
+                } else {
+                    mapSurface(pixelW, pixelH);
                 }
             }
             paintedW = nextW;
