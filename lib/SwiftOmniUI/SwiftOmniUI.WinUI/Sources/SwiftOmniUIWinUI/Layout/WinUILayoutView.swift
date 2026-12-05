@@ -1109,6 +1109,10 @@ class WinUILayoutView: WinUIView {
     private func prepareLayoutPlan(in bounds: Rect, for preparation: Preparation = .measure) -> LayoutPlan {
         prepareLayoutContent(in: bounds, measuringNative: preparation == .measure)
         var plan = completedLayoutPlan(in: bounds)
+        guard preparation == .measure else {
+            restoreLayoutContext(in: plan.bounds, proposals: plan.proposals)
+            return plan
+        }
         for _ in 0..<Self.maximumPreparationPasses {
             let before = WinUIView.nativeSizeRevision
             let revision = measurementRevision

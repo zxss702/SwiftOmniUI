@@ -471,7 +471,7 @@ final class WinUIElement: NativeElement {
               element.driven[.opacity] == nil, element.driven[.blur] == nil,
               !layout.items.contains(where: \.departing),
               MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else { return false }
-        if case .manual = element.id { return false }
+        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
         return true
     }
 
@@ -535,7 +535,7 @@ final class WinUIElement: NativeElement {
             host = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
         }
         guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
-        if case .manual = element.id { return false }
+        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
         guard !element.isDeparting,
               element.value(.matchedGeometry) == nil,
               element.events.isEmpty,
@@ -608,7 +608,7 @@ final class WinUIElement: NativeElement {
               MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
             return false
         }
-        if case .manual = element.id { return false }
+        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
         return true
     }
 
