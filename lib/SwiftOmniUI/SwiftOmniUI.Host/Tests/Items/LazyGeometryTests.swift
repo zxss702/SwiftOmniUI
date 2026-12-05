@@ -6,6 +6,34 @@
 import XCTest
 
 final class LazyGeometryTests: XCTestCase {
+    func testLeadingItemOwnsSpacingAndClampsPadding() {
+        let ids = ["first", "reply", "next"]
+        var extents = LazyExtents()
+        extents.spacing = 12
+        extents.padding = (16, 128)
+        extents.adopt(positions: ["first": 0, "reply": 1, "next": 2])
+        extents.measure("first", extent: 100)
+        extents.measure("reply", extent: 1000)
+        extents.measure("next", extent: 80)
+        XCTAssertNil(extents.leadingPlace(at: 0, in: [String]()))
+        XCTAssertEqual(extents.leadingPlace(at: -20, in: ids), 0)
+        XCTAssertEqual(extents.leadingPlace(at: 120, in: ids), 0)
+        XCTAssertEqual(extents.leadingPlace(at: 128, in: ids), 1)
+        XCTAssertEqual(extents.leadingPlace(at: 1139, in: ids), 1)
+        XCTAssertEqual(extents.leadingPlace(at: 1140, in: ids), 2)
+        XCTAssertEqual(extents.leadingPlace(at: 2000, in: ids), 2)
+        extents.measure("reply", extent: 1500)
+        XCTAssertEqual(extents.leadingPlace(at: 1140, in: ids), 1)
+    }
+
+    func testLeadingItemPublicIdentityPreservesDots() {
+        let source = HostLazySource(["scope.0.turn.one", "#1"])
+        source.setScrollPrefixes(["scope.", "scope.0."])
+        XCTAssertEqual(source.scrollID(forIdentity: "scope.0.turn.one"), "turn.one")
+        XCTAssertEqual(source.scrollID(forIdentity: "#1"), "#1")
+        XCTAssertEqual(source.identity(forScrollID: "turn.one"), "scope.0.turn.one")
+    }
+
     func testMeasuredDocumentEstimateTracksTallRowsWithoutRealizingTheSource() {
         let identities = (0..<10_000).map(String.init)
         var extents = LazyExtents()

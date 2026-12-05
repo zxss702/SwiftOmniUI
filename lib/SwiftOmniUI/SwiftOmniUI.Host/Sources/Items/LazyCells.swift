@@ -825,6 +825,20 @@
         return offset(of: identities.count, in: identities) + padding.tail
     }
 
+    /// The item owning the leading edge, including its following gap and tail padding.
+    public mutating func leadingPlace<Identities: RandomAccessCollection>(
+        at origin: Double, in identities: Identities
+    ) -> Int? where Identities.Element == String, Identities.Index == Int {
+        guard !identities.isEmpty else { return nil }
+        var lower = 0, upper = identities.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if offset(of: middle, in: identities) <= origin { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return max(0, lower - 1)
+    }
+
     /// Only actual intersections count as visible; spacing is not a child. O(log² n).
     public mutating func places<Identities: RandomAccessCollection>(
         in span: Range<Double>, overscan: Double, in identities: Identities

@@ -25,6 +25,14 @@ import Synchronization
             prefixes.lazy.map { $0 + id }.first { position(of: $0) != nil }
         }
     }
+    /// Removes only a declared structural scope, preserving dots in public IDs.
+    @_spi(Host) public func scrollID(forIdentity identity: String) -> String {
+        scrollPrefixes.withLock { prefixes in
+            let prefix = prefixes.filter { identity.hasPrefix($0) }.max { $0.count < $1.count } ?? ""
+            return String(identity.dropFirst(prefix.count))
+        }
+    }
+
     public var identities: [String] {
         identitiesCache.withLock { stored in
             if let stored { return stored }
