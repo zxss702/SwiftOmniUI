@@ -94,6 +94,15 @@ class WinUIZStackView: WinUITravellingLayout {
     override func setItems(_ items: [WinUILayoutItem]) -> Bool {
         let changed = super.setItems(items)
         if !changed, safeAreaBackground != nil { holdChildren() }
+        if items.count > 1 {
+            var sawNative = false
+            for item in items {
+                if sawNative, item.view.isLayoutOnly {
+                    item.view.setLayoutOnly(false)
+                }
+                if !item.view.isLayoutOnly { sawNative = true }
+            }
+        }
         holdInDrawingOrder()
         return changed
     }

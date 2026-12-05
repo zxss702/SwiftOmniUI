@@ -284,9 +284,8 @@ final class WinUIElement: NativeElement {
         configureGestures()
         updateSubtreeBlocksFlattening()
         if let path = view as? WinUIPathView {
-            // A plain Spacer has a retained arithmetic seat but no drawing,
-            // input, geometry reader or automation surface. Its XAML node can
-            // stay detached while StackArithmetic still measures/places it.
+            // Empty Spacers and pure visual shapes draw on their enclosing local
+            // host panel's GPU DisplayLayer with zero XAML PathPanel COM objects.
             let container = parent?.nearestView
             let arithmeticParent = container is WinUIStackView || container is WinUIGridView || container is WinUIZStackView
             let emptySpace = arithmeticParent && type == .rectangle && element.value(.flex) != nil && !path.drawsInk
@@ -294,7 +293,15 @@ final class WinUIElement: NativeElement {
                 && element.value(.hint) == nil && element.value(.pointerStyle) == nil
                 && MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
                 && path.nativeContentOwner == nil && path.nativeLayoutOwner == nil && path.nativeSafeBarOwner == nil
-            path.setLayoutOnly(emptySpace)
+            let gpuDrawn = path.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(path)
+            path.setLayoutOnly(emptySpace || gpuDrawn)
+        } else if let image = view as? WinUIImageView {
+            image.setLayoutOnly(image.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(image))
+        } else if let label = view as? WinUILabelView {
+            let hasCustomTextBoundary = element.value(TextContract.textRenderer.token) != nil
+                || element.value(TextContract.selectable.token) != nil
+            label.setLayoutOnly(!hasCustomTextBoundary
+                                && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
         } else if let layout = view as? WinUILayoutView,
                   layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView {
             // Pure arithmetic containers with no own drawing, clipping, group
@@ -423,7 +430,7 @@ final class WinUIElement: NativeElement {
              .popover, .contextMenu, .scrollView, .list, .lazyVStack, .lazyHStack, .lazyVGrid, .lazyHGrid:
             return true
         default:
-            return element.transition != nil || element.isDeparting || element.handler(.isFocusedChanged) != nil
+            return element.isDeparting || element.handler(.isFocusedChanged) != nil
         }
     }
 
@@ -443,6 +450,7 @@ final class WinUIElement: NativeElement {
     private func canFlattenLayout(_ layout: WinUILayoutView) -> Bool {
         guard let parentLayout = layout.placingLayout ?? (parent?.nearestView as? WinUILayoutView),
               parentLayout.canHostFlattenedChildren,
+              parentLayout.canHostDisplayList,
               layout.nativeContentOwner == nil,
               layout.nativeLayoutOwner == nil,
               layout.nativeSafeBarOwner == nil,
@@ -459,9 +467,147 @@ final class WinUIElement: NativeElement {
               !element.readsOwnFrame, !element.isGeometryReader, !element.isSafeAreaBoundary,
               element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
               element.value(.hint) == nil, element.value(.pointerStyle) == nil, element.value(.shadow) == nil,
+              element.value(.matchedGeometry) == nil,
               element.driven[.opacity] == nil, element.driven[.blur] == nil,
               !layout.items.contains(where: \.departing),
               MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else { return false }
+        if case .manual = element.id { return false }
+        return true
+    }
+
+    /// Whether this pure layout container can be created directly in zero-COM
+    /// flattened mode at `makeView()` time (allocating zero WinRT SwiftOmniUIPanel
+    /// COM objects). If it later gains a box, clip, gesture, or effect, `setLayoutOnly(false)`
+    /// materializes the native panel lazily.
+    func canCreateZeroComFlattenedLayout() -> Bool {
+        guard type == .vStack || type == .hStack || type == .zStack || type == .grid else { return false }
+        guard let parentLayout = parent?.nearestView as? WinUILayoutView,
+              parentLayout.canHostFlattenedChildren,
+              parentLayout.canHostDisplayList else { return false }
+        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
+        guard element.value(.clipsContent)?.bool != true,
+              element.value(.isVisible)?.bool != false,
+              element.value(.opacity) == nil,
+              element.value(.blur) == nil,
+              element.value(.shadow) == nil,
+              element.value(.hint) == nil,
+              element.value(.pointerStyle) == nil,
+              element.value(.allowDrop)?.bool != true,
+              element.value(.selectionActive)?.bool != true,
+              element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
+              element.value(.matchedGeometry) == nil,
+              !element.isDeparting,
+              element.events.isEmpty,
+              element.handler(.isFocusedChanged) == nil,
+              !element.readsOwnFrame, !element.isGeometryReader, !element.isSafeAreaBoundary,
+              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
+              element.driven[.opacity] == nil,
+              element.driven[.blur] == nil,
+              MountedElement.transformProperties.allSatisfy({ element.value($0) == nil }),
+              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
+            return false
+        }
+        return true
+    }
+
+    /// Whether this element can be created directly as a zero-COM GPU leaf at
+    /// `makeView()` time (before any WinRT XAML control is allocated).
+    func canCreateZeroComGPULeaf() -> Bool {
+        switch type {
+        case .text:
+            guard element.value(TextContract.textRenderer.token) == nil,
+                  element.value(TextContract.selectable.token) == nil,
+                  element.value(TextStyleElementContract.characterSpacing.token) == nil else { return false }
+        case .image:
+            break
+        case .rectangle, .ellipse, .line, .path, .polygon, .polyline:
+            guard element.value(ShapeContract.renderTransform.token) == nil,
+                  element.value(ShapeContract.aspect.token) == nil else { return false }
+        default:
+            return false
+        }
+        guard let parentLayout = parent?.nearestView as? WinUILayoutView else { return false }
+        guard parentLayout is WinUIStackView || parentLayout is WinUIGridView
+                || parentLayout is WinUIZStackView || parentLayout is WinUISingleChildView
+                || parentLayout is WinUILazyView else { return false }
+        var host: WinUILayoutView? = parentLayout
+        while let current = host, current.isLayoutOnly {
+            host = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
+        }
+        guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
+        if case .manual = element.id { return false }
+        guard !element.isDeparting,
+              element.value(.matchedGeometry) == nil,
+              element.events.isEmpty,
+              element.handler(.isFocusedChanged) == nil,
+              element.children.isEmpty,
+              element.value(.hint) == nil,
+              element.value(.pointerStyle) == nil,
+              element.value(.shadow) == nil,
+              element.value(.blur) == nil,
+              element.value(.allowDrop)?.bool != true,
+              element.value(.selectionActive)?.bool != true,
+              element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
+              element.driven[.opacity] == nil,
+              element.driven[.blur] == nil,
+              MountedElement.transformProperties.allSatisfy({ element.value($0) == nil }),
+              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
+            return false
+        }
+        return true
+    }
+
+    /// Whether a pure visual leaf (shape, color, image, symbol, non-editable text)
+    /// can emit GPU commands into its enclosing local host panel's `DisplayLayer`
+    /// with zero native XAML COM object creation.
+    func canDrawLeafIntoHostDisplayList(_ view: WinUIView) -> Bool {
+        guard let parentLayout = view.placingLayout ?? (parent?.nearestView as? WinUILayoutView) else {
+            return false
+        }
+        guard parentLayout is WinUIStackView || parentLayout is WinUIGridView
+                || parentLayout is WinUIZStackView || parentLayout is WinUISingleChildView
+                || parentLayout is WinUILazyView else { return false }
+        // Walk up flattened containers to the actual non-flattened native host panel
+        // and reject giant virtualized/scroll document hosts (`canHostDisplayList == false`).
+        var host: WinUILayoutView? = parentLayout
+        while let current = host, current.isLayoutOnly {
+            host = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
+        }
+        guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
+        var branch: WinUIView = view
+        var cursor: WinUILayoutView? = parentLayout
+        while let current = cursor {
+            if let zstack = current as? WinUIZStackView,
+               let index = zstack.items.firstIndex(where: { $0.view === branch }), index > 0 {
+                if zstack.items[..<index].contains(where: { !$0.view.isLayoutOnly }) {
+                    return false
+                }
+            }
+            if current === nativeHost { break }
+            branch = current
+            cursor = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
+        }
+        guard view.nativeContentOwner == nil,
+              view.nativeLayoutOwner == nil,
+              view.nativeSafeBarOwner == nil,
+              view.isShown,
+              view.hasDisplayListCompatibleEffects,
+              !element.isDeparting,
+              element.value(.matchedGeometry) == nil,
+              element.events.isEmpty,
+              element.handler(.isFocusedChanged) == nil,
+              !hadContextMenu, !contextMenuChanged,
+              element.children.isEmpty,
+              element.value(.hint) == nil,
+              element.value(.pointerStyle) == nil,
+              element.value(.shadow) == nil,
+              element.value(.allowDrop)?.bool != true,
+              element.value(.selectionActive)?.bool != true,
+              element.driven[.opacity] == nil,
+              element.driven[.blur] == nil,
+              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
+            return false
+        }
         if case .manual = element.id { return false }
         return true
     }

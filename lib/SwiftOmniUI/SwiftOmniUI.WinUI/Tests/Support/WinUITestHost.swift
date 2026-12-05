@@ -211,6 +211,10 @@ extension WinUIView {
     /// The colours WinUI draws the element in at `points`, in DIPs of it, as ARGB - premultiplied, so a colour
     /// drawn half opaque reads half as bright.
     func pixels(at points: [(Double, Double)]) -> [UInt32] {
+        if isLayoutOnly, let host = nearestNativeHost {
+            let shifted = points.map { ($0.0 + flattenedOriginInHost.x, $0.1 + flattenedOriginInHost.y) }
+            return host.pixels(at: shifted)
+        }
         let flat = points.flatMap { [$0.0, $0.1] }
         var argb = [UInt32](repeating: 0, count: points.count)
         XCTAssertTrue(swiftomniui_winui_pixels(handle, flat, Int32(points.count), &argb), "WinUI rendered nothing")
@@ -220,6 +224,10 @@ extension WinUIView {
     /// The desktop's composited RGB result, including Composition child visuals.
     /// These checks need a visible, unobscured test window; they are not bitmap captures.
     func presentedPixels(at points: [(Double, Double)], in window: WinUIWindow) -> [UInt32] {
+        if isLayoutOnly, let host = nearestNativeHost {
+            let shifted = points.map { ($0.0 + flattenedOriginInHost.x, $0.1 + flattenedOriginInHost.y) }
+            return host.presentedPixels(at: shifted, in: window)
+        }
         let flat = points.flatMap { [$0.0, $0.1] }
         var argb = [UInt32](repeating: 0, count: points.count)
         guard swiftomniui_winui_presented_pixels(window.handle, handle, flat, Int32(points.count), &argb) else { return [] }
@@ -228,7 +236,8 @@ extension WinUIView {
 
     /// The opacity WinUI draws the element at.
     var drawnOpacity: Double {
-        swiftomniui_winui_opacity(presentationHandle)
+        if drawsIntoHostDisplayList { return effectiveOpacity }
+        return swiftomniui_winui_opacity(presentationHandle)
     }
 
     /// The tip WinUI draws the element with, as a 4x4 matrix; nil where it has none.

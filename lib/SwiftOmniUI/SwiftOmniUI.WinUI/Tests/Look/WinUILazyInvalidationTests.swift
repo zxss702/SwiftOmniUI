@@ -167,7 +167,7 @@ final class WinUILazyInvalidationTests: XCTestCase {
                 for _ in 0..<4 { host.step(); host.frame() }
 
                 XCTAssertEqual(row.sourceElement?.value(.background), Color.black.propValue)
-                XCTAssertNotNil(rowLayout.boxView)
+                XCTAssertTrue(rowLayout.boxView != nil || rowLayout.boxHasInk)
                 XCTAssertTrue(lazy.mounted[lazy.cells.orderedIdentities[0]]?.view === row)
                 XCTAssertEqual(elements.map(\.layoutInputResolutions), inputs)
                 for (element, before) in zip(elements, collections)
@@ -576,8 +576,10 @@ final class WinUILazyInvalidationTests: XCTestCase {
                 XCTAssertTrue(label.isAttached, "Sidebar label must be attached: \(label.text)")
                 XCTAssertGreaterThan(label.laidOutFrame.width, 10, "Sidebar label width > 0: \(label.text)")
                 XCTAssertGreaterThan(label.laidOutFrame.height, 10, "Sidebar label height > 0: \(label.text)")
-                let nativeText = WinUIView.words(of: label.handle)
-                XCTAssertEqual(nativeText, label.text, "Native TextBlock text must match Swift text")
+                if label.hasNativeHandle {
+                    let nativeText = WinUIView.words(of: label.handle)
+                    XCTAssertEqual(nativeText, label.text, "Native TextBlock text must match Swift text")
+                }
             }
         }
     }

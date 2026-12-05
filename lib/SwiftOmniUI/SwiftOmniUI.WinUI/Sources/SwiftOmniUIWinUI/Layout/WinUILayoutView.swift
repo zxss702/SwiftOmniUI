@@ -144,7 +144,7 @@ class WinUILayoutView: WinUIView {
     }
 
     var canRecycleFlattenedLayout: Bool {
-        isLayoutOnly && canRecycleBase && rootSafeAreaContext == nil
+        hasNativeHandle && isLayoutOnly && canRecycleBase && rootSafeAreaContext == nil
             && !hasPathClip && boxView == nil && heldBox == nil
             && box.fill == nil && box.stroke == nil && !box.clips
             && attachedChildren.isEmpty && !hasNativeMeasurement && !hasNativeArrangement
@@ -153,6 +153,16 @@ class WinUILayoutView: WinUIView {
     var canRecycleLayout: Bool {
         canRecycleBase && rootSafeAreaContext == nil
             && !hasPathClip && heldBox == nil
+    }
+
+    override func detach() {
+        if hasNativeDisplayList, !isLayoutOnly {
+            hasNativeDisplayList = false
+            lastDisplayList = nil
+            lastDisplayViewport = nil
+            swiftomniui_winui_panel_clear_display_list(handle)
+        }
+        super.detach()
     }
 
     func resetLayoutForRecycle() {
@@ -164,6 +174,10 @@ class WinUILayoutView: WinUIView {
             setBackground(nil)
             setOutline(stroke: nil, width: nil, shape: nil, clips: false)
         }
+        // Keep the C++ DisplayLayer and its SurfaceImageSource alive across recycles
+        // so same-sized recycled rows reuse the DXGI surface without reallocating it.
+        // Clearing lastDisplayList forces the next reuse to repaint or clear if empty.
+        lastDisplayList = nil
         // Keep `hasNativeMeasurement` intact: XAML still retains the previous
         // DesiredSize on this recycled SwiftOmniUIPanel, so future changes must
         // still invalidate its native measure.
@@ -217,6 +231,9 @@ class WinUILayoutView: WinUIView {
 
     /// The box as the element says it.
     private(set) var box = Box()
+    var boxHasInk: Bool {
+        WinUIBrush(box.fill).drawsInk || (WinUIBrush(box.stroke).drawsInk && BoxArithmetic.outlineWidth(stroke: box.stroke, width: box.width) > 0)
+    }
     private var clipCommands: [Double]?
     private var clipEvenOdd = false
     private var pathClip: SwiftOmniUIObjectRef?
@@ -244,8 +261,124 @@ class WinUILayoutView: WinUIView {
         }
     }
 
-    /// The shape drawn behind the children; nil while the box paints nothing.
+    /// The shape drawn behind the children; nil while the box paints nothing or uses GPU DisplayLayer.
     private(set) var boxView: WinUIShapeView?
+
+    /// Whether this panel may host a local GPU `DisplayLayer`. Scroll-document
+    /// containers (`WinUIScrollDocument`) override this to `false` as a static
+    /// invariant so it never flips after child creation.
+    var canHostDisplayList: Bool { true }
+
+    /// Whether this panel hosts a viewport-tiled GPU `DisplayLayer` (for tall
+    /// virtualized containers like `WinUILazyView`) rather than a full-bounds background.
+    var usesViewportDisplayList: Bool { false }
+
+    /// Returns the viewport tile rectangle (in this panel's coordinates) to paint
+    /// when `usesViewportDisplayList == true`.
+    func displayListViewport(in bounds: Rect) -> Rect? { nil }
+
+    /// Active GPU DisplayList being collected by the currently arranging host panel.
+    static var activeDisplayList: DisplayList?
+    private var lastDisplayList: DisplayList?
+    private var lastDisplayViewport: Rect?
+    private var hasNativeDisplayList = false
+
+    /// Marks this host panel's GPU `DisplayLayer` dirty so the next Arrange pass repaints it.
+    func invalidateDisplayList() {
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
+        lastDisplayList = nil
+        lastDisplayViewport = nil
+        invalidateArrange()
+    }
+
+    /// Commits a host panel's GPU `DisplayList` to its C++ `DisplayLayer` (Direct2D + DirectWrite).
+    func commitDisplayList(_ list: DisplayList) {
+        if list.isEmpty {
+            guard hasNativeDisplayList else { return }
+            hasNativeDisplayList = false
+            lastDisplayList = nil
+            lastDisplayViewport = nil
+            swiftomniui_winui_panel_clear_display_list(handle)
+            return
+        }
+        guard list != lastDisplayList else { return }
+        lastDisplayList = list
+        lastDisplayViewport = nil
+        hasNativeDisplayList = true
+        let encoded = list.encode()
+        WinUIStrings.withCStrings(encoded.strings) { strings in
+            encoded.ints.withUnsafeBufferPointer { ints in
+                encoded.doubles.withUnsafeBufferPointer { doubles in
+                    swiftomniui_winui_panel_set_display_list(
+                        handle,
+                        ints.baseAddress, Int32(ints.count),
+                        doubles.baseAddress, Int32(doubles.count),
+                        strings, Int32(encoded.strings.count))
+                }
+            }
+        }
+    }
+
+    /// Commits a virtualized container's batched GPU `DisplayList` to a single
+    /// viewport-sized `DisplayLayer` tile, rendering all pure-GPU rows in one GPU pass.
+    func commitViewportDisplayList(_ list: DisplayList, viewport: Rect?) {
+        guard !list.isEmpty, let viewport, viewport.width > 0, viewport.height > 0 else {
+            guard hasNativeDisplayList else { return }
+            hasNativeDisplayList = false
+            lastDisplayList = nil
+            lastDisplayViewport = nil
+            swiftomniui_winui_panel_clear_display_list(handle)
+            return
+        }
+        guard list != lastDisplayList || viewport != lastDisplayViewport else { return }
+        lastDisplayList = list
+        lastDisplayViewport = viewport
+        hasNativeDisplayList = true
+        let observe = WinUIElement.workObserver
+        let encodeStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
+        let encoded = list.encode()
+        if let observe, let sourceElement {
+            observe("displaylist-encode", sourceElement.type, WinUIFrameClock.monotonic() - encodeStart)
+        }
+        let commitStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
+        WinUIStrings.withCStrings(encoded.strings) { strings in
+            encoded.ints.withUnsafeBufferPointer { ints in
+                encoded.doubles.withUnsafeBufferPointer { doubles in
+                    swiftomniui_winui_panel_set_viewport_display_list(
+                        handle,
+                        viewport.x, viewport.y, viewport.width, viewport.height,
+                        ints.baseAddress, Int32(ints.count),
+                        doubles.baseAddress, Int32(doubles.count),
+                        strings, Int32(encoded.strings.count))
+                }
+            }
+        }
+        if let observe, let sourceElement {
+            observe("displaylist-commit", sourceElement.type, WinUIFrameClock.monotonic() - commitStart)
+        }
+    }
+
+    private func emitBoxIntoDisplayList(_ list: inout DisplayList, bounds: Rect) {
+        let outline = BoxArithmetic.outline(box.shape)
+        let fill = WinUIBrush(box.fill)
+        let stroke = WinUIBrush(box.stroke)
+        let width = BoxArithmetic.outlineWidth(stroke: box.stroke, width: box.width)
+        guard fill.drawsInk || (stroke.drawsInk && width > 0) else { return }
+        let size = LayoutSize(width: bounds.width, height: bounds.height)
+        let fillBrush = fill.displayBrush(over: size)
+        let strokeBrush = stroke.displayBrush(over: size)
+        if outline == .ellipse {
+            list.append(.ellipse(rect: bounds, fill: fillBrush, stroke: strokeBrush, strokeWidth: width, opacity: 1))
+        } else {
+            let r = outline.relay.radius
+            list.append(.roundedRect(
+                rect: bounds, topLeft: r, topRight: r, bottomRight: r, bottomLeft: r,
+                fill: fillBrush, stroke: strokeBrush, strokeWidth: width, opacity: 1))
+        }
+    }
 
     /// The cut last written, over the size it was written at.
     private var cut: (outline: ContainerShape, width: Double, height: Double)?
@@ -268,6 +401,14 @@ class WinUILayoutView: WinUIView {
 
     init() {
         super.init(reportsAllocationFromArrange: true) { number in swiftomniui_winui_panel_make(number) }
+    }
+
+    init(flattened: Bool) {
+        if flattened {
+            super.init(gpuLeafReportsAllocationFromArrange: true) { number in swiftomniui_winui_panel_make(number) }
+        } else {
+            super.init(reportsAllocationFromArrange: true) { number in swiftomniui_winui_panel_make(number) }
+        }
     }
 
     init(_ make: (_ number: Int64) -> SwiftOmniUIObjectRef?) {
@@ -515,8 +656,8 @@ class WinUILayoutView: WinUIView {
         }
     }
 
-    /// Paint-only changes update the existing shape. Adding or replacing the
-    /// shape changes the native children and requests an arrangement there.
+    /// Paint-only changes update the GPU DisplayLayer (or native boxView for
+    /// unshaped safe-area-bleeding backgrounds) without allocating a child XAML shape.
     /// Design: docs/design/platforms/winui/drawing.md#a-box-and-its-brush
     private func paintBox() {
         let outline = BoxArithmetic.outline(box.shape)
@@ -526,7 +667,16 @@ class WinUILayoutView: WinUIView {
 
         let previousBoxView = boxView
         let wasLayoutOnly = isLayoutOnly
-        if !fill.drawsInk, !stroke.drawsInk || width == 0 {
+        let hasInk = fill.drawsInk || (stroke.drawsInk && width > 0)
+        // Shaped, stroked, clipped, or non-bleeding inner boxes draw directly on
+        // this panel's GPU DisplayLayer with zero WinUIShapeView COM controls.
+        let isRootOrSafeAreaPage = sourceElement?.parent == nil
+            || nativeLayoutOwner != nil
+            || rootSafeAreaContext != nil
+            || safeAreaContext?.bounds != safeAreaContext?.layout
+        let canBleedSafeArea = !canHostDisplayList
+            || (!box.clips && clipCommands == nil && box.shape == nil && box.stroke == nil && isRootOrSafeAreaPage)
+        if !hasInk || !canBleedSafeArea {
             boxView = nil
         } else {
             let ellipse = outline == .ellipse
@@ -534,10 +684,11 @@ class WinUILayoutView: WinUIView {
             boxView?.paint(radius: outline.relay.radius, fill: fill, stroke: stroke, width: width)
         }
         if (boxView != nil || box.clips), isLayoutOnly { setLayoutOnly(false) }
-        // A brush/outline update must preserve the newest structural proposal,
-        // including children waiting for the native layout pass to finish.
         if !isLayoutOnly, (boxView !== previousBoxView || wasLayoutOnly) {
             setChildren(pendingChildren ?? attachedChildren)
+        }
+        if boxView == nil {
+            invalidateDisplayList()
         }
     }
 
@@ -1083,10 +1234,24 @@ class WinUILayoutView: WinUIView {
                 lastSizingHeight = room.height
                 hasSizing = true
             }
-            boxView?.layout(backgroundBounds(in: bounds))
+            let previousDisplayList = Self.activeDisplayList
+            Self.activeDisplayList = canHostDisplayList ? DisplayList() : nil
+            defer { Self.activeDisplayList = previousDisplayList }
+            if let boxView {
+                boxView.layout(backgroundBounds(in: bounds))
+            } else if Self.activeDisplayList != nil {
+                emitBoxIntoDisplayList(&Self.activeDisplayList!, bounds: bounds)
+            }
             writeCut(width: width, height: height)
             arrange(in: room)
             holdDeparting()
+            if let list = Self.activeDisplayList {
+                if usesViewportDisplayList {
+                    commitViewportDisplayList(list, viewport: displayListViewport(in: bounds))
+                } else {
+                    commitDisplayList(list)
+                }
+            }
         }
     }
 
@@ -1110,6 +1275,11 @@ class WinUILayoutView: WinUIView {
                 lastSizingWidth = room.width
                 lastSizingHeight = room.height
                 hasSizing = true
+            }
+            if boxHasInk, Self.activeDisplayList != nil {
+                let origin = flattenedOriginInHost
+                emitBoxIntoDisplayList(&Self.activeDisplayList!,
+                                       bounds: Rect(x: origin.x, y: origin.y, width: bounds.width, height: bounds.height))
             }
             arrange(in: room)
             holdDeparting()

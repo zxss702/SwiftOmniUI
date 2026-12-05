@@ -12,8 +12,21 @@ class WinUIView {
     /// A native text baseline for the measured allocation, when this view has one.
     func firstTextBaseline(in size: LayoutSize) -> Double? { nil }
 
-    /// The element, held until this is released.
-    let handle: SwiftOmniUIObjectRef
+    /// The element, held until this is released. Pure GPU leaves defer allocating
+    /// a WinRT COM object until/unless native XAML hosting is actually required.
+    private var _handle: SwiftOmniUIObjectRef?
+    private var nativeFactory: ((Int64) -> SwiftOmniUIObjectRef?)?
+    var hasNativeHandle: Bool { _handle != nil }
+    var handle: SwiftOmniUIObjectRef {
+        if let _handle { return _handle }
+        guard let factory = nativeFactory, let created = factory(number) else {
+            fatalError("the relay made no element - its log says why")
+        }
+        _handle = created
+        nativeFactory = nil
+        swiftomniui_winui_fill_place(created)
+        return created
+    }
 
     /// Parents attach the drawing boundary when one is needed; control APIs
     /// continue to use `handle`, preserving the actual native control identity.
@@ -93,14 +106,27 @@ class WinUIView {
         return nil
     }
 
+    var writtenForegroundArgb: UInt32?
+    var writtenPaddingInsets = EdgeInsets(0)
+
+    /// Whether this view draws directly into its nearest native host's GPU `DisplayList`
+    /// instead of attaching a XAML UIElement child.
+    var drawsIntoHostDisplayList: Bool { false }
+
+    /// Emits GPU drawing commands for this view at `origin` inside the enclosing host panel.
+    func emitDisplayItems(into list: inout DisplayList, origin: Point, size: LayoutSize) {}
+
     func layoutOnlyChanged() {}
 
     func setLayoutOnly(_ layoutOnly: Bool) {
         guard isLayoutOnly != layoutOnly else { return }
+        let previousHost = nearestNativeHost
         isLayoutOnly = layoutOnly
         if !layoutOnly { flattenedOriginInHost = Point(x: 0, y: 0) }
         discardMeasurementResults()
         layoutOnlyChanged()
+        previousHost?.invalidateDisplayList()
+        nearestNativeHost?.invalidateDisplayList()
         placingLayout?.holdChildren()
     }
 
@@ -421,16 +447,16 @@ class WinUIView {
          _ make: (_ number: Int64) -> SwiftOmniUIObjectRef?) {
         self.reportsAllocationFromArrange = reportsAllocationFromArrange
         number = Self.live.reserve()
-        guard let handle = make(number) else { fatalError("the relay made no element - its log says why") }
-        self.handle = handle
+        guard let created = make(number) else { fatalError("the relay made no element - its log says why") }
+        self._handle = created
         if let allocation {
-            guard let boundary = allocation(handle) else { fatalError("the relay made no allocation boundary") }
+            guard let boundary = allocation(created) else { fatalError("the relay made no allocation boundary") }
             nativeAllocation = boundary
         } else { nativeAllocation = nil }
         Self.live.hold(self, as: number)
         // A control's style aligns it inside its place; a SwiftOmniUI layout decides the place, so it fills it.
         // Design: docs/design/platforms/winui/layout.md#a-place-filled
-        swiftomniui_winui_fill_place(handle)
+        swiftomniui_winui_fill_place(created)
         if let nativeAllocation { swiftomniui_winui_fill_place(nativeAllocation) }
         // System controls do not expose ArrangeOverride to Swift. Subscribe lazily
         // only when owned outside a SOUI layout or reading their own frame so
@@ -440,8 +466,21 @@ class WinUIView {
         }
     }
 
+    /// Zero-COM initializer for pure visual GPU leaves (shapes, images, symbols, text).
+    /// Allocates no WinRT COM object unless native XAML hosting is actually required.
+    init(gpuLeafReportsAllocationFromArrange: Bool,
+         makeNative: @escaping (_ number: Int64) -> SwiftOmniUIObjectRef?) {
+        self.reportsAllocationFromArrange = gpuLeafReportsAllocationFromArrange
+        self.number = Self.live.reserve()
+        self._handle = nil
+        self.nativeFactory = makeNative
+        self.nativeAllocation = nil
+        self.isLayoutOnly = true
+        Self.live.hold(self, as: number)
+    }
+
     func ensureSizeChangedSubscribed() {
-        guard !reportsAllocationFromArrange, !sizeChangedSubscribed else { return }
+        guard !reportsAllocationFromArrange, !sizeChangedSubscribed, !isLayoutOnly || hasNativeHandle else { return }
         sizeChangedSubscribed = true
         swiftomniui_winui_on_size_changed(nativeAllocation ?? handle, number) { number, width, height in
             MainActor.assumeIsolated {
@@ -481,7 +520,7 @@ class WinUIView {
             swiftomniui_winui_release(blurPresenter)
         }
         if let nativeAllocation { swiftomniui_winui_release(nativeAllocation) }
-        swiftomniui_winui_release(handle)
+        if let _handle { swiftomniui_winui_release(_handle) }
     }
 
     /// The live view a callback names; nil once it has left or is parked in the recycle pool.
@@ -501,10 +540,23 @@ class WinUIView {
             && opacity == 1 && placedOpacity == 1 && blur == 0 && transitionBlurReserve == 0
     }
 
+    /// Whether this view has no transform, blur, or multiply blend preventing GPU DisplayList rendering.
+    var hasDisplayListCompatibleEffects: Bool {
+        transform == .identity && placedDrawing == nil && blurPresenter == nil
+            && blur == 0 && transitionBlurReserve == 0 && !multiplyBlend
+    }
+
+    /// Combined opacity used by both native XAML and GPU `DisplayList` rendering.
+    var effectiveOpacity: Double { opacity * placedOpacity * controlStateOpacity }
+
     func setShown(_ shown: Bool) {
         guard shown != isShown else { return }
         if !shown, isLayoutOnly, self is WinUILayoutView { setLayoutOnly(false) }
         isShown = shown
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         swiftomniui_winui_set_shown(presentationHandle, shown)
         markMaterialDirtyIfNeeded()
     }
@@ -517,6 +569,10 @@ class WinUIView {
         let drawn = opacity * placedOpacity * controlStateOpacity
         guard drawn != writtenOpacity else { return }
         writtenOpacity = drawn
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         swiftomniui_winui_set_opacity(presentationHandle, drawn)
         markMaterialDirtyIfNeeded()
         refreshNativeSafeBarDrawing()
@@ -996,8 +1052,13 @@ class WinUIView {
             flattenedOriginInHost = Point(x: hostOffset.x + place.x, y: hostOffset.y + place.y)
             let room = wordsRoom ?? place
             // Complete placement input, preserving the native Measure result.
-            // The same contract applies to SOUI and native XAML containers.
-            prepareAllocation(in: Rect(0, 0, room.width, room.height))
+            // Flattened layouts prepare their own plan inside `arrangeFlattened`,
+            // so skip the redundant pre-allocation pass for `isLayoutOnly` views.
+            // Flattened layouts prepare their plan inside `arrangeFlattened`;
+            // only native views need the pre-allocation pass here.
+            if !isLayoutOnly {
+                prepareAllocation(in: Rect(0, 0, room.width, room.height))
+            }
             if let layout = self as? WinUILayoutView, placingLayout != nil {
                 layout.standsAt = place.width
             }
@@ -1005,6 +1066,10 @@ class WinUIView {
             if isLayoutOnly {
                 if let layout = self as? WinUILayoutView {
                     layout.arrangeFlattened(in: Rect(x: 0, y: 0, width: room.width, height: room.height))
+                } else if drawsIntoHostDisplayList, WinUILayoutView.activeDisplayList != nil {
+                    emitDisplayItems(into: &WinUILayoutView.activeDisplayList!,
+                                     origin: flattenedOriginInHost,
+                                     size: LayoutSize(width: room.width, height: room.height))
                 }
                 return
             }
@@ -1263,7 +1328,7 @@ class WinUIView {
     }
 
     var isAttached: Bool {
-        if isLayoutOnly, self is WinUILayoutView { return nearestNativeHost?.isAttached ?? false }
+        if isLayoutOnly { return nearestNativeHost?.isAttached ?? false }
         // Native hierarchy mutations are deferred while a layout pass runs.
         // Every plan/dependency in that pass sees the same attachment; do not
         // repeat IsLoaded/XamlRoot COM queries for each nested preparation.
@@ -1452,6 +1517,7 @@ class WinUIView {
     /// The element left the tree: the view lets go of everything that would call back into it. A view that
     /// overrides this lets go of what every view holds first, then of its own.
     func detach() {
+        if isLayoutOnly { nearestNativeHost?.invalidateDisplayList() }
         setFileDrop(false)
         swiftomniui_winui_selection_interaction_clear(number)
         selectionInput = nil
@@ -1470,10 +1536,12 @@ class WinUIView {
         paintsBySize = [:]
     }
 
+    var allowsHearingOnRecycle: Bool { false }
+
     var canRecycleBase: Bool {
         !isDetached && !isPooled && isShown && hasIdentityDrawing && !multiplyBlend
             && writtenOpacity == 1 && writtenZIndex == 0 && !writtenRightToLeft && writtenTip == nil
-            && hearing.isEmpty && nativeContentOwner == nil && nativeLayoutOwner == nil
+            && (hearing.isEmpty || allowsHearingOnRecycle) && nativeContentOwner == nil && nativeLayoutOwner == nil
             && nativeSafeBarOwner == nil && paintsBySize.isEmpty && menuActions.isEmpty && !hasNativeContextMenu
             && selectionInput == nil && enabled && !ignoresInput && nativeAllocation == nil
             && !watchingNativeHeight && !isToolbarControl && blurPresenter == nil
@@ -1537,6 +1605,7 @@ final class WinUIRecyclePool {
     private var hStacks: [WinUIStackView] = []
     private var grids: [WinUIGridView] = []
     private var buttons: [WinUIButtonView] = []
+    private var plainButtons: [WinUIPlainButtonView] = []
     private var switches: [WinUISwitchView] = []
     private var checkboxes: [WinUICheckBoxView] = []
     private var sliders: [WinUISliderView] = []
@@ -1544,7 +1613,7 @@ final class WinUIRecyclePool {
 
     var count: Int {
         labels.count + dividers.count + images.count + paths.count + vStacks.count + hStacks.count + grids.count
-            + buttons.count + switches.count + checkboxes.count + sliders.count + progressBars.count
+            + buttons.count + plainButtons.count + switches.count + checkboxes.count + sliders.count + progressBars.count
     }
 
     static func dequeueDivider() -> WinUIDividerView {
@@ -1618,6 +1687,15 @@ final class WinUIRecyclePool {
             return reused
         }
         return WinUIButtonView()
+    }
+
+    static func dequeuePlainButton() -> WinUIPlainButtonView {
+        if let pool = current, let reused = pool.plainButtons.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIPlainButtonView()
     }
 
     static func dequeueSwitch() -> WinUISwitchView {
@@ -1708,6 +1786,12 @@ final class WinUIRecyclePool {
             Self.totalCount += 1
             return true
         }
+        if let plain = view as? WinUIPlainButtonView {
+            plain.prepareForRecycle()
+            plainButtons.append(plain)
+            Self.totalCount += 1
+            return true
+        }
         if let toggle = view as? WinUISwitchView {
             toggle.prepareForRecycle()
             switches.append(toggle)
@@ -1781,12 +1865,13 @@ final class WinUIRecyclePool {
             stack.detach()
         }
         hStacks.removeAll(keepingCapacity: false)
-        for parked in buttons + switches + checkboxes + sliders + progressBars {
+        for parked in buttons + plainButtons + switches + checkboxes + sliders + progressBars {
             parked.reclaimFromPool()
             parked.owningRecyclePool = nil
             parked.detach()
         }
         buttons.removeAll(keepingCapacity: false)
+        plainButtons.removeAll(keepingCapacity: false)
         switches.removeAll(keepingCapacity: false)
         checkboxes.removeAll(keepingCapacity: false)
         sliders.removeAll(keepingCapacity: false)

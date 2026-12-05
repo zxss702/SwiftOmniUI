@@ -690,8 +690,38 @@ final class WinUIScrollView: WinUILayoutView {
         guard rowsReady else { return }
         var place = [0.0, 0.0]
         var found: Int32 = 0
-        swiftomniui_winui_scroller_place_for(
-            scroller.handle, descendant.handle, request.x ?? .nan, request.y ?? .nan, &found, &place)
+        if descendant.isLayoutOnly, let placed = descendant.placed,
+           let host = descendant.nearestNativeHost {
+            var hostOrigin = [0.0, 0.0]
+            swiftomniui_winui_scroller_place_for(scroller.handle, host.handle, 0, 0, &found, &hostOrigin)
+            if found != 0 {
+                let offset = scroller.standing.offset
+                let room = scroller.laidOutFrame
+                let itemX = hostOrigin[0] + descendant.flattenedOriginInHost.x
+                let itemY = hostOrigin[1] + descendant.flattenedOriginInHost.y
+                if let ax = request.x {
+                    place[0] = itemX + ax * placed.width - ax * room.width
+                } else if itemX < offset.x {
+                    place[0] = itemX
+                } else if itemX + placed.width > offset.x + room.width {
+                    place[0] = itemX + placed.width - room.width
+                } else {
+                    place[0] = offset.x
+                }
+                if let ay = request.y {
+                    place[1] = itemY + ay * placed.height - ay * room.height
+                } else if itemY < offset.y {
+                    place[1] = itemY
+                } else if itemY + placed.height > offset.y + room.height {
+                    place[1] = itemY + placed.height - room.height
+                } else {
+                    place[1] = offset.y
+                }
+            }
+        } else {
+            swiftomniui_winui_scroller_place_for(
+                scroller.handle, descendant.handle, request.x ?? .nan, request.y ?? .nan, &found, &place)
+        }
         guard found != 0 else { return }
         let standing = scroller.standing
         let destination = ScrollArithmetic.kept(Point(x: place[0], y: place[1]), reach: standing.reach)

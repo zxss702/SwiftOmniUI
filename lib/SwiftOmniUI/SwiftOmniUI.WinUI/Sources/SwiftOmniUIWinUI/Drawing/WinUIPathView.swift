@@ -38,29 +38,96 @@ final class WinUIPathView: WinUIView {
     private var figure = LayoutSize(width: 0, height: 0)
     private(set) var drawsInk = false
 
-    init() {
-        super.init(reportsAllocationFromArrange: true) { number in swiftomniui_winui_path_make(number) }
+    init(gpuOnly: Bool = false) {
+        if gpuOnly {
+            super.init(gpuLeafReportsAllocationFromArrange: true) { number in swiftomniui_winui_path_make(number) }
+        } else {
+            super.init(reportsAllocationFromArrange: true) { number in swiftomniui_winui_path_make(number) }
+        }
     }
 
     override var canRecycle: Bool {
-        canRecycleBase
+        hasNativeHandle && canRecycleBase
+    }
+
+    /// Whether this shape's geometry can be rendered directly on the host GPU DisplayLayer.
+    var canDrawInDisplayList: Bool {
+        switch geometry {
+        case .rectangle(_, let transform): transform == nil
+        case .ellipse(let transform): transform == nil
+        case .authored(_, _, let aspect, let transform): aspect == nil && transform == nil
+        }
+    }
+
+    override var drawsIntoHostDisplayList: Bool {
+        isLayoutOnly && drawsInk && canDrawInDisplayList
+    }
+
+    override func layoutOnlyChanged() {
+        if !isLayoutOnly {
+            if opacity < 1 { swiftomniui_winui_set_opacity(presentationHandle, effectiveOpacity) }
+            if !isShown { swiftomniui_winui_set_shown(presentationHandle, false) }
+            if drawsInk {
+                drawn = nil
+                sendPainting()
+                if let committedFrame { draw(in: committedFrame) }
+            }
+        }
+    }
+
+    override func emitDisplayItems(into list: inout DisplayList, origin: Point, size: LayoutSize) {
+        guard drawsInk, let painting, size.width > 0, size.height > 0 else { return }
+        let alpha = effectiveOpacity
+        guard alpha > 0 else { return }
+        let rect = Rect(x: origin.x, y: origin.y, width: size.width, height: size.height)
+        let strokeW = painting.stroke.drawsInk ? strokeWidth : 0
+        let fillBrush = painting.fill.displayBrush(over: size)
+        let strokeBrush = painting.stroke.displayBrush(over: size)
+        switch geometry {
+        case .rectangle(let radii, nil):
+            let tl = radii.count > 0 ? radii[0] : 0
+            let tr = radii.count > 1 ? radii[1] : tl
+            let br = radii.count > 2 ? radii[2] : tl
+            let bl = radii.count > 3 ? radii[3] : tl
+            list.append(.roundedRect(
+                rect: rect, topLeft: tl, topRight: tr, bottomRight: br, bottomLeft: bl,
+                fill: fillBrush, stroke: strokeBrush, strokeWidth: strokeW, opacity: alpha))
+        case .ellipse(nil):
+            list.append(.ellipse(
+                rect: rect, fill: fillBrush, stroke: strokeBrush, strokeWidth: strokeW, opacity: alpha))
+        case .authored(var commands, let evenOdd, nil, nil):
+            if let sourceElement,
+               let live = CoreLink().shapePath(for: sourceElement.id, size: Size(size.width, size.height)) {
+                commands = live
+            }
+            guard !commands.isEmpty else { return }
+            list.append(.path(
+                rect: rect, commands: commands, evenOdd: evenOdd,
+                fill: fillBrush, stroke: strokeBrush, strokeWidth: strokeW,
+                dashes: painting.dashes, dashOffset: painting.dashOffset,
+                cap: painting.cap.rawValue, join: painting.join.rawValue,
+                miter: painting.miter, opacity: alpha))
+        default:
+            break
+        }
     }
 
     override func prepareForRecycle() {
         super.prepareForRecycle()
-        if drawsInk {
+        if drawsInk && hasNativeHandle {
             paint(fill: .none, stroke: .none, width: 1, outline: 0, dashes: [], dashOffset: 0,
                   cap: .flat, join: .miter, miter: 10)
         } else {
             strokeWidth = 1.0
             outlineWidth = 0.0
             painting = nil
+            drawsInk = false
         }
         geometry = .rectangle([0, 0, 0, 0], transform: nil)
         bounds = Rect(x: 0, y: 0, width: 0, height: 0)
         drawn = nil
         figure = LayoutSize(width: 0, height: 0)
-        resetLayoutOnlyForPool()
+        if !hasNativeHandle { setLayoutOnly(true) } else { resetLayoutOnlyForPool() }
     }
 
     /// Paints the shape: its outline `width` wide - WinUI holding the width whatever it draws - and its figure
@@ -74,10 +141,11 @@ final class WinUIPathView: WinUIView {
         outlineWidth = ShapeArithmetic.strokeWidth(outline)
         painting = (fill, stroke, dashes, dashOffset, cap, join, miter)
         drawsInk = fill.drawsInk || (strokeWidth > 0 && stroke.drawsInk)
-        // Empty spacers still participate in layout, input and accessibility.
-        // They need neither composition brushes nor a path geometry. A later
-        // visible fill must draw the current bounds even if those did not move.
         if drawsInk != wasDrawing { drawn = nil }
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         if drawsInk || wasDrawing { sendPainting() }
         if let committedFrame { draw(in: committedFrame) }
     }
@@ -105,6 +173,10 @@ final class WinUIPathView: WinUIView {
     /// Draws `geometry`, now and whenever the room changes.
     func draw(_ geometry: Geometry) {
         self.geometry = geometry
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         if let committedFrame { draw(in: committedFrame) }
     }
 
@@ -119,6 +191,7 @@ final class WinUIPathView: WinUIView {
     override func prepareMeasure(width: Double, height: Double? = nil) {}
 
     override func commitGeometry(in place: Rect) {
+        guard !isLayoutOnly else { return }
         draw(in: place)
     }
 

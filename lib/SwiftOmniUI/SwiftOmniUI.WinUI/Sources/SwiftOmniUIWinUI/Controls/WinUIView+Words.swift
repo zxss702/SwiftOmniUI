@@ -22,13 +22,25 @@ extension WinUIView {
     /// The words' colour; nil puts back the platform's.
     func setForeground(_ color: HostValue?) {
         let argb = color?.argb
+        guard argb != writtenForegroundArgb || (!isLayoutOnly && hasNativeHandle) else { return }
+        writtenForegroundArgb = argb
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         swiftomniui_winui_set_foreground(handle, argb != nil, argb ?? 0)
     }
 
     /// The room kept around the words, in DIPs.
     func setPadding(_ padding: EdgeInsets?) {
-        if cachesIntrinsicMeasurements { discardMeasurementResults() }
         let room = padding ?? EdgeInsets(0)
+        if room == writtenPaddingInsets && isLayoutOnly { return }
+        if cachesIntrinsicMeasurements { discardMeasurementResults() }
+        writtenPaddingInsets = room
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         swiftomniui_winui_set_padding(handle, room.left, room.top, room.right, room.bottom)
     }
 

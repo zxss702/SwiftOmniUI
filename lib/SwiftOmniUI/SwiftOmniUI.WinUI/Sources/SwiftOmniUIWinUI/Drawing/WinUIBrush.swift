@@ -84,4 +84,24 @@ struct WinUIBrush: Equatable {
             }
         }
     }
+
+    /// Converts to the platform-agnostic GPU `DisplayBrush` for `DisplayLayer` rendering.
+    func displayBrush(over size: LayoutSize) -> DisplayBrush {
+        guard drawsInk else { return .none }
+        switch kind {
+        case 1:
+            return .solid(colors.first ?? 0)
+        case 2:
+            let stops = zip(offsets, colors).map { DisplayGradientStop(offset: $0, argb: $1) }
+            return .linear(startX: geometry[0], startY: geometry[1], endX: geometry[2], endY: geometry[3], stops: stops)
+        case 3:
+            let stops = zip(offsets, colors).map { DisplayGradientStop(offset: $0, argb: $1) }
+            let reach = HostBrush.reach(of: geometry[2], width: size.width, height: size.height)
+            let rx = size.width > 0 ? reach / size.width : geometry[2]
+            let ry = size.height > 0 ? reach / size.height : geometry[2]
+            return .radial(centerX: geometry[0], centerY: geometry[1], radiusX: rx, radiusY: ry, stops: stops)
+        default:
+            return .none
+        }
+    }
 }

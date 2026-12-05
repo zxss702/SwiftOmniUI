@@ -38,17 +38,27 @@ final class WinUIImageView: WinUIView {
     private var measuresAsNativeContent = false
     private var hasPreparedCurrentSymbol = false
 
-    init() {
-        super.init(reportsAllocationFromArrange: true) { swiftomniui_winui_image_make($0) }
+    init(gpuOnly: Bool = false) {
+        if gpuOnly {
+            super.init(gpuLeafReportsAllocationFromArrange: true) { swiftomniui_winui_image_make($0) }
+        } else {
+            super.init(reportsAllocationFromArrange: true) { swiftomniui_winui_image_make($0) }
+        }
     }
 
     override var canRecycle: Bool {
-        super.canRecycle && symbol && aspect == .center && !measuresAsNativeContent
+        hasNativeHandle && super.canRecycle && symbol && aspect == .center && !measuresAsNativeContent
     }
 
     override func prepareForRecycle() {
         picturePlace = nil
         hasPreparedCurrentSymbol = false
+        symbolGlyph = ""
+        resolvedRasterPath = ""
+        currentTint = nil
+        lastAppliedSource = nil
+        lastAppliedFont = TextLook()
+        if !hasNativeHandle { setLayoutOnly(true) } else { resetLayoutOnlyForPool() }
         super.prepareForRecycle()
     }
 
@@ -58,7 +68,9 @@ final class WinUIImageView: WinUIView {
         let nativeContent = nativeContentOwner != nil
         guard measuresAsNativeContent != nativeContent else { return }
         measuresAsNativeContent = nativeContent
-        swiftomniui_winui_image_set_native_content(handle, nativeContent)
+        if !isLayoutOnly || hasNativeHandle {
+            swiftomniui_winui_image_set_native_content(handle, nativeContent)
+        }
     }
 
     /// A native button or menu measures a direct image label itself.
@@ -77,11 +89,58 @@ final class WinUIImageView: WinUIView {
 
     /// Whether the current content is a platform symbol rather than a file.
     private var symbol = false
+    private var symbolGlyph = ""
+    private var symbolSize = 16.0
+    private var resolvedRasterPath = ""
+    private var currentTint: UInt32?
+    private var lastAppliedSource: ImageSource?
+    private var lastAppliedResizable = false
+    private var lastAppliedFont = TextLook()
 
-    /// Shows the picture `source` names, filling its room as `aspect` says. Its layout is told itself: WinUI hears
-    /// nothing from a picture that asks it for no room. A source naming a symbol shows it as a Segoe Fluent Icons
-    /// glyph - the platform's own symbol set, where the name is the glyph.
+    var canDrawInDisplayList: Bool {
+        found && ((symbol && !symbolGlyph.isEmpty) || (!symbol && !resolvedRasterPath.isEmpty))
+    }
+
+    override var drawsIntoHostDisplayList: Bool {
+        isLayoutOnly && canDrawInDisplayList
+    }
+
+    override func layoutOnlyChanged() {
+        if !isLayoutOnly {
+            if opacity < 1 { swiftomniui_winui_set_opacity(presentationHandle, effectiveOpacity) }
+            if !isShown { swiftomniui_winui_set_shown(presentationHandle, false) }
+            if measuresAsNativeContent { swiftomniui_winui_image_set_native_content(handle, true) }
+            if let source = lastAppliedSource {
+                loaded = nil
+                writtenTint = nil
+                apply(source: source, aspect: aspect, resizable: lastAppliedResizable, font: lastAppliedFont)
+            }
+        }
+    }
+
+    override func emitDisplayItems(into list: inout DisplayList, origin: Point, size: LayoutSize) {
+        guard found, size.width > 0, size.height > 0 else { return }
+        let alpha = effectiveOpacity
+        guard alpha > 0 else { return }
+        let rect = Rect(x: origin.x, y: origin.y, width: size.width, height: size.height)
+        if symbol {
+            guard !symbolGlyph.isEmpty else { return }
+            let drawnSize = aspect == .center ? symbolSize : min(size.width, size.height)
+            list.append(.symbol(
+                rect: rect, glyph: symbolGlyph, fontSize: max(1, drawnSize),
+                weight: 400, tint: currentTint ?? 0, opacity: alpha))
+        } else if !resolvedRasterPath.isEmpty {
+            list.append(.image(
+                rect: rect, filePath: resolvedRasterPath, aspect: aspect.rawValue,
+                tint: nil, opacity: alpha))
+        }
+    }
+
+    /// Shows the picture `source` names, filling its room as `aspect` says.
     func apply(source: ImageSource?, aspect: ContentMode, resizable: Bool = false, font: TextLook = TextLook()) {
+        lastAppliedSource = source
+        lastAppliedResizable = resizable
+        lastAppliedFont = font
         let aspect = resizable ? aspect : .center
         let symbol = source?.symbol != nil
         let load = Load(source: source, aspect: aspect,
@@ -89,8 +148,6 @@ final class WinUIImageView: WinUIView {
                         fontWeight: symbol ? font.weight ?? (font.attributes.contains(.bold) ? 700 : 0) : 0,
                         textStyle: symbol ? font.textStyle?.rawValue ?? -1 : -1,
                         folder: symbol ? 0 : swiftomniui_winui_pictures_revision())
-        // Inherited font changes do not reload a file image. A real source,
-        // aspect or asset-folder change still takes effect synchronously.
         if load == loaded && found {
             writeTint(font.color?.argb)
             return
@@ -99,14 +156,61 @@ final class WinUIImageView: WinUIView {
         self.symbol = symbol
         file = source?.file ?? ""
         self.aspect = aspect
+        symbolGlyph = ""
+        resolvedRasterPath = ""
         var size = [0.0, 0.0]
+
+        // Zero-COM GPU path: resolve symbols and raster files without allocating a XAML PicturePanel.
+        if isLayoutOnly, !hasNativeHandle {
+            if let name = source?.symbol {
+                symbolGlyph = name
+                let resolved = swiftomniui_winui_symbol_size(font.size ?? 0, font.textStyle?.rawValue ?? -1)
+                symbolSize = resolved
+                found = !name.isEmpty
+                size = [resolved, resolved]
+                declared = LayoutSize(width: resolved, height: resolved)
+                writeTint(font.color?.argb)
+                picturePlace = nil
+                hasPreparedCurrentSymbol = false
+                discardMeasurementResults()
+                nearestNativeHost?.invalidateDisplayList()
+                placingLayout?.invalidateMeasurements()
+                return
+            } else if source?.bitmap == nil {
+                let files = PictureArithmetic.files(for: file)
+                var probedLen: Int32 = 0
+                let probedPath = WinUIStrings.withCStrings(files) { names in
+                    WinUIStrings.read { buffer, capacity in
+                        probedLen = swiftomniui_winui_picture_probe(names, Int32(files.count), &size, buffer, capacity)
+                        return max(0, probedLen)
+                    }
+                }
+                if probedLen > 0 {
+                    found = true
+                    resolvedRasterPath = probedPath
+                    declared = size[0] > 0 && size[1] > 0 ? LayoutSize(width: size[0], height: size[1]) : nil
+                    writeTint(font.color?.argb)
+                    picturePlace = nil
+                    hasPreparedCurrentSymbol = false
+                    discardMeasurementResults()
+                    nearestNativeHost?.invalidateDisplayList()
+                    placingLayout?.invalidateMeasurements()
+                    return
+                }
+                // SVG (probedLen < 0) or missing file falls through to native XAML.
+            }
+            setLayoutOnly(false)
+        }
+
         if let bitmap = source?.bitmap {
             found = swiftomniui_winui_image_set_pixels(handle, bitmap.pixels.rgba, Int32(bitmap.pixels.width),
                 Int32(bitmap.pixels.height), bitmap.size.width, bitmap.size.height)
             size = [bitmap.size.width, bitmap.size.height]
         } else if let name = source?.symbol {
+            symbolGlyph = name
             found = swiftomniui_winui_image_set_symbol(handle, name, aspect.rawValue, font.size ?? 0,
                 font.weight ?? (font.attributes.contains(.bold) ? 700 : 0), font.textStyle?.rawValue ?? -1, &size)
+            symbolSize = size[0] > 0 ? size[0] : (font.size ?? 16)
         } else {
             let files = PictureArithmetic.files(for: file)
             found = WinUIStrings.withCStrings(files) { names in
@@ -119,19 +223,27 @@ final class WinUIImageView: WinUIView {
         picturePlace = nil
         hasPreparedCurrentSymbol = false
         discardMeasurementResults()
-        if let committedFrame { draw(in: committedFrame) }
+        if isLayoutOnly {
+            nearestNativeHost?.invalidateDisplayList()
+        } else if let committedFrame {
+            draw(in: committedFrame)
+        }
         placingLayout?.invalidateMeasurements()
     }
 
     private func writeTint(_ tint: UInt32?) {
+        let changed = currentTint != tint
+        currentTint = tint
+        if isLayoutOnly {
+            if changed { nearestNativeHost?.invalidateDisplayList() }
+            return
+        }
         guard symbol, found, tint != writtenTint else { return }
         swiftomniui_winui_image_set_tint(handle, tint != nil, tint ?? 0)
         writtenTint = tint
     }
 
     /// A fitted picture uses the proposal and its intrinsic aspect ratio.
-    /// Other drawing modes keep the picture's intrinsic measurement.
-    /// Design: docs/design/platforms/winui/controls.md#pictures
     override func measure(width: Double?, height: Double?) -> LayoutSize {
         let intrinsic: LayoutSize
         if let declared { intrinsic = declared }
@@ -141,12 +253,7 @@ final class WinUIImageView: WinUIView {
             swiftomniui_winui_image_size(handle, &size)
             intrinsic = LayoutSize(width: size[0], height: size[1])
         }
-        // Bitmap/SVG dimensions and a symbol's nominal box are already known.
-        // An arithmetic query must not replace a glyph's prepared native slot
-        // or invalidate its ancestors just to discard XAML's size answer.
-        // Native preparation still selects the real nonzero allocation before
-        // Arrange; direct measurements retain their native Measure contract.
-        if WinUILayoutView.queryingSize == 0 {
+        if !isLayoutOnly, WinUILayoutView.queryingSize == 0 {
             _ = super.measure(width: intrinsic.width, height: intrinsic.height)
         }
         return aspect == .fit
@@ -165,10 +272,12 @@ final class WinUIImageView: WinUIView {
     }
 
     override func commitGeometry(in place: Rect) {
+        guard !isLayoutOnly else { return }
         draw(in: place)
     }
 
     override func prepareMeasure(width: Double, height: Double? = nil) {
+        guard !isLayoutOnly else { return }
         if width.isFinite, let height, height.isFinite {
             // Supply final-size SVG pixels before native Measure. Replacing
             // Image.Source during Arrange dirties layout just like writing

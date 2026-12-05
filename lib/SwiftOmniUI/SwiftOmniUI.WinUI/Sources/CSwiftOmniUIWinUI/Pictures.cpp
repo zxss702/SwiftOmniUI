@@ -624,6 +624,45 @@ extern "C" void swiftomniui_winui_image_set_tint(SwiftOmniUIObjectRef handle, bo
     }
 }
 
+extern "C" double swiftomniui_winui_symbol_size(double fontSize, int32_t textStyle) {
+    double resolved = fontSize > 0 ? fontSize : 16.0;
+    if (fontSize <= 0 && textStyle >= 0) {
+        try { resolved = textFontDefaults(textStyle).size; } catch (...) {}
+    }
+    return resolved;
+}
+
+extern "C" int32_t swiftomniui_winui_picture_probe(
+    char const *const *names, int32_t count, double *sizeOut, char *pathOut, int32_t pathCapacity
+) {
+    if (sizeOut) sizeOut[0] = sizeOut[1] = 0;
+    try {
+        std::string listed;
+        for (int32_t i = 0; i < count; ++i) listed += std::string(names[i] ? names[i] : "") + "\n";
+        auto file = pictureFile(listed.c_str());
+        if (file.empty()) return 0;
+        auto dot = file.find_last_of(L'.');
+        auto extension = dot == std::wstring::npos ? std::wstring() : file.substr(dot);
+        if (extension == L".svg") return -1; // SVG requires native SvgImageSource
+        auto path = picturePath(file);
+        auto bitmap = bitmapSource(path);
+        if (sizeOut) {
+            sizeOut[0] = bitmap.PixelWidth();
+            sizeOut[1] = bitmap.PixelHeight();
+        }
+        std::string bytes = winrt::to_string(path);
+        int32_t len = static_cast<int32_t>(bytes.size());
+        if (pathOut && pathCapacity > 0) {
+            int32_t copy = std::min(len, pathCapacity - 1);
+            std::memcpy(pathOut, bytes.data(), copy);
+            pathOut[copy] = '\0';
+        }
+        return len;
+    } catch (...) {
+        return 0;
+    }
+}
+
 extern "C" bool swiftomniui_winui_image_set(
     SwiftOmniUIObjectRef handle, char const *const *names, int32_t count, int32_t aspect, double *size
 ) {

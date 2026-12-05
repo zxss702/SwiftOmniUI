@@ -31,6 +31,21 @@ extension WinUIElement {
         return false
     }
 
+    private func canCreatePlainGPUButton() -> Bool {
+        guard type == .button, !standsInToolbar else { return false }
+        guard let rawStyle = element.value(ButtonContract.buttonStyle.token)?.enumeration,
+              rawStyle == ButtonStyleKind.plain.rawValue || rawStyle == ButtonStyleKind.borderless.rawValue else {
+            return false
+        }
+        guard element.value(.text) == nil,
+              element.value(.icon) == nil,
+              element.value(ButtonContract.isOn.token) == nil,
+              element.value(ButtonContract.shortcut.token) == nil else {
+            return false
+        }
+        return true
+    }
+
     func makeView() -> WinUIView? {
         if type == .button, standsInToolbar, element.value(.icon) != nil || element.value(.text) != nil {
             // The bar's own button, made here as the list is: the registration's members still reach it. A button
@@ -42,9 +57,33 @@ extension WinUIElement {
             button.onReleased = { [weak self] in self?.send(.released, []) }
             return button
         }
+        if canCreatePlainGPUButton() {
+            let button = WinUIRecyclePool.dequeuePlainButton()
+            button.onClicked = { [weak self] in self?.send(.clicked, []) }
+            button.onPressed = { [weak self] in self?.send(.pressed, []) }
+            button.onReleased = { [weak self] in self?.send(.released, []) }
+            return button
+        }
         if type == .menuButton, standsInToolbar { return WinUIMenuButtonView(toolbar: true) }
         if element.isLayoutDivider {
             return WinUIRecyclePool.dequeueDivider()
+        }
+        if canCreateZeroComGPULeaf() {
+            switch type {
+            case .text: return WinUILabelView(gpuOnly: true)
+            case .image: return WinUIImageView(gpuOnly: true)
+            case .rectangle, .ellipse, .line, .path, .polygon, .polyline: return WinUIPathView(gpuOnly: true)
+            default: break
+            }
+        }
+        if canCreateZeroComFlattenedLayout() {
+            switch type {
+            case .vStack: return WinUIStackView(axis: .vertical, flattened: true)
+            case .hStack: return WinUIStackView(axis: .horizontal, flattened: true)
+            case .zStack: return WinUIZStackView(flattened: true)
+            case .grid: return WinUIGridView(flattened: true)
+            default: break
+            }
         }
         if type == .list, let host {
             return WinUIItemsView(cells: ItemsCells(element, in: host.runtime), reducesMotion: { [weak host] in

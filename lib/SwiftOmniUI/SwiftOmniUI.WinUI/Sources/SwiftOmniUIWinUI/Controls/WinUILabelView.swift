@@ -17,6 +17,18 @@ final class WinUILabelView: WinUITextView {
     private var runsLook: TextLook?
     private var hasEverUsedRichText = false
     private var hasStaleNativeText = false
+    /// Unwrapped single-line inner size measured via DirectWrite: invariant for any width >= unwrappedFit.width.
+    private var unwrappedFit: (width: Double, height: Double)?
+
+    override var widthInvariantGlyphMinimum: Double? {
+        guard writtenHorizontalAlignment == .start, let fit = unwrappedFit else { return nil }
+        return fit.width + writtenPaddingInsets.left + writtenPaddingInsets.right
+    }
+
+    override func discardMeasurementResults() {
+        unwrappedFit = nil
+        super.discardMeasurementResults()
+    }
 
     var minimumLineHeight: Double {
         guard runs == nil, !ownText.isEmpty else { return 0 }
@@ -30,14 +42,167 @@ final class WinUILabelView: WinUITextView {
     }
 
     override var canRecycle: Bool {
-        super.canRecycle && !hasEverUsedRichText && writtenBackground == nil
+        hasNativeHandle && super.canRecycle && !hasEverUsedRichText && writtenBackground == nil
+    }
+
+    /// Whether this label can be measured and drawn directly via DirectWrite
+    /// in the enclosing host panel's GPU `DisplayLayer` (zero XAML TextBlock COM objects).
+    var canDrawInDisplayList: Bool {
+        guard !writtenSelectable,
+              !hasEverUsedRichText,
+              writtenVerticalAlignment == .start,
+              look.letterSpacing == 0 else { return false }
+        if let runs {
+            for run in runs {
+                if run.image != nil || (run.look.baselineOffset ?? 0) != 0
+                    || run.look.letterSpacing != 0 {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    override var drawsIntoHostDisplayList: Bool {
+        isLayoutOnly && canDrawInDisplayList
+    }
+
+    override func layoutOnlyChanged() {
+        if !isLayoutOnly {
+            syncBaseTextPropertiesToNative()
+            if let bg = writtenBackground {
+                writtenBackground = nil
+                setBackground(bg)
+            }
+            if writtenVerticalAlignment != .start {
+                swiftomniui_winui_text_set_vertical(handle, writtenVerticalAlignment.rawValue)
+            }
+            if let currentRuns = runs {
+                runs = nil
+                setRuns(currentRuns)
+            } else {
+                super.setText(ownText)
+            }
+        }
+    }
+
+    override func measure(width: Double?, height: Double?) -> LayoutSize {
+        guard isLayoutOnly, canDrawInDisplayList else {
+            return super.measure(width: width, height: height)
+        }
+        let pad = writtenPaddingInsets
+        let padH = pad.left + pad.right
+        let padV = pad.top + pad.bottom
+        let innerW = width.map { max(0, $0 - padH) } ?? .infinity
+        let innerH = height.map { max(0, $0 - padV) } ?? .infinity
+        let lineLimit: Int32 = writtenLines.wraps ? writtenLines.maxLines : 1
+        let singleLine = lineLimit == 1
+        if let fit = unwrappedFit, height == nil || innerH >= fit.height {
+            if innerW >= fit.width {
+                return LayoutSize(width: fit.width + padH, height: fit.height + padV)
+            }
+            if singleLine {
+                return LayoutSize(width: innerW + padH, height: fit.height + padV)
+            }
+        }
+        let plain = text
+        let family = look.winUIFontFamily ?? ""
+        let fontSize = look.size ?? Self.platformFontSize
+        let weight = Int32(look.weight ?? (look.attributes.contains(.bold) ? 700 : 400))
+        let italic = look.attributes.contains(.italic)
+        let resolvedLineHeight = look.lineHeight.map { fontSize * Self.lineHeightOfFont * $0 } ?? 0
+        let queryW = (singleLine && !plain.contains("\n")) ? Double.infinity : innerW
+        let observe = WinUIElement.workObserver
+        let measureStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
+        var size = [0.0, 0.0]
+        plain.withCString { utf8 in
+            family.withCString { fam in
+                swiftomniui_winui_dwrite_measure(
+                    utf8, fam, fontSize, weight, italic,
+                    lineLimit, look.lineSpacing, resolvedLineHeight,
+                    queryW, innerH, &size)
+            }
+        }
+        if let observe {
+            observe("dwrite-measure", .text, WinUIFrameClock.monotonic() - measureStart)
+        }
+        if !plain.contains("\n"),
+           queryW == .infinity || (writtenLines.wraps && writtenLines.maxLines == 0 && size[0] < innerW - 1.0) {
+            unwrappedFit = (size[0], size[1])
+        }
+        let clampedW = (innerW.isFinite && size[0] > innerW) ? innerW : size[0]
+        return LayoutSize(width: clampedW + padH, height: size[1] + padV)
+    }
+
+    override func emitDisplayItems(into list: inout DisplayList, origin: Point, size: LayoutSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let alpha = effectiveOpacity
+        guard alpha > 0 else { return }
+        let displayRuns: [DisplayTextRun]
+        if let runs, !runs.isEmpty {
+            displayRuns = runs.map { run in
+                DisplayTextRun(
+                    text: run.text,
+                    color: run.look.color?.argb,
+                    background: run.look.background?.argb,
+                    fontSize: run.look.size,
+                    fontWeight: run.look.weight.map { Int32($0) } ?? (run.look.attributes.contains(.bold) ? 700 : nil),
+                    italic: run.look.attributes.contains(.italic) ? true : nil,
+                    fontFamily: run.look.winUIFontFamily,
+                    underline: run.look.decorations.contains(.underline) || writtenDecorations.underline,
+                    strikethrough: run.look.decorations.contains(.strikethrough) || writtenDecorations.strikethrough)
+            }
+        } else {
+            guard !ownText.isEmpty else { return }
+            displayRuns = [DisplayTextRun(
+                text: ownText,
+                underline: writtenDecorations.underline,
+                strikethrough: writtenDecorations.strikethrough)]
+        }
+        let family = look.winUIFontFamily ?? ""
+        let fontSize = look.size ?? Self.platformFontSize
+        let weight = Int32(look.weight ?? (look.attributes.contains(.bold) ? 700 : 400))
+        let italic = look.attributes.contains(.italic)
+        let lineLimit: Int32 = writtenLines.wraps ? writtenLines.maxLines : 1
+        let resolvedLineHeight = look.lineHeight.map { fontSize * Self.lineHeightOfFont * $0 } ?? 0
+        if let bg = writtenBackground {
+            let brush = WinUIBrush(bg)
+            if brush.drawsInk {
+                list.append(.roundedRect(
+                    rect: Rect(x: origin.x, y: origin.y, width: size.width, height: size.height),
+                    topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0,
+                    fill: brush.displayBrush(over: size), stroke: .none, strokeWidth: 0, opacity: alpha))
+            }
+        }
+        let pad = writtenPaddingInsets
+        let textRect = Rect(
+            x: origin.x + pad.left,
+            y: origin.y + pad.top,
+            width: max(0, size.width - pad.left - pad.right),
+            height: max(0, size.height - pad.top - pad.bottom))
+        guard textRect.width > 0, textRect.height > 0 else { return }
+        list.append(.text(
+            rect: textRect,
+            runs: displayRuns,
+            alignment: writtenHorizontalAlignment.rawValue,
+            lineLimit: lineLimit,
+            lineSpacing: look.lineSpacing,
+            lineHeight: resolvedLineHeight,
+            characterSpacing: 0,
+            defaultColor: writtenForegroundArgb ?? 0,
+            defaultFontSize: fontSize,
+            defaultFontWeight: weight,
+            defaultItalic: italic,
+            defaultFontFamily: family,
+            opacity: alpha))
     }
 
     override func prepareForRecycle() {
-        hasStaleNativeText = hasStaleNativeText || runs != nil || !ownText.isEmpty
+        hasStaleNativeText = hasNativeHandle && (hasStaleNativeText || runs != nil || !ownText.isEmpty)
         ownText = ""
         runs = nil
         runsLook = nil
+        if !hasNativeHandle { setLayoutOnly(true) } else { resetLayoutOnlyForPool() }
         super.prepareForRecycle()
     }
 
@@ -56,6 +221,7 @@ final class WinUILabelView: WinUITextView {
     }
 
     override func setText(_ text: String) {
+        if runs == nil, !hasStaleNativeText, text == ownText { return }
         ownText = text
         hasStaleNativeText = false
         if runs == nil { super.setText(text) }
@@ -72,6 +238,14 @@ final class WinUILabelView: WinUITextView {
     func setBackground(_ value: HostValue?) {
         guard value != writtenBackground else { return }
         writtenBackground = value
+        if isLayoutOnly {
+            if canDrawInDisplayList {
+                nearestNativeHost?.invalidateDisplayList()
+                return
+            }
+            setLayoutOnly(false)
+        }
+        guard !isLayoutOnly || hasNativeHandle else { return }
         let brush = WinUIBrush(value)
         paint("background", followsSize: brush.followsSize) { [handle] size in
             brush.withRelayBrush(over: size) { swiftomniui_winui_text_set_background(handle, $0) }
@@ -82,6 +256,8 @@ final class WinUILabelView: WinUITextView {
     func setVerticalAlignment(_ alignment: TextAlignment) {
         guard alignment != writtenVerticalAlignment else { return }
         writtenVerticalAlignment = alignment
+        if alignment != .start, isLayoutOnly { setLayoutOnly(false) }
+        guard !isLayoutOnly || hasNativeHandle else { return }
         swiftomniui_winui_text_set_vertical(handle, alignment.rawValue)
     }
 
@@ -99,6 +275,13 @@ final class WinUILabelView: WinUITextView {
         invalidateTextLayout()
         runsLook = look
         hasStaleNativeText = false
+        if isLayoutOnly, canDrawInDisplayList {
+            discardMeasurementResults()
+            invalidateMeasure()
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
+        if isLayoutOnly { setLayoutOnly(false) }
         guard let runs else {
             super.setText(ownText)
             invalidateMeasure()

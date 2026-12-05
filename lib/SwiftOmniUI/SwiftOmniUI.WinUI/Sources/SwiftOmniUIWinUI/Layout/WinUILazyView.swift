@@ -73,7 +73,33 @@ struct WinUILazyCrossExtents {
 /// Design: docs/design/host/items.md#the-view-moving
 @MainActor
 class WinUILazyView: WinUITravellingLayout {
-    override var canHostFlattenedChildren: Bool { false }
+    override var canHostFlattenedChildren: Bool { true }
+    override var canHostDisplayList: Bool { true }
+    override var usesViewportDisplayList: Bool { true }
+
+    override func displayListViewport(in bounds: Rect) -> Rect? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        var minX = Double.infinity, minY = Double.infinity
+        var maxX = -Double.infinity, maxY = -Double.infinity
+        for item in mounted.values {
+            guard item.view.isLayoutOnly, let place = item.view.placed else { continue }
+            minX = min(minX, place.x)
+            minY = min(minY, place.y)
+            maxX = max(maxX, place.x + place.width)
+            maxY = max(maxY, place.y + place.height)
+        }
+        guard minX.isFinite, minY.isFinite, maxX > minX, maxY > minY else { return nil }
+        let x = max(bounds.x, minX.rounded(.down))
+        let y = max(bounds.y, minY.rounded(.down))
+        let maxRight = bounds.x + bounds.width
+        let maxBottom = bounds.y + bounds.height
+        let contentW = min(maxRight, maxX.rounded(.up)) - x
+        let contentH = min(maxBottom, maxY.rounded(.up)) - y
+        let w = min(contentW, 3200)
+        let h = min(contentH, 3200)
+        guard w > 0, h > 0 else { return nil }
+        return Rect(x: x, y: y, width: w, height: h)
+    }
     /// The direction the children stack in.
     let axis: StackArithmetic.Axis
 
@@ -463,7 +489,8 @@ class WinUILazyView: WinUITravellingLayout {
         recordStage("rows-update")
         refreshContent(contentChanged: contentChanged)
         recordStage("rows-refresh")
-        setChildren(items.map(\.item.view))
+        rowViews = items.map(\.item.view)
+        setChildren(heldViews())
         recordStage("rows-attach")
         // Recycling and row patches only change this panel's arrangement.
         // The document is invalidated when measured content extent actually
@@ -992,12 +1019,16 @@ class WinUILazyView: WinUITravellingLayout {
         guard overlapsBuilt else { return predicted }
         // Monotonic leading-edge hysteresis: a brief velocity dip during
         // continuous scrolling must not evict already-prepared incoming rows
-        // only to rebuild them on the next frame.
+        // only to rebuild them on the next frame. Keep them only within the
+        // previous realization window: a built row always overhangs that
+        // window by up to one row, and feeding its end back in as the new
+        // bound would grow the window by one row every frame forever.
+        let previous = cells.window?.realize
         if scrollVelocity > 0 {
-            let keptUpper = min(allocatedExtent, offset(afterBuilt))
+            let keptUpper = min(allocatedExtent, offset(afterBuilt), previous?.upperBound ?? predicted.upperBound)
             return predicted.lowerBound..<max(predicted.upperBound, keptUpper)
         } else {
-            let keptLower = max(0, offset(firstBuilt))
+            let keptLower = max(0, offset(firstBuilt), previous?.lowerBound ?? predicted.lowerBound)
             return min(predicted.lowerBound, keptLower)..<predicted.upperBound
         }
     }
@@ -1043,12 +1074,79 @@ class WinUILazyView: WinUITravellingLayout {
     private func registerViewportAnchor(_ identity: String?) {
         guard identity != viewportAnchor else { return }
         tailAnchorSample = nil
-        if let old = viewportAnchor, let item = mounted[old] {
+        if let old = viewportAnchor, let item = mounted[old], !item.view.isLayoutOnly {
             swiftomniui_winui_scroller_anchor(item.view.presentationHandle, false)
         }
         viewportAnchor = identity
         if let identity, let item = mounted[identity] {
-            swiftomniui_winui_scroller_anchor(item.view.presentationHandle, true)
+            if item.view.isLayoutOnly {
+                // Registered by placeAnchorStandIn once it stands at the row.
+                _ = anchorHandle(for: item.view)
+                invalidateArrange()
+            } else {
+                swiftomniui_winui_scroller_anchor(item.view.presentationHandle, true)
+            }
+        }
+    }
+
+    /// XAML's ScrollPresenter anchors on a native element. A GPU-drawn row has
+    /// none, so one transparent native stand-in per lazy run follows the
+    /// nominated row's frame each Arrange; the presenter compensates the
+    /// offset by its movement exactly as it would for the row itself.
+    private var anchorStandIn: WinUIShapeView?
+    private var anchorStandInRegistered = false
+    /// The mounted row views in the order the window holds them.
+    private var rowViews: [WinUIView] = []
+
+    override func heldViews() -> [WinUIView] {
+        anchorStandIn.map { rowViews + [$0] } ?? rowViews
+    }
+
+    private func anchorHandle(for view: WinUIView) -> SwiftOmniUIObjectRef? {
+        guard view.isLayoutOnly else { return view.presentationHandle }
+        if anchorStandIn == nil {
+            let standIn = WinUIShapeView(ellipse: false)
+            standIn.placingLayout = self
+            anchorStandIn = standIn
+            setChildren(heldViews())
+        }
+        return anchorStandIn?.presentationHandle
+    }
+
+    /// Places the stand-in at the nominated flattened row's arranged frame.
+    /// ScrollPresenter snapshots its anchor's bounds before arranging content
+    /// and compensates by the difference afterwards. Moving one registered
+    /// stand-in from row A to row B would read as content movement, so a new
+    /// nomination moves it unregistered and registers it after this pass.
+    private var standInIdentity: String?
+    var debugAnchorState: String {
+        "anchor=\(viewportAnchor ?? "nil") standIn=\(standInIdentity ?? "nil") registered=\(anchorStandInRegistered) standInFrame=\(String(describing: anchorStandIn?.placed)) visibleRowAnchor=\(usesVisibleRowAnchor)"
+    }
+
+    private func placeAnchorStandIn() {
+        guard let standIn = anchorStandIn else { return }
+        var target: (identity: String, frame: Rect)?
+        if let identity = viewportAnchor, let item = mounted[identity],
+           item.view.isLayoutOnly, let frame = item.view.placed {
+            target = (identity, frame)
+        }
+        guard target?.identity != standInIdentity else {
+            if let target { standIn.layout(target.frame) }
+            return
+        }
+        if anchorStandInRegistered {
+            anchorStandInRegistered = false
+            swiftomniui_winui_scroller_anchor(standIn.presentationHandle, false)
+        }
+        standInIdentity = target?.identity
+        guard let target else { return }
+        standIn.layout(target.frame)
+        let identity = target.identity
+        WinUIDoorbell.afterPass { [weak self] in
+            guard let self, !self.isDetached, let standIn = self.anchorStandIn,
+                  self.standInIdentity == identity, !self.anchorStandInRegistered else { return }
+            self.anchorStandInRegistered = true
+            swiftomniui_winui_scroller_anchor(standIn.presentationHandle, true)
         }
     }
 
@@ -1548,6 +1646,7 @@ class WinUILazyView: WinUITravellingLayout {
         let ready = canArrangeRows()
         guard ready else {
             placeWhileMeasuring(preparedLayoutPlan(in: bounds))
+            placeAnchorStandIn()
             retell()
             return
         }
@@ -1587,6 +1686,7 @@ class WinUILazyView: WinUITravellingLayout {
             }
             place(item, at: proposal.place, arrivedFrom: arrivedFrom)
         }
+        placeAnchorStandIn()
         let wasAnimatingChanges = cells.animatesChanges
         cells.consumeAnimationChange()
         if wasAnimatingChanges || watching == nil || jumpViewport != nil
@@ -1709,7 +1809,8 @@ class WinUILazyView: WinUITravellingLayout {
             return super.measure(width: width, height: height)
         }
         for number in readyAnchors {
-            guard let identity = identitiesByView[number], let item = mounted[identity], !item.departing else { continue }
+            guard let identity = identitiesByView[number], let item = mounted[identity],
+                  !item.departing, !item.view.isLayoutOnly else { continue }
             swiftomniui_winui_scroller_anchor(item.view.presentationHandle, true)
         }
         readyAnchors.removeAll(keepingCapacity: true)
@@ -1753,9 +1854,16 @@ class WinUILazyView: WinUITravellingLayout {
         WinUIRenderer.shared?.runtime.lazyPrefetch.cancel(owner: self)
         viewportAnchor = nil
         tailAnchorSample = nil
-        for item in mounted.values {
+        for item in mounted.values where !item.view.isLayoutOnly {
             swiftomniui_winui_scroller_anchor(item.view.presentationHandle, false)
         }
+        if let standIn = anchorStandIn, anchorStandInRegistered {
+            swiftomniui_winui_scroller_anchor(standIn.presentationHandle, false)
+        }
+        anchorStandInRegistered = false
+        standInIdentity = nil
+        anchorStandIn = nil
+        rowViews = []
         pendingAnchors.removeAll()
         placedAnchors.removeAll()
         readyAnchors.removeAll()

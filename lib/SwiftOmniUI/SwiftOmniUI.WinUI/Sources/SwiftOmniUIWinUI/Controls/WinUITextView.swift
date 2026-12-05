@@ -55,8 +55,12 @@ class WinUITextView: WinUIView {
     /// How much taller than its size a line of Segoe UI stands.
     static let lineHeightOfFont = 4.0 / 3.0
 
-    init() {
-        super.init { _ in swiftomniui_winui_text_make() }
+    init(gpuOnly: Bool = false) {
+        if gpuOnly {
+            super.init(gpuLeafReportsAllocationFromArrange: false) { _ in swiftomniui_winui_text_make() }
+        } else {
+            super.init { _ in swiftomniui_winui_text_make() }
+        }
     }
 
     func ensureLoadedSubscribed() {
@@ -109,7 +113,7 @@ class WinUITextView: WinUIView {
 
     var onTextLayout: ((TextLayoutReport) -> Void)? {
         didSet {
-            if onTextLayout != nil { ensureLoadedSubscribed() }
+            if onTextLayout != nil, !isLayoutOnly || hasNativeHandle { ensureLoadedSubscribed() }
             requestTextLayout()
         }
     }
@@ -177,14 +181,25 @@ class WinUITextView: WinUIView {
     }
 
     func prepareTextLayout() {
-        guard onTextLayout != nil else { return }
+        guard onTextLayout != nil, !isLayoutOnly || hasNativeHandle else { return }
         swiftomniui_winui_text_prepare_geometry(handle)
     }
+
+    /// Minimum box width at which a leading-aligned, single-line label's glyph
+    /// geometry is invariant across wider box widths (nil when unknown or wrapped).
+    var widthInvariantGlyphMinimum: Double? { nil }
 
     override func commitGeometry(in bounds: Rect) {
         super.commitGeometry(in: bounds)
         let size = LayoutSize(width: bounds.width, height: bounds.height)
         if size != lastTextLayoutSize {
+            if let last = lastTextLayoutSize,
+               abs(size.height - last.height) < 0.01,
+               let minW = widthInvariantGlyphMinimum,
+               size.width >= minW, last.width >= minW {
+                lastTextLayoutSize = size
+                return
+            }
             textLayoutRevision &+= 1
             textLayoutDirty = true
         }
@@ -275,13 +290,45 @@ class WinUITextView: WinUIView {
         }
         var rectangles = [Double](repeating: 0, count: count * 4)
         let nativeStart = Self.textWorkObserver == nil ? 0 : WinUIFrameClock.monotonic()
-        var isNative = false
-        guard swiftomniui_winui_text_selection_geometry(handle, &rectangles, Int32(count), &isNative) == count,
-              stride(from: 3, to: rectangles.count, by: 4).contains(where: { rectangles[$0] > 0 }) else {
-            awaitNativeTextLayout()
-            return nil
+        if isLayoutOnly && !hasNativeHandle {
+            let pad = writtenPaddingInsets
+            let innerW = currentSize.width > 0 ? max(0, currentSize.width - pad.left - pad.right) : .infinity
+            let innerH = currentSize.height > 0 ? max(0, currentSize.height - pad.top - pad.bottom) : .infinity
+            let family = look.winUIFontFamily ?? ""
+            let fontSize = look.size ?? Self.platformFontSize
+            let weight = Int32(look.weight ?? (look.attributes.contains(.bold) ? 700 : 400))
+            let italic = look.attributes.contains(.italic)
+            let lineLimit: Int32 = writtenLines.wraps ? writtenLines.maxLines : 1
+            let resolvedLineHeight = look.lineHeight.map { fontSize * Self.lineHeightOfFont * $0 } ?? 0
+            let filled = text.withCString { utf8 in
+                family.withCString { fam in
+                    swiftomniui_winui_dwrite_selection_geometry(
+                        utf8, fam, fontSize, weight, italic,
+                        writtenHorizontalAlignment.rawValue, lineLimit,
+                        look.lineSpacing, resolvedLineHeight,
+                        innerW, innerH,
+                        &rectangles, Int32(count))
+                }
+            }
+            guard filled == count,
+                  stride(from: 3, to: rectangles.count, by: 4).contains(where: { rectangles[$0] > 0 }) else {
+                return nil
+            }
+            if pad.left != 0 || pad.top != 0 {
+                for i in 0..<count {
+                    rectangles[i * 4 + 0] += pad.left
+                    rectangles[i * 4 + 1] += pad.top
+                }
+            }
+        } else {
+            var isNative = false
+            guard swiftomniui_winui_text_selection_geometry(handle, &rectangles, Int32(count), &isNative) == count,
+                  stride(from: 3, to: rectangles.count, by: 4).contains(where: { rectangles[$0] > 0 }) else {
+                awaitNativeTextLayout()
+                return nil
+            }
+            if !isNative { awaitNativeTextLayout() }
         }
-        if !isNative { awaitNativeTextLayout() }
         Self.textWorkObserver?("native-geometry", WinUIFrameClock.monotonic() - nativeStart)
         let swiftStart = Self.textWorkObserver == nil ? 0 : WinUIFrameClock.monotonic()
         // A delayed batch must not replace a newer native report with its estimate.
@@ -329,21 +376,30 @@ class WinUITextView: WinUIView {
     }
 
     /// The words shown.
-    private var writtenSelectable = false
-    private var writtenLines = (wraps: true, maxLines: Int32(0), trims: true)
-    private var writtenHorizontalAlignment = TextAlignment.start
-    private var writtenDecorations = (underline: false, strikethrough: false)
+    private(set) var writtenSelectable = false
+    private(set) var writtenLines = (wraps: true, maxLines: Int32(0), trims: true)
+    private(set) var writtenHorizontalAlignment = TextAlignment.start
+    private(set) var writtenDecorations = (underline: false, strikethrough: false)
 
     func setSelectable(_ selectable: Bool) {
         guard selectable != writtenSelectable else { return }
         writtenSelectable = selectable
-        swiftomniui_winui_text_set_selectable(handle, selectable)
-        clearLastNativeMeasure()
+        if selectable, isLayoutOnly { setLayoutOnly(false) }
+        if !isLayoutOnly || hasNativeHandle {
+            swiftomniui_winui_text_set_selectable(handle, selectable)
+            clearLastNativeMeasure()
+        }
     }
 
     /// The words shown.
     func setText(_ text: String) {
         cachedPlainText = text
+        if isLayoutOnly && !hasNativeHandle {
+            discardMeasurementResults()
+            invalidateTextLayout()
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         swiftomniui_winui_text_set_text(handle, text)
         discardMeasurementResults()
         invalidateTextLayout()
@@ -351,7 +407,9 @@ class WinUITextView: WinUIView {
 
     /// The words the element shows now, read back from WinUI.
     var text: String {
-        WinUIView.words(of: handle)
+        if let cachedPlainText { return cachedPlainText }
+        if !hasNativeHandle { return "" }
+        return WinUIView.words(of: handle)
     }
 
     /// The font, remembering its size for the spacing measured against it.
@@ -364,9 +422,19 @@ class WinUITextView: WinUIView {
     }
 
     func setTextFont(_ font: TextLook) {
-        // The native setter already resolved the inherited/style defaults.
-        // Keep that size without reading weight, lines, alignment and colour
-        // back through a second native traversal for every realized label.
+        if isLayoutOnly && !hasNativeHandle {
+            let resolvedSize = font.size ?? (font.textStyle.map { swiftomniui_winui_symbol_size(0, $0.rawValue) } ?? Self.platformFontSize)
+            look.size = resolvedSize
+            look.attributes = font.attributes
+            look.family = font.family
+            look.textStyle = font.textStyle
+            look.weight = font.weight
+            look.design = font.design
+            discardMeasurementResults()
+            invalidateTextLayout()
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         let acceptedSize = setFont(size: font.size, attributes: font.attributes, family: font.winUIFontFamily,
                                    textStyle: font.textStyle, weight: font.weight)
         look.size = acceptedSize > 0 ? acceptedSize : wordsStyle.size
@@ -375,8 +443,6 @@ class WinUITextView: WinUIView {
         look.textStyle = font.textStyle
         look.weight = font.weight
         look.design = font.design
-        // Native font changes already reflow ordinary text. Recalculate only
-        // authored spacing whose native values depend on that font's metrics.
         if look.letterSpacing != 0 || look.lineHeight != nil || look.lineSpacing != 0 { writeSpacing() }
         else { invalidateTextLayout() }
     }
@@ -385,19 +451,19 @@ class WinUITextView: WinUIView {
     /// (`LineBreak.lines`).
     func setLines(breaking: LineBreak, maximum: Int?) {
         let lines = breaking.lines(maximum: maximum)
-        // A negative authored limit is the inherited .lineLimit(nil)
-        // sentinel. MaxLines=0 alone removes the line cap, but does not
-        // remove XAML's separate ellipsis policy for a constrained slot.
-        // With no authored value, retain height-based trimming for ordinary
-        // fixed-height text. An explicit truncating LineBreak still wins.
         let explicitlyUnlimited = maximum.map { $0 <= 0 } ?? false
         let trims = breaking.truncates || (breaking.wraps && !explicitlyUnlimited)
         wrapsWithoutLineLimit = breaking.wraps && explicitlyUnlimited && !trims
         let maxLines = Int32(lines ?? 0)
         guard breaking.wraps != writtenLines.wraps || maxLines != writtenLines.maxLines || trims != writtenLines.trims else { return }
         writtenLines = (breaking.wraps, maxLines, trims)
-        swiftomniui_winui_text_set_lines(handle, breaking.wraps, maxLines, trims)
         discardMeasurementResults()
+        if isLayoutOnly && !hasNativeHandle {
+            invalidateTextLayout()
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
+        swiftomniui_winui_text_set_lines(handle, breaking.wraps, maxLines, trims)
         invalidateTextLayout()
     }
 
@@ -405,6 +471,11 @@ class WinUITextView: WinUIView {
     func setAlignment(horizontal: TextAlignment) {
         guard horizontal != writtenHorizontalAlignment else { return }
         writtenHorizontalAlignment = horizontal
+        if isLayoutOnly && !hasNativeHandle {
+            invalidateTextLayout()
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         swiftomniui_winui_text_set_alignment(handle, horizontal.rawValue)
         invalidateTextLayout()
     }
@@ -413,7 +484,8 @@ class WinUITextView: WinUIView {
     func setLetterSpacing(_ points: Double) {
         guard look.letterSpacing != points else { return }
         look.letterSpacing = points
-        writeSpacing()
+        if points != 0, isLayoutOnly { setLayoutOnly(false) }
+        if !isLayoutOnly || hasNativeHandle { writeSpacing() }
     }
 
     /// The height of a line, as a multiple of the font's own; nil for the font's.
@@ -421,12 +493,24 @@ class WinUITextView: WinUIView {
         let next = multiple.flatMap { $0 > 0 ? $0 : nil }
         guard look.lineHeight != next else { return }
         look.lineHeight = next
+        if isLayoutOnly && !hasNativeHandle {
+            discardMeasurementResults()
+            invalidateTextLayout()
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         writeSpacing()
     }
 
     func setLineSpacing(_ spacing: Double) {
         guard look.lineSpacing != spacing else { return }
         look.lineSpacing = spacing
+        if isLayoutOnly && !hasNativeHandle {
+            discardMeasurementResults()
+            invalidateTextLayout()
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         writeSpacing()
     }
 
@@ -436,7 +520,34 @@ class WinUITextView: WinUIView {
         let strikethrough = decorations?.contains(.strikethrough) == true
         guard underline != writtenDecorations.underline || strikethrough != writtenDecorations.strikethrough else { return }
         writtenDecorations = (underline, strikethrough)
+        if isLayoutOnly && !hasNativeHandle {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         swiftomniui_winui_text_set_decorations(handle, underline, strikethrough)
+    }
+
+    /// Syncs all stored Swift text properties onto the native XAML handle when
+    /// promoting from zero-COM GPU mode to a native XAML TextBlock.
+    func syncBaseTextPropertiesToNative() {
+        if opacity < 1 { swiftomniui_winui_set_opacity(presentationHandle, effectiveOpacity) }
+        if !isShown { swiftomniui_winui_set_shown(presentationHandle, false) }
+        if writtenSelectable { swiftomniui_winui_text_set_selectable(handle, true) }
+        _ = setFont(size: look.size, attributes: look.attributes, family: look.winUIFontFamily,
+                    textStyle: look.textStyle, weight: look.weight)
+        swiftomniui_winui_set_foreground(handle, writtenForegroundArgb != nil, writtenForegroundArgb ?? 0)
+        if writtenPaddingInsets != EdgeInsets(0) {
+            swiftomniui_winui_set_padding(handle, writtenPaddingInsets.left, writtenPaddingInsets.top,
+                                          writtenPaddingInsets.right, writtenPaddingInsets.bottom)
+        }
+        swiftomniui_winui_text_set_lines(handle, writtenLines.wraps, writtenLines.maxLines, writtenLines.trims)
+        swiftomniui_winui_text_set_alignment(handle, writtenHorizontalAlignment.rawValue)
+        if writtenDecorations.underline || writtenDecorations.strikethrough {
+            swiftomniui_winui_text_set_decorations(handle, writtenDecorations.underline, writtenDecorations.strikethrough)
+        }
+        if look.letterSpacing != 0 || look.lineHeight != nil || look.lineSpacing != 0 {
+            writeSpacing()
+        }
     }
 
     /// The words stand at the size the place is bound for, whole, while the place travels.

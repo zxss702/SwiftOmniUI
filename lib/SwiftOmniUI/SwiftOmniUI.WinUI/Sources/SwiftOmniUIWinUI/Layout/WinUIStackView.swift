@@ -20,9 +20,9 @@ final class WinUIStackView: WinUITravellingLayout {
         didSet { if padding != oldValue { invalidateMeasurements() } }
     }
 
-    init(axis: StackArithmetic.Axis) {
+    init(axis: StackArithmetic.Axis, flattened: Bool = false) {
         self.axis = axis
-        super.init()
+        super.init(flattened: flattened)
     }
 
     override var canRecycle: Bool {

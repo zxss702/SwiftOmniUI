@@ -1658,6 +1658,7 @@ final class WinUILazyTests: XCTestCase {
                     let identity = lazy.cells.identities[first]
                     let row = try XCTUnwrap(lazy.mounted[identity]?.view)
                     let original = horizontal ? row.origin.x : row.origin.y
+                    if kind == 0 { print("DIAGA phase=\(phase) before layoutOnly=\(row.isLayoutOnly) origin=\(row.origin) placed=\(String(describing: row.placed)) \(lazy.debugAnchorState) offset=\(scroll.scroller.standing.offset)") }
                     withAnimation(nil) {
                         if phase < 2 { rows.wrappedValue.removeFirst(perRun) }
                         else if phase < 4 { height.wrappedValue += 8 }
@@ -1671,6 +1672,7 @@ final class WinUILazyTests: XCTestCase {
                     scroll.scroller.move(to: target)
                     for _ in 0..<12 { host.step() }
                     let standing = scroll.scroller.standing.offset
+                    if kind == 0 { print("DIAGA phase=\(phase) after origin=\(row.origin) placed=\(String(describing: row.placed)) \(lazy.debugAnchorState) offset=\(standing) target=\(target)") }
                     XCTAssertEqual(horizontal ? row.origin.x : row.origin.y,
                                    original - (phase.isMultiple(of: 2) ? 24 : -24), accuracy: 1,
                                    "kind \(kind), phase \(phase): geometry must preserve the visible anchor and new input")

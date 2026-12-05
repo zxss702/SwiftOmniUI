@@ -10,6 +10,7 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/layout.md#scrolling
 @MainActor
 final class WinUIScrollDocument: WinUILayoutView {
+    override var canHostDisplayList: Bool { false }
     /// The ScrollView this document is the content of; a lazy run under it
     /// climbs to it for the window.
     weak var scrollView: WinUIScrollView?

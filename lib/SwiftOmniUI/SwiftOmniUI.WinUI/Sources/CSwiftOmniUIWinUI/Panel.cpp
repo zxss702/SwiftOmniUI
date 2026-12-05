@@ -6,6 +6,7 @@
 // Design: docs/design/platforms/winui/layout.md#a-layout-is-a-panel
 
 #include "Relay.h"
+#include "DisplayLayer.h"
 #include "AcrylicSurface.h"
 
 #include <algorithm>
@@ -538,7 +539,13 @@ namespace {
             if (layoutTraceEnabled) traceLayoutEvent('A', view, final.Width, final.Height, 0, 0);
             EditorLayoutPass editors;
             if (alphaMask) alphaMask->arrange(final);
+            inArrange = true;
             callbacks.arrange(view, final.Width, final.Height);
+            inArrange = false;
+            if (displayLayer) {
+                IInspectable self = *this;
+                displayLayer->arrange(self.as<controls::Panel>(), final.Width, final.Height);
+            }
             if (navigationViewport) {
                 auto bounds = Rect(0, -navigationTop, final.Width, final.Height + navigationTop + navigationBottom);
                 auto clip = Rect(0, 0, bounds.Width, bounds.Height);
@@ -550,6 +557,8 @@ namespace {
 
         int64_t view;
         std::unique_ptr<AlphaMask> alphaMask;
+        std::unique_ptr<DisplayLayer> displayLayer;
+        bool inArrange = false;
         controls::Frame navigation{nullptr};
         // A stable ancestor clips both pages and XAML's unloading transition
         // visuals to this navigation column, independently of authored clips.
@@ -816,13 +825,19 @@ extern "C" void swiftomniui_winui_detach_from_parent(SwiftOmniUIObjectRef handle
 }
 
 extern "C" void swiftomniui_winui_panel_set_children(
-    SwiftOmniUIObjectRef panel, SwiftOmniUIObjectRef const *children, int32_t count
+    SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef const *children, int32_t count
 ) {
     try {
-        auto owner = borrow<controls::Panel>(panel);
+        auto owner = borrow<controls::Panel>(handle);
         auto items = owner.Children();
+        auto heldOwner = panel(owner);
         std::vector<xaml::UIElement> held;
-        held.reserve(count);
+        held.reserve(count + 1);
+        if (heldOwner->displayLayer) {
+            if (auto tile = heldOwner->displayLayer->tileElement()) {
+                held.push_back(tile);
+            }
+        }
         for (int32_t index = 0; index < count; ++index) held.push_back(as<xaml::UIElement>(children[index]));
         // A lazy window usually changes at its edges. Keep the intersecting
         // UIElements attached, preserving their native state and composition.
@@ -845,6 +860,91 @@ extern "C" void swiftomniui_winui_panel_hide_children(SwiftOmniUIObjectRef handl
         panel(as<xaml::UIElement>(handle))->childrenHidden = hidden;
     } catch (...) {
         report("hiding a panel's children from assistive technology");
+    }
+}
+
+extern "C" void swiftomniui_winui_panel_set_display_list(
+    SwiftOmniUIObjectRef handle,
+    int32_t const *ints, int32_t intCount,
+    double const *doubles, int32_t doubleCount,
+    char const *const *strings, int32_t stringCount
+) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (intCount <= 0) {
+            if (owner->displayLayer) {
+                owner->displayLayer->clear(held);
+                owner->displayLayer.reset();
+                holdHitArea(held, owner->view);
+            }
+            return;
+        }
+        EncodedDisplayCommands cmds;
+        cmds.ints.assign(ints, ints + intCount);
+        if (doubleCount > 0 && doubles) cmds.doubles.assign(doubles, doubles + doubleCount);
+        if (stringCount > 0 && strings) {
+            cmds.strings.reserve(stringCount);
+            for (int32_t i = 0; i < stringCount; ++i) {
+                cmds.strings.push_back(strings[i] ? std::wstring(winrt::to_hstring(strings[i])) : std::wstring());
+            }
+        }
+        if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
+        owner->displayLayer->setCommands(std::move(cmds), held, owner->inArrange);
+    } catch (...) {
+        report("setting a panel's GPU display list");
+    }
+}
+
+extern "C" void swiftomniui_winui_panel_set_viewport_display_list(
+    SwiftOmniUIObjectRef handle,
+    double originX, double originY, double tileWidth, double tileHeight,
+    int32_t const *ints, int32_t intCount,
+    double const *doubles, int32_t doubleCount,
+    char const *const *strings, int32_t stringCount
+) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (intCount <= 0 || tileWidth <= 0 || tileHeight <= 0) {
+            if (owner->displayLayer) {
+                owner->displayLayer->clear(held);
+                owner->displayLayer.reset();
+                holdHitArea(held, owner->view);
+            }
+            return;
+        }
+        EncodedDisplayCommands cmds;
+        cmds.ints.assign(ints, ints + intCount);
+        if (doubleCount > 0 && doubles) cmds.doubles.assign(doubles, doubles + doubleCount);
+        if (stringCount > 0 && strings) {
+            cmds.strings.reserve(stringCount);
+            for (int32_t i = 0; i < stringCount; ++i) {
+                cmds.strings.push_back(strings[i] ? std::wstring(winrt::to_hstring(strings[i])) : std::wstring());
+            }
+        }
+        if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
+        owner->displayLayer->setViewportCommands(
+            std::move(cmds),
+            static_cast<float>(originX), static_cast<float>(originY),
+            static_cast<float>(tileWidth), static_cast<float>(tileHeight),
+            held, owner->inArrange);
+    } catch (...) {
+        report("setting a panel's viewport GPU display list");
+    }
+}
+
+extern "C" void swiftomniui_winui_panel_clear_display_list(SwiftOmniUIObjectRef handle) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (owner->displayLayer) {
+            owner->displayLayer->clear(held);
+            owner->displayLayer.reset();
+            holdHitArea(held, owner->view);
+        }
+    } catch (...) {
+        report("clearing a panel's GPU display list");
     }
 }
 

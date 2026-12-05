@@ -55,8 +55,18 @@ class GTKPanelView: GTKView {
     /// Answers GTK's allocation of `width` by `height`.
     func allocate(width: Double, height: Double) {}
 
-    /// Draws the panel, `width` by `height`: its children, in their order.
+    /// Platform-agnostic GPU display list replayed via `GtkSnapshot` behind native children.
+    var displayList = DisplayList() {
+        didSet {
+            if displayList != oldValue { gtk_widget_queue_draw(widget) }
+        }
+    }
+
+    /// Draws the panel, `width` by `height`: its display list behind its children, in their order.
     func draw(_ snapshot: OpaquePointer, width: Double, height: Double) {
+        if !displayList.isEmpty {
+            GTKDisplayListRenderer.render(displayList, into: snapshot, widget: widget)
+        }
         drawChildren(snapshot)
     }
 
