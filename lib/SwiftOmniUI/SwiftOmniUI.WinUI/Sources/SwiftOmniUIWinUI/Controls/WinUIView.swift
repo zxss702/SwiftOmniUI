@@ -1018,6 +1018,10 @@ class WinUIView {
 
     /// What the element last measured at, read from WinUI without marking it.
     var desiredSize: LayoutSize {
+        if isLayoutOnly {
+            let frame = laidOutFrame
+            return LayoutSize(width: frame.width, height: frame.height)
+        }
         var size = [0.0, 0.0]
         swiftomniui_winui_desired_size(presentationHandle, &size)
         return LayoutSize(width: size[0], height: size[1])
@@ -1328,7 +1332,10 @@ class WinUIView {
     }
 
     var isAttached: Bool {
-        if isLayoutOnly { return nearestNativeHost?.isAttached ?? false }
+        if isLayoutOnly {
+            if drawsIntoHostDisplayList { return nearestNativeHost?.isAttached ?? false }
+            return false
+        }
         // Native hierarchy mutations are deferred while a layout pass runs.
         // Every plan/dependency in that pass sees the same attachment; do not
         // repeat IsLoaded/XamlRoot COM queries for each nested preparation.

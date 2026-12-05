@@ -178,7 +178,15 @@ extern "C" void swiftomniui_winui_frame(SwiftOmniUIObjectRef handle, double *fra
 extern "C" bool swiftomniui_winui_is_attached(SwiftOmniUIObjectRef handle) {
     try {
         auto element = as<xaml::FrameworkElement>(handle);
-        return element.IsLoaded() && element.XamlRoot();
+        if (element.IsLoaded() && element.XamlRoot()) return true;
+        auto current = element.try_as<xaml::DependencyObject>();
+        while (current) {
+            if (auto fe = current.try_as<xaml::FrameworkElement>()) {
+                if (fe.IsLoaded() && fe.XamlRoot()) return true;
+            }
+            current = xaml::Media::VisualTreeHelper::GetParent(current);
+        }
+        return false;
     } catch (...) {
         report("reading an element's attachment");
         return false;
