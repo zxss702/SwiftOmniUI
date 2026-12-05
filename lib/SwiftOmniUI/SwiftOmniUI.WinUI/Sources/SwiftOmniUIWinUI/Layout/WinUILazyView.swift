@@ -221,7 +221,7 @@ class WinUILazyView: WinUITravellingLayout {
         var adjusting = false
     }
     private var tailAnchorSample: TailAnchorSample?
-    private var usesVisibleRowAnchor: Bool { axis == .vertical && self is WinUILazyStackView }
+    private var usesVisibleRowAnchor: Bool { true }
     private var mountedSourceID: ObjectIdentifier?
     private var hasMountedSource = false
     private var lastAcknowledgedGeneration = 0
@@ -335,7 +335,7 @@ class WinUILazyView: WinUITravellingLayout {
         // As in the recycled macOS stack, measuring one row replaces just
         // that row's estimate. A running mean moves every unknown row.
         cells.extents.usesMeasuredEstimate = !usesVisibleRowAnchor
-        cells.runs.usesMeasuredEstimate = true
+        cells.runs.usesMeasuredEstimate = !usesVisibleRowAnchor
         cells.onRowsRequested = { [weak self] in
             // Opening a page measures the whole first viewport, often with cold
             // templates/fonts. It is not the latency of one incoming scroll
@@ -555,7 +555,7 @@ class WinUILazyView: WinUITravellingLayout {
     }
 
     private var includesNeighbours: Bool {
-        !(self is WinUILazyStackView) || motionDirection != nil || readerTarget != nil
+        initialStackEdge == nil || motionDirection != nil || readerTarget != nil
             || (jumpViewport != nil && jumpNeedsNeighbours && initialStackEdge == nil)
     }
 
@@ -828,7 +828,10 @@ class WinUILazyView: WinUITravellingLayout {
                 commitChangedContentExtent()
             }
             // XAML must measure the changed extent before placing the new rows.
-            if needsArrangement { invalidateArrange() }
+            if needsArrangement {
+                if WinUIView.arranging == 0, WinUIView.measuring == 0 { invalidateNativeAnchorLayout() }
+                invalidateArrange()
+            }
         }
         var measuredWindows: Set<Range<Int>> = []
         var retriedWindows: Set<Range<Int>> = []
@@ -1171,26 +1174,37 @@ class WinUILazyView: WinUITravellingLayout {
         }
         let rect = Rect(bounds[0], bounds[1], bounds[2], bounds[3])
         let standing = scroll.scroller.standing
-        let fromBottom = standing.reach.y > 0 && abs(standing.offset.y - standing.reach.y) < 0.5
+        let vertical = axis == .vertical
+        let grid = self is WinUILazyGridView
+        let perRun = cells.window?.perRun ?? 1
+        func isMeasured(_ identity: String, index: Int) -> Bool {
+            grid ? cells.runs.hasMeasurement(for: index / max(1, perRun))
+                 : cells.extents.hasMeasurement(for: identity)
+        }
+        let reachAlong = vertical ? standing.reach.y : standing.reach.x
+        let offsetAlong = vertical ? standing.offset.y : standing.offset.x
+        let fromBottom = reachAlong > 0 && abs(offsetAlong - reachAlong) < 0.5
         // ScrollPresenter may anchor its content during Arrange before it
         // publishes the new reach. Keep the already nominated, arranged tail
         // across this split publication if a measured layout actually moved
         // it. Active input and a changed tail identity use ordinary ranking.
-        let revision = cells.extents.revision
-        let viewportEnd = rect.y + rect.height
+        let revision = grid ? cells.runs.revision : cells.extents.revision
+        let viewportEnd = vertical ? rect.y + rect.height : rect.x + rect.width
         let tail = cells.orderedIdentities.last
+        let tailIndex = cells.orderedIdentities.count - 1
         var nativeTail: (identity: String, number: Int64, end: Double)?
         if (fromBottom || tailAnchorSample != nil), !scroll.held,
            let documentItem = scroll.document.items.first, documentItem.view === self,
-           scroll.document.layoutPadding.bottom == 0, documentItem.values.margin.bottom == 0,
-           let tail, let item = mounted[tail], item.isShown, !item.departing,
-           cells.extents.hasMeasurement(for: tail), !pendingAnchors.contains(item.view.number),
+           (vertical ? scroll.document.layoutPadding.bottom == 0 && documentItem.values.margin.bottom == 0
+                     : scroll.document.layoutPadding.right == 0 && documentItem.values.margin.right == 0),
+           let tail, tailIndex >= 0, let item = mounted[tail], item.isShown, !item.departing,
+           isMeasured(tail, index: tailIndex), !pendingAnchors.contains(item.view.number),
            item.view.isAttached {
             let frame = item.view.laidOutFrame
-            if frame.width > 0, frame.height > 0, frame.y < viewportEnd,
+            if frame.width > 0, frame.height > 0, frame.y < rect.y + rect.height,
                frame.y + frame.height > rect.y, frame.x < rect.x + rect.width,
                frame.x + frame.width > rect.x {
-                nativeTail = (tail, item.view.number, frame.y + frame.height)
+                nativeTail = (tail, item.view.number, vertical ? frame.y + frame.height : frame.x + frame.width)
             }
         }
         if !fromBottom,
@@ -1203,14 +1217,27 @@ class WinUILazyView: WinUITravellingLayout {
             tailAnchorSample = sample
             return
         }
+        if !fromBottom, let existing = viewportAnchor, let item = mounted[existing],
+           item.isShown, !item.departing, let index = cells.position(of: existing),
+           isMeasured(existing, index: index), let frame = item.view.placed,
+           !pendingAnchors.contains(item.view.number), frame.height > 0, frame.width > 0,
+           frame.y < rect.y + rect.height, frame.y + frame.height > rect.y,
+           frame.x < rect.x + rect.width, frame.x + frame.width > rect.x {
+            tailAnchorSample = nil
+            return
+        }
         var anchor: (identity: String, edge: Double, index: Int)?
         for (identity, item) in mounted {
-            guard item.isShown, !item.departing, cells.extents.hasMeasurement(for: identity),
-                  let index = cells.position(of: identity), let frame = item.view.placed,
+            guard item.isShown, !item.departing,
+                  let index = cells.position(of: identity),
+                  isMeasured(identity, index: index),
+                  let frame = item.view.placed,
                   !pendingAnchors.contains(item.view.number), frame.height > 0, frame.width > 0,
                   frame.y < rect.y + rect.height, frame.y + frame.height > rect.y,
                   frame.x < rect.x + rect.width, frame.x + frame.width > rect.x else { continue }
-            let edge = fromBottom ? frame.y + frame.height : frame.y
+            let start = vertical ? frame.y : frame.x
+            let end = vertical ? frame.y + frame.height : frame.x + frame.width
+            let edge = fromBottom ? end : start
             if let anchor {
                 if edge == anchor.edge {
                     if fromBottom ? index <= anchor.index : index >= anchor.index { continue }
@@ -1234,7 +1261,10 @@ class WinUILazyView: WinUITravellingLayout {
         // New rows can dirty this panel before their real sizes reach the
         // document. Dirty the native owner first so its pre-Arrange snapshot
         // still sees the old row geometry, even on a child-only size change.
-        if needsRowMeasurements || geometryChanged { invalidateNativeAnchorLayout() }
+        if (needsRowMeasurements || geometryChanged || cells.anchorShift != 0),
+           WinUIView.arranging == 0, WinUIView.measuring == 0 {
+            invalidateNativeAnchorLayout()
+        }
         super.invalidateNativeMeasure()
     }
 
@@ -1360,6 +1390,7 @@ class WinUILazyView: WinUITravellingLayout {
             let ear = WinUIScrollEar(owner: self) { [weak self] in self?.scrollerMoved() }
             ear.frame = { [weak self] in self?.scrollerMoved(onFrame: true) }
             ear.announce = { [weak self] target in self?.prepareFor(target) }
+            ear.controllerAnnounce = { [weak self] target in self?.prepareFor(target, fromController: true) }
             scroll.scroller.ears.append(ear)
             scrollEar = ear
         }
@@ -1513,7 +1544,7 @@ class WinUILazyView: WinUITravellingLayout {
     /// A jump the program makes: realize the window it lands in before the
     /// scroller moves, so the compositor's first frame at the new offset
     /// already shows rows rather than the bare document behind them.
-    func prepareFor(_ target: Point) {
+    func prepareFor(_ target: Point, fromController: Bool = false) {
         guard let scroll = watching else { return }
         if initialStackEdge != nil {
             retell()
@@ -1551,6 +1582,21 @@ class WinUILazyView: WinUITravellingLayout {
             let leading = axis == .vertical ? viewport.y : viewport.x
             let trailing = leading + (axis == .vertical ? viewport.height : viewport.width)
             return start < trailing && end > leading
+        }
+        // Dragging the bar's thumb, or a step of its track, moves the view a
+        // little at a time: one continuous user scroll. Realize the incoming
+        // strip before the presenter shows it, but keep the visible row as the
+        // native anchor - releasing it would let a row above that measures
+        // taller than its estimate push the whole visible page the other way.
+        if fromController, jumpViewport == nil {
+            var landing = rect
+            let standing = scroll.scroller.standing.offset
+            if axis == .vertical { landing.y += target.y - standing.y }
+            else { landing.x += target.x - standing.x }
+            if intersects(landing, displayed) {
+                viewportChanged(landing, effective: false, target: landing, fillingVisible: true)
+                return
+            }
         }
         jumpRetained = Set(mounted.compactMap { identity, item in
             guard item.isShown, !item.departing else { return nil }
@@ -1590,16 +1636,25 @@ class WinUILazyView: WinUITravellingLayout {
         // what it holds; holding it would leave the mounted rows standing at the places of the
         // last arrangement until some later pass happened to resume them.
         guard cells.animatesChanges else { return true }
+        if !places.willAnimate(arrivalMotion: arrivalMotion) {
+            if !cells.requestedItemsAreCurrent { retell() }
+            return true
+        }
         // A source patch can reach Arrange before its window patch and native
         // measurements. Do not consume patchArrived/animatesChanges in that
         // intermediate pass: it would leave the real insertion with no law.
+        let visibleSpan = initialStackEdge == nil ? self.span : cells.window?.span
+        let visibleReady = visibleSpan.map { !cells.needsMeasurement && !needsRowMeasurements && hasMountedWindow(in: $0) } ?? false
         guard cells.element?.handler(.realizedChanged) == nil
-            || (cells.requestedItemsAreCurrent && !cells.needsMeasurement) else {
+            || (cells.requestedItemsAreCurrent && !cells.needsMeasurement)
+            || visibleReady else {
             retell()
             return false
         }
+        if !cells.requestedItemsAreCurrent { retell() }
         if cells.element?.handler(.realizedChanged) != nil,
-           let span = initialStackEdge == nil ? self.span : cells.window?.span,
+           let span = visibleSpan,
+           !visibleReady,
            !hasBuiltVisibleWindow(in: span) {
             retell()
             return false

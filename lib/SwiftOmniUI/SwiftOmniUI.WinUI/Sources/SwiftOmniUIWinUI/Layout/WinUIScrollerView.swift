@@ -47,10 +47,11 @@ final class WinUIScrollerView: WinUIView {
             self.controllerJumpQueued = false
             let jump = self.controllerJump
             self.controllerJump = nil
+            let pending = swiftomniui_winui_scroller_pending_jump_id(self.handle)
             guard !self.isDetached, let jump,
-                  swiftomniui_winui_scroller_pending_jump_id(self.handle) == jump.correlation else { return }
+                  pending == jump.correlation || pending == -1 else { return }
             self.ears.removeAll { $0.owner == nil }
-            for ear in self.ears { ear.announce?(jump.target) }
+            for ear in self.ears { (ear.controllerAnnounce ?? ear.announce)?(jump.target) }
         }
     }
 
@@ -160,6 +161,10 @@ final class WinUIScrollEar {
 
     /// What a program's move to a target says before the scroller moves: the landing to prepare for.
     var announce: ((Point) -> Void)?
+
+    /// What the scroller's own bar says as its thumb or track moves the view: a
+    /// continuous user scroll, not a program jump, so the view keeps its anchor.
+    var controllerAnnounce: ((Point) -> Void)?
 
     init(owner: AnyObject, moved: @escaping () -> Void) {
         self.owner = owner

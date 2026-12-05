@@ -19,7 +19,7 @@ class WinUITravellingLayout: WinUILayoutView {
     /// patch, and that patch tells the element nothing of the timing the change arrived under.
     /// The arrangement that can place those rows is the one that must spend it, so it stands
     /// here in between.
-    private var arrivalMotion: HostLayoutMotion?
+    private(set) var arrivalMotion: HostLayoutMotion?
     var onConsumeTransition: (() -> Void)?
     private var pendingPresentationFrame = false
     private var pendingPresentedLanes: AnimationLanes = []
