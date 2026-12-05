@@ -145,8 +145,6 @@ final class WinUIListTests: XCTestCase {
     @MainActor
     private static func rowName(_ list: WinUIItemsView, _ identity: Int) -> String? {
         guard let cell = list.cells.holding(of: "\(identity)") as? WinUIItemCell else { return nil }
-        var bytes = [CChar](repeating: 0, count: 256)
-        let length = swiftomniui_winui_items_row_name(list.list.handle, cell.number, &bytes, Int32(bytes.count))
-        return String(decoding: bytes.prefix(Int(max(length, 0))).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return cell.spokenName
     }
 }

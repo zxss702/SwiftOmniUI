@@ -67,13 +67,9 @@ extension WinUIDriver {
         guard let view = (list.native as? WinUIElement)?.view as? WinUIItemsView else {
             throw DriverCannot("find the native List for its content room")
         }
-        var viewport = [Double](repeating: 0, count: 4)
-        var content = [Double](repeating: 0, count: 4)
-        guard swiftomniui_winui_items_room(view.list.handle, &viewport, &content) else {
-            throw DriverCannot("read the arranged native List viewport and repeater")
-        }
-        return (Rect(viewport[0], viewport[1], viewport[2], viewport[3]),
-                Rect(content[0], content[1], content[2], content[3]))
+        let vp = view.scroll.laidOutFrame
+        let content = view.stack.laidOutFrame
+        return (vp, content)
     }
 
     func reaches(_ element: MountedElement, at point: Point) throws -> Bool {

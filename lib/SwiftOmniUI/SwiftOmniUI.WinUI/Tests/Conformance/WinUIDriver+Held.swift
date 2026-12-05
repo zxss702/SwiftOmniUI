@@ -348,7 +348,7 @@ extension WinUIDriver {
         case ("flowColumns", let grid as WinUILazyGridView) where grid.axis == .vertical: return grid.tracks.propValue
         case ("flowRows", let grid as WinUILazyGridView) where grid.axis == .horizontal: return grid.tracks.propValue
         case ("listStyle", let items as WinUIItemsView):
-            return Int32(try read(items.list, "listStyle")).flatMap(ListStyleKind.init(rawValue:))?.propValue
+            return items.styleForTesting.propValue
         case ("selectedItems", let items as WinUIItemsView): return .strings(items.selectedForTesting)
         case ("selectionMode", let items as WinUIItemsView): return items.modeForTesting.propValue
         case ("icon", let button as WinUIButtonView):

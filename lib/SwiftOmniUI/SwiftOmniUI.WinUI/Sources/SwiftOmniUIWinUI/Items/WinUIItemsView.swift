@@ -5,295 +5,537 @@
 @_spi(Host) import SwiftOmniUIHost
 import CSwiftOmniUIWinUI
 
-/// An List: a SwiftOmniUI layout holding WinUI's own List over the list's identities, a cell holding each
-/// entry's subtree as the list asks for it (`ItemsCells`). WinUI scrolls, reuses its containers, chooses, invokes and
-/// tells Narrator; SwiftOmniUI builds what a cell holds. The list is a room: it asks for none, and stands where it is put.
-/// Design: docs/design/platforms/winui/items.md
+/// A List backed directly by the same `WinUIScrollView` + `LazyExtents` +
+/// viewport-batched GPU `DisplayLayer` architecture as `LazyVStack`, differing
+/// only in list styling (padding, spacing, selection highlight, and activation).
+/// Zero WinUI `controls::ItemsView` / `ItemsRepeater` / `ItemContainer` COM objects.
 @MainActor
 final class WinUIItemsView: WinUILayoutView {
     let cells: ItemsCells
-
-    /// WinUI's own list, which the relay's callbacks name.
-    let list = WinUIItemsList()
+    let scroll = WinUIScrollView()
+    let stack: WinUIItemsStack
 
     private var shape = ItemsLayout.list()
     private var hasAppliedLayout = false
     private var style = ListStyleKind.automatic
-    private var choice: Choice?
-
-    /// Every cell the list asked for: the relay keeps each container for the list's life, so each cell is the list's.
-    private var made: [WinUIItemCell] = []
-
-    /// Whether the list left the tree: what WinUI still says is heard by nobody.
+    private var choice = Choice(chosen: [], mode: .none, invokable: false)
     private var released = false
-    private var barsInsets = EdgeInsets(0)
-    private var pendingInsets: EdgeInsets?
-    private var commitPending = false
-
-    /// Whether the animation of a scroll the tree asks for is left out.
+    private var pendingScrollTarget: Point?
+    private var scrollWatchInstalled = false
     private let reducesMotion: () -> Bool
 
-    private struct Choice: Equatable {
+    struct Choice: Equatable {
         var chosen: [String]
         var mode: SelectionMode
         var invokable: Bool
     }
 
+    private func applyScrollSettings() {
+        let padding = style == .plain ? EdgeInsets(0) : EdgeInsets(8)
+        scroll.apply(
+            orientation: shape.isAcross ? .horizontal : .vertical,
+            padding: padding,
+            verticalBar: .automatic,
+            horizontalBar: .automatic,
+            defaultAnchor: nil,
+            offset: nil,
+            bounce: .automatic,
+            bounceAxes: .vertical)
+    }
+
     init(cells: ItemsCells, reducesMotion: @escaping () -> Bool) {
         self.cells = cells
         self.reducesMotion = reducesMotion
+        self.stack = WinUIItemsStack(cells: cells)
         super.init()
-        list.owner = self
-        // ItemsView's template puts this padding on the ItemsRepeater inside
-        // its ScrollView, so it scrolls with the content and leaves bars flush.
-        swiftomniui_winui_set_padding(list.handle, 8, 8, 8, 8)
-        list.placingLayout = self
-        setChildren([list])
+        stack.owner = self
+        scroll.placingLayout = self
+        applyScrollSettings()
+        scroll.setItems([WinUILayoutItem(view: stack)])
+        let ear = WinUIScrollEar(owner: stack) { [weak self] in
+            self?.stack.viewportMoved()
+            self?.applyPendingScrollIfReady()
+        }
+        ear.announce = { [weak self] target in
+            self?.stack.viewportMoved(to: target)
+        }
+        scroll.scroller.ears.append(ear)
+        scroll.onGeometryChanged = { [weak self] in
+            self?.stack.viewportMoved()
+            self?.applyPendingScrollIfReady()
+        }
+        setChildren([scroll])
     }
 
     // MARK: - What the tree says
 
-    /// The entries, the layout, how many may be chosen and which are. A
-    /// `.sidebar` list sits on the platform's muted layer, a `.plain` one on
-    /// no ground.
     func apply(layout: ItemsLayout, style: ListStyleKind, mode: SelectionMode) {
+        var scrollChanged = false
         if style != self.style {
             self.style = style
-            swiftomniui_winui_items_set_style(list.handle, style.rawValue)
+            stack.listStyle = style
+            scrollChanged = true
         }
         if !hasAppliedLayout || layout != shape {
             hasAppliedLayout = true
             shape = layout
-            let (kind, spacing, minimum): (Int32, Double, Double) = switch layout {
-            case .list(let spacing): (0, spacing, 0)
-            case .row(let spacing): (1, spacing, 0)
-            case .grid(let minimum, let spacing): (2, spacing, minimum)
+            let (across, spacing): (Bool, Double) = switch layout {
+            case .list(let spacing): (false, spacing)
+            case .row(let spacing): (true, spacing)
+            case .grid(_, let spacing): (false, spacing)
             }
-            swiftomniui_winui_items_set_layout(list.handle, kind, spacing, minimum)
+            stack.configure(across: across, spacing: spacing)
+            scrollChanged = true
             invalidateMeasurements()
         }
-        if let changes = cells.takeEntries() { writeEntries(changes) }
-        write(Choice(chosen: cells.selected, mode: mode, invokable: cells.element?.handler(.itemActivated) != nil))
-    }
-
-    /// Shows `choice` where it differs from what WinUI was last given, or always when `again`.
-    private func write(_ choice: Choice, again: Bool = false) {
-        guard again || choice != self.choice else { return }
-        self.choice = choice
-        WinUIStrings.withCStrings(choice.chosen) { chosen in
-            swiftomniui_winui_items_set_choice(
-                list.handle, choice.mode.rawValue, chosen, Int32(choice.chosen.count), choice.invokable)
+        if scrollChanged {
+            applyScrollSettings()
+        }
+        if cells.takeEntries() != nil {
+            stack.entriesChanged()
+        }
+        let nextChoice = Choice(
+            chosen: cells.selected,
+            mode: mode,
+            invokable: cells.element?.handler(.itemActivated) != nil)
+        if nextChoice != choice {
+            choice = nextChoice
+            stack.updateChoice(nextChoice)
         }
     }
 
-    /// The identities with their kinds, and the changes as runs.
-    private func writeEntries(_ changes: ItemsChanges) {
-        let entries = cells.entries
-        var edges = Set([entries.header, entries.footer].compactMap(\.self))
-        for section in entries.sections { edges.formUnion([section.header, section.footer].compactMap(\.self)) }
-        let identities = cells.identities
-        let kinds = identities.map { edges.contains($0) ? Int32(1) : 0 }
-        let runs = { (runs: [Range<Int>]) in runs.flatMap { [Int32($0.lowerBound), Int32($0.count)] } }
-        let (removed, inserted) = (runs(changes.removedRuns), runs(changes.insertedRuns))
-        WinUIStrings.withCStrings(identities) { names in
-            swiftomniui_winui_items_set_entries(
-                list.handle, names, kinds, Int32(identities.count), removed, Int32(removed.count), inserted,
-                Int32(inserted.count))
-        }
-    }
-
-    /// The tree's entries changed: every cell shows the subtree its entry has now (`ItemsCells.childrenChanged`).
     func childrenChanged() {
         cells.childrenChanged()
+        stack.childrenChanged()
     }
 
-    /// WinUI's list places the items, so it takes the element's direction; this layout stands left to right.
-    /// Design: docs/design/platforms/winui/layout.md#right-to-left
     override func setDirection(_ direction: LayoutDirection) {
         super.setDirection(direction)
         self.direction = direction
-        list.setDirection(direction)
+        scroll.setDirection(direction)
     }
 
-    override var directionHolder: WinUIView? { list }
+    override var directionHolder: WinUIView? { scroll }
 
-    /// An entry's size would change: the cell holding it is measured again.
     func remeasure(_ item: MountedElement) {
         guard let identity = cells.identity(of: item) else { return }
-        (cells.holding(of: identity) as? WinUIItemCell)?.invalidateMeasurements()
+        stack.remeasure(identity)
     }
 
     // MARK: - Its room
 
-    /// As wide as it is offered and as tall as nothing asks: its room is what its layout gives it.
     override func contentSize(width: Double?) -> LayoutSize {
         LayoutSize(width: width ?? 0, height: 0)
     }
 
     override var hasNativeProposals: Bool { true }
 
-    /// The list is a viewport spanning safe-area bars; its item repeater reserves their insets.
     override func nativeProposals(width: Double?, size: LayoutSize) -> [NativeProposal] {
-        let viewport = resolve(in: Rect(0, 0, width ?? size.width, size.height))
-        return [NativeProposal(view: list, place: viewport)]
-    }
-
-    override func restoreLayoutContext(in bounds: Rect, proposals: [NativeProposal]) {
-        _ = resolve(in: bounds)
-    }
-
-    override func backgroundBounds(in bounds: Rect) -> Rect {
-        let orientation: Axis = shape.isAcross ? .horizontal : .vertical
-        return box.clips ? bounds : layoutSafeArea(in: bounds).viewport(in: bounds, axes: orientation)
-    }
-
-    override func safeAreaChanged() {
-        if let context = safeAreaContext { _ = resolve(in: context.layout) }
-        super.safeAreaChanged()
-    }
-
-    private func resolve(in bounds: Rect) -> Rect {
-        let orientation: Axis = shape.isAcross ? .horizontal : .vertical
-        let context = layoutSafeArea(in: bounds)
-        let viewport = box.clips ? bounds : context.viewport(in: bounds, axes: orientation)
-        let insets = SafeAreaContext.insets(of: context.safe, in: viewport)
-        if barsInsets != insets { pendingInsets = insets }
-        barsInsets = insets
-        if pendingInsets != nil, !commitPending {
-            commitPending = true
-            WinUIDoorbell.afterPass { [weak self] in
-                guard let self else { return }
-                self.commitPending = false
-                guard !self.released, let insets = self.pendingInsets else { return }
-                self.pendingInsets = nil
-                swiftomniui_winui_set_padding(
-                    self.list.handle, 8 + insets.left, 8 + insets.top, 8 + insets.right, 8 + insets.bottom)
-            }
-        }
-        return viewport
+        let bounds = Rect(0, 0, width ?? size.width, size.height)
+        return [NativeProposal(view: scroll, place: bounds)]
     }
 
     override func arrange(in bounds: Rect) {
-        for proposal in preparedLayoutPlan(in: bounds) { proposal.view?.layout(proposal.place) }
+        for proposal in preparedLayoutPlan(in: bounds) {
+            proposal.view?.layout(proposal.place)
+        }
+        applyPendingScrollIfReady()
+        stack.viewportMoved()
     }
 
-    // MARK: - What the list says
+    var hasPendingScroll: Bool { pendingScrollTarget != nil }
 
-    /// A new cell, of an item or of a header or a footer; the list keeps it.
-    func makeCell(item: Bool) -> WinUIItemCell {
-        let cell = WinUIItemCell()
-        cell.across = shape.isAcross
-        cell.owner = self
-        made.append(cell)
-        return cell
+    private func refreshScrollWatch() {
+        let needed = pendingScrollTarget != nil && !released
+        guard needed != scrollWatchInstalled else { return }
+        scrollWatchInstalled = needed
+        if needed {
+            swiftomniui_winui_scroller_watch_layout(scroll.scroller.handle, number) { number in
+                MainActor.assumeIsolated {
+                    guard let owner = WinUIView.find(number) as? WinUIItemsView else { return }
+                    owner.applyPendingScrollIfReady()
+                }
+            }
+        } else {
+            swiftomniui_winui_scroller_watch_layout(scroll.scroller.handle, number, nil)
+        }
     }
 
-    func held(_ identity: String, in number: Int64) {
-        guard !released, let cell = WinUIView.find(number) as? WinUIItemCell else { return }
-        cell.across = shape.isAcross
-        cells.hold(identity, in: cell)
-    }
-
-    func letGo(_ number: Int64) {
-        guard !released, let cell = WinUIView.find(number) as? WinUIItemCell else { return }
-        cells.endShowing(in: cell)
-    }
-
-    /// What the user chose. WinUI's container cannot refuse a header's or a footer's choosing, so a choice holding one
-    /// is not the user's: WinUI shows the tree's choice again.
-    func chose(_ identities: [String]) {
-        guard !released else { return }
-        guard identities.allSatisfy(cells.isItem) else {
-            guard let choice else { return }
-            write(Choice(chosen: cells.selected, mode: choice.mode, invokable: choice.invokable), again: true)
+    func applyPendingScrollIfReady() {
+        guard let target = pendingScrollTarget, !released else { return }
+        let standing = scroll.scroller.standing
+        let hasReach = shape.isAcross ? standing.reach.x > 0 : standing.reach.y > 0
+        guard hasReach else { return }
+        let kept = ScrollArithmetic.kept(target, reach: standing.reach)
+        if !ScrollArithmetic.differs(kept, standing.offset) {
+            pendingScrollTarget = nil
+            refreshScrollWatch()
             return
         }
-        cells.userChose(identities)
-    }
-
-    func invoked(_ identity: String) {
-        guard !released else { return }
-        cells.userActivated(identity)
-    }
-
-    func showing(_ places: ClosedRange<Int>) {
-        guard !released else { return }
-        let identities = cells.identities
-        cells.showing(places.clamped(to: 0...max(identities.count - 1, 0)).compactMap {
-            identities.indices.contains($0) ? identities[$0] : nil
-        })
+        if !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) {
+            scroll.scroller.move(to: kept)
+        }
     }
 
     // MARK: - Acts
 
-    /// Brings the item of `identity` where `anchor` says.
     func scroll(to identity: String, anchor: ScrollAnchor) {
-        guard let place = cells.identities.firstIndex(of: identity) else { return }
-        swiftomniui_winui_items_scroll_to(list.handle, Int32(place), anchor.rawValue, !reducesMotion())
+        guard let offset = stack.offset(of: identity) else { return }
+        let target = shape.isAcross ? Point(x: offset, y: 0) : Point(x: 0, y: offset)
+        pendingScrollTarget = target
+        refreshScrollWatch()
+        applyPendingScrollIfReady()
     }
 
-    /// The list left: WinUI lets its cells go, and they leave with it.
     override func detach() {
         super.detach()
         released = true
-        pendingInsets = nil
-        swiftomniui_winui_items_release(list.handle)
-        made.removeAll()
+        pendingScrollTarget = nil
+        refreshScrollWatch()
+        stack.releaseAll()
     }
 
     // MARK: - For the tests
 
-    /// The items WinUI holds chosen, in the order they show.
     var selectedForTesting: [String] {
-        let chosen = Set(WinUIStrings.read { swiftomniui_winui_items_chosen(list.handle, $0, $1) }
-            .split(separator: "\n").map(String.init))
+        let chosen = Set(choice.chosen)
         return cells.identities.filter(chosen.contains)
     }
 
-    /// How many items WinUI lets the user choose.
-    var modeForTesting: SelectionMode {
-        SelectionMode(rawValue: swiftomniui_winui_items_mode(list.handle)) ?? .none
-    }
+    var styleForTesting: ListStyleKind { style }
+    var modeForTesting: SelectionMode { choice.mode }
 
-    /// The item at `place` among all the items chosen, or let go where it was chosen and many may be - as a click does.
     func chooseForTesting(_ place: Int) {
         let items = cells.entries.sections.flatMap(\.items)
-        guard items.indices.contains(place), let index = cells.identities.firstIndex(of: items[place]) else { return }
-        swiftomniui_winui_items_choose_as_user(list.handle, Int32(index))
+        guard items.indices.contains(place) else { return }
+        stack.handleUserSelection(identity: items[place])
     }
 
-    /// Opens the item of `identity` as Narrator does; false where no cell holds it.
     func activateForTesting(_ identity: String) -> Bool {
-        guard let cell = cells.holding(of: identity) as? WinUIItemCell else { return false }
-        return swiftomniui_winui_items_invoke_as_user(cell.handle)
+        guard cells.holding(of: identity) != nil else { return false }
+        cells.userActivated(identity)
+        return true
     }
 
-    /// Scrolls to `target`, as far as the list reaches: WinUI's compositor moves the view a moment later.
     func scrollForTesting(to target: Point) {
-        swiftomniui_winui_items_scroll_as_user(list.handle, target.x, target.y)
+        pendingScrollTarget = target
+        refreshScrollWatch()
+        applyPendingScrollIfReady()
+        stack.viewportMoved()
     }
 
-    /// Where the list's view stands, and the farthest it reaches, in DIPs.
     var standingForTesting: (offset: Point, reach: Point) {
-        var values = [0.0, 0.0, 0.0, 0.0]
-        swiftomniui_winui_items_offset(list.handle, &values)
-        return (Point(x: values[0], y: values[1]), Point(x: values[2], y: values[3]))
+        scroll.scroller.standing
     }
 }
 
-/// WinUI's own List, which the relay's callbacks name by its number and which hands them to its list.
+/// Virtualized content stack inside `WinUIItemsView`, powered by `LazyExtents`
+/// and `WinUILayoutView`'s viewport-batched GPU `DisplayLayer`.
 @MainActor
-final class WinUIItemsList: WinUIView {
+final class WinUIItemsStack: WinUILayoutView {
+    override var canHostFlattenedChildren: Bool { true }
+    override var canHostDisplayList: Bool { true }
+    override var usesViewportDisplayList: Bool { true }
+    override var hasNativeProposals: Bool { true }
+
     weak var owner: WinUIItemsView?
+    let cells: ItemsCells
 
-    override var takesDirection: Bool { true }
+    var listStyle = ListStyleKind.automatic
+    private var across = false
+    private var extents = LazyExtents()
+    private var mounted: [String: WinUIItemCell] = [:]
+    private var cellPool: [WinUIItemCell] = []
+    private var mountedOrder: [String] = []
+    private var choice = WinUIItemsView.Choice(chosen: [], mode: .none, invokable: false)
+    private var lastViewportSpan: Range<Double>?
+    private var measureWidth: Double = 0
 
-    init() {
-        super.init(allocation: { swiftomniui_winui_hosted_viewport_make($0) }) { number in swiftomniui_winui_items_make(number) }
+    init(cells: ItemsCells) {
+        self.cells = cells
+        super.init()
+        hear([.pointer]) { [weak self] heard in
+            guard let self, case .pointer(.pointerReleased, let point) = heard else { return }
+            self.handleTap(at: point)
+        }
     }
 
-    /// The List holding the list a callback names; nil once it has left.
-    static func owner(of number: Int64) -> WinUIItemsView? {
-        (WinUIView.find(number) as? WinUIItemsList)?.owner
+    func configure(across: Bool, spacing: Double) {
+        self.across = across
+        extents.spacing = spacing
+        extents.reset()
+        invalidateMeasurements()
+    }
+
+    func updateChoice(_ next: WinUIItemsView.Choice) {
+        choice = next
+        invalidateDisplayList()
+    }
+
+    func entriesChanged() {
+        let ids = cells.identities
+        var positions: [String: Int] = [:]
+        positions.reserveCapacity(ids.count)
+        for (i, id) in ids.enumerated() { positions[id] = i }
+        extents.adopt(positions: positions)
+        let valid = Set(ids)
+        for (id, cell) in mounted where !valid.contains(id) {
+            cells.endShowing(in: cell)
+            cell.letGo()
+            cellPool.append(cell)
+            mounted.removeValue(forKey: id)
+        }
+        lastViewportSpan = nil
+        syncVisibleWindow(force: true)
+        invalidateMeasurements()
+        owner?.scroll.invalidateContentExtent()
+    }
+
+    func childrenChanged() {
+        measureMountedCells()
+        syncMountedNativeChildren()
+        invalidateMeasurements()
+        owner?.scroll.invalidateContentExtent()
+        invalidateDisplayList()
+    }
+
+    func remeasure(_ identity: String) {
+        guard let cell = mounted[identity] else { return }
+        cell.invalidateMeasurements()
+        measureCell(identity, cell: cell)
+        invalidateMeasurements()
+        owner?.scroll.invalidateContentExtent()
+        invalidateDisplayList()
+    }
+
+    func offset(of identity: String) -> Double? {
+        let ids = cells.identities
+        guard let place = ids.firstIndex(of: identity) else { return nil }
+        return extents.offset(of: place, in: ids)
+    }
+
+    func releaseAll() {
+        for cell in mounted.values {
+            cells.endShowing(in: cell)
+            cell.letGo()
+        }
+        mounted.removeAll()
+        cellPool.removeAll()
+        mountedOrder.removeAll()
+        setChildren([])
+    }
+
+    func viewportMoved(to announcedOffset: Point? = nil) {
+        syncVisibleWindow(force: false, announcedOffset: announcedOffset)
+    }
+
+    // MARK: - Virtualization
+
+    private func currentViewportSpan(announcedOffset: Point? = nil) -> Range<Double>? {
+        guard let scroll = owner?.scroll else { return nil }
+        let frame = scroll.laidOutFrame
+        let offset = announcedOffset ?? scroll.scroller.standing.offset
+        let len = across ? frame.width : frame.height
+        guard len > 0 else { return nil }
+        let start = max(0, across ? offset.x : offset.y)
+        return start..<(start + len)
+    }
+
+    private func syncVisibleWindow(force: Bool, announcedOffset: Point? = nil) {
+        let ids = cells.identities
+        guard !ids.isEmpty else {
+            if !mounted.isEmpty {
+                for cell in mounted.values {
+                    cells.endShowing(in: cell)
+                    cell.letGo()
+                    cellPool.append(cell)
+                }
+                mounted.removeAll()
+                mountedOrder.removeAll()
+                syncMountedNativeChildren()
+                invalidateDisplayList()
+            }
+            cells.showing([])
+            return
+        }
+        let span = currentViewportSpan(announcedOffset: announcedOffset) ?? 0..<600
+        let viewportLen = max(200, span.upperBound - span.lowerBound)
+        if !force, let last = lastViewportSpan,
+           abs(last.lowerBound - span.lowerBound) < 4,
+           abs(last.upperBound - span.upperBound) < 4 {
+            return
+        }
+        lastViewportSpan = span
+
+        let range = extents.places(in: span, overscan: viewportLen * 0.5, in: ids)
+        let wantedIds = Array(ids[range])
+        let wantedSet = Set(wantedIds)
+
+        var changed = false
+        for (id, cell) in mounted where !wantedSet.contains(id) {
+            cells.endShowing(in: cell)
+            cell.letGo()
+            cellPool.append(cell)
+            mounted.removeValue(forKey: id)
+            changed = true
+        }
+        for id in wantedIds where mounted[id] == nil {
+            let cell = cellPool.popLast() ?? WinUIItemCell()
+            cell.across = across
+            cell.owner = owner
+            mounted[id] = cell
+            cells.hold(id, in: cell)
+            changed = true
+        }
+        if mountedOrder != wantedIds {
+            mountedOrder = wantedIds
+            changed = true
+        }
+        cells.showing(wantedIds)
+        if changed {
+            measureMountedCells()
+            syncMountedNativeChildren()
+            invalidateMeasurements()
+            invalidateDisplayList()
+        }
+    }
+
+    private func measureMountedCells() {
+        let offerWidth = measureWidth > 0 ? measureWidth : (owner?.scroll.laidOutFrame.width ?? 0)
+        for id in mountedOrder {
+            guard let cell = mounted[id] else { continue }
+            measureCell(id, cell: cell, offerWidth: offerWidth)
+        }
+    }
+
+    private func measureCell(_ id: String, cell: WinUIItemCell, offerWidth: Double? = nil) {
+        guard cell.shown != nil else { return }
+        let w = offerWidth ?? (measureWidth > 0 ? measureWidth : (owner?.scroll.laidOutFrame.width ?? 0))
+        let measured = across
+            ? cell.naturalSize(width: nil)
+            : cell.naturalSize(width: w > 0 ? w : nil)
+        let extent = across ? measured.width : measured.height
+        if extent > 0 {
+            extents.measure(id, extent: extent)
+        }
+    }
+
+    private func syncMountedNativeChildren() {
+        setChildren(mountedOrder.compactMap { mounted[$0] })
+    }
+
+    // MARK: - Layout & Viewport GPU Batching
+
+    override func contentSize(width: Double?) -> LayoutSize {
+        if let width, width > 0, abs(width - measureWidth) > 0.5 {
+            measureWidth = width
+            measureMountedCells()
+        }
+        let ids = cells.identities
+        let total = extents.total(in: ids)
+        if across {
+            let h = mounted.values.reduce(0.0) { max($0, $1.naturalSize(width: nil).height) }
+            return LayoutSize(width: total, height: h)
+        }
+        return LayoutSize(width: width ?? 0, height: total)
+    }
+
+    override func nativeProposals(width: Double?, size: LayoutSize) -> [NativeProposal] {
+        let w = width ?? size.width
+        if w > 0, abs(w - measureWidth) > 0.5 {
+            measureWidth = w
+            measureMountedCells()
+        }
+        let ids = cells.identities
+        var positions: [String: Int] = [:]
+        positions.reserveCapacity(ids.count)
+        for (i, id) in ids.enumerated() { positions[id] = i }
+
+        var proposals: [NativeProposal] = []
+        proposals.reserveCapacity(mountedOrder.count)
+        for id in mountedOrder {
+            guard let cell = mounted[id], let place = positions[id] else { continue }
+            let start = extents.offset(of: place, in: ids)
+            let len = extents.extent(of: id)
+            let rect = across
+                ? Rect(x: start, y: 0, width: len, height: size.height)
+                : Rect(x: 0, y: start, width: w, height: len)
+            proposals.append(NativeProposal(view: cell, place: rect))
+        }
+        return proposals
+    }
+
+    override func arrange(in bounds: Rect) {
+        if bounds.width > 0, abs(bounds.width - measureWidth) > 0.5 {
+            measureWidth = bounds.width
+            measureMountedCells()
+        }
+        let selectedSet = Set(choice.chosen)
+        for proposal in preparedLayoutPlan(in: bounds) {
+            if let cell = proposal.view as? WinUIItemCell,
+               let id = cell.identity, selectedSet.contains(id),
+               Self.activeDisplayList != nil {
+                Self.activeDisplayList!.append(.roundedRect(
+                    rect: proposal.place,
+                    topLeft: 6, topRight: 6, bottomRight: 6, bottomLeft: 6,
+                    fill: .solid(0x18808080), stroke: .none, strokeWidth: 0, opacity: 1))
+            }
+            proposal.view?.layout(proposal.place)
+        }
+    }
+
+    override func displayListViewport(in bounds: Rect) -> Rect? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        var minX = Double.infinity, minY = Double.infinity
+        var maxX = -Double.infinity, maxY = -Double.infinity
+        for id in mountedOrder {
+            guard let cell = mounted[id], let place = cell.placed else { continue }
+            minX = min(minX, place.x)
+            minY = min(minY, place.y)
+            maxX = max(maxX, place.x + place.width)
+            maxY = max(maxY, place.y + place.height)
+        }
+        guard minX.isFinite, minY.isFinite, maxX > minX, maxY > minY else { return nil }
+        let x = max(bounds.x, minX.rounded(.down))
+        let y = max(bounds.y, minY.rounded(.down))
+        let right = min(bounds.x + bounds.width, maxX.rounded(.up))
+        let bottom = min(bounds.y + bounds.height, maxY.rounded(.up))
+        let w = min(right - x, 3200)
+        let h = min(bottom - y, 3200)
+        guard w > 0, h > 0 else { return nil }
+        return Rect(x: x, y: y, width: w, height: h)
+    }
+
+    // MARK: - Selection & Activation
+
+    private func handleTap(at point: Point) {
+        let coord = across ? point.x : point.y
+        for id in mountedOrder {
+            guard let cell = mounted[id], let place = cell.placed else { continue }
+            let lo = across ? place.x : place.y
+            let hi = lo + (across ? place.width : place.height)
+            if coord >= lo && coord <= hi {
+                handleUserSelection(identity: id)
+                if choice.invokable && cells.isItem(id) {
+                    cells.userActivated(id)
+                }
+                return
+            }
+        }
+    }
+
+    func handleUserSelection(identity: String) {
+        guard cells.isItem(identity) else { return }
+        switch choice.mode {
+        case .none:
+            break
+        case .single:
+            cells.userChose([identity])
+        case .multiple:
+            var next = choice.chosen
+            if let idx = next.firstIndex(of: identity) { next.remove(at: idx) }
+            else { next.append(identity) }
+            cells.userChose(next)
+        }
     }
 }

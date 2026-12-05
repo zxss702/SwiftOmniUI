@@ -5,9 +5,8 @@
 @_spi(Host) import SwiftOmniUIHost
 import CSwiftOmniUIWinUI
 
-/// A cell of an List: a SwiftOmniUI panel the relay stands in an `ItemContainer`, holding one entry's subtree placed
-/// by the layer's arithmetic. WinUI measures it, and it answers with the room its entry takes.
-/// Design: docs/design/platforms/winui/items.md#a-cell
+/// A cell of a List: a lightweight (zero-COM flattened when pure GPU) container
+/// holding one entry's subtree inside `WinUIItemsView`'s `LazyStack`-based stack.
 @MainActor
 final class WinUIItemCell: WinUISingleChildView, ItemsHolding {
     /// The identity held, where the cell holds one.
@@ -19,11 +18,15 @@ final class WinUIItemCell: WinUISingleChildView, ItemsHolding {
     /// Whether the cell is as tall as the list, and asks for its width - in a row.
     var across = false
 
-    /// The list the cell stands in, which names its row.
+    /// The list the cell stands in.
     weak var owner: WinUIItemsView?
 
-    /// What the row was last named.
-    private var named: String?
+    /// The row's accessible spoken name, updated as its entry changes.
+    private(set) var spokenName = ""
+
+    override init() {
+        super.init(flattened: true)
+    }
 
     func hold(_ identity: String, _ item: MountedElement?) {
         self.identity = identity
@@ -35,28 +38,21 @@ final class WinUIItemCell: WinUISingleChildView, ItemsHolding {
     func letGo() {
         identity = nil
         shown = nil
+        spokenName = ""
         setItems([])
     }
 
-    /// Arranges the entry, and names the row by what it says, where that changed: Narrator reads a row by its
-    /// container's name alone (`MountedElement.spokenWords`).
     override func arrange(in bounds: Rect) {
         super.arrange(in: bounds)
-        let words = shown?.spokenWords ?? ""
-        guard words != named, let owner else { return }
-        named = words
-        swiftomniui_winui_items_name(owner.list.handle, number, words)
+        spokenName = shown?.spokenWords ?? ""
     }
 
-    /// In a row a cell is as tall as the row: WinUI's stack stands each cell at the height it asks.
     override func measure(width: Double, height: Double) -> LayoutSize {
         let size = super.measure(width: width, height: height)
         guard across, height.isFinite else { return size }
         return LayoutSize(width: size.width, height: height)
     }
 
-    /// A cell whose entry is still on its way keeps the room of a row: measured of nothing, every cell would fit in
-    /// view at once, and the list would ask for every entry.
     override func contentSize(width: Double?) -> LayoutSize {
         guard shown != nil, !items.isEmpty else {
             return across ? LayoutSize(width: 44, height: 0) : LayoutSize(width: width ?? 0, height: 44)
