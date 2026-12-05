@@ -187,8 +187,12 @@ final class WinUIDenseLazyTests: XCTestCase {
                 XCTAssertFalse(row.departing)
 
                 @MainActor func belongsToRow(_ view: WinUIView) -> Bool {
-                    var origin = [0.0, 0.0]
-                    return swiftomniui_winui_layout_offset(view.handle, row.view.presentationHandle, &origin)
+                    var cursor = view.sourceElement
+                    while let current = cursor {
+                        if current.winUI.view === row.view { return true }
+                        cursor = current.parent
+                    }
+                    return false
                 }
                 let image = try XCTUnwrap(host.views(WinUIImageView.self).first(where: belongsToRow))
                 let labels = host.views(WinUILabelView.self)
@@ -200,16 +204,14 @@ final class WinUIDenseLazyTests: XCTestCase {
                 XCTAssertGreaterThan(wrapped.desiredSize.height, single.desiredSize.height,
                                      "long file names must actually wrap in XAML, not just contain long strings")
                 for leaf in [image as WinUIView, text as WinUIView] {
-                    var actual = [0.0, 0.0, 0.0, 0.0]
-                    swiftomniui_winui_frame(leaf.handle, &actual)
-                    var origin = [0.0, 0.0]
-                    XCTAssertTrue(swiftomniui_winui_layout_offset(leaf.handle, lazy.handle, &origin))
-                    XCTAssertGreaterThanOrEqual(origin[0], viewport[0] - 1)
-                    XCTAssertGreaterThanOrEqual(origin[1], viewport[1] - 1)
-                    XCTAssertLessThanOrEqual(origin[0] + actual[2], viewport[0] + viewport[2] + 1)
-                    XCTAssertLessThanOrEqual(origin[1] + actual[3], viewport[1] + viewport[3] + 1)
-                    let points = stride(from: 0.5, to: min(actual[3], 30), by: 1).flatMap { y in
-                        stride(from: 0.5, to: min(actual[2], 60), by: 1).map { x in (x, y) }
+                    let frame = leaf.laidOutFrame
+                    let offset = try XCTUnwrap(leaf.layoutOffset(relativeTo: lazy))
+                    XCTAssertGreaterThanOrEqual(offset.x, viewport[0] - 1)
+                    XCTAssertGreaterThanOrEqual(offset.y, viewport[1] - 1)
+                    XCTAssertLessThanOrEqual(offset.x + frame.width, viewport[0] + viewport[2] + 1)
+                    XCTAssertLessThanOrEqual(offset.y + frame.height, viewport[1] + viewport[3] + 1)
+                    let points = stride(from: 0.5, to: min(frame.height, 30), by: 1).flatMap { y in
+                        stride(from: 0.5, to: min(frame.width, 60), by: 1).map { x in (x, y) }
                     }
                     XCTAssertFalse(points.isEmpty, "the expected visible native leaf must have a sampling room")
                     guard !points.isEmpty else { return }
