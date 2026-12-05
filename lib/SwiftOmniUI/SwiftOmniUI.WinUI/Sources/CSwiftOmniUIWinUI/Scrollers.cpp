@@ -19,6 +19,7 @@
 #include <vector>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Numerics.h>
@@ -259,6 +260,49 @@ namespace {
             if (at == content || (at != scroller
                 && (at.try_as<controls::ScrollView>() || at.try_as<controls::ScrollViewer>()))) continue;
             if (auto bar = at.try_as<NativeScrollBar>()) {
+                // Panning and mouse indicators use separate template parts.
+                // Rectangle radii describe the stroke centerline, so subtract
+                // the stroke before matching both radii to the short axis.
+                bar.ApplyTemplate();
+                if (xaml::Media::VisualTreeHelper::GetChildrenCount(bar) != 0) {
+                    auto root = xaml::Media::VisualTreeHelper::GetChild(bar, 0).try_as<xaml::FrameworkElement>();
+                    if (root) for (auto const &group : xaml::VisualStateManager::GetVisualStateGroups(root)) {
+                        if (group.Name() != L"ScrollingIndicatorStates") continue;
+                        auto states = group.States();
+                        for (uint32_t index = 0; index < states.Size(); ++index) {
+                            if (states.GetAt(index).Name() != L"TouchIndicator") continue;
+                            // ScrollBar falls back to MouseIndicator when this state
+                            // is absent. Both inputs then use the same track, with
+                            // the native visibility and expansion animations intact.
+                            states.RemoveAt(index);
+                            break;
+                        }
+                    }
+                    if (root) for (auto name : {L"HorizontalThumb", L"VerticalThumb"}) {
+                        if (auto thumb = root.FindName(name).try_as<controls::Primitives::Thumb>()) {
+                            thumb.ApplyTemplate();
+                            if (xaml::Media::VisualTreeHelper::GetChildrenCount(thumb) == 0) continue;
+                            auto visual = xaml::Media::VisualTreeHelper::GetChild(thumb, 0).try_as<xaml::Shapes::Rectangle>();
+                            if (!visual) continue;
+                            if (visual.ReadLocalValue(xaml::Shapes::Rectangle::RadiusXProperty())
+                                .try_as<winrt::Windows::Foundation::IReference<double>>()) continue;
+                            auto radius = std::max(0.0, std::min(visual.ActualWidth(), visual.ActualHeight()) - visual.StrokeThickness()) / 2;
+                            visual.RadiusX(radius);
+                            visual.RadiusY(radius);
+                            visual.SizeChanged(guarded("rounding a scroll thumb", [](auto const &sender, xaml::SizeChangedEventArgs const &args) {
+                                auto visual = sender.template as<xaml::Shapes::Rectangle>();
+                                auto size = args.NewSize();
+                                double radius = std::max(0.0, std::min<double>(size.Width, size.Height) - visual.StrokeThickness()) / 2;
+                                visual.RadiusX(radius);
+                                visual.RadiusY(radius);
+                            }));
+                        }
+                    }
+                    if (root) for (auto name : {L"HorizontalPanningThumb", L"VerticalPanningThumb"}) {
+                        if (auto thumb = root.FindName(name).try_as<controls::Border>())
+                            thumb.CornerRadius(xaml::CornerRadius{1, 1, 1, 1});
+                    }
+                }
                 auto current = bar.Margin();
                 auto found = std::find_if(state.indicators.begin(), state.indicators.end(),
                     [&](auto const &entry) { return entry.bar.get() == bar; });
