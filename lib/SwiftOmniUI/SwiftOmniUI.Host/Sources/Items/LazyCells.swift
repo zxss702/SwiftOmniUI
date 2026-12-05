@@ -21,6 +21,7 @@
     /// The lazy element, while it stands in the tree.
     public private(set) weak var element: MountedElement?
 
+    private var reportedLeadingItems: [String]?
     private weak var runtime: HostRuntime?
 
     /// Compatibility for hosts that need a flat table. Lazy layouts use the
@@ -289,6 +290,17 @@
             || window?.realize != realize || needsMeasurement || retained != keeping
             || windowIncludesNeighbours != includesNeighbours
             || prefetch && prefetchInvalidated else { return }
+        if !grid, let element, let runtime,
+           element.handler(LazyVStackContract.leadingItemChanged.token) != nil {
+            let place = extents.leadingPlace(at: span.lowerBound, in: identities)
+            let identity = place.map { identities[$0] }
+            let publicID = identity.map { source?.scrollID(forIdentity: $0) ?? $0 }
+            let items = publicID.map { [$0] } ?? []
+            if reportedLeadingItems != items {
+                reportedLeadingItems = items
+                element.send(LazyVStackContract.leadingItemChanged.token, [.strings(items)], in: runtime)
+            }
+        }
         let moved = window?.revision == revision && window?.span != span
         prefetchInvalidated = false
         window = (span, revision, perRun, realize)

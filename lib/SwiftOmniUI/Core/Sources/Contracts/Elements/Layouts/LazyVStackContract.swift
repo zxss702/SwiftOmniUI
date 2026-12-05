@@ -33,6 +33,8 @@ public enum LazyVStackContract: ElementContract {
         "realizedChanged", layer: .structure)
 
     /// The element's own members.
-    public static let members: [any ContractMember] = [items, realizedChanged]
+    public static let leadingItemChanged = ElementEvent<Self, [String]>("leadingItemChanged", layer: .structure)
+
+    public static let members: [any ContractMember] = [items, realizedChanged, leadingItemChanged]
 }
 

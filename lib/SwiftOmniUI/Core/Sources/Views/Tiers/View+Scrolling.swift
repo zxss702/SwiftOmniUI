@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 extension View {
+    /// Reports the public scroll ID at a lazy vertical stack leading edge.
+    /// Inter-item spacing belongs to the preceding item. An empty stack reports nil.
+    public func onLazyScrollPositionChange(_ action: @escaping (String?) -> Void) -> ModifiedContent {
+        hearing(LazyVStackContract.leadingItemChanged) { identities in
+            action(identities.first)
+        }
+    }
+
     /// Positions the scroll view by an edge, a content offset, or a child ID.
     public func scrollPosition(_ position: Binding<ScrollPosition>, anchor: UnitPoint? = nil) -> ModifiedContent {
         let request = position.wrappedValue.request(anchor: anchor)
