@@ -1596,294 +1596,31 @@ class WinUIView {
     }
 }
 
-/// Per-window unbounded type-based native view pool so scrolling reuses WinRT
-/// leaf controls, shapes/spacers, and flattened layout panels strictly within
-/// the same WinUIWindow (never crossing windows or Flyout/Popover roots).
+/// Disabled COM view recycle pool: GPU-flattened leaves (Text, Image, Path)
+/// create zero COM objects, and native controls/panels are always created fresh
+/// so stale XAML/DisplayLayer surfaces can never leak across views.
 @MainActor
 final class WinUIRecyclePool {
     static var current: WinUIRecyclePool?
     private(set) static var totalCount = 0
 
-    private var labels: [WinUILabelView] = []
-    private var dividers: [WinUIDividerView] = []
-    private var images: [WinUIImageView] = []
-    private var paths: [WinUIPathView] = []
-    private var vStacks: [WinUIStackView] = []
-    private var hStacks: [WinUIStackView] = []
-    private var grids: [WinUIGridView] = []
-    private var buttons: [WinUIButtonView] = []
-    private var plainButtons: [WinUIPlainButtonView] = []
-    private var switches: [WinUISwitchView] = []
-    private var checkboxes: [WinUICheckBoxView] = []
-    private var sliders: [WinUISliderView] = []
-    private var progressBars: [WinUIProgressBarView] = []
+    var count: Int { 0 }
 
-    var count: Int {
-        labels.count + dividers.count + images.count + paths.count + vStacks.count + hStacks.count + grids.count
-            + buttons.count + plainButtons.count + switches.count + checkboxes.count + sliders.count + progressBars.count
-    }
+    static func dequeueDivider() -> WinUIDividerView { WinUIDividerView() }
+    static func dequeueLabel() -> WinUILabelView { WinUILabelView() }
+    static func dequeueImage() -> WinUIImageView { WinUIImageView() }
+    static func dequeuePath() -> WinUIPathView { WinUIPathView() }
+    static func dequeueStack(axis: StackArithmetic.Axis) -> WinUIStackView { WinUIStackView(axis: axis) }
+    static func dequeueGrid() -> WinUIGridView { WinUIGridView() }
+    static func dequeueButton() -> WinUIButtonView { WinUIButtonView() }
+    static func dequeuePlainButton() -> WinUIPlainButtonView { WinUIPlainButtonView() }
+    static func dequeueSwitch() -> WinUISwitchView { WinUISwitchView() }
+    static func dequeueCheckBox() -> WinUICheckBoxView { WinUICheckBoxView() }
+    static func dequeueSlider() -> WinUISliderView { WinUISliderView() }
+    static func dequeueProgressBar() -> WinUIProgressBarView { WinUIProgressBarView() }
 
-    static func dequeueDivider() -> WinUIDividerView {
-        if let pool = current, let reused = pool.dividers.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUIDividerView()
-    }
-
-    static func dequeueLabel() -> WinUILabelView {
-        if let pool = current, let reused = pool.labels.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUILabelView()
-    }
-
-    static func dequeueImage() -> WinUIImageView {
-        if let pool = current, let reused = pool.images.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUIImageView()
-    }
-
-    static func dequeuePath() -> WinUIPathView {
-        if let pool = current, let reused = pool.paths.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUIPathView()
-    }
-
-    static func dequeueStack(axis: StackArithmetic.Axis) -> WinUIStackView {
-        switch axis {
-        case .vertical:
-            if let pool = current, let reused = pool.vStacks.popLast() {
-                totalCount -= 1
-                reused.reclaimFromPool()
-                return reused
-            }
-            return WinUIStackView(axis: .vertical)
-        case .horizontal:
-            if let pool = current, let reused = pool.hStacks.popLast() {
-                totalCount -= 1
-                reused.reclaimFromPool()
-                return reused
-            }
-            return WinUIStackView(axis: .horizontal)
-        }
-    }
-
-    static func dequeueGrid() -> WinUIGridView {
-        if let pool = current, let reused = pool.grids.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUIGridView()
-    }
-
-    static func dequeueButton() -> WinUIButtonView {
-        if let pool = current, let reused = pool.buttons.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUIButtonView()
-    }
-
-    static func dequeuePlainButton() -> WinUIPlainButtonView {
-        if let pool = current, let reused = pool.plainButtons.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUIPlainButtonView()
-    }
-
-    static func dequeueSwitch() -> WinUISwitchView {
-        if let pool = current, let reused = pool.switches.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUISwitchView()
-    }
-
-    static func dequeueCheckBox() -> WinUICheckBoxView {
-        if let pool = current, let reused = pool.checkboxes.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUICheckBoxView()
-    }
-
-    static func dequeueSlider() -> WinUISliderView {
-        if let pool = current, let reused = pool.sliders.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUISliderView()
-    }
-
-    static func dequeueProgressBar() -> WinUIProgressBarView {
-        if let pool = current, let reused = pool.progressBars.popLast() {
-            totalCount -= 1
-            reused.reclaimFromPool()
-            return reused
-        }
-        return WinUIProgressBarView()
-    }
-
-    func recycle(_ view: WinUIView) -> Bool {
-        guard view.canRecycle, view.owningRecyclePool === self else { return false }
-        if let label = view as? WinUILabelView {
-            label.prepareForRecycle()
-            labels.append(label)
-            Self.totalCount += 1
-            return true
-        }
-        if let divider = view as? WinUIDividerView {
-            divider.prepareForRecycle()
-            dividers.append(divider)
-            Self.totalCount += 1
-            return true
-        }
-        if let image = view as? WinUIImageView {
-            image.prepareForRecycle()
-            images.append(image)
-            Self.totalCount += 1
-            return true
-        }
-        if let path = view as? WinUIPathView {
-            path.prepareForRecycle()
-            paths.append(path)
-            Self.totalCount += 1
-            return true
-        }
-        if let grid = view as? WinUIGridView {
-            grid.prepareForRecycle()
-            grids.append(grid)
-            Self.totalCount += 1
-            return true
-        }
-        if let stack = view as? WinUIStackView {
-            switch stack.axis {
-            case .vertical:
-                stack.prepareForRecycle()
-                vStacks.append(stack)
-                Self.totalCount += 1
-                return true
-            case .horizontal:
-                stack.prepareForRecycle()
-                hStacks.append(stack)
-                Self.totalCount += 1
-                return true
-            }
-        }
-        if let button = view as? WinUIButtonView {
-            button.prepareForRecycle()
-            buttons.append(button)
-            Self.totalCount += 1
-            return true
-        }
-        if let plain = view as? WinUIPlainButtonView {
-            plain.prepareForRecycle()
-            plainButtons.append(plain)
-            Self.totalCount += 1
-            return true
-        }
-        if let toggle = view as? WinUISwitchView {
-            toggle.prepareForRecycle()
-            switches.append(toggle)
-            Self.totalCount += 1
-            return true
-        }
-        if let box = view as? WinUICheckBoxView {
-            box.prepareForRecycle()
-            checkboxes.append(box)
-            Self.totalCount += 1
-            return true
-        }
-        if let slider = view as? WinUISliderView {
-            slider.prepareForRecycle()
-            sliders.append(slider)
-            Self.totalCount += 1
-            return true
-        }
-        if let bar = view as? WinUIProgressBarView {
-            bar.prepareForRecycle()
-            progressBars.append(bar)
-            Self.totalCount += 1
-            return true
-        }
-        return false
-    }
-
-    func drain() {
-        let removed = count
-        guard removed > 0 else { return }
-        Self.totalCount -= removed
-        for label in labels {
-            label.reclaimFromPool()
-            label.owningRecyclePool = nil
-            label.detach()
-        }
-        labels.removeAll(keepingCapacity: false)
-        for divider in dividers {
-            divider.reclaimFromPool()
-            divider.owningRecyclePool = nil
-            divider.detach()
-        }
-        dividers.removeAll(keepingCapacity: false)
-        for image in images {
-            image.reclaimFromPool()
-            image.owningRecyclePool = nil
-            image.detach()
-        }
-        images.removeAll(keepingCapacity: false)
-        for path in paths {
-            path.reclaimFromPool()
-            path.owningRecyclePool = nil
-            path.detach()
-        }
-        paths.removeAll(keepingCapacity: false)
-        for grid in grids {
-            grid.reclaimFromPool()
-            grid.owningRecyclePool = nil
-            grid.detach()
-        }
-        grids.removeAll(keepingCapacity: false)
-        for stack in vStacks {
-            stack.reclaimFromPool()
-            stack.owningRecyclePool = nil
-            stack.detach()
-        }
-        vStacks.removeAll(keepingCapacity: false)
-        for stack in hStacks {
-            stack.reclaimFromPool()
-            stack.owningRecyclePool = nil
-            stack.detach()
-        }
-        hStacks.removeAll(keepingCapacity: false)
-        for parked in buttons + plainButtons + switches + checkboxes + sliders + progressBars {
-            parked.reclaimFromPool()
-            parked.owningRecyclePool = nil
-            parked.detach()
-        }
-        buttons.removeAll(keepingCapacity: false)
-        plainButtons.removeAll(keepingCapacity: false)
-        switches.removeAll(keepingCapacity: false)
-        checkboxes.removeAll(keepingCapacity: false)
-        sliders.removeAll(keepingCapacity: false)
-        progressBars.removeAll(keepingCapacity: false)
-    }
+    func recycle(_ view: WinUIView) -> Bool { false }
+    func drain() {}
 }
 
 /// Native parent walks shared only within one geometry reporting transaction.
