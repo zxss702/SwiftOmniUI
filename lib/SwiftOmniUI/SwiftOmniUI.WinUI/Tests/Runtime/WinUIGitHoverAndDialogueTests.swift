@@ -162,4 +162,126 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                                      "Bottom-anchored LazyVStack must batch expansion instead of requesting one row at a time")
         }
     }
+
+    private struct DiffAnchorKey: PreferenceKey {
+        static var defaultValue: [Anchor<Rect>] { [] }
+        static func reduce(value: inout [Anchor<Rect>], nextValue: () -> [Anchor<Rect>]) {
+            value.append(contentsOf: nextValue())
+        }
+    }
+
+    func testDiffRowSelectableFlattensZeroComIntoLazyDisplayList() throws {
+        try onUIThread {
+            var reportedTextLayouts = 0
+            var reportedAnchors = 0
+            let host = WinUIRenderer.running(room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(0..<120, id: \.self) { index in
+                            HStack(spacing: 8) {
+                                Group {
+                                    Text("\(index + 1)")
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 40, alignment: .trailing)
+                                    Text("\(index + 10)")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 40, alignment: .trailing)
+                                }
+                                .font(.system(size: 11, weight: .light, design: .monospaced))
+
+                                Group {
+                                    Text("let row_\(index) = ").foregroundColor(.purple) + Text("navigationObserver.coreService.rootURL")
+                                }
+                                .font(.system(size: 14, weight: .regular, design: .monospaced))
+                                .lineSpacing(6.5)
+                                .padding(.leading, 8)
+                                .padding(.vertical, 3.25)
+                                .backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
+                                    let _ = { if !layouts.isEmpty { reportedTextLayouts += 1 } }()
+                                    Color.clear.anchorPreference(key: DiffAnchorKey.self, value: .bounds) { [$0] }
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(minHeight: 19.5)
+                            .background(index % 5 == 0 ? Color.green.opacity(0.1) : Color.clear)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .backgroundPreferenceValue(DiffAnchorKey.self) { anchors in
+                        let _ = { reportedAnchors = anchors.count }()
+                        Color.clear
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            for _ in 0..<15 { host.step() }
+
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            XCTAssertGreaterThan(lazy.mounted.count, 5, "LazyVStack should mount visible Diff rows")
+            var nativeChildren: [String] = []
+            @MainActor func walk(_ view: WinUIView, depth: Int) {
+                if !view.isLayoutOnly || view.hasNativeHandle {
+                    nativeChildren.append("\(String(repeating: "  ", count: depth))\(type(of: view)) isLayoutOnly=\(view.isLayoutOnly) hasNative=\(view.hasNativeHandle) type=\(String(describing: view.sourceElement?.type)) readsFrame=\(view.sourceElement?.readsOwnFrame ?? false)")
+                }
+                if let layout = view as? WinUILayoutView {
+                    for item in layout.items { walk(item.view, depth: depth + 1) }
+                }
+            }
+            for item in lazy.mounted.values {
+                walk(item.view, depth: 0)
+            }
+            XCTAssertTrue(nativeChildren.isEmpty, "Diff rows should create zero COM views:\n" + nativeChildren.joined(separator: "\n"))
+            XCTAssertGreaterThan(reportedTextLayouts, 0, "Zero-COM selectable Text must still report Text.LayoutKey via DirectWrite")
+            XCTAssertGreaterThan(reportedAnchors, 0, "Zero-COM Color.clear anchorPreference must still report bounds anchors")
+        }
+    }
+
+    func testClosedPopoverOnFlattenedLazyRowCreatesZeroComAndOpensAtAnchor() throws {
+        try onUIThread {
+            let open = State(wrappedValue: false)
+            let closed = State(wrappedValue: false)
+            let host = WinUIRenderer.running(room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(0..<40, id: \.self) { index in
+                            HStack(spacing: 8) {
+                                Text("Row \(index)")
+                                    .popover(isPresented: index == 0 ? open.projectedValue : closed.projectedValue) {
+                                        Text("Popover Content")
+                                            .padding(.all, 8)
+                                    }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            for _ in 0..<10 { host.step() }
+
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            var nativeChildren: [String] = []
+            @MainActor func walk(_ view: WinUIView) {
+                if !view.isLayoutOnly || view.hasNativeHandle {
+                    nativeChildren.append("\(type(of: view)) isLayoutOnly=\(view.isLayoutOnly) hasNative=\(view.hasNativeHandle)")
+                }
+                if let layout = view as? WinUILayoutView {
+                    for item in layout.items { walk(item.view) }
+                }
+            }
+            for item in lazy.mounted.values { walk(item.view) }
+            XCTAssertTrue(nativeChildren.isEmpty, "Closed popovers must not force COM views on lazy rows:\n" + nativeChildren.joined(separator: "\n"))
+            for popover in host.views(WinUIPopoverView.self) {
+                XCTAssertFalse(popover.hasNativeHandle, "Closed WinUIPopoverView must not allocate a COM panel")
+            }
+
+            open.wrappedValue = true
+            host.runtime.pump.turn()
+            host.settle { host.views(WinUIPopoverView.self).contains { $0.showsCard } }
+            XCTAssertTrue(host.views(WinUIPopoverView.self).contains { $0.showsCard },
+                          "Opening a popover on a flattened zero-COM anchor must show its Flyout")
+        }
+    }
 }

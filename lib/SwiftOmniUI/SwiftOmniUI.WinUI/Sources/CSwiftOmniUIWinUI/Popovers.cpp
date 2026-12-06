@@ -34,6 +34,24 @@ namespace {
         options.ShowMode(primitives::FlyoutShowMode::Standard);
         flyout.ShowAt(anchor, options);
     }
+
+    void openAtRect(controls::Flyout const &flyout, xaml::FrameworkElement const &anchor,
+                    int32_t edge, float x, float y, float width, float height) {
+        primitives::FlyoutShowOptions options;
+        options.Placement(placement(edge));
+        options.ShowMode(primitives::FlyoutShowMode::Standard);
+        options.ExclusionRect(winrt::Windows::Foundation::Rect{x, y, width, height});
+        float px = x + width * 0.5f;
+        float py = y + height * 0.5f;
+        switch (edge) {
+        case 2: px = x; break;            // Left
+        case 4: py = y + height; break;   // Bottom
+        case 8: px = x + width; break;    // Right
+        default: py = y; break;           // Top
+        }
+        options.Position(winrt::Windows::Foundation::Point{px, py});
+        flyout.ShowAt(anchor, options);
+    }
 }
 
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_popover_make(int64_t view, SwiftOmniUIObjectRef content) {
@@ -101,6 +119,32 @@ extern "C" void swiftomniui_winui_popover_show(SwiftOmniUIObjectRef handle, Swif
             }));
     } catch (...) {
         report("opening a popover");
+    }
+}
+
+extern "C" void swiftomniui_winui_popover_show_at_rect(
+    SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef anchorHandle, int32_t edge,
+    double x, double y, double width, double height
+) {
+    try {
+        waiting.erase(handle);
+        auto flyout = borrow<controls::Flyout>(handle);
+        auto anchor = as<xaml::FrameworkElement>(anchorHandle);
+        float fx = static_cast<float>(x);
+        float fy = static_cast<float>(y);
+        float fw = static_cast<float>(width);
+        float fh = static_cast<float>(height);
+        if (anchor.IsLoaded() && anchor.XamlRoot()) return openAtRect(flyout, anchor, edge, fx, fy, fw, fh);
+        waiting[handle] = anchor.Loaded(winrt::auto_revoke, guarded("opening a popover once its host anchor loaded",
+            [weak = winrt::make_weak(flyout), handle, edge, fx, fy, fw, fh](IInspectable const &sender, xaml::RoutedEventArgs const &) {
+                auto flyout = weak.get();
+                auto anchor = sender.as<xaml::FrameworkElement>();
+                auto key = handle;
+                waiting.erase(key);
+                if (flyout && anchor.XamlRoot()) openAtRect(flyout, anchor, edge, fx, fy, fw, fh);
+            }));
+    } catch (...) {
+        report("opening a popover at rect");
     }
 }
 

@@ -709,6 +709,7 @@ SwiftOmniUIObjectRef swiftomniui_winui_popover_make(int64_t view, SwiftOmniUIObj
 /// Opens the popover beside `anchor`, on the edge `edge` names - `Edge`'s raw values - where there is room; an
 /// anchor not yet in its window, once it is.
 void swiftomniui_winui_popover_show(SwiftOmniUIObjectRef popover, SwiftOmniUIObjectRef anchor, int32_t edge);
+void swiftomniui_winui_popover_show_at_rect(SwiftOmniUIObjectRef popover, SwiftOmniUIObjectRef anchor, int32_t edge, double x, double y, double width, double height);
 void swiftomniui_winui_popover_hide(SwiftOmniUIObjectRef popover);
 /// Whether the popover shows - what a test reads.
 bool swiftomniui_winui_popover_is_open(SwiftOmniUIObjectRef popover);

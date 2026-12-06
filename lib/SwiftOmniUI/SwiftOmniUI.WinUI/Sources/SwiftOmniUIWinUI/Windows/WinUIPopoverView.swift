@@ -24,6 +24,13 @@ final class WinUIPopoverView: WinUISingleChildView {
     /// Whether the card is to show, as the element last said.
     private(set) var isOpen = false
 
+    /// Popovers stay zero-COM (`isLayoutOnly`) while closed so attaching
+    /// `.popover(isPresented:)` to rows in a lazy list allocates zero WinRT
+    /// panels and does not break ancestor GPU flattening.
+    override init() {
+        super.init(flattened: true)
+    }
+
     isolated deinit {
         if let flyout { swiftomniui_winui_release(flyout) }
     }
@@ -32,13 +39,28 @@ final class WinUIPopoverView: WinUISingleChildView {
     func setOpen(_ open: Bool) {
         guard open != isOpen else { return }
         isOpen = open
-        if open { show() } else if let flyout { swiftomniui_winui_popover_hide(flyout) }
+        if open {
+            if isLayoutOnly { setLayoutOnly(false) }
+            show()
+        } else if let flyout {
+            swiftomniui_winui_popover_hide(flyout)
+        }
     }
 
     private func show() {
-        guard let anchor = anchor(), let flyout = flyout ?? swiftomniui_winui_popover_make(number, presentationHandle) else { return }
+        guard let anchor = anchor(),
+              let flyout = flyout ?? swiftomniui_winui_popover_make(number, presentationHandle) else { return }
         self.flyout = flyout
-        swiftomniui_winui_popover_show(flyout, anchor.handle, Int32(edge.rawValue))
+        if anchor.isLayoutOnly {
+            guard let host = anchor.nearestNativeHost else { return }
+            let origin = anchor.flattenedOriginInHost
+            let size = anchor.laidOutFrame
+            swiftomniui_winui_popover_show_at_rect(
+                flyout, host.handle, Int32(edge.rawValue),
+                origin.x, origin.y, size.width, size.height)
+        } else {
+            swiftomniui_winui_popover_show(flyout, anchor.handle, Int32(edge.rawValue))
+        }
     }
 
     /// Takes the card away as the user does, so it is heard as their dismissal - what a test does.

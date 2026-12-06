@@ -1333,7 +1333,9 @@ class WinUIView {
 
     var isAttached: Bool {
         if isLayoutOnly {
-            if drawsIntoHostDisplayList { return nearestNativeHost?.isAttached ?? false }
+            if drawsIntoHostDisplayList || sourceElement?.readsOwnFrame == true {
+                return !isDetached && (nearestNativeHost?.isAttached ?? false)
+            }
             return false
         }
         // Native hierarchy mutations are deferred while a layout pass runs.

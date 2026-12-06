@@ -426,7 +426,7 @@ final class WinUIElement: NativeElement {
     private var selfBlocksFlattening: Bool {
         switch type {
         case .textEditor, .textField, .menuButton,
-             .popover, .contextMenu, .scrollView, .list, .lazyVStack, .lazyHStack, .lazyVGrid, .lazyHGrid:
+             .contextMenu, .scrollView, .list, .lazyVStack, .lazyHStack, .lazyVGrid, .lazyHGrid:
             return true
         default:
             return element.isDeparting || element.handler(.isFocusedChanged) != nil
@@ -460,7 +460,7 @@ final class WinUIElement: NativeElement {
         guard element.events.isEmpty,
               element.handler(.isFocusedChanged) == nil,
               !hadContextMenu, !contextMenuChanged,
-              !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .popover || $0.type == .contextMenu }) == true),
+              !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               !subtreeBlocksFlattening,
               !element.isDeparting,
               !element.readsOwnFrame, !element.isGeometryReader, !element.isSafeAreaBoundary,
@@ -509,6 +509,30 @@ final class WinUIElement: NativeElement {
         return true
     }
 
+    /// Passive geometry and text-layout observers that are reported from Swift's
+    /// laid-out coordinates and DirectWrite geometry without needing a native COM view.
+    private static let passiveGeometryEvents: Set<Event> = [
+        .frameChanged,
+        .layoutFrameChanged,
+        .namedFramesChanged,
+        .safeAreaInsetsChanged,
+        .drawingSizeChanged,
+        .textFrameChanged,
+        .textLayoutChanged,
+    ]
+
+    private var hasNativeEvents: Bool {
+        element.events.keys.contains { !Self.passiveGeometryEvents.contains($0) }
+    }
+
+    private var hasLayoutChildren: Bool {
+        element.children.contains { child in
+            if child.type == .popover { return false }
+            if type == .text && child.type == .spans { return false }
+            return true
+        }
+    }
+
     /// Whether this element can be created directly as a zero-COM GPU leaf at
     /// `makeView()` time (before any WinRT XAML control is allocated).
     func canCreateZeroComGPULeaf() -> Bool {
@@ -536,9 +560,9 @@ final class WinUIElement: NativeElement {
         guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
         guard !element.isDeparting,
               element.value(.matchedGeometry) == nil,
-              element.events.isEmpty,
+              !hasNativeEvents,
               element.handler(.isFocusedChanged) == nil,
-              element.children.isEmpty,
+              !hasLayoutChildren,
               element.value(.hint) == nil,
               element.value(.pointerStyle) == nil,
               element.value(.shadow) == nil,
@@ -592,10 +616,10 @@ final class WinUIElement: NativeElement {
               view.hasDisplayListCompatibleEffects,
               !element.isDeparting,
               element.value(.matchedGeometry) == nil,
-              element.events.isEmpty,
+              !hasNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               !hadContextMenu, !contextMenuChanged,
-              element.children.isEmpty,
+              !hasLayoutChildren,
               element.value(.hint) == nil,
               element.value(.pointerStyle) == nil,
               element.value(.shadow) == nil,
