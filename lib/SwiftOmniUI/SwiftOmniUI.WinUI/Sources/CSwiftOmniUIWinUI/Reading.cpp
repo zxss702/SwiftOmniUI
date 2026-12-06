@@ -637,6 +637,15 @@ namespace {
             if (what == "background") return colour(border.Background());
             if (what == "cornerRadius") return corners(border.CornerRadius());
         }
+        if (auto held = object.try_as<controls::Panel>()) {
+            if (what == "panelHasDisplayBackground") {
+                auto bg = held.Background();
+                return flag(bg && bg.try_as<xaml::Media::ImageBrush>() != nullptr);
+            }
+            if (what == "panelHasBackground") {
+                return flag(held.Background() != nullptr);
+            }
+        }
         if (auto held = object.try_as<controls::Grid>(); held && what.rfind("box.", 0) != 0) {
             if (what == "background") return colour(held.Background());
             if (what == "cornerRadius") return corners(held.CornerRadius());

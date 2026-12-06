@@ -137,8 +137,7 @@ namespace {
             auto content = scroller.Content().try_as<xaml::UIElement>();
             auto presenter = scroller.ScrollPresenter();
             auto root = scroller.XamlRoot();
-            if (!content || !scroller.IsLoaded() || !element.IsLoaded()
-                || !root || root != element.XamlRoot()
+            if (!content || !root || root != element.XamlRoot()
                 || !presenter) return SwiftOmniUIViewportNotReady;
             auto width = scroller.ViewportWidth(), height = scroller.ViewportHeight();
             if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0)
