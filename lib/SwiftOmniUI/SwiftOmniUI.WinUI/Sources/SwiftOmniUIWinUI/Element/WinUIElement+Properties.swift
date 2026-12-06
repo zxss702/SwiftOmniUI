@@ -58,9 +58,7 @@ extension WinUIElement {
             return button
         }
         if canCreatePlainGPUButton() {
-            let button = canCreateZeroComPlainButton()
-                ? WinUIPlainButtonView(flattened: true)
-                : WinUIRecyclePool.dequeuePlainButton()
+            let button = WinUIRecyclePool.dequeuePlainButton()
             button.onClicked = { [weak self] in self?.send(.clicked, []) }
             button.onPressed = { [weak self] in self?.send(.pressed, []) }
             button.onReleased = { [weak self] in self?.send(.released, []) }

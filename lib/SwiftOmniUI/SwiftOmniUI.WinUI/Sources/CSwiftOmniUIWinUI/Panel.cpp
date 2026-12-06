@@ -911,6 +911,16 @@ extern "C" void swiftomniui_winui_panel_set_children(
             }
         }
         for (int32_t index = 0; index < count; ++index) held.push_back(as<xaml::UIElement>(children[index]));
+        // Preserve any transient popover anchor proxy attached to this host panel
+        // while a Flyout anchored to a zero-COM flattened descendant is open.
+        for (uint32_t i = 0; i < items.Size(); ++i) {
+            auto existing = items.GetAt(i);
+            if (auto fe = existing.try_as<xaml::FrameworkElement>()) {
+                if (auto tag = fe.Tag().try_as<winrt::hstring>(); tag && *tag == L"SwiftOmniUIPopoverProxy") {
+                    held.push_back(existing);
+                }
+            }
+        }
         // A lazy window usually changes at its edges. Keep the intersecting
         // UIElements attached, preserving their native state and composition.
         // Only inserted elements can belong to another panel. Querying native

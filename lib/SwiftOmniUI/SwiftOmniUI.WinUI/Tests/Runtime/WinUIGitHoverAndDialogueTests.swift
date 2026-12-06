@@ -370,46 +370,34 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
 
             let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
             XCTAssertGreaterThan(lazy.mounted.count, 5)
-            var nativeChildren: [String] = []
+            var unexpectedComViews: [String] = []
             @MainActor func walk(_ view: WinUIView) {
-                if !view.isLayoutOnly || view.hasNativeHandle {
-                    nativeChildren.append("\(type(of: view)) isLayoutOnly=\(view.isLayoutOnly) hasNative=\(view.hasNativeHandle) type=\(String(describing: view.sourceElement?.type))")
+                if (!view.isLayoutOnly || view.hasNativeHandle), !(view is WinUIPlainButtonView) {
+                    unexpectedComViews.append("\(type(of: view)) isLayoutOnly=\(view.isLayoutOnly) hasNative=\(view.hasNativeHandle) type=\(String(describing: view.sourceElement?.type))")
                 }
                 if let layout = view as? WinUILayoutView {
                     for item in layout.items { walk(item.view) }
                 }
             }
             for item in lazy.mounted.values { walk(item.view) }
-            XCTAssertTrue(nativeChildren.isEmpty, "AgentDialogueView rows must create ZERO COM views:\n" + nativeChildren.joined(separator: "\n"))
+            XCTAssertTrue(unexpectedComViews.isEmpty, "Non-button AgentDialogueView views (Text, Path, GeometryReader, bubbles, closed popovers) must be ZERO COM:\n" + unexpectedComViews.joined(separator: "\n"))
 
-            // Verify flattened button hover & click work through host-level routing.
-            // Sort by vertical position so index 0 (Copy) is first and index 1 (Usage) is second.
-            let buttonTargets = lazy.flattenedHitTargets
-                .filter { ($0.view as? WinUIPlainButtonView) != nil && $0.hearing.contains(.taps) }
-                .sorted { $0.rect.y < $1.rect.y }
-            let copyTarget = try XCTUnwrap(buttonTargets.first)
-            let center = Point(copyTarget.rect.x + copyTarget.rect.width * 0.5,
-                               copyTarget.rect.y + copyTarget.rect.height * 0.5)
-            lazy.heard(.pointer(.pointerEntered, center))
-            lazy.heard(.pointer(.pointerPressed, center))
-            lazy.heard(.pointer(.pointerReleased, center))
-            lazy.heard(.tap(run: 1))
-            lazy.heard(.pointer(.pointerExited, Point(-10, -10)))
+            // Verify native pooled plain buttons click, hover, and open popovers reliably
+            let buttons = host.views(WinUIPlainButtonView.self).sorted { $0.origin.y < $1.origin.y }
+            let copyButton = try XCTUnwrap(buttons.first)
+            copyButton.heard(.pointer(.pointerEntered, Point(5, 5)))
+            copyButton.heard(.tap(run: 1))
+            copyButton.heard(.pointer(.pointerExited, Point(-10, -10)))
             host.runtime.pump.turn()
-            XCTAssertEqual(copyClicks, 1, "Zero-COM flattened plain Button must fire action via host hit-testing")
-            XCTAssertEqual(hoverHistory, [true, false], "Zero-COM flattened onHover must deliver enter and exit via host hit-testing")
+            XCTAssertEqual(copyClicks, 1, "Plain Button must fire action reliably")
+            XCTAssertEqual(hoverHistory, [true, false], "Plain Button onHover must deliver enter and exit")
 
-            // Verify clicking the flattened Usage button (index 1) opens its popover
-            let usageTarget = try XCTUnwrap(buttonTargets.dropFirst().first)
-            let usageCenter = Point(usageTarget.rect.x + usageTarget.rect.width * 0.5,
-                                    usageTarget.rect.y + usageTarget.rect.height * 0.5)
-            lazy.heard(.pointer(.pointerPressed, usageCenter))
-            lazy.heard(.pointer(.pointerReleased, usageCenter))
-            lazy.heard(.tap(run: 1))
+            let usageButton = try XCTUnwrap(buttons.dropFirst().first)
+            usageButton.heard(.tap(run: 1))
             host.runtime.pump.turn()
             host.settle { host.views(WinUIPopoverView.self).contains { $0.showsCard } }
             XCTAssertTrue(host.views(WinUIPopoverView.self).contains { $0.showsCard },
-                          "Clicking a zero-COM flattened Button with .popover must open its Flyout")
+                          "Clicking Usage Button with .popover must open its Flyout")
         }
     }
 
@@ -461,39 +449,19 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             }
             for _ in 0..<10 { host.step() }
 
-            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
-            let targets = lazy.flattenedHitTargets
-                .filter { ($0.view as? WinUIPlainButtonView) != nil && $0.hearing.contains(.taps) }
-                .sorted { $0.rect.y < $1.rect.y }
-            XCTAssertGreaterThanOrEqual(targets.count, 3)
+            let buttons = host.views(WinUIPlainButtonView.self).sorted { $0.origin.y < $1.origin.y }
+            XCTAssertGreaterThanOrEqual(buttons.count, 3)
 
             for i in 0..<3 {
-                let target = targets[i]
-                let center = Point(target.rect.x + target.rect.width * 0.5,
-                                   target.rect.y + target.rect.height * 0.5)
-                // Simulate WinUI Tapped directly at the target's coordinates (even after PointerExited)
-                lazy.heardTap(run: 1, at: center)
+                buttons[i].heard(.tap(run: 1))
                 host.runtime.pump.turn()
                 host.settle { host.views(WinUIPopoverView.self).contains { $0.showsCard } }
                 XCTAssertEqual(toggled.last?.0, i, "Row \(i) button must fire toggle")
                 XCTAssertEqual(toggled.last?.1, true, "Row \(i) button must set isExpanded = true")
-                let popoversInfo = host.views(WinUIPopoverView.self).map {
-                    "open=\($0.isOpen) shows=\($0.showsCard) layoutOnly=\($0.isLayoutOnly)"
-                }.joined(separator: "; ")
-                let openPopover = try XCTUnwrap(host.views(WinUIPopoverView.self).first { $0.showsCard },
-                                                "Popover \(i) failed to open. States: [\(popoversInfo)]")
-
-                // Dismiss the popover and simulate pointerExited (as WinUI does when a Flyout closes)
+                let openPopover = try XCTUnwrap(host.views(WinUIPopoverView.self).first { $0.showsCard })
                 openPopover.dismissAsUser()
-                lazy.heard(.pointer(.pointerExited, Point(-10, -10)))
                 host.runtime.pump.turn()
                 host.settle { !openPopover.showsCard }
-            }
-
-            // All row buttons must still be zero-COM flattened even after opening popovers containing ScrollView/LazyVStack
-            for item in lazy.mounted.values {
-                XCTAssertTrue(item.view.isLayoutOnly && !item.view.hasNativeHandle,
-                              "Opening a popover containing ScrollView/LazyVStack must not unflatten its anchor row")
             }
         }
     }
