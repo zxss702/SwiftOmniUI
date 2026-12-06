@@ -101,7 +101,7 @@ class WinUITravellingLayout: WinUILayoutView {
     }
 
     /// Stands `item` at `place`, or on its way there.
-    func place(_ item: WinUILayoutItem, at place: Rect, arrivedFrom: Rect? = nil) {
+    func place(_ item: WinUILayoutItem, at place: Rect, arrivedFrom: Rect? = nil, immediateLanes: AnimationLanes = []) {
         var resolvedOrigin = arrivedFrom
         if resolvedOrigin == nil, let key = item.matchedGeometry,
            let layoutMotion = places.layoutMotion, !layoutMotion.hasSeat(for: item.mount),
@@ -117,7 +117,7 @@ class WinUITravellingLayout: WinUILayoutView {
                 layoutMotion?.clearMatchedGeometrySource(for: key, serial: source.serial)
             }
         }
-        var immediate: AnimationLanes = []
+        var immediate = immediateLanes
         if item.element?.wrapsTransitioningGeometryReader == true {
             let current = item.view.placedFrame
             if place.width > current.width + 0.5 { immediate.insert(.width) }

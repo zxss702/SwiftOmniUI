@@ -236,13 +236,22 @@ class WinUIZStackView: WinUITravellingLayout {
                 item.view.recordSafeBarPlace(place, context: SafeAreaContext(bounds: Rect(0, 0, place.width, place.height)))
             } else {
                 let pinsBottom = insetEdge == .bottom && insetBase != nil && view !== insetBase && item.matchedGeometry == nil
+                let isAllocatedDecoration = insetEdge == nil && useAllocatedDecorations && item.values.isLayoutDecoration
+                var targetPlace = place
+                var immediate: AnimationLanes = []
                 if pinsBottom {
                     let safe = layoutSafeArea(in: allocatedBounds).safe
-                    view.placementBottom = safe.y + safe.height - item.values.margin.bottom
+                    let bottom = safe.y + safe.height - item.values.margin.bottom
+                    view.placementBottom = bottom
+                    targetPlace.y = bottom - targetPlace.height
+                    immediate.insert(.y)
                 } else {
                     view.placementBottom = nil
+                    if isAllocatedDecoration {
+                        immediate.formUnion([.x, .y])
+                    }
                 }
-                self.place(item, at: place)
+                self.place(item, at: targetPlace, immediateLanes: immediate)
                 if pinsBottom, safeAreaBackground != nil {
                     let presented = view.placedFrame
                     bottomBarChange = (presented.y - proposal.place.y, presented.height - proposal.place.height)
