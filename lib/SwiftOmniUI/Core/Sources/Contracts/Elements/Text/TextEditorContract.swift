@@ -22,8 +22,11 @@ public enum TextEditorContract: ElementContract {
     /// The name of an optional in-process transform for native text paste.
     public static let pasteTextTransform = ElementProperty<Self, String>("pasteTextTransform", layer: .provider, travels: false)
 
+    /// The name of an optional in-process observer for native caret/selection changes.
+    public static let selectionObserver = ElementProperty<Self, String>("selectionObserver", layer: .provider, travels: false)
+
     /// The element's own members.
-    public static let members: [any ContractMember] = [growsWithText, pasteTextTransform]
+    public static let members: [any ContractMember] = [growsWithText, pasteTextTransform, selectionObserver]
 }
 /// Named transforms shared by an app and its in-process text editor host.
 @MainActor
@@ -38,5 +41,27 @@ public enum TextEditorPasteTransforms {
 
     @_spi(Host) public static func resolve(_ name: String) -> ((String) -> String?)? {
         transforms[name]
+    }
+}
+
+/// Named selection observers shared by an app and its in-process text editor host.
+/// Callbacks receive `(start, length)` in Swift `Character` offsets.
+@MainActor
+public enum TextEditorSelectionObservers {
+    private static var observers: [String: (Int, Int) -> Void] = [:]
+
+    /// Register an observer for native caret/selection changes.
+    public static func register(_ name: String, observer: @escaping (Int, Int) -> Void) -> String {
+        observers[name] = observer
+        return name
+    }
+
+    /// Unregister a previously registered observer.
+    public static func unregister(_ name: String) {
+        observers.removeValue(forKey: name)
+    }
+
+    @_spi(Host) public static func resolve(_ name: String) -> ((Int, Int) -> Void)? {
+        observers[name]
     }
 }

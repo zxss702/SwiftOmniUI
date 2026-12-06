@@ -88,6 +88,19 @@ extension TextEditor {
         setValue(TextEditorContract.pasteTextTransform, name)
     }
 
+    /// Observe native caret/selection changes via a named in-process observer on supporting hosts.
+    public func selectionObserver(_ name: String) -> Modified {
+        setValue(TextEditorContract.selectionObserver, name)
+    }
+
+    /// Set the editor's caret position and selection length in Swift `Character` offsets.
+    public func textSelection(cursorPosition: Int, selectionLength: Int = 0) -> Modified {
+        modified {
+            $0.props[InputViewContract.cursorPosition.token] = cursorPosition.propValue
+            $0.props[InputViewContract.selectionLength.token] = selectionLength.propValue
+        }
+    }
+
     /// `growsWithText` from a state, `$x`.
     @_spi(Host) public func growsWithText(_ state: Binding<Bool>) -> Modified {
         plain(.growsWithText, by: state)

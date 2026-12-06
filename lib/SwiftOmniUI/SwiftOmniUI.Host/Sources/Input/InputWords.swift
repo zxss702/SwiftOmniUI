@@ -41,4 +41,51 @@
         let from = units(start)
         return (from, units(max(0, start) + max(0, length)) - from)
     }
+
+    /// The inverse of `utf16Selection`: turns a toolkit's UTF-16 `(start, length)` selection back into Swift
+    /// `Character` offsets, each end clamped within `words`.
+    public static func characterSelection(utf16Start: Int, utf16Length: Int, in words: String) -> (start: Int, length: Int) {
+        let total = words.utf16.count
+        let clampedStart = min(max(0, utf16Start), total)
+        let clampedEnd = min(max(clampedStart, clampedStart + max(0, utf16Length)), total)
+        let startIndex = words.utf16.index(words.utf16.startIndex, offsetBy: clampedStart)
+        let endIndex = words.utf16.index(words.utf16.startIndex, offsetBy: clampedEnd)
+        let charStart = words.distance(from: words.startIndex, to: words.index(roundedDown: startIndex))
+        let charEnd = words.distance(from: words.startIndex, to: words.index(roundedDown: endIndex))
+        return (charStart, max(0, charEnd - charStart))
+    }
+
+    /// A selection of `length` characters from the `start`th, in Unicode scalar offsets (as GTK `GtkTextIter` counts).
+    public static func scalarSelection(start: Int, length: Int, in words: String) -> (start: Int, length: Int) {
+        func scalars(_ characters: Int) -> Int {
+            words.prefix(max(0, characters)).unicodeScalars.count
+        }
+        let from = scalars(start)
+        return (from, scalars(max(0, start) + max(0, length)) - from)
+    }
+
+    /// The inverse of `scalarSelection`: turns GTK's Unicode scalar `(start, length)` back into Swift `Character` offsets.
+    public static func characterSelection(scalarStart: Int, scalarLength: Int, in words: String) -> (start: Int, length: Int) {
+        let total = words.unicodeScalars.count
+        let clampedStart = min(max(0, scalarStart), total)
+        let clampedEnd = min(max(clampedStart, clampedStart + max(0, scalarLength)), total)
+        let startIndex = words.unicodeScalars.index(words.unicodeScalars.startIndex, offsetBy: clampedStart)
+        let endIndex = words.unicodeScalars.index(words.unicodeScalars.startIndex, offsetBy: clampedEnd)
+        let charStart = words.distance(from: words.startIndex, to: words.index(roundedDown: startIndex))
+        let charEnd = words.distance(from: words.startIndex, to: words.index(roundedDown: endIndex))
+        return (charStart, max(0, charEnd - charStart))
+    }
+}
+
+private extension String {
+    func index(roundedDown index: String.Index) -> String.Index {
+        if index == endIndex { return endIndex }
+        if let exact = index.samePosition(in: self) { return exact }
+        var cursor = index
+        while cursor > startIndex {
+            cursor = utf8.index(before: cursor)
+            if let exact = cursor.samePosition(in: self) { return exact }
+        }
+        return startIndex
+    }
 }
