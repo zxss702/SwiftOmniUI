@@ -165,6 +165,11 @@ class WinUILayoutView: WinUIView {
         super.detach()
     }
 
+    override func prepareForRecycle() {
+        resetLayoutForRecycle()
+        super.prepareForRecycle()
+    }
+
     func resetLayoutForRecycle() {
         if !attachedChildren.isEmpty {
             attachedChildren.removeAll(keepingCapacity: true)
@@ -174,10 +179,18 @@ class WinUILayoutView: WinUIView {
             setBackground(nil)
             setOutline(stroke: nil, width: nil, shape: nil, clips: false)
         }
-        // Keep the C++ DisplayLayer and its SurfaceImageSource alive across recycles
-        // so same-sized recycled rows reuse the DXGI surface without reallocating it.
-        // Clearing lastDisplayList forces the next reuse to repaint or clear if empty.
-        lastDisplayList = nil
+        // Clear the C++ DisplayLayer and its SurfaceImageSource on recycle so a
+        // reused panel never flashes a stale surface (e.g. a small icon stretched
+        // across a wide row) before its new display list paints.
+        if hasNativeDisplayList {
+            hasNativeDisplayList = false
+            lastDisplayList = nil
+            lastDisplayViewport = nil
+            swiftomniui_winui_panel_clear_display_list(handle)
+        } else {
+            lastDisplayList = nil
+            lastDisplayViewport = nil
+        }
         // Keep `hasNativeMeasurement` intact: XAML still retains the previous
         // DesiredSize on this recycled SwiftOmniUIPanel, so future changes must
         // still invalidate its native measure.
@@ -469,6 +482,12 @@ class WinUILayoutView: WinUIView {
 
     override func layoutOnlyChanged() {
         if isLayoutOnly {
+            if hasNativeDisplayList, hasNativeHandle {
+                hasNativeDisplayList = false
+                lastDisplayList = nil
+                lastDisplayViewport = nil
+                swiftomniui_winui_panel_clear_display_list(handle)
+            }
             if !attachedChildren.isEmpty || heldBox != nil {
                 if WinUIView.arranging == 0, WinUIView.measuring == 0 {
                     holdNativeChildren([])

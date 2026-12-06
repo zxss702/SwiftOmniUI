@@ -484,8 +484,13 @@ class WinUITextView: WinUIView {
     func setLetterSpacing(_ points: Double) {
         guard look.letterSpacing != points else { return }
         look.letterSpacing = points
-        if points != 0, isLayoutOnly { setLayoutOnly(false) }
-        if !isLayoutOnly || hasNativeHandle { writeSpacing() }
+        if isLayoutOnly && !hasNativeHandle {
+            discardMeasurementResults()
+            invalidateTextLayout()
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
+        writeSpacing()
     }
 
     /// The height of a line, as a multiple of the font's own; nil for the font's.

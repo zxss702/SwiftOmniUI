@@ -19,6 +19,8 @@ final class WinUILabelView: WinUITextView {
     private var hasStaleNativeText = false
     /// Unwrapped single-line inner size measured via DirectWrite: invariant for any width >= unwrappedFit.width.
     private var unwrappedFit: (width: Double, height: Double)?
+    /// Last wrapped DirectWrite measurement cache for repeated probes at the same width during resize.
+    private var lastWrappedMeasure: (width: Double, height: Double, size: LayoutSize)?
 
     override var widthInvariantGlyphMinimum: Double? {
         guard writtenHorizontalAlignment == .start, let fit = unwrappedFit else { return nil }
@@ -27,6 +29,7 @@ final class WinUILabelView: WinUITextView {
 
     override func discardMeasurementResults() {
         unwrappedFit = nil
+        lastWrappedMeasure = nil
         super.discardMeasurementResults()
     }
 
@@ -49,13 +52,10 @@ final class WinUILabelView: WinUITextView {
     /// in the enclosing host panel's GPU `DisplayLayer` (zero XAML TextBlock COM objects).
     var canDrawInDisplayList: Bool {
         guard !writtenSelectable,
-              !hasEverUsedRichText,
-              writtenVerticalAlignment == .start,
-              look.letterSpacing == 0 else { return false }
+              !hasEverUsedRichText else { return false }
         if let runs {
             for run in runs {
-                if run.image != nil || (run.look.baselineOffset ?? 0) != 0
-                    || run.look.letterSpacing != 0 {
+                if run.image != nil || (run.look.baselineOffset ?? 0) != 0 {
                     return false
                 }
             }
@@ -105,6 +105,9 @@ final class WinUILabelView: WinUITextView {
                 return LayoutSize(width: innerW + padH, height: fit.height + padV)
             }
         }
+        if let cached = lastWrappedMeasure, cached.width == innerW, cached.height == innerH {
+            return cached.size
+        }
         let plain = text
         let family = look.winUIFontFamily ?? ""
         let fontSize = look.size ?? Self.platformFontSize
@@ -131,7 +134,9 @@ final class WinUILabelView: WinUITextView {
             unwrappedFit = (size[0], size[1])
         }
         let clampedW = (innerW.isFinite && size[0] > innerW) ? innerW : size[0]
-        return LayoutSize(width: clampedW + padH, height: size[1] + padV)
+        let result = LayoutSize(width: clampedW + padH, height: size[1] + padV)
+        lastWrappedMeasure = (innerW, innerH, result)
+        return result
     }
 
     override func emitDisplayItems(into list: inout DisplayList, origin: Point, size: LayoutSize) {
@@ -184,11 +189,11 @@ final class WinUILabelView: WinUITextView {
         list.append(.text(
             rect: textRect,
             runs: displayRuns,
-            alignment: writtenHorizontalAlignment.rawValue,
+            alignment: writtenHorizontalAlignment.rawValue | (writtenVerticalAlignment.rawValue << 4),
             lineLimit: lineLimit,
             lineSpacing: look.lineSpacing,
             lineHeight: resolvedLineHeight,
-            characterSpacing: 0,
+            characterSpacing: look.letterSpacing,
             defaultColor: writtenForegroundArgb ?? 0,
             defaultFontSize: fontSize,
             defaultFontWeight: weight,
@@ -256,8 +261,10 @@ final class WinUILabelView: WinUITextView {
     func setVerticalAlignment(_ alignment: TextAlignment) {
         guard alignment != writtenVerticalAlignment else { return }
         writtenVerticalAlignment = alignment
-        if alignment != .start, isLayoutOnly { setLayoutOnly(false) }
-        guard !isLayoutOnly || hasNativeHandle else { return }
+        if isLayoutOnly && !hasNativeHandle {
+            nearestNativeHost?.invalidateDisplayList()
+            return
+        }
         swiftomniui_winui_text_set_vertical(handle, alignment.rawValue)
     }
 

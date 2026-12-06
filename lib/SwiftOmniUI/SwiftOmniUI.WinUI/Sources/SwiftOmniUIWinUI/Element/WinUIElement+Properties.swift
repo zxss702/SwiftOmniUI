@@ -308,6 +308,24 @@ extension WinUIElement {
         view ?? parent?.nearestView
     }
 
+    private static let flatteningBoundaries: Set<NodeType> = [
+        .toolbarItems, .toolbarItem, .titleView, .leadingContent, .trailingContent,
+        .content, .titleBar, .menuBar, .menu, .modalStack, .popover, .contextMenu, .overlay
+    ]
+
+    /// The enclosing layout that actually arranges this element, stopping at
+    /// chrome/slot/modal boundaries whose roots are hosted directly by WinUI
+    /// chrome (e.g. TitleBar toolbar items) rather than the enclosing page.
+    var flatteningParentLayout: WinUILayoutView? {
+        var cursor = parent
+        while let current = cursor {
+            if let view = current.view { return view as? WinUILayoutView }
+            if Self.flatteningBoundaries.contains(current.type) { return nil }
+            cursor = current.parent
+        }
+        return nil
+    }
+
     /// The view a popover's card stands beside: what the element it hangs off shows - that element's view, else
     /// the first view of its content, else the nearest view above it.
     var popoverAnchor: WinUIView? {
