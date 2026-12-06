@@ -352,6 +352,8 @@ public struct Node {
         static let frameWrapper: UInt8 = 1 << 1
         static let wrapsFragmentChildren: UInt8 = 1 << 2
         static let stopsFragmentDistribution: UInt8 = 1 << 3
+        static let strokeUsesForeground: UInt8 = 1 << 4
+        static let strokeBorderUsesForeground: UInt8 = 1 << 5
     }
 
     /// The element's SwiftOmniUI type token, such as `.text`,
@@ -432,6 +434,16 @@ public struct Node {
     var stopsFragmentDistribution: Bool {
         get { (flags & Flag.stopsFragmentDistribution) != 0 }
         set { if newValue { flags |= Flag.stopsFragmentDistribution } else { flags &= ~Flag.stopsFragmentDistribution } }
+    }
+
+    var strokeUsesForeground: Bool {
+        get { (flags & Flag.strokeUsesForeground) != 0 }
+        set { if newValue { flags |= Flag.strokeUsesForeground } else { flags &= ~Flag.strokeUsesForeground } }
+    }
+
+    var strokeBorderUsesForeground: Bool {
+        get { (flags & Flag.strokeBorderUsesForeground) != 0 }
+        set { if newValue { flags |= Flag.strokeBorderUsesForeground } else { flags &= ~Flag.strokeBorderUsesForeground } }
     }
 
     var lazyIdentity: String? {

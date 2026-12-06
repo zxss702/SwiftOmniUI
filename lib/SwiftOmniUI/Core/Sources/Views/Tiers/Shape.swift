@@ -37,6 +37,18 @@ extension Shape {
     @_disfavoredOverload public func stroke(_ style: some ShapeStyle, style strokeStyle: StrokeStyle) -> ModifiedContent {
         revised { $0.applyStrokeStyle(style.brush, strokeStyle) }
     }
+    @_disfavoredOverload public func stroke(lineWidth: Double = 1) -> ModifiedContent {
+        revised {
+            $0.strokeUsesForeground = true
+            $0.write(ShapeContract.strokeWidth, lineWidth)
+        }
+    }
+    @_disfavoredOverload public func stroke(style strokeStyle: StrokeStyle) -> ModifiedContent {
+        revised {
+            $0.strokeUsesForeground = true
+            $0.applyStrokeStyle(nil, strokeStyle)
+        }
+    }
 }
 
 extension ShapeProperties {
@@ -96,6 +108,24 @@ extension ShapeProperties {
     /// width, cap, join, miter and dashes together.
     public func stroke(_ style: some ShapeStyle, style strokeStyle: StrokeStyle) -> Modified {
         modified { $0.applyStrokeStyle(style.brush, strokeStyle) }
+    }
+
+    /// Outlines this shape with the inherited foreground style (or `.primary`)
+    /// at `lineWidth`.
+    public func stroke(lineWidth: Double = 1) -> Modified {
+        modified {
+            $0.strokeUsesForeground = true
+            $0.write(ShapeContract.strokeWidth, lineWidth)
+        }
+    }
+
+    /// Outlines this shape with the inherited foreground style (or `.primary`)
+    /// using `strokeStyle`.
+    public func stroke(style strokeStyle: StrokeStyle) -> Modified {
+        modified {
+            $0.strokeUsesForeground = true
+            $0.applyStrokeStyle(nil, strokeStyle)
+        }
     }
 
     /// How thick the outline is, in device units - 1 unless said. A thickness
@@ -201,14 +231,23 @@ extension ShapeProperties {
     public func strokeBorder(_ value: Color, lineWidth: Double = 1) -> Modified {
         strokeBorder(.solidColor(value), lineWidth: lineWidth)
     }
+
+    /// Outlines inside the shape's bounds with the inherited foreground style
+    /// (or `.primary`) at `lineWidth`.
+    public func strokeBorder(lineWidth: Double = 1) -> Modified {
+        modified {
+            $0.strokeBorderUsesForeground = true
+            $0.write(ShapeContract.strokeWidth, lineWidth)
+        }
+    }
 }
 
 // Shape view modifiers and native shape properties write exactly the same
 // members. ModifiedContent keeps its existing layout/image tiers, avoiding
 // conflicting stroke/aspect overloads for every other modified view.
 extension Node {
-    fileprivate mutating func applyStrokeStyle(_ brush: Brush, _ style: StrokeStyle) {
-        write(ShapeContract.stroke, brush)
+    fileprivate mutating func applyStrokeStyle(_ brush: Brush?, _ style: StrokeStyle) {
+        if let brush { write(ShapeContract.stroke, brush) }
         write(ShapeContract.strokeWidth, style.lineWidth)
         write(ShapeContract.strokeLineCap, style.lineCap)
         write(ShapeContract.strokeLineJoin, style.lineJoin)

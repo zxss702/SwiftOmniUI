@@ -152,6 +152,13 @@ extension Node {
         guard LibraryContracts.wornByType[type]?.contains(ObjectIdentifier(ShapeContract.self)) == true else { return }
         let paint: [Prop] = [.fill, .stroke, .strokeBorder]
         guard paint.allSatisfy({ props[$0] == nil && driven[$0] == nil }) else { return }
-        props[.fill] = inheritedMembers[.fill]?.value ?? Brush.solidColor(.primary).propValue
+        let resolved = inheritedMembers[.fill]?.value ?? Brush.solidColor(.primary).propValue
+        if strokeBorderUsesForeground {
+            props[.strokeBorder] = resolved
+        } else if strokeUsesForeground {
+            props[.stroke] = resolved
+        } else {
+            props[.fill] = resolved
+        }
     }
 }
