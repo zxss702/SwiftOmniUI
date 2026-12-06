@@ -173,47 +173,6 @@ extension ShapeProperties {
     @_spi(Host) public func aspect(_ value: ContentMode) -> Modified { setValue(ShapeContract.aspect, value) }
 }
 
-extension Shape where Self: VisualElement {
-    /// `aspect` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_spi(Host) public func aspect(_ state: Binding<ContentMode>) -> Modified {
-        plain(ShapeContract.aspect, by: state)
-    }
-
-    /// `strokeDashOffset` from a state, `$x`: the host animates the property to
-    /// each new value, and no view is rebuilt for it.
-    @_spi(Host) public func strokeDashOffset(_ state: Binding<Double>) -> Modified {
-        modifyingContent(ShapeContract.self) {
-            $0.journey(ShapeContract.strokeDashOffset, by: state)
-                .setValue(ShapeContract.strokePhaseInPathUnits, false)
-        }
-    }
-
-    /// `strokeLineCap` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func strokeLineCap(_ state: Binding<LineCap>) -> Modified {
-        plain(ShapeContract.strokeLineCap, by: state)
-    }
-
-    /// `strokeLineJoin` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func strokeLineJoin(_ state: Binding<LineJoin>) -> Modified {
-        plain(ShapeContract.strokeLineJoin, by: state)
-    }
-
-    /// `strokeMiterLimit` from a state, `$x`: the host animates the property to
-    /// each new value, and no view is rebuilt for it.
-    @_spi(Host) public func strokeMiterLimit(_ state: Binding<Double>) -> Modified {
-        journey(ShapeContract.strokeMiterLimit, by: state)
-    }
-
-    /// `strokeWidth` from a state, `$x`: the host animates the property to each
-    /// new value, and no view is rebuilt for it.
-    @_spi(Host) public func strokeWidth(_ state: Binding<Double>) -> Modified {
-        journey(ShapeContract.strokeWidth, by: state)
-    }
-}
-
 extension ShapeProperties {
     /// The outline painted inside the shape's own bounds - where `.stroke`
     /// would straddle them by half its width.

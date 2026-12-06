@@ -91,7 +91,7 @@ public struct Stepper: VisualElement, StepperProperties{
     /// - Parameter value: the state the stepper shows and writes back into,
     ///   carried by the host as a journey.
     /// - Returns: the control, wearing and reporting that value.
-    public func value(_ value: Binding<Double>) -> Modified {
+    internal func value(_ value: Binding<Double>) -> Modified {
         journey(StepperContract.value.token, by: value)
     }
 
@@ -104,10 +104,3 @@ public struct Stepper: VisualElement, StepperProperties{
     }
 }
 
-extension Stepper {
-    /// `step` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_spi(Host) public func step(_ state: Binding<Double>) -> Modified {
-        plain(.step, by: state)
-    }
-}

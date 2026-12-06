@@ -84,7 +84,7 @@ public struct TextField: InputView, TextElement, FontElement, TextAlignmentEleme
     /// - Parameter value: the state shown, and written back into as the user
     ///   types.
     /// - Returns: the control, wearing and reporting that text.
-    @_spi(Host) public func text(_ value: Binding<String>) -> Modified {
+    internal func text(_ value: Binding<String>) -> Modified {
         value.image == nil
             ? described(TextElementContract.text.token, value, on: .textChanged)
             : words(TextElementContract.text.token, by: value, mode: .inOut)
@@ -99,17 +99,3 @@ public struct TextField: InputView, TextElement, FontElement, TextAlignmentEleme
     }
 }
 
-extension TextField {
-    /// `showsClearButton` from a state, `$x`: the host sets each new value as
-    /// it stands, and no view is rebuilt for it.
-    @_spi(Host) public func showsClearButton(_ state: Binding<Bool>) -> Modified {
-        plain(.showsClearButton, by: state)
-    }
-
-    /// `isPassword` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func isPassword(_ state: Binding<Bool>) -> Modified {
-        plain(.isPassword, by: state)
-    }
-
-}

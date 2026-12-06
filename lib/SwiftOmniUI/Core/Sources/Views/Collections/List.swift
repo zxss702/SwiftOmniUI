@@ -141,7 +141,7 @@ extension List {
 
     /// One item chosen at a time, borrowed two-way: the user's choice is
     /// written here, nil where they let it go, and assigning it chooses.
-    public func selection(_ binding: Binding<Id?>) -> Self {
+    internal func selection(_ binding: Binding<Id?>) -> Self {
         var copy = self
         copy.choice = Choice(
             mode: .single,
@@ -151,7 +151,7 @@ extension List {
     }
 
     /// As many items chosen as the user likes, borrowed two-way.
-    public func selection(_ binding: Binding<Set<Id>>) -> Self {
+    internal func selection(_ binding: Binding<Set<Id>>) -> Self {
         var copy = self
         copy.choice = Choice(
             mode: .multiple,

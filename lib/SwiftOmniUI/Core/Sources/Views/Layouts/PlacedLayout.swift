@@ -87,7 +87,7 @@ public struct PlacedLayout<Items: RandomAccessCollection, Id: Hashable>: View {
     ///
     /// - Parameter number: the run of placements.
     /// - Returns: the layout, placed by that state.
-    @_spi(Host) public func placement(_ number: Binding<PlacedRun>) -> PlacedLayout {
+    internal func placement(_ number: Binding<PlacedRun>) -> PlacedLayout {
         var copy = self
         copy.run = number
         return copy

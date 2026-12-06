@@ -100,7 +100,7 @@ public struct Slider: VisualElement, TintElement, SliderProperties{
     /// - Parameter value: the state the thumb shows and writes back into,
     ///   carried by the host as a journey.
     /// - Returns: the control, wearing and reporting that value.
-    public func value(_ value: Binding<Double>) -> Modified {
+    internal func value(_ value: Binding<Double>) -> Modified {
         journey(SliderContract.value.token, by: value)
     }
 
@@ -125,16 +125,3 @@ public struct Slider: VisualElement, TintElement, SliderProperties{
     }
 }
 
-extension Slider {
-    /// `maximum` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_spi(Host) public func maximum(_ state: Binding<Double>) -> Modified {
-        plain(SliderContract.maximum.token, by: state)
-    }
-
-    /// `minimum` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_spi(Host) public func minimum(_ state: Binding<Double>) -> Modified {
-        plain(SliderContract.minimum.token, by: state)
-    }
-}

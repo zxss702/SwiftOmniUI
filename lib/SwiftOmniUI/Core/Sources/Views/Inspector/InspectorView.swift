@@ -107,7 +107,7 @@ struct InspectorView: View {
         }
 
         let actions = ScrollView {
-            HStack {
+            HStack(spacing: 6) {
                 Text("Inspector")
                     .fontSize(15)
                     .fontAttributes(.bold)
@@ -145,7 +145,6 @@ struct InspectorView: View {
                     Look.action("Close", close)
                 }
             }
-            .spacing(6)
         }
         .orientation(.horizontal)
         .horizontalScrollIndicators(.hidden)
@@ -212,8 +211,8 @@ struct InspectorView: View {
         let whole = entries.first { $0.depth == 0 }
 
         return Grid {
-            VStack {
-                HStack {
+            VStack(spacing: 2) {
+                HStack(spacing: 8) {
                     if !wide {
                         Look.action("‹ Renders") { InspectorModel.shared.selected = nil }
                     }
@@ -224,7 +223,6 @@ struct InspectorView: View {
                         .foregroundStyle(Look.ink)
                         .verticalAlignment(.center)
                 }
-                .spacing(8)
 
                 Look.line(pass.causes.isEmpty
                     ? "caused by nothing named"
@@ -242,7 +240,6 @@ struct InspectorView: View {
                     Look.line("only the first \(Inspection.most) views are listed")
                 }
             }
-            .spacing(2)
             .gridRow(0)
 
             ScrollView {

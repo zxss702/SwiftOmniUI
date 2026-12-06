@@ -93,14 +93,6 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
         node.write(TextElementContract.textKey, key)
     }
 
-    /// A button whose caption is carried from a state, written by the host as
-    /// it changes, at no render.
-    ///
-    /// - Parameter text: the state the caption is read from.
-    public init(_ text: Binding<String>) {
-        self = Button().text(text)
-    }
-
     /// A button captioned `title`, marked as a destructive or a cancelling
     /// action where the platform marks one.
     @_disfavoredOverload public init<S: StringProtocol>(_ title: S, role: ButtonRole) {
@@ -195,7 +187,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     }
 
     /// `isOn` from a state, `$x`: the host sets each new look as it stands.
-    @_spi(Host) public func isOn(_ state: Binding<Bool>) -> Modified {
+    internal func isOn(_ state: Binding<Bool>) -> Modified {
         // Model properties and closure bindings have no host storage. The
         // member must still be present so native buttons keep their check;
         // Toggle writes the reported flip through its original binding.
@@ -304,22 +296,3 @@ public enum IconPosition: Int32, Sendable, HostRepresentable {
 
 extension IconPosition: StateChoice {}
 
-extension Button {
-    /// `iconPosition` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func iconPosition(_ state: Binding<IconPosition>) -> Modified {
-        plain(.iconPosition, by: state)
-    }
-
-    /// `iconSpacing` from a state, `$x`: the host animates the property to each
-    /// new value, and no view is rebuilt for it.
-    @_spi(Host) public func iconSpacing(_ state: Binding<Double>) -> Modified {
-        journey(.iconSpacing, by: state)
-    }
-
-    /// `lineBreak` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func lineBreak(_ state: Binding<LineBreak>) -> Modified {
-        plain(ButtonContract.lineBreak.token, by: state)
-    }
-}

@@ -141,17 +141,15 @@ public struct Toggle: View {
                     (isOn.map(CheckBox.init) ?? CheckBox(initial)).withControlLabel(name)
                 }
             } else if kind == .switch {
-                HStack {
+                HStack(spacing: 8) {
                     label
                     if let isOn { Switch(isOn) } else { Switch(initial) }
                 }
-                .spacing(8)
             } else {
-                HStack {
+                HStack(spacing: 8) {
                     if let isOn { CheckBox(isOn) } else { CheckBox(initial) }
                     label
                 }
-                .spacing(8)
             }
         }
     }
@@ -192,11 +190,10 @@ private struct ToggleButton: View {
             if unwrappedStatement(label) is EmptyView {
                 toggling
             } else {
-                HStack {
+                HStack(spacing: 8) {
                     toggling
                     label
                 }
-                .spacing(8)
             }
         }
     }

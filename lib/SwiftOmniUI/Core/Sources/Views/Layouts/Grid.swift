@@ -178,16 +178,3 @@ public struct Grid: LayoutView, GridProperties {
     }
 }
 
-extension Grid {
-    /// `columnSpacing` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func columnSpacing(_ state: Binding<Double>) -> Modified {
-        plain(.columnSpacing, by: state)
-    }
-
-    /// `rowSpacing` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func rowSpacing(_ state: Binding<Double>) -> Modified {
-        plain(.rowSpacing, by: state)
-    }
-}

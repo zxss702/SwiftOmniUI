@@ -56,10 +56,3 @@ public struct Polygon: Shape, VisualElement, ShapeProperties, PolygonProperties 
     }
 }
 
-extension Polygon {
-    /// `fillRule` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func fillRule(_ state: Binding<FillRule>) -> Modified {
-        plain(PolygonContract.fillRule.token, by: state)
-    }
-}

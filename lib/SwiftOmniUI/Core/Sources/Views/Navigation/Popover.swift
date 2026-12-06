@@ -49,7 +49,7 @@ extension Popover: PropertyContainer {
     }
 
     /// Whether the popover shows, by what the binding says.
-    @_spi(Host) public func isOpen(_ binding: Binding<Bool>) -> Popover {
+    internal func isOpen(_ binding: Binding<Bool>) -> Popover {
         let content = content
         return modified {
             $0.drivePlain(PopoverContract.isOpen, by: binding)

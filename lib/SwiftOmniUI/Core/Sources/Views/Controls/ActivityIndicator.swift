@@ -41,14 +41,6 @@ public struct ActivityIndicator: VisualElement, TintElement, ActivityIndicatorPr
 }
 
 extension ActivityIndicator {
-    /// `isRunning` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func isRunning(_ state: Binding<Bool>) -> Modified {
-        plain(.isRunning, by: state)
-    }
-}
-
-extension ActivityIndicator {
     /// How the control draws - `.circular` keeps the wheel; `.linear` asks the
     /// host's bar, which every platform may or may not have:
     ///

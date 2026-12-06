@@ -1,46 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The properties the host writes from a state that are not a value modifier's
-// twin: the words a label or a button shows, and the feeds the platform
-// reports into a state.
-// Design: docs/design/views/bindings.md#driven-text
+// Non-SwiftUI driven-state View modifiers (Text.text(_:Binding),
+// Button.text(_:Binding), View.frame(_:Binding<Rect>)) were removed to keep
+// the public View API a clean subset of SwiftUI.
 
-extension Text {
-    /// What the label says, carried from a state. Design: docs/design/views/bindings.md
-    @_spi(Host) public func text(_ state: Binding<String>) -> Text {
-        setValue(TextElementContract.text, on: state, mode: .out, kind: .text)
-    }
-}
-
-extension Button {
-    /// What the button says, carried from a state; see `Text.text(_:)`.
-    @_spi(Host) public func text(_ state: Binding<String>) -> Button {
-        setValue(TextElementContract.text, on: state, mode: .out, kind: .text)
-    }
-}
-
-// MARK: - The feeds
-
-extension View {
-    /// The frame the platform gave the view - where it sits in its parent and
-    /// how big it is - written into a state as it changes, with no view rebuilt.
-    ///
-    ///     @State private var room = Rect(0, 0, 0, 0)
-    ///
-    ///     PlacedLayout(cards, id: \.name) { face($0) }
-    ///         .placement($run)
-    ///         .frame($room)
-    ///
-    /// For arithmetic that lays views out; `GeometryReader` is for content built
-    /// from the frame. Writing the state moves nothing: the frame is the
-    /// layout's answer. A layout reporting its frame gives its children their
-    /// new sizes at once, and a size worked out from the frame elsewhere wants
-    /// `.animation(nil)`.
-    ///
-    /// - Parameter state: the state the frame is written into.
-    /// - Returns: the view, reporting its frame there.
-    public func frame(_ state: Binding<Rect>) -> ModifiedContent {
-        revised { $0.drive(VisualElementContract.frame.token, on: state, mode: .in, kind: .feed) }
-    }
-}

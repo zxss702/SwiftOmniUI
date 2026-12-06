@@ -26,7 +26,6 @@ extension TextProperties {
         setValue(TextContract.lineLimit, value)
     }
 
-
     /// Whether the user can drag a range out of the text and copy it.
     ///
     ///     Text(output).textSelection(.enabled)
@@ -118,14 +117,6 @@ public struct Text: VisualElement, TextElement, FontElement, TextAlignmentElemen
             if let value = image.node.controlContent.props[property] { span.props[property] = value }
         }
         node.children = [Node(contract: SpansContract.self, children: [span])]
-    }
-
-    /// A label whose text is carried from a state, written by the host as it
-    /// changes, at no render.
-    ///
-    /// - Parameter text: the state the words are read from.
-    public init(_ text: Binding<String>) {
-        self = Text().text(text)
     }
 
     /// Text made of runs, each with a look of its own.
@@ -343,14 +334,6 @@ extension Text {
     /// Creates an instance that displays localized dates and times using a specific style.
     public init(_ date: Date, style: DateStyle) {
         self.init(style.format(date))
-    }
-}
-
-extension Text {
-    /// `lineLimit` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    public func lineLimit(_ state: Binding<Int>) -> Modified {
-        plain(.lineLimit, by: state)
     }
 }
 

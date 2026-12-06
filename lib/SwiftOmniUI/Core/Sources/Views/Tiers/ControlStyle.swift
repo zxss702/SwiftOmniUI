@@ -18,13 +18,6 @@ extension View {
         environment(style).setting(ButtonContract.buttonStyle, style.kind)
     }
 
-    /// `buttonStyle` from a state, `$x`: the host applies each new kind as it
-    /// stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func buttonStyle(_ state: Binding<ButtonStyleKind>) -> ModifiedContent {
-        revised { $0.drivePlain(ButtonContract.buttonStyle, by: state) }
-    }
-
     /// The look every `TextField` under this view wears - the platform's own
     /// box of the kind, or none:
     ///
@@ -32,13 +25,6 @@ extension View {
     ///         .textFieldStyle(.roundedBorder)
     public func textFieldStyle(_ style: TextFieldStyle) -> ModifiedContent {
         environment(style).setting(TextFieldContract.textFieldStyle, style.kind)
-    }
-
-    /// `textFieldStyle` from a state, `$x`: the host applies each new kind as
-    /// it stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func textFieldStyle(_ state: Binding<TextFieldStyleKind>) -> ModifiedContent {
-        revised { $0.drivePlain(TextFieldContract.textFieldStyle, by: state) }
     }
 
     /// How every `Picker` under this view presents its choices:
@@ -49,13 +35,6 @@ extension View {
         environment(style).setting(PickerContract.pickerStyle, style.kind)
     }
 
-    /// `pickerStyle` from a state, `$x`: the host applies each new kind as it
-    /// stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func pickerStyle(_ state: Binding<PickerStyleKind>) -> ModifiedContent {
-        revised { $0.drivePlain(PickerContract.pickerStyle, by: state) }
-    }
-
     /// How every `List` under this view draws its rows:
     ///
     ///     List { … }
@@ -64,10 +43,4 @@ extension View {
         environment(style).setting(ListContract.listStyle, style.kind)
     }
 
-    /// `listStyle` from a state, `$x`: the host applies each new kind as it
-    /// stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func listStyle(_ state: Binding<ListStyleKind>) -> ModifiedContent {
-        revised { $0.drivePlain(ListContract.listStyle, by: state) }
-    }
 }

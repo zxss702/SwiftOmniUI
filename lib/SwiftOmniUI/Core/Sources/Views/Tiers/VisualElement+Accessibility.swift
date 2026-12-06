@@ -66,55 +66,6 @@ extension VisualElementProperties {
     }
 }
 
-extension VisualElementProperties {
-    /// `accessibilityIdentifier` from a state, `$x`: the host writes each new
-    /// text, and no view is rebuilt for it.
-    public func accessibilityIdentifier(_ state: Binding<String>) -> Modified {
-        words(PropertyContainerContract.accessibilityIdentifier, by: state)
-    }
-
-    /// `automationExcludedWithChildren` from a state, `$x`: the host sets each
-    /// new value as it stands, and no view is rebuilt for it.
-    @_spi(Host) public func automationExcludedWithChildren(_ state: Binding<Bool>) -> Modified {
-        plain(VisualElementContract.automationExcludedWithChildren, by: state)
-    }
-
-    /// `accessibilityHidden` from a state, `$x`: the host sets each new value
-    /// as it stands, and no view is rebuilt for it.
-    public func accessibilityHidden(_ state: Binding<Bool>) -> Modified {
-        plain(VisualElementContract.isAccessibilityHidden, by: state)
-    }
-
-    /// The member's own spelling, kept for code that already says it.
-    @_spi(Host) public func isAccessibilityHidden(_ state: Binding<Bool>) -> Modified {
-        accessibilityHidden(state)
-    }
-
-    /// `accessibilityLabel` from a state, `$x`: the host writes each new text,
-    /// and no view is rebuilt for it.
-    public func accessibilityLabel(_ state: Binding<String>) -> Modified {
-        words(VisualElementContract.accessibilityLabel, by: state)
-    }
-
-    /// `accessibilityHeadingLevel` from a state, `$x`: the host sets each new
-    /// value as it stands, and no view is rebuilt for it.
-    @_spi(Host) public func accessibilityHeadingLevel(_ state: Binding<HeadingLevel>) -> Modified {
-        plain(VisualElementContract.accessibilityHeadingLevel, by: state)
-    }
-
-    /// `accessibilityHint` from a state, `$x`: the host writes each new text,
-    /// and no view is rebuilt for it.
-    public func accessibilityHint(_ state: Binding<String>) -> Modified {
-        words(VisualElementContract.accessibilityHint, by: state)
-    }
-
-    /// `help` from a state, `$x`: the host writes each new text, and no view is
-    /// rebuilt for it.
-    public func help(_ state: Binding<String>) -> Modified {
-        words(VisualElementContract.hint, by: state)
-    }
-}
-
 extension View {
     /// The name an automation test or the inspector finds this view by.
     ///
@@ -188,53 +139,3 @@ extension View {
     }
 }
 
-extension View {
-    /// `accessibilityIdentifier` from a state, `$x`: the host writes each new
-    /// text, and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func accessibilityIdentifier(_ state: Binding<String>) -> ModifiedContent {
-        revised { $0.driveWords(PropertyContainerContract.accessibilityIdentifier, by: state) }
-    }
-
-    /// `automationExcludedWithChildren` from a state, `$x`: the host sets each
-    /// new value as it stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    @_spi(Host) public func automationExcludedWithChildren(_ state: Binding<Bool>) -> ModifiedContent {
-        revised { $0.drivePlain(VisualElementContract.automationExcludedWithChildren, by: state) }
-    }
-
-    /// `accessibilityHidden` from a state, `$x`: the host sets each new value
-    /// as it stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func accessibilityHidden(_ state: Binding<Bool>) -> ModifiedContent {
-        revised { $0.drivePlain(VisualElementContract.isAccessibilityHidden, by: state) }
-    }
-
-    /// `accessibilityLabel` from a state, `$x`: the host writes each new text,
-    /// and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func accessibilityLabel(_ state: Binding<String>) -> ModifiedContent {
-        revised { $0.driveWords(VisualElementContract.accessibilityLabel, by: state) }
-    }
-
-    /// `accessibilityHeadingLevel` from a state, `$x`: the host sets each new
-    /// value as it stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    @_spi(Host) public func accessibilityHeadingLevel(_ state: Binding<HeadingLevel>) -> ModifiedContent {
-        revised { $0.drivePlain(VisualElementContract.accessibilityHeadingLevel, by: state) }
-    }
-
-    /// `help` from a state, `$x`: the host writes each new text, and no view is
-    /// rebuilt for it.
-    @_disfavoredOverload
-    public func help(_ state: Binding<String>) -> ModifiedContent {
-        revised { $0.driveWords(VisualElementContract.hint, by: state) }
-    }
-
-    /// `accessibilityHint` from a state, `$x`: the host writes each new text,
-    /// and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func accessibilityHint(_ state: Binding<String>) -> ModifiedContent {
-        revised { $0.driveWords(VisualElementContract.accessibilityHint, by: state) }
-    }
-}

@@ -114,13 +114,6 @@ extension View {
         setting(TextFieldContract.submitLabel.token, value.propValue)
     }
 
-    /// `submitLabel` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_disfavoredOverload @_spi(Host)
-    public func submitLabel(_ state: Binding<ReturnKey>) -> ModifiedContent {
-        revised { $0.drivePlain(TextFieldContract.submitLabel.token, by: state) }
-    }
-
     /// The accent colour the controls inside this view draw with - on a
     /// `ProgressView`, a `Toggle`, or any composition whose tintable element
     /// is inside rather than the view itself.
@@ -271,31 +264,6 @@ extension ViewProperties {
         padding(EdgeInsets(Double(all)))
     }
 
-    /// `padding` from a state, `$x`: the host animates the property to each
-    /// new value, and no view is rebuilt for it. This library's own.
-    @_spi(Host) public func padding(_ state: Binding<EdgeInsets>) -> Modified {
-        modified { node in
-            if Self.self is any View.Type {
-                node = node.mappingPaddingLeaves {
-                    $0.wrapPadding()
-                    $0.driveJourney(.contentPadding, by: state)
-                }
-            } else {
-                node.driveJourney(ViewContract.padding, by: state)
-            }
-        }
-    }
-
-    /// The same space on all four sides, from a state, `$x`. This library's own.
-    @_spi(Host) public func padding(_ state: Binding<Double>) -> Modified {
-        padding(state.convert { EdgeInsets($0, $0, $0, $0) })
-    }
-
-    /// The same space on all four sides, from a state holding a whole number, `$x`. This library's own.
-    @_spi(Host) public func padding(_ state: Binding<Int>) -> Modified {
-        padding(state.convert { EdgeInsets(Double($0)) })
-    }
-
     /// How the view uses the width its parent offers - filling it, or sitting
     /// at one end of it. This library's own: `VStack(alignment:)` and
     /// `.frame(alignment:)` are the view-facing shapes.
@@ -310,29 +278,11 @@ extension ViewProperties {
         setValue(ViewContract.verticalAlignment, value)
     }
 
-    /// `horizontalAlignment` from a state, `$x`: the host sets each new value
-    /// as it stands, and no view is rebuilt for it.
-    @_spi(Host) public func horizontalAlignment(_ state: Binding<AxisAlignment>) -> Modified {
-        plain(ViewContract.horizontalAlignment, by: state)
-    }
-
-    /// `verticalAlignment` from a state, `$x`: the host sets each new value as
-    /// it stands, and no view is rebuilt for it.
-    @_spi(Host) public func verticalAlignment(_ state: Binding<AxisAlignment>) -> Modified {
-        plain(ViewContract.verticalAlignment, by: state)
-    }
-
     /// The view shares the room its stack has left over along the stack's axis,
     /// never less than `minimum` long. What a `Spacer` is written with; for
     /// anything else, `.frame(maxWidth:)` says it better.
     @_spi(Host) public func flex(_ minimum: Double) -> Modified {
         setValue(ViewContract.flex, minimum)
-    }
-
-    /// `flex` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_spi(Host) public func flex(_ state: Binding<Double>) -> Modified {
-        plain(ViewContract.flex, by: state)
     }
 
     /// A marker the view's container reads to name it - a `Picker`'s choice
@@ -457,30 +407,6 @@ extension View {
         padding(EdgeInsets(Double(all)))
     }
 
-    /// `padding` from a state, `$x`: the host animates the property to each
-    /// new value, and no view is rebuilt for it. This library's own.
-    @_disfavoredOverload
-    @_spi(Host) public func padding(_ state: Binding<EdgeInsets>) -> ModifiedContent {
-        revised { node in
-            node = node.mappingPaddingLeaves {
-                $0.wrapPadding()
-                $0.driveJourney(.contentPadding, by: state)
-            }
-        }
-    }
-
-    /// The same space on all four sides, from a state, `$x`. This library's own.
-    @_disfavoredOverload
-    @_spi(Host) public func padding(_ state: Binding<Double>) -> ModifiedContent {
-        padding(state.convert { EdgeInsets($0, $0, $0, $0) })
-    }
-
-    /// The same space on all four sides, from a state holding a whole number, `$x`. This library's own.
-    @_disfavoredOverload
-    @_spi(Host) public func padding(_ state: Binding<Int>) -> ModifiedContent {
-        padding(state.convert { EdgeInsets(Double($0)) })
-    }
-
     /// How the view uses the width its parent offers - filling it, or sitting
     /// at one end of it. This library's own: `VStack(alignment:)` and
     /// `.frame(alignment:)` are the view-facing shapes.
@@ -495,20 +421,6 @@ extension View {
     @_disfavoredOverload
     @_spi(Host) public func verticalAlignment(_ value: AxisAlignment) -> ModifiedContent {
         setting(ViewContract.verticalAlignment, value)
-    }
-
-    /// `horizontalAlignment` from a state, `$x`: the host sets each new value
-    /// as it stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    @_spi(Host) public func horizontalAlignment(_ state: Binding<AxisAlignment>) -> ModifiedContent {
-        revised { $0.drivePlain(ViewContract.horizontalAlignment, by: state) }
-    }
-
-    /// `verticalAlignment` from a state, `$x`: the host sets each new value as
-    /// it stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    @_spi(Host) public func verticalAlignment(_ state: Binding<AxisAlignment>) -> ModifiedContent {
-        revised { $0.drivePlain(ViewContract.verticalAlignment, by: state) }
     }
 
     /// Keeps the view at its own size on the axes asked, rather than taking
@@ -738,66 +650,6 @@ extension View {
     /// A style without a key applies to every control of its type by itself.
     public func style(_ key: String) -> ModifiedContent {
         setting(VisualElementContract.style, Name(key))
-    }
-}
-
-extension View {
-    /// Whether the platform has given this view the focus, written into the
-    /// binding. Read-only: the platform moves the focus.
-    ///
-    ///     @State private var focused = false
-    ///     TextField($name).isFocused($focused)
-    public func isFocused(_ binding: Binding<Bool>) -> ModifiedContent {
-        hearing(VisualElementContract.isFocusedChanged) { focused in
-            binding.wrappedValue = focused
-        }
-    }
-
-    /// Reads where a value the host is animating has got to, at most so many
-    /// times a second, into a state of your own.
-    ///
-    ///     @State private var fade = 1.0
-    ///     @State private var shown = 1.0
-    ///
-    ///     VStack {
-    ///         Text("\(Int(shown * 100))%")
-    ///     }
-    ///     .opacity($fade)
-    ///     .samples($fade, into: $shown, .every(100))
-    ///
-    /// Reading `fade` answers where it is going, and `$fade.journey.value` in a
-    /// body rebuilds that body on every frame; this copies some of those frames
-    /// into an ordinary state instead. It stops when the value lands, the last
-    /// sample being where the value ended. A value that is only shown wants a
-    /// driven text (`Text($fade.journey.convert { … })`), which costs no render.
-    ///
-    /// - Parameters:
-    ///   - source: the value the host is animating, `$x` of a `@State`.
-    ///   - target: the state to read it into, `$y`.
-    ///   - asks: how often, at most.
-    public func samples<Value: Walked>(
-        _ source: Binding<Value>,
-        into target: Binding<Value>,
-        _ asks: Asks
-    ) -> ModifiedContent {
-        revised {
-            guard let from = source.described, let image = from.walkedImage(),
-                  let into = target.described
-            else {
-                return
-            }
-
-            $0.samples.append((image: image, into: ObjectIdentifier(into), asks: asks, take: {
-                // Off the lanes, not the journey's own read, so the element being
-                // built does not become a reader of the value.
-                guard let now = from.journeyLanes?.value else { return }
-
-                guard StateImage.bytes(of: now.carried)
-                    != StateImage.bytes(of: into.value.carried) else { return }
-
-                target.wrappedValue = now
-            }))
-        }
     }
 }
 

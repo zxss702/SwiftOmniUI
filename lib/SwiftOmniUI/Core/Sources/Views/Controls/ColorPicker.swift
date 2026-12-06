@@ -74,13 +74,8 @@ extension ColorPicker {
     /// `color` from a state, `$x`: the host animates the property to each new
     /// value, and no view is rebuilt for it.
     /// Not `.background`, which is a second square behind the one a box draws.
-    public func color(_ state: Binding<Color>) -> Modified {
+    internal func color(_ state: Binding<Color>) -> Modified {
         journey(.color, by: state)
     }
 
-    /// `cornerRadius` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    public func cornerRadius(_ state: Binding<Double>) -> Modified {
-        plain(ColorPickerContract.cornerRadius.token, by: state)
-    }
 }

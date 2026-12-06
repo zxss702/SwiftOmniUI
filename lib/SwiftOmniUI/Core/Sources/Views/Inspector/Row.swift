@@ -23,7 +23,7 @@ struct Row: View {
             Look.micros(Look.scene(host, at: index) ?? host.apply)
         } ?? "…"
 
-        return VStack {
+        return VStack(spacing: 1) {
             Text("#\(pass.number)  \(Look.road(pass.road))  "
                 + (pass.causes.isEmpty ? "" : "for " + pass.causes.joined(separator: ", ")))
                 .fontSize(12)
@@ -36,7 +36,6 @@ struct Row: View {
                 .foregroundStyle(Look.subtle)
                 .lineBreak(.tailTruncation)
         }
-        .spacing(1)
         .contentPadding(8, 4)
         .background(chosen ? Look.chosen : .transparent)
     }

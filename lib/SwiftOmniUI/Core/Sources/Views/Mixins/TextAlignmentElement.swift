@@ -17,16 +17,3 @@ extension TextAlignmentElement {
     }
 }
 
-extension TextAlignmentElement where Self: VisualElement {
-    /// `multilineTextAlignment` from a state, `$x`: the host sets each new
-    /// value as it stands, and no view is rebuilt for it.
-    public func multilineTextAlignment(_ state: Binding<TextAlignment>) -> Modified {
-        plain(TextAlignmentElementContract.multilineTextAlignment, by: state)
-    }
-
-    /// `verticalTextAlignment` from a state, `$x`: the host sets each new value
-    /// as it stands, and no view is rebuilt for it.
-    @_spi(Host) public func verticalTextAlignment(_ state: Binding<TextAlignment>) -> Modified {
-        plain(TextAlignmentElementContract.verticalTextAlignment, by: state)
-    }
-}

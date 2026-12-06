@@ -29,32 +29,6 @@ extension ViewProperties {
     @_spi(Host) public func area(_ value: Area) -> Modified { setValue(ViewContract.area, value) }
 }
 
-extension ViewProperties {
-    /// `gridColumn` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func gridColumn(_ state: Binding<Int>) -> Modified {
-        plain(ViewContract.gridColumn, by: state)
-    }
-
-    /// `gridColumnSpan` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func gridColumnSpan(_ state: Binding<Int>) -> Modified {
-        plain(ViewContract.gridColumnSpan, by: state)
-    }
-
-    /// `gridRow` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_spi(Host) public func gridRow(_ state: Binding<Int>) -> Modified {
-        plain(ViewContract.gridRow, by: state)
-    }
-
-    /// `gridRowSpan` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func gridRowSpan(_ state: Binding<Int>) -> Modified {
-        plain(ViewContract.gridRowSpan, by: state)
-    }
-}
-
 extension View {
     /// Which row of the enclosing Grid the view sits in, counting from 0.
     ///
@@ -84,33 +58,6 @@ extension View {
 }
 
 extension View {
-    /// `gridColumn` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    @_spi(Host) public func gridColumn(_ state: Binding<Int>) -> ModifiedContent {
-        revised { $0.drivePlain(ViewContract.gridColumn, by: state) }
-    }
-
-    /// `gridColumnSpan` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    @_spi(Host) public func gridColumnSpan(_ state: Binding<Int>) -> ModifiedContent {
-        revised { $0.drivePlain(ViewContract.gridColumnSpan, by: state) }
-    }
-
-    /// `gridRow` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_disfavoredOverload
-    @_spi(Host) public func gridRow(_ state: Binding<Int>) -> ModifiedContent {
-        revised { $0.drivePlain(ViewContract.gridRow, by: state) }
-    }
-
-    /// `gridRowSpan` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_disfavoredOverload
-    @_spi(Host) public func gridRowSpan(_ state: Binding<Int>) -> ModifiedContent {
-        revised { $0.drivePlain(ViewContract.gridRowSpan, by: state) }
-    }
 
     /// Where the grid cell holding this view aligns it across the column -
     /// the cell's say, which is what a column of like-aligned cells comes to:

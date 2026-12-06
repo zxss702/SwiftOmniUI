@@ -101,7 +101,7 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
     /// - Parameter value: the state shown, and written back into when a day is
     ///   chosen.
     /// - Returns: the control, wearing and reporting that day.
-    @_spi(Host) public func date(_ value: Binding<CalendarDate>) -> Modified {
+    internal func date(_ value: Binding<CalendarDate>) -> Modified {
         value.image == nil
             ? described(.date, value, on: .dateChanged)
             : plain(.date, by: value, mode: .inOut)
@@ -127,10 +127,3 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
     }
 }
 
-extension DatePicker {
-    /// `isOpen` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_spi(Host) public func isOpen(_ state: Binding<Bool>) -> Modified {
-        plain(DatePickerContract.isOpen.token, by: state)
-    }
-}

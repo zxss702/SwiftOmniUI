@@ -80,7 +80,7 @@ public struct TimePicker: VisualElement, TextStyleElement, FontElement, TimePick
     /// - Parameter value: the state shown, and written back into when a time
     ///   is chosen.
     /// - Returns: the control, wearing and reporting that time.
-    @_spi(Host) public func time(_ value: Binding<ClockTime>) -> Modified {
+    internal func time(_ value: Binding<ClockTime>) -> Modified {
         value.image == nil
             ? described(.time, value, on: .timeChanged)
             : plain(.time, by: value, mode: .inOut)

@@ -19,10 +19,3 @@ extension ImageElement {
 
 }
 
-extension ImageElement where Self: VisualElement {
-    /// `aspect` from a state, `$x`: the host sets each new value as it stands,
-    /// and no view is rebuilt for it.
-    @_spi(Host) public func aspect(_ state: Binding<ContentMode>) -> Modified {
-        plain(ImageElementContract.aspect, by: state)
-    }
-}

@@ -90,7 +90,7 @@ public struct ScrollReader: View {
     ///
     /// - Parameter state: the state the offset is carried on.
     /// - Returns: the reader, moving with that state and reporting into it.
-    @_spi(Host) public func scrollOffset(_ state: Binding<Point>) -> ScrollReader {
+    internal func scrollOffset(_ state: Binding<Point>) -> ScrollReader {
         var copy = self
         copy.reports = state
         return copy

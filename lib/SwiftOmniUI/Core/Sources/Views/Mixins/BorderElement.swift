@@ -45,10 +45,3 @@ extension BorderElement {
     }
 }
 
-extension BorderElement where Self: VisualElement {
-    /// `strokeWidth` from a state, `$x`: the host animates the outline to each new width, and no view is
-    /// rebuilt for it.
-    @_spi(Host) public func strokeWidth(_ state: Binding<Double>) -> Modified {
-        journey(BorderElementContract.strokeWidth, by: state)
-    }
-}

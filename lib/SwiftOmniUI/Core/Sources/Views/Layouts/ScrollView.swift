@@ -113,7 +113,7 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollVi
     /// Where the scroller stands, both ways - the host writes the user's
     /// scrolling into the state and a value written there moves the scroller.
     /// Design: docs/design/views/bindings.md#feeds
-    @_spi(Host) public func scrollOffset(_ state: Binding<Point>) -> Self {
+    internal func scrollOffset(_ state: Binding<Point>) -> Self {
         journey(.scrollOffset, by: state)
     }
 
@@ -132,39 +132,3 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollVi
     }
 }
 
-extension ScrollView {
-    /// `horizontalScrollIndicators` from a state, `$x`.
-    @_spi(Host) public func horizontalScrollIndicators(_ state: Binding<ScrollIndicatorVisibility>) -> Modified {
-        plain(.horizontalScrollIndicators, by: state)
-    }
-
-    /// `defaultScrollAnchor` from a state, `$x`.
-    @_spi(Host) public func defaultScrollAnchor(_ state: Binding<UnitPoint>) -> Modified {
-        plain(.defaultScrollAnchor, by: state)
-    }
-
-    /// `isScrollDisabled` from a state, `$x`.
-    @_spi(Host) public func isScrollDisabled(_ state: Binding<Bool>) -> Modified {
-        plain(.isScrollDisabled, by: state)
-    }
-
-    /// `orientation` from a state, `$x`.
-    @_spi(Host) public func orientation(_ state: Binding<Axis>) -> Modified {
-        plain(.orientation, by: state)
-    }
-
-    /// `scrollBounceBehavior` from a state, `$x`.
-    @_spi(Host) public func scrollBounceBehavior(_ state: Binding<ScrollBounceBehavior>) -> Modified {
-        plain(.scrollBounceBehavior, by: state)
-    }
-
-    /// `scrollTargetBehavior` from a state, `$x`.
-    @_spi(Host) public func scrollTargetBehavior(_ state: Binding<ScrollTargetBehavior>) -> Modified {
-        plain(.scrollTargetBehavior, by: state)
-    }
-
-    /// `verticalScrollIndicators` from a state, `$x`.
-    @_spi(Host) public func verticalScrollIndicators(_ state: Binding<ScrollIndicatorVisibility>) -> Modified {
-        plain(.verticalScrollIndicators, by: state)
-    }
-}

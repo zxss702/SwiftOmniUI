@@ -120,18 +120,17 @@ public struct ProgressView: View {
             if labelsHidden {
                 indicator.withControlLabel(separateControlLabelText(label))
             } else {
-                VStack {
+                VStack(spacing: 6) {
                     label
                     indicator
                 }
-                .spacing(6)
             }
         }
     }
 
     @ViewBuilder private var indicator: some View {
         if let progress {
-            ProgressBar().progress(progress)
+            ProgressBar().journey(ProgressBarContract.progress, by: progress)
         } else if let value {
             ProgressBar(value)
         } else {

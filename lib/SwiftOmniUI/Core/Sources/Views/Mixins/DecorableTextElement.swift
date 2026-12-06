@@ -30,11 +30,3 @@ extension DecorableTextElement {
     }
 }
 
-extension DecorableTextElement where Self: VisualElement {
-    /// `textDecorations` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func textDecorations(_ state: Binding<TextDecorations>) -> Modified {
-        plain(DecorableTextElementContract.textDecorations, by: state)
-    }
-
-}

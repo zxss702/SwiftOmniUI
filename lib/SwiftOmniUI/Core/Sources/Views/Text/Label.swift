@@ -82,11 +82,10 @@ public struct Label: View {
     /// style asks: `.iconOnly` hides words beside a picture, never the label.
     public var body: some View {
         let hasIcon = !(icon is EmptyView)
-        return HStack {
+        return HStack(spacing: 6) {
             if style.showsIcon { icon }
             if style.showsTitle || !hasIcon { title }
         }
-        .spacing(6)
     }
 }
 

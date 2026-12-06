@@ -65,32 +65,6 @@ extension View {
 
     // MARK: Pan
 
-    /// Writes how far the view has been dragged across into a state, with no
-    /// view rebuilt as it moves.
-    ///
-    ///     @State private var turn = 0.0
-    ///
-    ///     ColorPicker(.transparent).panX($turn)
-    ///
-    /// The distance `onPanUpdated` reports, for an `.engine(following:)` to
-    /// follow frame by frame. A drag moves the value on from where it stood, so
-    /// a second drag carries on where the first left off.
-    ///
-    /// - Parameter value: the state the distance is written into.
-    @_spi(Host) public func panX(_ value: Binding<Double>) -> ModifiedContent {
-        revised { $0.driveNumber(ViewContract.panXChannel.token, by: value) }
-    }
-
-    /// Writes how far the view has been dragged down into a state, with no view
-    /// rebuilt as it moves; see `panX(_:)`.
-    ///
-    ///     ColorPicker(.transparent).panY($turn)
-    ///
-    /// - Parameter value: the state the distance is written into.
-    @_spi(Host) public func panY(_ value: Binding<Double>) -> ModifiedContent {
-        revised { $0.driveNumber(ViewContract.panYChannel.token, by: value) }
-    }
-
     /// Runs as the view is dragged, from the moment it starts until it is let
     /// go.
     ///

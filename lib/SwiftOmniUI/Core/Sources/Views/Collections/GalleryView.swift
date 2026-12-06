@@ -168,7 +168,7 @@ public struct GalleryView<Items: RandomAccessCollection, Id: Hashable>: View {
     ///
     /// - Parameter binding: where the middle card is written and read.
     /// - Returns: the gallery, keeping its card there.
-    public func position(_ binding: Binding<Int>) -> Self {
+    internal func position(_ binding: Binding<Int>) -> Self {
         var copy = self
         copy.pin = binding
         return copy
@@ -362,7 +362,7 @@ public struct GalleryView<Items: RandomAccessCollection, Id: Hashable>: View {
 
         let cards = run
             .placement($placements)
-            .frame($room)
+            .revised { $0.drive(VisualElementContract.frame.token, on: $room, mode: .in, kind: .feed) }
             // The arithmetic runs again whenever the hand or the room moves.
             .engine(following: $scrolled, $room) { _ in
                 placements = PlacedRun(
@@ -718,7 +718,6 @@ private struct Turning: View {
     
     /// The built content.
     public var body: some View { AnyView(content) }
-
 
     
     private var content: any View {

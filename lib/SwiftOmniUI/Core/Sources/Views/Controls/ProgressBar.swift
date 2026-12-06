@@ -43,14 +43,6 @@ public struct ProgressBar: VisualElement, TintElement, ProgressBarProperties{
 }
 
 extension ProgressBar {
-    /// `progress` from a state, `$x`: the host animates the property to each
-    /// new value, and no view is rebuilt for it.
-    @_spi(Host) public func progress(_ state: Binding<Double>) -> Modified {
-        journey(.progress, by: state)
-    }
-}
-
-extension ProgressBar {
     /// How the control draws - `.linear` keeps the bar; `.circular` asks the
     /// host's wheel, which every platform may or may not have:
     ///

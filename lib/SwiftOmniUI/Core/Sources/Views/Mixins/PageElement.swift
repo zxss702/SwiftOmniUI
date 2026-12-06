@@ -48,12 +48,6 @@ extension PageElement {
         setValue(PageElementContract.badge, value)
     }
 
-    /// `badge` from a state, `$x`: the host writes each new mark, and no view
-    /// is rebuilt for it.
-    public func badge(_ state: Binding<String>) -> Modified {
-        words(PageElementContract.badge, by: state)
-    }
-
 }
 
 extension View {
@@ -121,13 +115,6 @@ extension View {
         setting(PageElementContract.presentationDetents, detents)
     }
 
-    /// `presentationDetents` from a state, `$x`: each new list is written as
-    /// the state renders this view again.
-    @_disfavoredOverload
-    public func presentationDetents(_ state: Binding<[PresentationDetent]>) -> ModifiedContent {
-        setting(PageElementContract.presentationDetents, state.wrappedValue)
-    }
-
     /// Whether the sheet holding this view shows its drag handle:
     ///
     ///     SheetForm()
@@ -136,13 +123,6 @@ extension View {
     /// Written on a presented page's root.
     public func presentationDragIndicator(_ visibility: Visibility) -> ModifiedContent {
         setting(PageElementContract.presentationDragIndicator, visibility)
-    }
-
-    /// `presentationDragIndicator` from a state, `$x`: the host writes each
-    /// new visibility, and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func presentationDragIndicator(_ state: Binding<Visibility>) -> ModifiedContent {
-        revised { $0.drivePlain(PageElementContract.presentationDragIndicator, by: state) }
     }
 
     /// Whether the user may not dismiss the sheet holding this view - its
@@ -155,13 +135,6 @@ extension View {
     /// out, as SwiftUI's no-argument form is.
     public func interactiveDismissDisabled(_ disabled: Bool = true) -> ModifiedContent {
         setting(PageElementContract.interactiveDismissDisabled, disabled)
-    }
-
-    /// `interactiveDismissDisabled` from a state, `$x`: the host writes each
-    /// new answer, and no view is rebuilt for it.
-    @_disfavoredOverload
-    public func interactiveDismissDisabled(_ state: Binding<Bool>) -> ModifiedContent {
-        revised { $0.drivePlain(PageElementContract.interactiveDismissDisabled, by: state) }
     }
 
     /// The title the page holding this view shows, from a `Text` - its words,

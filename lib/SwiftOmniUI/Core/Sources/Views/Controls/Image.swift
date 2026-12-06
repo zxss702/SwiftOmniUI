@@ -102,9 +102,4 @@ extension Image {
         setValue(ImageContract.renderingMode, mode)
     }
 
-    /// `isAnimating` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    @_spi(Host) public func isAnimating(_ state: Binding<Bool>) -> Modified {
-        plain(.isAnimating, by: state)
-    }
 }

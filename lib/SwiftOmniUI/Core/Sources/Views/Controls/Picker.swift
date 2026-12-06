@@ -131,7 +131,7 @@ public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmen
     /// - Parameter binding: the state shown, and written back into as the
     ///   user chooses.
     /// - Returns: the picker, wearing and reporting that choice.
-    @_spi(Host) public func selectedIndex(_ binding: Binding<Int>) -> Self {
+    internal func selectedIndex(_ binding: Binding<Int>) -> Self {
         binding.image == nil
             ? described(.selectedIndex, binding, on: .selectedIndexChanged)
             : plain(.selectedIndex, by: binding, mode: .inOut)

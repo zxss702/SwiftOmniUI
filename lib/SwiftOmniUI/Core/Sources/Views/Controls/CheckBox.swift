@@ -55,7 +55,7 @@ public struct CheckBox: VisualElement, TintElement, CheckBoxProperties{
     /// - Parameter value: the state shown, and written back into as the user
     ///   ticks it.
     /// - Returns: the box, wearing and reporting that value.
-    @_spi(Host) public func isOn(_ value: Binding<Bool>) -> Modified {
+    internal func isOn(_ value: Binding<Bool>) -> Modified {
         value.image == nil
             ? described(CheckBoxContract.isOn.token, value, on: CheckBoxContract.toggled.token)
             : plain(CheckBoxContract.isOn.token, by: value, mode: .inOut)

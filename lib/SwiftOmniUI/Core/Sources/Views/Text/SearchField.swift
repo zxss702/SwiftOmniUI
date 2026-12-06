@@ -60,7 +60,7 @@ public struct SearchField: InputView, TextElement, FontElement, TextAlignmentEle
 
     /// The same two-way text as `SearchField($text)`, written as a modifier.
     /// Design: docs/design/views/bindings.md#two-way-controls
-    @_spi(Host) public func text(_ value: Binding<String>) -> Modified {
+    internal func text(_ value: Binding<String>) -> Modified {
         value.image == nil
             ? described(TextElementContract.text.token, value, on: .textChanged)
             : words(TextElementContract.text.token, by: value, mode: .inOut)

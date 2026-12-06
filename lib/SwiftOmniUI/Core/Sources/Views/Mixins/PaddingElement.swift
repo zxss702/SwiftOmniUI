@@ -24,10 +24,3 @@ extension PaddingElement {
     }
 }
 
-extension PaddingElement where Self: VisualElement {
-    /// `padding` from a state, `$x`: the host animates the property to each new
-    /// value, and no view is rebuilt for it.
-    @_spi(Host) public func contentPadding(_ state: Binding<EdgeInsets>) -> Modified {
-        journey(PaddingElementContract.contentPadding, by: state)
-    }
-}

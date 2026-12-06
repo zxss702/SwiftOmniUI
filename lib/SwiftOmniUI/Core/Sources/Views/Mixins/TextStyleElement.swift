@@ -53,30 +53,3 @@ extension TextStyleElement {
     public func tracking(_ value: Double) -> Modified { characterSpacing(value) }
 }
 
-extension TextStyleElement where Self: VisualElement {
-    /// `kerning` from a state, `$x`: the host animates the property to each
-    /// new value, and no view is rebuilt for it.
-    public func kerning(_ state: Binding<Double>) -> Modified { characterSpacing(state) }
-
-    /// `tracking` from a state, `$x`: the host animates the property to each
-    /// new value, and no view is rebuilt for it.
-    public func tracking(_ state: Binding<Double>) -> Modified { characterSpacing(state) }
-
-    /// `characterSpacing` from a state, `$x`: the host animates the property to
-    /// each new value, and no view is rebuilt for it.
-    @_spi(Host) public func characterSpacing(_ state: Binding<Double>) -> Modified {
-        journey(TextStyleElementContract.characterSpacing, by: state)
-    }
-
-    /// `foregroundStyle` from a state, `$x`: the host animates the property to each
-    /// new value, and no view is rebuilt for it.
-    public func foregroundStyle(_ state: Binding<Color>) -> Modified {
-        journey(TextStyleElementContract.foregroundStyle, by: state)
-    }
-
-    /// `foregroundColor` from a state, `$x` - `foregroundStyle`'s by its older
-    /// name.
-    public func foregroundColor(_ state: Binding<Color>) -> Modified {
-        foregroundStyle(state)
-    }
-}

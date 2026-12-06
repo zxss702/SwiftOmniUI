@@ -72,7 +72,7 @@ public struct RadioButton: VisualElement, TextElement, FontElement, PaddingEleme
     /// - Parameter binding: the state shown, and written back into as the
     ///   user picks or clears it.
     /// - Returns: the button, wearing and reporting that value.
-    @_spi(Host) public func isOn(_ binding: Binding<Bool>) -> Self {
+    internal func isOn(_ binding: Binding<Bool>) -> Self {
         binding.image == nil
             ? described(RadioButtonContract.isOn.token, binding, on: RadioButtonContract.toggled.token)
             : plain(RadioButtonContract.isOn.token, by: binding, mode: .inOut)
@@ -88,10 +88,3 @@ public struct RadioButton: VisualElement, TextElement, FontElement, PaddingEleme
     }
 }
 
-extension RadioButton {
-    /// `textCase` from a state, `$x`: the host sets each new value as it
-    /// stands, and no view is rebuilt for it.
-    public func textCase(_ state: Binding<TextCase>) -> Modified {
-        plain(.textCase, by: state)
-    }
-}

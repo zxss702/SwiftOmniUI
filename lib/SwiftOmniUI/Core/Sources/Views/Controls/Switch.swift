@@ -55,7 +55,7 @@ public struct Switch: VisualElement, TintElement, SwitchProperties{
     /// - Parameter value: the state shown, and written back into as the user
     ///   flips it.
     /// - Returns: the switch, wearing and reporting that value.
-    @_spi(Host) public func isOn(_ value: Binding<Bool>) -> Modified {
+    internal func isOn(_ value: Binding<Bool>) -> Modified {
         value.image == nil
             ? described(SwitchContract.isOn.token, value, on: SwitchContract.toggled.token)
             : plain(SwitchContract.isOn.token, by: value, mode: .inOut)
