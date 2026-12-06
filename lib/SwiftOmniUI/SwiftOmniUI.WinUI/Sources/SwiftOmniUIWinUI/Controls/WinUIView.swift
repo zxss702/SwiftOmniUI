@@ -125,6 +125,14 @@ class WinUIView {
         if !layoutOnly { flattenedOriginInHost = Point(x: 0, y: 0) }
         discardMeasurementResults()
         layoutOnlyChanged()
+        if layoutOnly {
+            if hasNativeHandle && !writtenNativeHearing.isEmpty {
+                writtenNativeHearing = []
+                swiftomniui_winui_hear(handle, number, 0)
+            }
+        } else {
+            syncNativeHearing()
+        }
         previousHost?.invalidateDisplayList()
         nearestNativeHost?.invalidateDisplayList()
         placingLayout?.holdChildren()
@@ -690,6 +698,8 @@ class WinUIView {
     func setEnabled(_ enabled: Bool) {
         guard enabled != self.enabled else { return }
         self.enabled = enabled
+        if !enabled, isLayoutOnly, self is WinUILayoutView { setLayoutOnly(false) }
+        guard !isLayoutOnly || hasNativeHandle else { return }
         swiftomniui_winui_set_enabled(handle, enabled)
         updateHitTesting()
         setOpacity(opacity)
@@ -1068,6 +1078,14 @@ class WinUIView {
             }
             commitAllocationGeometry(in: place)
             if isLayoutOnly {
+                if !hearing.isEmpty, !ignoresInput, isShown {
+                    WinUILayoutView.activeHitTargets?.append(
+                        WinUILayoutView.FlattenedHitTarget(
+                            view: self,
+                            rect: Rect(x: flattenedOriginInHost.x, y: flattenedOriginInHost.y,
+                                       width: room.width, height: room.height),
+                            hearing: hearing))
+                }
                 if let layout = self as? WinUILayoutView {
                     layout.arrangeFlattened(in: Rect(x: 0, y: 0, width: room.width, height: room.height))
                 } else if drawsIntoHostDisplayList, WinUILayoutView.activeDisplayList != nil {
@@ -1463,6 +1481,22 @@ class WinUIView {
         return .eachAxis(x: distance[0], y: distance[1])
     }()
 
+    private var writtenNativeHearing: Hearing = []
+
+    /// The hearing bits that must be registered on this view's native WinUI handle.
+    /// Host panels (`WinUILayoutView`) union in the pointer/tap bits needed by
+    /// flattened (`isLayoutOnly`) interactive descendants.
+    var effectiveNativeHearing: Hearing { hearing }
+
+    /// Synchronizes `effectiveNativeHearing` to the native WinUI handle if materialized.
+    func syncNativeHearing() {
+        guard !isLayoutOnly || hasNativeHandle else { return }
+        let target = isLayoutOnly ? Hearing([]) : effectiveNativeHearing
+        guard target != writtenNativeHearing else { return }
+        writtenNativeHearing = target
+        swiftomniui_winui_hear(handle, number, target.rawValue)
+    }
+
     /// Listens for what `hearing` names, `heard` hearing it; the relay is told only a change, in its bits, which
     /// are `Hearing`'s.
     /// Design: docs/design/platforms/winui/input.md
@@ -1471,7 +1505,11 @@ class WinUIView {
         guard hearing != self.hearing else { return }
 
         self.hearing = hearing
-        swiftomniui_winui_hear(handle, number, hearing.rawValue)
+        if isLayoutOnly && !hasNativeHandle {
+            nearestNativeHost?.invalidateArrange()
+            return
+        }
+        syncNativeHearing()
     }
 
     /// What the relay says the view heard.

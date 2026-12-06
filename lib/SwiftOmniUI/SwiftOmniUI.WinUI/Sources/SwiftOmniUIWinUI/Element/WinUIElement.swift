@@ -302,11 +302,12 @@ final class WinUIElement: NativeElement {
             label.setLayoutOnly(!hasCustomTextBoundary
                                 && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
         } else if let layout = view as? WinUILayoutView,
-                  layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView {
-            // Pure arithmetic containers with no own drawing, clipping, group
-            // visual effects, input, or geometry-reading stay detached from
-            // XAML; their real native descendants attach directly to the
-            // nearest native host panel at accumulated coordinates.
+                  layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
+                  || layout is WinUIPlainButtonView {
+            // Pure arithmetic containers and plain GPU buttons with no own
+            // drawing, clipping, group visual effects, or unroutable input stay
+            // detached from XAML; their display items and pointer/tap hit rects
+            // are hosted by the nearest native host panel.
             let followsScroll = element.value(GridContract.scrollHeader.token) != nil
                 || element.value(GridContract.scrollRuler.token) != nil
                 || element.value(GridContract.scrollBootstrap.token) != nil
@@ -457,13 +458,15 @@ final class WinUIElement: NativeElement {
         guard layout.boxView == nil, !layout.box.clips, !layout.hasPathClip,
               layout.isShown, layout.hasIdentityDrawing else { return false }
         if let zstack = layout as? WinUIZStackView, zstack.placement != nil { return false }
-        guard element.events.isEmpty,
+        if let button = layout as? WinUIPlainButtonView, !button.enabled { return false }
+        guard !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               !hadContextMenu, !contextMenuChanged,
               !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               !subtreeBlocksFlattening,
               !element.isDeparting,
-              !element.readsOwnFrame, !element.isGeometryReader, !element.isSafeAreaBoundary,
+              element.driven[.frame] == nil,
+              !element.isSafeAreaBoundary,
               element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
               element.value(.hint) == nil, element.value(.pointerStyle) == nil, element.value(.shadow) == nil,
               element.value(.matchedGeometry) == nil,
@@ -471,6 +474,41 @@ final class WinUIElement: NativeElement {
               !layout.items.contains(where: \.departing),
               MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else { return false }
         if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
+        return true
+    }
+
+    /// Whether a plain/borderless GPU button can be created directly in zero-COM
+    /// flattened mode (`WinUIPlainButtonView(flattened: true)`), routing taps and
+    /// pointer events through its enclosing native host panel.
+    func canCreateZeroComPlainButton() -> Bool {
+        guard let parentLayout = flatteningParentLayout,
+              parentLayout.canHostFlattenedChildren,
+              parentLayout.canHostDisplayList else { return false }
+        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
+        guard element.value(.isEnabled)?.bool != false,
+              element.value(.clipsContent)?.bool != true,
+              element.value(.isVisible)?.bool != false,
+              element.value(.opacity) == nil,
+              element.value(.blur) == nil,
+              element.value(.shadow) == nil,
+              element.value(.hint) == nil,
+              element.value(.pointerStyle) == nil,
+              element.value(.allowDrop)?.bool != true,
+              element.value(.selectionActive)?.bool != true,
+              element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
+              element.value(.matchedGeometry) == nil,
+              !element.isDeparting,
+              !hasUnroutableNativeEvents,
+              element.handler(.isFocusedChanged) == nil,
+              element.driven[.frame] == nil,
+              !element.isSafeAreaBoundary,
+              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
+              element.driven[.opacity] == nil,
+              element.driven[.blur] == nil,
+              MountedElement.transformProperties.allSatisfy({ element.value($0) == nil }),
+              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
+            return false
+        }
         return true
     }
 
@@ -496,9 +534,10 @@ final class WinUIElement: NativeElement {
               element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
               element.value(.matchedGeometry) == nil,
               !element.isDeparting,
-              element.events.isEmpty,
+              !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
-              !element.readsOwnFrame, !element.isGeometryReader, !element.isSafeAreaBoundary,
+              element.driven[.frame] == nil,
+              !element.isSafeAreaBoundary,
               element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
               element.driven[.opacity] == nil,
               element.driven[.blur] == nil,
@@ -521,8 +560,24 @@ final class WinUIElement: NativeElement {
         .textLayoutChanged,
     ]
 
-    private var hasNativeEvents: Bool {
-        element.events.keys.contains { !Self.passiveGeometryEvents.contains($0) }
+    /// Simple pointer and tap events that can be hit-tested and routed by the
+    /// enclosing native host panel (`WinUILayoutView`) without allocating a COM control.
+    private static let hostRoutableInputEvents: Set<Event> = [
+        .pointerEntered,
+        .pointerExited,
+        .pointerMoved,
+        .pointerPressed,
+        .pointerReleased,
+        .tapGesture,
+        .clicked,
+        .pressed,
+        .released,
+    ]
+
+    private var hasUnroutableNativeEvents: Bool {
+        element.events.keys.contains {
+            !Self.passiveGeometryEvents.contains($0) && !Self.hostRoutableInputEvents.contains($0)
+        }
     }
 
     private var hasLayoutChildren: Bool {
@@ -560,7 +615,7 @@ final class WinUIElement: NativeElement {
         guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
         guard !element.isDeparting,
               element.value(.matchedGeometry) == nil,
-              !hasNativeEvents,
+              !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               !hasLayoutChildren,
               element.value(.hint) == nil,
@@ -616,7 +671,7 @@ final class WinUIElement: NativeElement {
               view.hasDisplayListCompatibleEffects,
               !element.isDeparting,
               element.value(.matchedGeometry) == nil,
-              !hasNativeEvents,
+              !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               !hadContextMenu, !contextMenuChanged,
               !hasLayoutChildren,

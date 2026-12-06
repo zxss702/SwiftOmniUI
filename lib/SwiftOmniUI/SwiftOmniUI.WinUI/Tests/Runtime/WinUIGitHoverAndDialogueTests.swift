@@ -78,8 +78,16 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             XCTAssertFalse(capsule.drawsInk)
             XCTAssertEqual(zstack.readNative("panelHasDisplayBackground"), "0",
                            "Unhovered Capsule must clear its DisplayLayer background immediately")
-            XCTAssertEqual(button.readNative("panelHasBackground"), "1",
-                           "Outer plain button must still have its hit-test background after hover exit")
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            if button.isLayoutOnly {
+                XCTAssertTrue(lazy.flattenedHitTargets.contains { $0.view === button },
+                              "Flattened unhovered button must remain hit-testable via its host panel")
+                XCTAssertEqual(lazy.readNative("panelHasBackground"), "1",
+                               "Host panel must hold a hit-test background for flattened interactive rows")
+            } else {
+                XCTAssertEqual(button.readNative("panelHasBackground"), "1",
+                               "Outer plain button must still have its hit-test background after hover exit")
+            }
         }
     }
 
@@ -282,6 +290,126 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             host.settle { host.views(WinUIPopoverView.self).contains { $0.showsCard } }
             XCTAssertTrue(host.views(WinUIPopoverView.self).contains { $0.showsCard },
                           "Opening a popover on a flattened zero-COM anchor must show its Flyout")
+        }
+    }
+
+    func testAgentDialogueRowsFlattenToZeroComWithWorkingButtonsHoverAndPopover() throws {
+        try onUIThread {
+            var copyClicks = 0
+            var hoverHistory: [Bool] = []
+            let popoverOpen = State(wrappedValue: false)
+            let closed = State(wrappedValue: false)
+            let host = WinUIRenderer.running(room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(0..<40, id: \.self) { index in
+                            if index % 2 == 0 {
+                                // User bubble with GeometryReader background + selectable rich text + plain copy button
+                                VStack(alignment: .trailing, spacing: 4) {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        (Text("User ").bold() + Text("message #\(index)"))
+                                            .backgroundPreferenceValue(Text.LayoutKey.self) { _ in
+                                                Color.clear.anchorPreference(key: DiffAnchorKey.self, value: .bounds) { [$0] }
+                                            }
+                                    }
+                                    .padding(.all, 12)
+                                    .background {
+                                        GeometryReader { geo in
+                                            RoundedRectangle(cornerRadius: 12)
+                                                .fill(Color.blue.opacity(0.1))
+                                                .frame(width: geo.size.width, height: geo.size.height)
+                                        }
+                                    }
+                                    HStack(spacing: 6) {
+                                        Button {
+                                            copyClicks += 1
+                                        } label: {
+                                            Text("Copy")
+                                        }
+                                        .buttonStyle(.plain)
+                                        .onHover { isHover in
+                                            if index == 0 { hoverHistory.append(isHover) }
+                                        }
+                                        Text("12:00")
+                                            .font(.footnote)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                            } else {
+                                // Assistant message with selectable rich text + plain button + closed popover
+                                VStack(alignment: .leading, spacing: 4) {
+                                    (Text("Assistant ").foregroundColor(.purple) + Text("reply #\(index)"))
+                                        .backgroundPreferenceValue(Text.LayoutKey.self) { _ in
+                                            Color.clear.anchorPreference(key: DiffAnchorKey.self, value: .bounds) { [$0] }
+                                        }
+                                    HStack(spacing: 6) {
+                                        Text("12:01")
+                                            .font(.footnote)
+                                        Button {
+                                            if index == 1 { popoverOpen.wrappedValue = true }
+                                        } label: {
+                                            Text("Usage")
+                                        }
+                                        .buttonStyle(.plain)
+                                        .popover(isPresented: index == 1 ? popoverOpen.projectedValue : closed.projectedValue) {
+                                            Text("Token usage")
+                                                .padding(.all, 8)
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            for _ in 0..<12 { host.step() }
+
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            XCTAssertGreaterThan(lazy.mounted.count, 5)
+            var nativeChildren: [String] = []
+            @MainActor func walk(_ view: WinUIView) {
+                if !view.isLayoutOnly || view.hasNativeHandle {
+                    nativeChildren.append("\(type(of: view)) isLayoutOnly=\(view.isLayoutOnly) hasNative=\(view.hasNativeHandle) type=\(String(describing: view.sourceElement?.type))")
+                }
+                if let layout = view as? WinUILayoutView {
+                    for item in layout.items { walk(item.view) }
+                }
+            }
+            for item in lazy.mounted.values { walk(item.view) }
+            XCTAssertTrue(nativeChildren.isEmpty, "AgentDialogueView rows must create ZERO COM views:\n" + nativeChildren.joined(separator: "\n"))
+
+            // Verify flattened button hover & click work through host-level routing.
+            // Sort by vertical position so index 0 (Copy) is first and index 1 (Usage) is second.
+            let buttonTargets = lazy.flattenedHitTargets
+                .filter { ($0.view as? WinUIPlainButtonView) != nil && $0.hearing.contains(.taps) }
+                .sorted { $0.rect.y < $1.rect.y }
+            let copyTarget = try XCTUnwrap(buttonTargets.first)
+            let center = Point(copyTarget.rect.x + copyTarget.rect.width * 0.5,
+                               copyTarget.rect.y + copyTarget.rect.height * 0.5)
+            lazy.heard(.pointer(.pointerEntered, center))
+            lazy.heard(.pointer(.pointerPressed, center))
+            lazy.heard(.pointer(.pointerReleased, center))
+            lazy.heard(.tap(run: 1))
+            lazy.heard(.pointer(.pointerExited, Point(-10, -10)))
+            host.runtime.pump.turn()
+            XCTAssertEqual(copyClicks, 1, "Zero-COM flattened plain Button must fire action via host hit-testing")
+            XCTAssertEqual(hoverHistory, [true, false], "Zero-COM flattened onHover must deliver enter and exit via host hit-testing")
+
+            // Verify clicking the flattened Usage button (index 1) opens its popover
+            let usageTarget = try XCTUnwrap(buttonTargets.dropFirst().first)
+            let usageCenter = Point(usageTarget.rect.x + usageTarget.rect.width * 0.5,
+                                    usageTarget.rect.y + usageTarget.rect.height * 0.5)
+            lazy.heard(.pointer(.pointerPressed, usageCenter))
+            lazy.heard(.pointer(.pointerReleased, usageCenter))
+            lazy.heard(.tap(run: 1))
+            host.runtime.pump.turn()
+            host.settle { host.views(WinUIPopoverView.self).contains { $0.showsCard } }
+            XCTAssertTrue(host.views(WinUIPopoverView.self).contains { $0.showsCard },
+                          "Clicking a zero-COM flattened Button with .popover must open its Flyout")
         }
     }
 }

@@ -16,6 +16,14 @@ final class WinUIPlainButtonView: WinUISingleChildView {
     var onPressed: (() -> Void)?
     var onReleased: (() -> Void)?
 
+    override init() {
+        super.init()
+    }
+
+    override init(flattened: Bool) {
+        super.init(flattened: flattened)
+    }
+
     override var controlStateOpacity: Double { enabled ? 1 : 0.5 }
     override var allowsHearingOnRecycle: Bool { true }
 
