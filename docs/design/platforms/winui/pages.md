@@ -176,19 +176,18 @@ A navigation stack shows its top page across its whole frame; the pages below
 are kept by their elements and held by no view, so each keeps what it showed
 for when the user comes back to it. Its bar is the window's chrome.
 
-The layout panel hosts the retained pages in a clipped native `Frame`. Each
-navigation change supplies a `SlideNavigationTransitionInfo`, from the right
-when pushing and from the left when going back. The frame's
-`ContentTransitions` owns the page transition, so every destination, including
-diff pages, uses the same path. Initial presentation and reduced-motion
-navigation use a suppressed transition.
+The layout panel hosts pages in a clipped native `Grid`. One XAML storyboard
+slides the incoming and outgoing page hosts together: a push enters from the
+right and exits left, while a pop reverses both directions (mirrored for RTL).
+The hosts own these transforms independently of authored page transforms.
+Initial presentation and reduced-motion navigation replace the page without a slide.
 
 The toolbar updates when the navigation frame accepts the new page. Its native
 title and subtitle update without sliding, in columns the system can use to drag
 the window. Added and removed commands fade, and retained commands keep their
 native controls.
 
-The Frame's clipped viewport extends vertically by inherited unsafe
+The navigation's clipped viewport extends vertically by inherited unsafe
 outsets so scrolling content can draw beneath the window chrome. Its
 rectangular clips change with the allocation. Native XAML layout owns the
 page allocation and Swift applies the inherited safe area once. The
@@ -198,9 +197,13 @@ extended frame once. Multi-child layout containers forward outsets to children
 touching an edge; ordinary leaves and explicitly clipped subtrees do not gain
 an outside viewport. Initial/terminal document padding still reserves each bar.
 
-Swift's path owns the navigation history. The Frame keeps its current Page
-while the destination enters, then releases the old Page after the native
-transition. Each native Page supplies its page's proposal and placement. The page
+Swift's path owns the navigation history. The viewport retains both native
+subtrees until its storyboard completes. Removed pages register a native
+departure with the shared mounted tree, keeping their display lists and children
+alive until that completion releases them. Completion is dispatched outside
+XAML layout, and presentation identities keep an interrupted transition from
+releasing a revived page. Pages still in the path only leave the native viewport;
+they remain mounted. Each native page host supplies proposal and placement. The page
 has a `nativeLayoutOwner`,
 so its native measurement reports its real size instead of zero. The outer
 panel queries intrinsic size but does not arrange that same page a second

@@ -120,4 +120,72 @@ final class WinUICustomLayoutTests: XCTestCase {
             XCTAssertEqual(layout.placementsDuringArrange, 0)
         }
     }
+
+    /// Regression: mounting 300 plain buttons with GPU DisplayLayer labels in a
+    /// single custom flow layout must complete Arrange without triggering a
+    /// WinUI LayoutCycleException from mutating Panel.Background in ArrangeOverride.
+    func testManyDisplayLayerButtonsInCustomFlowLayoutSettleWithoutLayoutCycle() {
+        onUIThread {
+            struct FlowLayout: Layout {
+                func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> Size {
+                    measure(width: proposal.width ?? .infinity, subviews: subviews).size
+                }
+                func placeSubviews(in bounds: Rect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+                    let result = measure(width: bounds.width, subviews: subviews)
+                    for (index, frame) in result.frames.enumerated() {
+                        subviews[index].place(
+                            at: Point(x: bounds.x + frame.x, y: bounds.y + frame.y),
+                            anchor: .topLeading,
+                            proposal: ProposedViewSize(width: frame.width, height: frame.height))
+                    }
+                }
+                private func measure(width: Double, subviews: Subviews) -> (size: Size, frames: [Rect]) {
+                    var frames: [Rect] = []
+                    var x = 0.0, y = 0.0, lineHeight = 0.0, maxX = 0.0
+                    let available = width.isFinite ? max(width, 1) : .infinity
+                    for subview in subviews {
+                        let child = subview.sizeThatFits(.unspecified)
+                        if x > 0, x + child.width > available {
+                            y += lineHeight + 8; x = 0; lineHeight = 0
+                        }
+                        frames.append(Rect(x: x, y: y, width: child.width, height: child.height))
+                        x += child.width + 4
+                        lineHeight = max(lineHeight, child.height)
+                        maxX = max(maxX, x)
+                    }
+                    return (Size(width: maxX, height: y + lineHeight), frames)
+                }
+            }
+
+            let count = 300
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 800, height: 600)) {
+                ScrollView {
+                    FlowLayout() {
+                        ForEach(0..<count, id: \.self) { index in
+                            Button(action: {}) {
+                                HStack(spacing: 4) {
+                                    Image("test_wide.svg")
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 16, height: 16)
+                                    Text("File\(index).swift")
+                                    Text("+\(index)")
+                                }
+                                .padding(.horizontal, 4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            host.settle {
+                let buttons = host.views(WinUIPlainButtonView.self)
+                return buttons.count == count && (buttons.last?.laidOutFrame.width ?? 0) > 0
+            }
+            let buttons = host.views(WinUIPlainButtonView.self)
+            XCTAssertEqual(buttons.count, count)
+            XCTAssertGreaterThan(buttons.last?.laidOutFrame.width ?? 0, 0)
+            XCTAssertGreaterThan(buttons.last?.laidOutFrame.height ?? 0, 0)
+        }
+    }
 }
