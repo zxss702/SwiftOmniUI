@@ -512,11 +512,11 @@ bool swiftomniui_winui_animations_enabled(void);
 int32_t swiftomniui_winui_text(SwiftOmniUIObjectRef element, char *utf8, int32_t capacity);
 
 SwiftOmniUIObjectRef swiftomniui_winui_panel_make(int64_t view);
-/// A layout panel whose native Frame owns Page transitions; Swift owns the path.
+/// A clipped two-page navigation viewport; Swift owns the path.
 SwiftOmniUIObjectRef swiftomniui_winui_navigation_make(int64_t view);
 int32_t swiftomniui_winui_navigation_set(
     SwiftOmniUIObjectRef panel, SwiftOmniUIObjectRef background, SwiftOmniUIObjectRef content,
-    bool animated, bool back
+    bool animated, bool back, int64_t page, void (*finished)(int64_t view, int64_t page)
 );
 void swiftomniui_winui_navigation_clear(SwiftOmniUIObjectRef panel);
 /// Extend the vertical clip into inherited unsafe chrome strips, keeping the column's horizontal clip.

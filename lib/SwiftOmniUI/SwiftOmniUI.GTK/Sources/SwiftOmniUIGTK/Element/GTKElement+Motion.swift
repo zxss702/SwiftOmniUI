@@ -37,6 +37,22 @@ extension GTKElement {
         view?.placedFrame
     }
 
+    /// A page leaving a navigation stack rides the platform's own slide: where this element stands on a
+    /// `AdwNavigationView` page, that view holds the landing until the slide hides it. Registration runs
+    /// nothing - the arrangement after this patch starts the slide.
+    func beginNativeDeparture(_ finished: @escaping () -> Void) -> Bool {
+        guard element.type == .page, let view,
+              let navigation = element.parent?.gtk.view as? GTKNavigationView
+        else { return false }
+        return navigation.beginDeparture(of: view, finished: finished)
+    }
+
+    /// A page's departure rode back: the navigation view lets go of the held landing.
+    func cancelNativeDeparture() {
+        guard element.type == .page, let view else { return }
+        (element.parent?.gtk.view as? GTKNavigationView)?.cancelDeparture(of: view)
+    }
+
     /// Crosses a change of visibility by the host layer's rule; as a fade out ends, the layout closes over it.
     func crossVisibility() {
         guard let view else { return }

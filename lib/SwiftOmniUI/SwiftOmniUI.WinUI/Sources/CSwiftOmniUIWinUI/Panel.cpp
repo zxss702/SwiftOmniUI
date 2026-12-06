@@ -6,6 +6,7 @@
 // Design: docs/design/platforms/winui/layout.md#a-layout-is-a-panel
 
 #include "Relay.h"
+#include <winrt/Microsoft.UI.Dispatching.h>
 #include "DisplayLayer.h"
 #include "AcrylicSurface.h"
 
@@ -544,7 +545,17 @@ namespace {
             inArrange = false;
             if (displayLayer) {
                 IInspectable self = *this;
-                displayLayer->arrange(self.as<controls::Panel>(), final.Width, final.Height);
+                auto held = self.as<controls::Panel>();
+                if (displayLayer->isEmpty() && !displayLayer->tileElement()) {
+                    // Clear non-tiled DisplayLayers synchronously and restore the
+                    // panel's transparent hit-test background (e.g. WinUIPlainButtonView
+                    // with .onHover) so hover/exit never loses its hit area or lags a frame.
+                    displayLayer->clear(held);
+                    displayLayer.reset();
+                    holdHitArea(held, view);
+                } else {
+                    displayLayer->arrange(held, final.Width, final.Height);
+                }
             }
             if (navigationViewport) {
                 auto bounds = Rect(0, -navigationTop, final.Width, final.Height + navigationTop + navigationBottom);
@@ -572,6 +583,18 @@ namespace {
         // return null. Track live Pages weakly so re-hosting a retained element
         // always releases its previous Page cleanly before Page::Content(next).
         std::vector<winrt::weak_ref<controls::Page>> hostedPages;
+        int64_t navigationPageID = 0;
+        void (*navigationFinished)(int64_t, int64_t) = nullptr;
+
+        void completeOutgoingDeparture(int64_t outgoingID) {
+            auto finished = navigationFinished;
+            auto number = view;
+            if (!finished || outgoingID == 0 || !navigationViewport) return;
+            // Reconciliation must run outside the native layout pass.
+            navigationViewport.DispatcherQueue().TryEnqueue([finished, number, outgoingID] {
+                finished(number, outgoingID);
+            });
+        }
 
         /// Whether assistive technology meets none of what stands in the panel.
         bool childrenHidden = false;
@@ -702,37 +725,57 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_navigation_make(int64_t view) 
 
 extern "C" int32_t swiftomniui_winui_navigation_set(
     SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef background, SwiftOmniUIObjectRef content,
-    bool animated, bool back
+    bool animated, bool back, int64_t pageID, void (*finished)(int64_t, int64_t)
 ) {
     try {
         auto held = as<controls::Panel>(handle);
         auto owner = panel(held);
         auto frame = owner->navigation;
         if (!frame) return 0;
+        owner->navigationFinished = finished;
         std::vector<xaml::UIElement> children;
         if (background) children.push_back(as<xaml::UIElement>(background));
         children.push_back(owner->navigationViewport);
         removeUnused(held.Children(), children);
         insertInOrder(held.Children(), children);
         auto next = content ? as<xaml::UIElement>(content) : xaml::UIElement{nullptr};
-        if (next == owner->navigationContent) return 0;
-        // A drawing presenter can already have replaced the Page's child.
-        // Refresh the handle without starting another native navigation.
-        if (auto page = frame.Content().try_as<controls::Page>(); page && page.Content() == next) {
-            owner->navigationContent = next;
-            return 0;
+        if (pageID == owner->navigationPageID && owner->navigationContent) {
+            if (auto page = frame.Content().try_as<controls::Page>()) {
+                // Drawing presenters may replace a page's native root without changing its identity.
+                if (next != owner->navigationContent) {
+                    page.Content(nullptr);
+                    if (next) {
+                        detachFromAnyParent(next);
+                        page.Content(next);
+                    }
+                    owner->navigationContent = next;
+                }
+                return 0;
+            }
         }
+        auto outgoingPage = frame.Content().try_as<controls::Page>();
+        auto outgoingID = owner->navigationPageID;
         if (!next) {
             frame.Content(nullptr);
             owner->navigationContent = nullptr;
+            owner->navigationPageID = pageID;
+            if (outgoingPage) outgoingPage.Content(nullptr);
+            owner->completeOutgoingDeparture(outgoingID);
             acrylicStructureChanged(held);
             return 0;
+        }
+        // Release `next` from any previous Page before navigating so reviving a
+        // page mid-transition never collides with its previous Page::Content.
+        for (auto const &weakPage : owner->hostedPages) {
+            if (auto oldPage = weakPage.get(); oldPage && oldPage.Content() == next) {
+                oldPage.Content(nullptr);
+            }
         }
         detachFromAnyParent(next);
         using namespace xaml::Media::Animation;
         NavigationTransitionInfo transition{nullptr};
         const bool useAnimation = animated && swiftomniui_winui_animations_enabled()
-            && frame.Content() != nullptr && frame.IsLoaded();
+            && outgoingPage != nullptr && frame.IsLoaded();
         if (useAnimation) {
             SlideNavigationTransitionInfo slide;
             slide.Effect(back ? SlideNavigationTransitionEffect::FromLeft : SlideNavigationTransitionEffect::FromRight);
@@ -740,8 +783,35 @@ extern "C" int32_t swiftomniui_winui_navigation_set(
         } else {
             transition = SuppressNavigationTransitionInfo();
         }
-        if (!frame.Navigate(winrt::xaml_typename<controls::Page>(), next, transition)) return 0;
+        auto departureDone = std::make_shared<bool>(false);
+        if (useAnimation && outgoingPage && outgoingID != 0) {
+            auto weakHeld = winrt::make_weak(held);
+            auto weakOutgoing = winrt::make_weak(outgoingPage);
+            outgoingPage.Unloaded(guarded("finishing a navigation departure",
+                [weakHeld, weakOutgoing, outgoingID, departureDone](IInspectable const &, xaml::RoutedEventArgs const &) {
+                    if (*departureDone) return;
+                    *departureDone = true;
+                    auto held = weakHeld.get();
+                    if (!held) return;
+                    auto owner = panel(held);
+                    if (auto page = weakOutgoing.get(); page && page.Content() != owner->navigationContent) {
+                        page.Content(nullptr);
+                    }
+                    owner->completeOutgoingDeparture(outgoingID);
+                    acrylicStructureChanged(held);
+                }));
+        }
+        if (!frame.Navigate(winrt::xaml_typename<controls::Page>(), next, transition)) {
+            *departureDone = true;
+            return 0;
+        }
         owner->navigationContent = next;
+        owner->navigationPageID = pageID;
+        if (!useAnimation && outgoingPage && outgoingID != 0) {
+            *departureDone = true;
+            if (outgoingPage.Content() != next) outgoingPage.Content(nullptr);
+            owner->completeOutgoingDeparture(outgoingID);
+        }
         acrylicStructureChanged(held);
         return useAnimation ? (back ? -1 : 1) : 0;
     } catch (...) {
@@ -754,12 +824,14 @@ extern "C" void swiftomniui_winui_navigation_clear(SwiftOmniUIObjectRef handle) 
     try {
         auto owner = panel(as<xaml::UIElement>(handle));
         auto held = as<controls::Panel>(handle);
+        owner->navigationFinished = nullptr;
         for (auto const &weakPage : owner->hostedPages) {
             if (auto oldPage = weakPage.get()) oldPage.Content(nullptr);
         }
         owner->hostedPages.clear();
         if (owner->navigation) owner->navigation.Content(nullptr);
         owner->navigationContent = nullptr;
+        owner->navigationPageID = 0;
         owner->navigation = nullptr;
         owner->navigationViewport = nullptr;
         owner->navigationClip = nullptr;
@@ -874,9 +946,13 @@ extern "C" void swiftomniui_winui_panel_set_display_list(
         auto owner = panel(held);
         if (intCount <= 0) {
             if (owner->displayLayer) {
-                owner->displayLayer->clear(held);
-                owner->displayLayer.reset();
-                holdHitArea(held, owner->view);
+                if (owner->inArrange) {
+                    owner->displayLayer->setCommands({}, held, true);
+                } else {
+                    owner->displayLayer->clear(held);
+                    owner->displayLayer.reset();
+                    holdHitArea(held, owner->view);
+                }
             }
             return;
         }
@@ -908,9 +984,13 @@ extern "C" void swiftomniui_winui_panel_set_viewport_display_list(
         auto owner = panel(held);
         if (intCount <= 0 || tileWidth <= 0 || tileHeight <= 0) {
             if (owner->displayLayer) {
-                owner->displayLayer->clear(held);
-                owner->displayLayer.reset();
-                holdHitArea(held, owner->view);
+                if (owner->inArrange) {
+                    owner->displayLayer->setCommands({}, held, true);
+                } else {
+                    owner->displayLayer->clear(held);
+                    owner->displayLayer.reset();
+                    holdHitArea(held, owner->view);
+                }
             }
             return;
         }
@@ -939,9 +1019,13 @@ extern "C" void swiftomniui_winui_panel_clear_display_list(SwiftOmniUIObjectRef 
         auto held = as<controls::Panel>(handle);
         auto owner = panel(held);
         if (owner->displayLayer) {
-            owner->displayLayer->clear(held);
-            owner->displayLayer.reset();
-            holdHitArea(held, owner->view);
+            if (owner->inArrange) {
+                owner->displayLayer->setCommands({}, held, true);
+            } else {
+                owner->displayLayer->clear(held);
+                owner->displayLayer.reset();
+                holdHitArea(held, owner->view);
+            }
         }
     } catch (...) {
         report("clearing a panel's GPU display list");

@@ -65,7 +65,6 @@ final class WinUIElement: NativeElement {
     private var cachedLayoutValues: LayoutValues?
     private var hasAppliedProperties = false
     private var hasLeftTree = false
-    private var isDepartingNavigationPage = false
     private(set) var layoutInputResolutions = 0
 
     private struct PendingLayout {
@@ -299,7 +298,7 @@ final class WinUIElement: NativeElement {
             image.setLayoutOnly(image.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(image))
         } else if let label = view as? WinUILabelView {
             let hasCustomTextBoundary = element.value(TextContract.textRenderer.token) != nil
-                || element.value(TextContract.selectable.token) != nil
+                || element.value(TextContract.selectable.token)?.bool == true
             label.setLayoutOnly(!hasCustomTextBoundary
                                 && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
         } else if let layout = view as? WinUILayoutView,
@@ -448,7 +447,7 @@ final class WinUIElement: NativeElement {
     }
 
     private func canFlattenLayout(_ layout: WinUILayoutView) -> Bool {
-        guard let parentLayout = layout.placingLayout ?? (parent?.nearestView as? WinUILayoutView),
+        guard let parentLayout = layout.placingLayout ?? flatteningParentLayout,
               parentLayout.canHostFlattenedChildren,
               parentLayout.canHostDisplayList,
               layout.nativeContentOwner == nil,
@@ -481,7 +480,7 @@ final class WinUIElement: NativeElement {
     /// materializes the native panel lazily.
     func canCreateZeroComFlattenedLayout() -> Bool {
         guard type == .vStack || type == .hStack || type == .zStack || type == .grid else { return false }
-        guard let parentLayout = parent?.nearestView as? WinUILayoutView,
+        guard let parentLayout = flatteningParentLayout,
               parentLayout.canHostFlattenedChildren,
               parentLayout.canHostDisplayList else { return false }
         if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
@@ -516,26 +515,25 @@ final class WinUIElement: NativeElement {
         switch type {
         case .text:
             guard element.value(TextContract.textRenderer.token) == nil,
-                  element.value(TextContract.selectable.token) == nil,
-                  element.value(TextStyleElementContract.characterSpacing.token) == nil else { return false }
+                  element.value(TextContract.selectable.token)?.bool != true else { return false }
         case .image:
             break
         case .rectangle, .ellipse, .line, .path, .polygon, .polyline:
             guard element.value(ShapeContract.renderTransform.token) == nil,
                   element.value(ShapeContract.aspect.token) == nil else { return false }
+            if case .manual = element.id, !(parent?.nearestView is WinUILazyView) { return false }
         default:
             return false
         }
-        guard let parentLayout = parent?.nearestView as? WinUILayoutView else { return false }
+        guard let parentLayout = flatteningParentLayout else { return false }
         guard parentLayout is WinUIStackView || parentLayout is WinUIGridView
                 || parentLayout is WinUIZStackView || parentLayout is WinUISingleChildView
                 || parentLayout is WinUILazyView else { return false }
         var host: WinUILayoutView? = parentLayout
         while let current = host, current.isLayoutOnly {
-            host = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
+            host = current.placingLayout ?? current.sourceElement?.winUI.flatteningParentLayout
         }
         guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
-        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
         guard !element.isDeparting,
               element.value(.matchedGeometry) == nil,
               element.events.isEmpty,
@@ -561,7 +559,7 @@ final class WinUIElement: NativeElement {
     /// can emit GPU commands into its enclosing local host panel's `DisplayLayer`
     /// with zero native XAML COM object creation.
     func canDrawLeafIntoHostDisplayList(_ view: WinUIView) -> Bool {
-        guard let parentLayout = view.placingLayout ?? (parent?.nearestView as? WinUILayoutView) else {
+        guard let parentLayout = view.placingLayout ?? flatteningParentLayout else {
             return false
         }
         guard parentLayout is WinUIStackView || parentLayout is WinUIGridView
@@ -571,7 +569,7 @@ final class WinUIElement: NativeElement {
         // and reject giant virtualized/scroll document hosts (`canHostDisplayList == false`).
         var host: WinUILayoutView? = parentLayout
         while let current = host, current.isLayoutOnly {
-            host = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
+            host = current.placingLayout ?? current.sourceElement?.winUI.flatteningParentLayout
         }
         guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
         var branch: WinUIView = view
@@ -608,8 +606,18 @@ final class WinUIElement: NativeElement {
               MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
             return false
         }
-        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
+        if view is WinUIPathView, case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
         return true
+    }
+
+    func beginNativeDeparture(_ finished: @escaping () -> Void) -> Bool {
+        guard let view, let navigation = parent?.view as? WinUINavigationView else { return false }
+        return navigation.beginDeparture(of: view, finished: finished)
+    }
+
+    func cancelNativeDeparture() {
+        guard let view, let navigation = parent?.view as? WinUINavigationView else { return }
+        navigation.cancelDeparture(of: view)
     }
 
     func leave() {
@@ -619,14 +627,6 @@ final class WinUIElement: NativeElement {
         if !element.isDeparting { recordMatchedGeometrySourceIfNeeded() }
         if parent?.hasLeftTree != true { layoutItemChanged() }
         hasLeftTree = true
-        // When a NavigationStack pops or replaces its currently presented page
-        // with animation, WinUI's Frame animates that Page out via
-        // SlideNavigationTransitionInfo. Recycling its descendant views would
-        // synchronously detach every TextBlock from the sliding Page at t=0.
-        let departingNavPage = parent?.isDepartingNavigationPage == true
-            || ((parent?.view as? WinUINavigationView)?.presentedPage === view
-                && host?.runtime.reducesMotion() != true)
-        isDepartingNavigationPage = departingNavPage
         if let view {
             if isFollowingFrame {
                 isFollowingFrame = false
@@ -636,7 +636,7 @@ final class WinUIElement: NativeElement {
                 || element.value(.pointerStyle) != nil
                 || element.value(.allowDrop)?.bool == true
                 || !MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
-            if !element.isDeparting, !departingNavPage, !hasCustomChrome,
+            if !element.isDeparting, !hasCustomChrome,
                let pool = activeRecyclePool() {
                 if view.owningRecyclePool == nil { view.owningRecyclePool = pool }
                 if pool.recycle(view) { return }

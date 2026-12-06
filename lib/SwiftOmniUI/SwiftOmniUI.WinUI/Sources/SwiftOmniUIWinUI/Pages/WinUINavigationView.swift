@@ -15,7 +15,32 @@ final class WinUINavigationView: WinUILayoutView {
     private var depth = 0
     private(set) weak var presentedPage: WinUIView?
     private var chromeDirection: Int32 = 0
+    private(set) var lastNavigationDirection: Int32 = 0
     var onPagePresented: (() -> Void)?
+    private var presentationSerial: Int64 = 0
+    private var departures: [Int64: () -> Void] = [:]
+    private var outgoingPages: [Int64: WinUIView] = [:]
+    private var activeItems: [WinUILayoutItem] { items.filter { !$0.departing } }
+
+    func beginDeparture(of page: WinUIView, finished: @escaping () -> Void) -> Bool {
+        let serial = page === presentedPage ? presentationSerial : outgoingPages.first { $0.value === page }?.key
+        guard let serial else { return false }
+        departures[serial] = finished
+        return true
+    }
+
+    func cancelDeparture(of page: WinUIView) {
+        if page === presentedPage { departures.removeValue(forKey: presentationSerial) }
+        for (serial, outgoing) in outgoingPages where outgoing === page {
+            departures.removeValue(forKey: serial)
+        }
+    }
+
+    private func finishedDeparture(of number: Int64) {
+        outgoingPages.removeValue(forKey: number)
+        let finished = departures.removeValue(forKey: number)
+        finished?()
+    }
 
     func takeChromeDirection() -> Int32 {
         defer { chromeDirection = 0 }
@@ -38,7 +63,7 @@ final class WinUINavigationView: WinUILayoutView {
     }
 
     private func bindPageLayout(_ page: WinUIView) {
-        // The native Frame measures and places this page as a single subtree.
+        // The native viewport measures and places this page as a single subtree.
         page.placingLayout = nil
         guard page.nativeLayoutOwner !== self else { return }
         page.nativeLayoutOwner = self
@@ -58,27 +83,36 @@ final class WinUINavigationView: WinUILayoutView {
     }
 
     override func holdNativeChildren(_ handles: [SwiftOmniUIObjectRef?]) {
-        let page = items.last?.view
-        // Frame.Navigate can measure immediately. The first native proposal
-        // must already include the inset bar's safe area.
+        let pages = activeItems
+        let page = pages.last?.view
+        // The first native proposal must already include the inset bar's safe area.
         if let page { bindPageLayout(page) }
         let animated = depth > 0 && page !== presentedPage && sourceElement?.winUI.host?.runtime.reducesMotion() != true
+        if presentedPage !== page {
+            if let previous = presentedPage { outgoingPages[presentationSerial] = previous }
+            presentationSerial += 1
+        }
         let direction = swiftomniui_winui_navigation_set(handle, boxView?.presentationHandle, page?.presentationHandle,
-                                                         animated, items.count < depth)
-        depth = items.count
+                                                         animated, pages.count < depth, presentationSerial) { number, page in
+            MainActor.assumeIsolated {
+                (WinUIView.find(number) as? WinUINavigationView)?.finishedDeparture(of: page)
+            }
+        }
+        depth = pages.count
         if presentedPage !== page {
             presentedPage = page
             chromeDirection = direction
+            lastNavigationDirection = direction
             onPagePresented?()
         }
     }
 
     override func heldViews() -> [WinUIView] {
-        items.last.map { [$0.view] } ?? []
+        activeItems.last.map { [$0.view] } ?? []
     }
 
     override func contentSize(width: Double?) -> LayoutSize {
-        Self.querySize { SingleChildArithmetic.size(of: items.last, padding: EdgeInsets(0), width: width) }
+        Self.querySize { SingleChildArithmetic.size(of: activeItems.last, padding: EdgeInsets(0), width: width) }
     }
 
     override func contentSize(proposal: ProposedViewSize) -> LayoutSize {
@@ -88,7 +122,7 @@ final class WinUINavigationView: WinUILayoutView {
 
     override func safeAreaChanged() {
         super.safeAreaChanged()
-        if let page = items.last?.view {
+        if let page = activeItems.last?.view {
             if isReceivingLayoutContext { page.withLayoutContext { page.safeAreaChanged() } }
             else { page.safeAreaChanged() }
         }
@@ -116,6 +150,8 @@ final class WinUINavigationView: WinUILayoutView {
     }
 
     override func detach() {
+        departures.removeAll()
+        outgoingPages.removeAll()
         for item in items { release(item.view) }
         super.detach()
         swiftomniui_winui_navigation_clear(handle)

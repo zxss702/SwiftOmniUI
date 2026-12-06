@@ -251,6 +251,40 @@ final class GTKPagesTests: XCTestCase {
             XCTAssertEqual(sheets.wrappedValue, [], "the program's close heard by nobody")
         }
     }
+
+    /// A program's pop: the platform slides to the page beneath while the tree still holds the page it popped,
+    /// departing - its view kept, not torn down mid-slide - until libadwaita lands the transition, after which the
+    /// page closes and leaves the tree at once, with nothing left held.
+    func testAPopHoldsTheDepartingPageUntilThePlatformLandsIt() throws {
+        try onUIThread {
+            let path = State(wrappedValue: [Int]())
+            let host = GTKRenderer.running {
+                NavigationStack(path.projectedValue) {
+                    TitledPage(title: "Root")
+                } destination: { _ in
+                    TitledPage(title: "Detail")
+                }
+            }
+            let navigation = try XCTUnwrap(host.views(GTKNavigationView.self).first)
+            let stack = try XCTUnwrap(navigation.sourceElement)
+            path.wrappedValue.append(1)
+            host.runtime.pump.turn()
+            let detail = try XCTUnwrap(stack.children.last)
+            XCTAssertEqual(stack.children.count, 2, "the root and the pushed page")
+            XCTAssertFalse(detail.isDeparting)
+
+            path.wrappedValue = []
+            host.runtime.pump.turn()
+            XCTAssertEqual(navigation.frames.count, 1, "the platform slid to the root")
+            XCTAssertEqual(navigation.visiblePageTitle, "Root")
+            XCTAssertTrue(stack.children.contains { $0 === detail }, "the tree keeps the page it popped")
+            XCTAssertTrue(detail.isDeparting, "held departing, its view not yet torn down")
+
+            host.settle { !detail.isDeparting }
+            XCTAssertFalse(detail.isDeparting, "the platform landed it")
+            XCTAssertFalse(stack.children.contains { $0 === detail }, "the landed page left the tree")
+        }
+    }
 }
 
 /// A page with a title, maybe a log of its phases, the actions it puts on its header bar, and whether it hides its
