@@ -198,14 +198,33 @@ extension MountedElement {
         }
     }
 
-    /// Begins the removal transition if one is described and anything animates:
-    /// the element stays mounted and shown while it goes, and `leave()`s itself
-    /// - `closed` lets the parent drop its view - as the last component lands.
-    /// Answers whether it goes by transition (else it should leave at once).
+    /// Begins a removal that keeps this element mounted: where the platform plays it (a native navigation
+    /// slide, taken at `beginNativeDeparture`) or where one is described and anything animates. The element
+    /// stays mounted and shown while it goes, and `leave()`s itself - `closed` lets the parent drop its view -
+    /// as the platform's slide lands or the last component of the described one does.
+    /// Answers whether it goes by being kept (else it should leave at once).
     ///
     /// `room` is the place its view last stood at, which a `move` measures by.
     public func depart(room: Rect?, under placement: HostLayoutMotion? = nil, closed: @escaping () -> Void) -> Bool {
-        guard !isDeparting, let tree, let transition else { return false }
+        guard !isDeparting, let tree else { return false }
+        // The platform may play this removal itself - a native navigation slide that keeps the leaving
+        // view through. Where it takes it, the element only stands mounted here: the slide starts in the
+        // parent's arrange and its `finished` lands it, closing the seat and leaving then. The serial ties
+        // the callback to this departure, so one a patch rode back touches nothing.
+        let nativeSerial = departureSerial + 1
+        if native.beginNativeDeparture({ [weak self] in
+            guard let self, self.isDeparting, self.departureSerial == nativeSerial else { return }
+            self.isDeparting = false
+            self.native.departureChanged()
+            closed()
+            self.leave()
+        }) {
+            isDeparting = true
+            departureSerial = nativeSerial
+            native.departureChanged()
+            return true
+        }
+        guard let transition else { return false }
         let holdPivot = !hasExplicitPivotOrRotation && transition.removal.pivot != nil
         let components = phaseValues(transition.removal, room: room, includePivot: !holdPivot)
         guard !components.isEmpty,
@@ -247,14 +266,15 @@ extension MountedElement {
         return true
     }
 
-    /// A departure reversed mid-flight: a patch described the element again.
-    /// Each removal component rides back to the value the tree says.
+    /// A departure reversed mid-flight: a patch described the element again. A slide the platform owned is
+    /// dropped where it stands; each component of a described one rides back to the value the tree says.
     func revive() {
-        guard isDeparting, let transition else { return }
+        guard isDeparting else { return }
         isDeparting = false
-
+        native.cancelNativeDeparture()
         guard let tree else { return }
         native.departureChanged()
+        guard let transition else { return }
         let holdPivot = !hasExplicitPivotOrRotation && transition.removal.pivot != nil
         let law = transition.animation ?? tree.layoutMotion.law(of: animation) ?? .standard
         for (property, _) in phaseValues(transition.removal, room: nil, includePivot: !holdPivot) {

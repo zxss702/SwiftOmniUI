@@ -68,6 +68,17 @@
     /// A removal transition started or reversed; the retained view changes its input eligibility.
     func departureChanged()
 
+    /// Asks the toolkit to own a removal in place of the shared motion engine - a native navigation slide, say,
+    /// that the platform plays with its own widget and keeps the leaving view alive through. Returns whether it
+    /// took the removal; where it did, it must not run anything yet nor call `finished` on the spot: it calls
+    /// `finished` once its own animation lands, and the host layer then closes and leaves the element. The parent's
+    /// arrange is what starts the movement, so registering must leave the element standing until then.
+    func beginNativeDeparture(_ finished: @escaping () -> Void) -> Bool
+
+    /// The toolkit drops a departure it took at `beginNativeDeparture` - it rode back, or a newer one superseded
+    /// it: forget the `finished` so a landing of the old one touches nothing.
+    func cancelNativeDeparture()
+
     /// The tab the user chose on a tabbed view, which the tree may not say yet; nil where none.
     var chosenTab: Int? { get }
 
@@ -83,6 +94,12 @@
 
     /// A departure nothing was said of asks nothing back.
     public func departureChanged() {}
+
+    /// A toolkit that slides nothing by itself leaves the removal to the shared motion engine.
+    public func beginNativeDeparture(_ finished: @escaping () -> Void) -> Bool { false }
+
+    /// Nothing was taken, so nothing is dropped.
+    public func cancelNativeDeparture() {}
 
     /// No tab chosen apart from the tree.
     public var chosenTab: Int? { nil }

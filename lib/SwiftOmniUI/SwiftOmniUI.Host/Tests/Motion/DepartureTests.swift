@@ -231,6 +231,65 @@ final class DepartureTests: XCTestCase {
         return (runtime, clock)
     }
 
+    /// A removal the platform plays itself - a native navigation slide - holds the element mounted
+    /// without a transition of its own, and only leaves when the platform says its slide landed.
+    func testAPlatformOwnedDepartureHoldsUntilThePlatformLandsIt() throws {
+        let (runtime, slide) = Self.held()
+        let parent = runtime.tree.root!
+        let page = parent.children[0]
+
+        Self.apply(children: [], to: parent.id, in: runtime)
+        XCTAssertTrue(page.isDeparting, "the platform took the removal")
+        XCTAssertEqual(parent.children.map(\.id), [.manual("a")], "kept while the slide runs")
+        XCTAssertTrue(slide.registered, "the platform registered its landing")
+        XCTAssertFalse(slide.landed, "registering must not run the animation nor call finished on the spot")
+    }
+
+    /// The platform's slide landing closes the parent's seat and leaves the element.
+    func testAPlatformLandingClosesAndLeaves() throws {
+        let (runtime, slide) = Self.held()
+        let parent = runtime.tree.root!
+        let page = parent.children[0]
+        Self.apply(children: [], to: parent.id, in: runtime)
+
+        slide.finish()
+        XCTAssertFalse(page.isDeparting)
+        XCTAssertTrue(parent.children.isEmpty, "gone once the platform lands it")
+    }
+
+    /// A patch describing the element again rides the platform's departure back: it drops the registration,
+    /// and a late landing of the old one touches nothing.
+    func testAPlatformOwnedDepartureRidesBack() throws {
+        let (runtime, slide) = Self.held()
+        let parent = runtime.tree.root!
+        let page = parent.children[0]
+        Self.apply(children: [], to: parent.id, in: runtime)
+        XCTAssertTrue(page.isDeparting)
+
+        Self.apply(children: [.manual("a")], to: parent.id, in: runtime)
+        XCTAssertFalse(page.isDeparting)
+        XCTAssertTrue(slide.canceled, "the platform was told to drop its departure")
+        XCTAssertTrue(parent.children.contains { $0.id == .manual("a") }, "the page comes back")
+
+        slide.finish()
+        XCTAssertFalse(page.isDeparting, "a late landing of the rode-back slide does nothing")
+        XCTAssertTrue(parent.children.contains { $0.id == .manual("a") })
+    }
+
+    /// A stack of one child on a runtime whose page native owns departures natively; the child's native is the
+    /// last made, returned alongside it.
+    private static func held() -> (HostRuntime, NativeSlide) {
+        let clock = WoundClock()
+        let holder = SlideHolder()
+        let runtime = HostRuntime(
+            clock: clock, reducesMotion: { false }, makeNative: { _ in holder.make() }, log: { _ in })
+        let child = HostPatch(id: .manual("a"), type: .text)
+        var stack = HostPatch(id: .manual("stack"), type: .vStack)
+        stack.children = .arranged([child])
+        runtime.tree.apply(stack, complete: true)
+        return (runtime, holder.last!)  // the page (child) native, made after the stack's own
+    }
+
     /// The children `stack` next says it has, by id alone.
     private static func apply(children: [ElementId], to stack: ElementId, in runtime: HostRuntime) {
         var patch = HostPatch(id: stack, type: .vStack)
@@ -267,6 +326,51 @@ private final class TransitionNative: NativeElement {
         property == .blur || TransitionSurface.presentsDrawing(property)
     }
     func applied(changed: Set<Prop>, wasDescribed: Bool) { onApplied?(changed) }
+    func presentFrame(_ changed: Set<Prop>) {}
+    func arrangeChildren() {}
+    func leave() {}
+}
+
+/// The page natives a runtime hands out; the last one findable.
+@MainActor
+private final class SlideHolder {
+    private(set) var last: NativeSlide?
+    func make() -> any NativeElement {
+        let slide = NativeSlide()
+        last = slide
+        return slide
+    }
+}
+
+/// A native half that owns its removal the way a platform navigation slide does: it takes the departure,
+/// holds a landing to fire when its own animation is done, and forgets it where the departure rides back.
+@MainActor
+private final class NativeSlide: NativeElement {
+    let presentsView = true
+    var registered = false
+    private(set) var landed = false
+    private(set) var canceled = false
+    private var finished: (() -> Void)?
+
+    func beginNativeDeparture(_ finished: @escaping () -> Void) -> Bool {
+        registered = true
+        self.finished = finished
+        return true
+    }
+    func cancelNativeDeparture() {
+        canceled = true
+        finished = nil
+    }
+    /// Fires the platform's slide landing, as a completion callback would once its animation is done.
+    func finish() {
+        let done = finished
+        finished = nil
+        done?()
+    }
+
+    func standingValue(_ property: Prop) -> HostValue? { nil }
+    func animates(_ property: Prop) -> Bool { false }
+    func applied(changed: Set<Prop>, wasDescribed: Bool) {}
     func presentFrame(_ changed: Set<Prop>) {}
     func arrangeChildren() {}
     func leave() {}
