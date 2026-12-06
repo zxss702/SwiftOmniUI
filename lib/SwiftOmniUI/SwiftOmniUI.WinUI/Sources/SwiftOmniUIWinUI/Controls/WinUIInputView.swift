@@ -15,6 +15,9 @@ class WinUIInputView: WinUIView {
     /// What the view does when the user changes its words, handed all of them.
     var onTextChanged: ((String) -> Void)?
 
+    /// What the view does when the user moves the caret or changes the selection (character start, length).
+    var onSelectionChanged: ((Int, Int) -> Void)?
+
     /// What the view does when the user submits it: Enter in a field, a search box's query.
     var onSubmitted: (() -> Void)?
 
@@ -36,11 +39,18 @@ class WinUIInputView: WinUIView {
         words.replacing("\r\n", with: "\n").replacing("\r", with: "\n")
     }
 
+    /// Tracks whether the most recent `setText` call actually rewrote the native control's text.
+    private(set) var didRewriteNativeText = false
+
     /// Writes the words where they differ from the view's, with the caret after them.
     func setText(_ text: String) {
         knownText = Self.lines(text)
         // A multiline binding echoes LF for WinUI's CR without changing the editor's words.
-        if self is WinUITextEditorView, knownText == self.text { return }
+        if self is WinUITextEditorView, knownText == self.text {
+            didRewriteNativeText = false
+            return
+        }
+        didRewriteNativeText = true
         swiftomniui_winui_field_set_text(handle, text)
     }
 
@@ -86,9 +96,17 @@ class WinUIInputView: WinUIView {
         if changed { onTextChanged?(kept) }
     }
 
+    /// The caret or selection moved from user input - a program's own write says nothing.
+    func selectionChanged(utf16Start: Int, utf16Length: Int) {
+        guard !ProgramWrite.isWriting, let onSelectionChanged else { return }
+        let selection = InputWords.characterSelection(utf16Start: utf16Start, utf16Length: utf16Length, in: text)
+        onSelectionChanged(selection.start, selection.length)
+    }
+
     override func detach() {
         super.detach()
         onTextChanged = nil
+        onSelectionChanged = nil
         onSubmitted = nil
     }
 }

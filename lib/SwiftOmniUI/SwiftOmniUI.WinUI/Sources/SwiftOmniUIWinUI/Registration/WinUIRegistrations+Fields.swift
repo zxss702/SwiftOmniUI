@@ -35,6 +35,15 @@ extension WinUIRegistrations {
             editor.property(TextEditorContract.pasteTextTransform) { view, id in
                 view.pasteTextTransform = id.flatMap { TextEditorPasteTransforms.resolve($0) }
             }
+            editor.property(TextEditorContract.selectionObserver) { view, id in
+                view.onSelectionChanged = id.flatMap { TextEditorSelectionObservers.resolve($0) }
+            }
+            editor.applies([TextElementContract.text, TextElementContract.textCase, InputViewContract.cursorPosition, InputViewContract.selectionLength]) { view, values in
+                let selectionChanged = values.changed(InputViewContract.cursorPosition) || values.changed(InputViewContract.selectionLength)
+                guard selectionChanged || view.didRewriteNativeText,
+                      let caret = values[InputViewContract.cursorPosition], caret >= 0 else { return }
+                view.select(start: caret, length: values[InputViewContract.selectionLength] ?? 0)
+            }
             editor.property(ScrollContentElementContract.scrollContentBackground) { view, visibility in
                 view.setContentBackground(visibility)
             }
@@ -102,7 +111,7 @@ extension WinUIRegistrations {
             alignment: values[TextAlignmentElementContract.multilineTextAlignment] ?? .start,
             placeholderColor: values[InputViewContract.placeholderColor]?.propValue)
         if values.changed(InputViewContract.cursorPosition) || values.changed(InputViewContract.selectionLength),
-           let caret = values[InputViewContract.cursorPosition] {
+           let caret = values[InputViewContract.cursorPosition], caret >= 0 {
             view.select(start: caret, length: values[InputViewContract.selectionLength] ?? 0)
         }
     }

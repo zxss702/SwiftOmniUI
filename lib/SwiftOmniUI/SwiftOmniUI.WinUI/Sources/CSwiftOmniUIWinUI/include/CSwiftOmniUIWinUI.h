@@ -141,6 +141,9 @@ typedef struct {
     /// A field's words changed, all of them handed over in UTF-8.
     void (*textChanged)(int64_t view, char const *utf8);
 
+    /// A field's caret or selection changed, reported in UTF-16 code units.
+    void (*selectionChanged)(int64_t view, int32_t start, int32_t length);
+
     /// An opted-in editor's paste. The callback may set a replacement before returning.
     void (*transformPaste)(int64_t view, char const *utf8, void *replacement);
 

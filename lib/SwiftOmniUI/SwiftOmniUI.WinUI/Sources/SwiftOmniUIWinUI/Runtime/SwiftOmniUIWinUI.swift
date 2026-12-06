@@ -148,6 +148,11 @@ enum WinUICallbacks {
                 let text = utf8.map { String(cString: $0) } ?? ""
                 MainActor.assumeIsolated { (WinUIView.find(view) as? WinUIInputView)?.typed(text) }
             },
+            selectionChanged: { view, start, length in
+                MainActor.assumeIsolated {
+                    (WinUIView.find(view) as? WinUIInputView)?.selectionChanged(utf16Start: Int(start), utf16Length: Int(length))
+                }
+            },
             transformPaste: { view, utf8, destination in
                 guard let utf8, let text = String(validatingCString: utf8) else { return }
                 nonisolated(unsafe) let destination = destination

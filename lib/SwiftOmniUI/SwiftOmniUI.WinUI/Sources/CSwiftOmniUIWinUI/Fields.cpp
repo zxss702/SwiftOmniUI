@@ -103,8 +103,17 @@ namespace {
             [view, userChange](IInspectable const &sender, controls::TextChangedEventArgs const &) {
             if (!*userChange) return;
             *userChange = false;
-            auto bytes = winrt::to_string(sender.as<controls::TextBox>().Text());
+            auto textBox = sender.as<controls::TextBox>();
+            auto bytes = winrt::to_string(textBox.Text());
             callbacks.textChanged(view, bytes.c_str());
+            if (callbacks.selectionChanged)
+                callbacks.selectionChanged(view, textBox.SelectionStart(), textBox.SelectionLength());
+        }));
+        box.SelectionChanged(guarded("handling SelectionChanged",
+            [view](IInspectable const &sender, xaml::RoutedEventArgs const &) {
+            if (callbacks.isProgramWriting() || !callbacks.selectionChanged) return;
+            auto textBox = sender.as<controls::TextBox>();
+            callbacks.selectionChanged(view, textBox.SelectionStart(), textBox.SelectionLength());
         }));
     }
 
@@ -523,7 +532,9 @@ extern "C" void swiftomniui_winui_field_select(SwiftOmniUIObjectRef handle, int3
         auto field = borrow<controls::TextBox>(handle);
         auto size = static_cast<int32_t>(field.Text().size());
         auto from = std::clamp(start, 0, size);
-        field.Select(from, std::clamp(length, 0, size - from));
+        auto len = std::clamp(length, 0, size - from);
+        if (field.SelectionStart() == from && field.SelectionLength() == len) return;
+        field.Select(from, len);
     } catch (...) {
         report("selecting in a field");
     }
