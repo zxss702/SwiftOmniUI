@@ -1496,10 +1496,12 @@ int32_t swiftomniui_winui_dwrite_selection_geometry(
     int32_t alignment, int32_t lineLimit, double lineSpacing, double lineHeight,
     double maxWidth, double maxHeight, double *rectsOut, int32_t utf16Capacity);
 
-/// Handle-less symbol size and raster picture probe for zero-COM GPU images/symbols.
+/// Handle-less symbol size and raster/SVG picture probe for zero-COM GPU images/symbols.
 double swiftomniui_winui_symbol_size(double fontSize, int32_t textStyle);
 int32_t swiftomniui_winui_picture_probe(
     char const *const *names, int32_t count, double *sizeOut, char *pathOut, int32_t pathCapacity);
+int64_t swiftomniui_winui_display_register_bitmap(uint8_t const *rgba, int32_t width, int32_t height);
+void swiftomniui_winui_display_unregister_bitmap(int64_t id);
 
 #ifdef __cplusplus
 }

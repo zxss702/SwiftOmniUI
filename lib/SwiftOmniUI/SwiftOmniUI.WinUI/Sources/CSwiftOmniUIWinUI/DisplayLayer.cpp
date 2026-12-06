@@ -4,15 +4,20 @@
 #include "DisplayLayer.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 
-#include <d2d1_1.h>
+#include <d2d1_3.h>
 #include <d3d11.h>
-#include <dwrite.h>
+#include <dwrite_1.h>
+#include <shlwapi.h>
 #include <wincodec.h>
 #include <microsoft.ui.xaml.media.dxinterop.h>
+#include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 
@@ -60,16 +65,121 @@ struct TextFormatKeyHash {
     }
 };
 
+struct SvgEntry {
+    winrt::com_ptr<ID2D1SvgDocument> doc;
+    float width = 300.0f;
+    float height = 150.0f;
+};
+
+struct SvgBitmapKey {
+    std::wstring path;
+    uint32_t width;
+    uint32_t height;
+
+    bool operator==(SvgBitmapKey const &o) const {
+        return width == o.width && height == o.height && path == o.path;
+    }
+};
+
+struct SvgBitmapKeyHash {
+    size_t operator()(SvgBitmapKey const &k) const {
+        size_t h = std::hash<std::wstring>{}(k.path);
+        h ^= static_cast<size_t>(k.width) + 0x9e3779b9 + (h << 6) + (h >> 2);
+        h ^= static_cast<size_t>(k.height) + 0x9e3779b9 + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+struct MemoryBitmapData {
+    int32_t width = 0;
+    int32_t height = 0;
+    std::vector<uint8_t> pbgra;
+};
+
+std::unordered_map<int64_t, MemoryBitmapData> &memoryBitmapStore() {
+    static std::unordered_map<int64_t, MemoryBitmapData> store;
+    return store;
+}
+
+int64_t nextMemoryBitmapID = 1;
+
+bool endsWithSvg(std::wstring const &path) {
+    if (path.size() < 4) return false;
+    auto tail = path.substr(path.size() - 4);
+    for (auto &ch : tail) ch = static_cast<wchar_t>(std::towlower(ch));
+    return tail == L".svg";
+}
+
+size_t svgAttr(std::string const &tag, std::string const &name) {
+    for (auto at = tag.find(name); at != std::string::npos; at = tag.find(name, at + 1)) {
+        if (at == 0 || !std::isspace(static_cast<unsigned char>(tag[at - 1]))) continue;
+        auto next = tag.find_first_not_of(" \t\r\n", at + name.size());
+        if (next == std::string::npos || tag[next] != '=') continue;
+        next = tag.find_first_not_of(" \t\r\n", next + 1);
+        if (next != std::string::npos && (tag[next] == '"' || tag[next] == '\'')) return next + 1;
+    }
+    return std::string::npos;
+}
+
+double svgLength(std::string const &tag, std::string const &name) {
+    auto at = svgAttr(tag, name);
+    if (at == std::string::npos) return 0;
+    char *end = nullptr;
+    auto number = std::strtod(tag.c_str() + at, &end);
+    std::string unit(end, std::strcspn(end, "\"' \t"));
+    if (unit.empty() || unit == "px") return number;
+    if (unit == "pt") return number * 96.0 / 72.0;
+    if (unit == "pc") return number * 16.0;
+    if (unit == "in") return number * 96.0;
+    if (unit == "cm") return number * 96.0 / 2.54;
+    if (unit == "mm") return number * 96.0 / 25.4;
+    return 0;
+}
+
+void parseSvgDeclaredSize(std::string const &text, float &outW, float &outH) {
+    outW = 300.0f;
+    outH = 150.0f;
+    auto start = text.find("<svg");
+    if (start == std::string::npos) return;
+    auto end = text.find('>', start);
+    if (end == std::string::npos) return;
+    auto tag = text.substr(start, end - start);
+    double w = svgLength(tag, "width");
+    double h = svgLength(tag, "height");
+    double box[4] = {};
+    if (auto at = svgAttr(tag, "viewBox"); at != std::string::npos) {
+        char const *cursor = tag.c_str() + at;
+        for (auto &n : box) {
+            char *next = nullptr;
+            n = std::strtod(cursor, &next);
+            cursor = next + std::strspn(next, ", \t\r\n");
+        }
+    }
+    if (box[2] > 0 && box[3] > 0) {
+        if (w <= 0 && h <= 0) { w = box[2]; h = box[3]; }
+        else if (w <= 0) { w = h * box[2] / box[3]; }
+        else if (h <= 0) { h = w * box[3] / box[2]; }
+    }
+    if (w > 0 && h > 0) {
+        outW = static_cast<float>(w);
+        outH = static_cast<float>(h);
+    }
+}
+
 struct GpuDevices {
     winrt::com_ptr<ID2D1Factory1> d2dFactory;
     winrt::com_ptr<IDWriteFactory> dwrite;
     winrt::com_ptr<IDWriteRenderingParams> renderingParams;
     winrt::com_ptr<IWICImagingFactory> wic;
     winrt::com_ptr<ID2D1Device> d2dDevice;
+    winrt::com_ptr<ID2D1DeviceContext5> svgDc;
     std::wstring defaultFamily;
     wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"";
     uint32_t generation = 0;
     std::unordered_map<std::wstring, winrt::com_ptr<ID2D1Bitmap1>> bitmaps;
+    std::unordered_map<std::wstring, SvgEntry> svgs;
+    std::unordered_map<SvgBitmapKey, winrt::com_ptr<ID2D1Bitmap1>, SvgBitmapKeyHash> svgBitmaps;
+    std::unordered_map<int64_t, winrt::com_ptr<ID2D1Bitmap1>> memBitmaps;
     std::unordered_map<TextFormatKey, winrt::com_ptr<IDWriteTextFormat>, TextFormatKeyHash> textFormats;
 
     void ensure() {
@@ -109,7 +219,11 @@ struct GpuDevices {
             mt->SetMultithreadProtected(TRUE);
         }
         winrt::check_hresult(d2dFactory->CreateDevice(d3d.as<IDXGIDevice>().get(), d2dDevice.put()));
+        svgDc = nullptr;
         bitmaps.clear();
+        svgs.clear();
+        svgBitmaps.clear();
+        memBitmaps.clear();
         ++generation;
     }
 
@@ -172,6 +286,94 @@ struct GpuDevices {
         if (bitmaps.size() >= 256) bitmaps.clear();
         auto *raw = bmp.get();
         bitmaps.emplace(path, std::move(bmp));
+        return raw;
+    }
+
+    ID2D1Bitmap1 *loadMemoryBitmap(ID2D1DeviceContext *dc, int64_t id) {
+        if (auto it = memBitmaps.find(id); it != memBitmaps.end()) return it->second.get();
+        auto &store = memoryBitmapStore();
+        auto found = store.find(id);
+        if (found == store.end()) return nullptr;
+        auto const &data = found->second;
+        if (data.width <= 0 || data.height <= 0 || data.pbgra.empty()) return nullptr;
+        D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f, 96.0f);
+        winrt::com_ptr<ID2D1Bitmap1> bmp;
+        if (FAILED(dc->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(data.width), static_cast<UINT32>(data.height)),
+                                    data.pbgra.data(), static_cast<UINT32>(data.width) * 4, &props, bmp.put()))) {
+            return nullptr;
+        }
+        auto *raw = bmp.get();
+        memBitmaps.emplace(id, std::move(bmp));
+        return raw;
+    }
+
+    ID2D1DeviceContext5 *ensureSvgDc() {
+        if (svgDc) return svgDc.get();
+        if (!d2dDevice) return nullptr;
+        winrt::com_ptr<ID2D1DeviceContext> baseDc;
+        if (FAILED(d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, baseDc.put())) || !baseDc) {
+            return nullptr;
+        }
+        baseDc->QueryInterface(__uuidof(ID2D1DeviceContext5), svgDc.put_void());
+        return svgDc.get();
+    }
+
+    SvgEntry *loadSvg(std::wstring const &path) {
+        if (path.empty()) return nullptr;
+        if (auto it = svgs.find(path); it != svgs.end()) return &it->second;
+        auto *dc5 = ensureSvgDc();
+        if (!dc5) return nullptr;
+        FILE *file = nullptr;
+        if (_wfopen_s(&file, path.c_str(), L"rb") != 0 || !file) return nullptr;
+        std::string text;
+        char buffer[16384];
+        for (size_t read; (read = std::fread(buffer, 1, sizeof(buffer), file)) > 0;) text.append(buffer, read);
+        std::fclose(file);
+        if (text.empty()) return nullptr;
+        float w = 300.0f, h = 150.0f;
+        parseSvgDeclaredSize(text, w, h);
+        winrt::com_ptr<IStream> stream;
+        stream.attach(SHCreateMemStream(reinterpret_cast<BYTE const *>(text.data()),
+                                        static_cast<UINT>(text.size())));
+        if (!stream) return nullptr;
+        winrt::com_ptr<ID2D1SvgDocument> doc;
+        if (FAILED(dc5->CreateSvgDocument(stream.get(), D2D1::SizeF(w, h), doc.put())) || !doc) return nullptr;
+        if (svgs.size() >= 256) svgs.clear();
+        auto [it, _] = svgs.emplace(path, SvgEntry{std::move(doc), w, h});
+        return &it->second;
+    }
+
+    ID2D1Bitmap1 *rasterizeSvg(std::wstring const &path, uint32_t pxW, uint32_t pxH) {
+        pxW = std::clamp(pxW, 1u, 1024u);
+        pxH = std::clamp(pxH, 1u, 1024u);
+        SvgBitmapKey key{path, pxW, pxH};
+        if (auto it = svgBitmaps.find(key); it != svgBitmaps.end()) return it->second.get();
+        auto *svg = loadSvg(path);
+        auto *dc5 = ensureSvgDc();
+        if (!svg || !svg->doc || !dc5 || svg->width <= 0 || svg->height <= 0) return nullptr;
+        D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_TARGET,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f, 96.0f);
+        winrt::com_ptr<ID2D1Bitmap1> target;
+        if (FAILED(dc5->CreateBitmap(D2D1::SizeU(pxW, pxH), nullptr, 0, &props, target.put())) || !target) {
+            return nullptr;
+        }
+        dc5->SetTarget(target.get());
+        dc5->SetTransform(D2D1::Matrix3x2F::Scale(static_cast<float>(pxW) / svg->width,
+                                                 static_cast<float>(pxH) / svg->height));
+        dc5->BeginDraw();
+        dc5->Clear(D2D1::ColorF(0, 0, 0, 0));
+        dc5->DrawSvgDocument(svg->doc.get());
+        HRESULT hr = dc5->EndDraw();
+        dc5->SetTarget(nullptr);
+        if (FAILED(hr)) return nullptr;
+        if (svgBitmaps.size() >= 512) svgBitmaps.clear();
+        auto *raw = target.get();
+        svgBitmaps.emplace(std::move(key), std::move(target));
         return raw;
     }
 };
@@ -492,13 +694,70 @@ void replayCommands(ID2D1DeviceContext *dc, EncodedDisplayCommands const &cmd, b
             auto rect = r.nextRect();
             float opacity = static_cast<float>(r.nextDouble());
             if (!r.ok || opacity <= 0) break;
-            auto *bmp = dev.loadBitmap(dc, r.stringAt(pathIdx));
+            auto const &imgPath = r.stringAt(pathIdx);
+            float rw = rect.right - rect.left;
+            float rh = rect.bottom - rect.top;
+            if (endsWithSvg(imgPath)) {
+                auto *svg = dev.loadSvg(imgPath);
+                if (!svg || !svg->doc || svg->width <= 0 || svg->height <= 0) break;
+                D2D1_RECT_F dest = rect;
+                bool clipDest = false;
+                if (aspect == 0 && rw > 0 && rh > 0) { // fit
+                    float s = std::min(rw / svg->width, rh / svg->height);
+                    float dw = svg->width * s;
+                    float dh = svg->height * s;
+                    dest = D2D1::RectF(rect.left + (rw - dw) * 0.5f, rect.top + (rh - dh) * 0.5f,
+                                       rect.left + (rw + dw) * 0.5f, rect.top + (rh + dh) * 0.5f);
+                } else if (aspect == 1 && rw > 0 && rh > 0) { // fill
+                    float s = std::max(rw / svg->width, rh / svg->height);
+                    float dw = svg->width * s;
+                    float dh = svg->height * s;
+                    dest = D2D1::RectF(rect.left + (rw - dw) * 0.5f, rect.top + (rh - dh) * 0.5f,
+                                       rect.left + (rw + dw) * 0.5f, rect.top + (rh + dh) * 0.5f);
+                    clipDest = true;
+                } else if (aspect == 3) { // center
+                    float dw = svg->width;
+                    float dh = svg->height;
+                    dest = D2D1::RectF(rect.left + (rw - dw) * 0.5f, rect.top + (rh - dh) * 0.5f,
+                                       rect.left + (rw + dw) * 0.5f, rect.top + (rh + dh) * 0.5f);
+                    clipDest = (dw > rw || dh > rh);
+                }
+                float destW = dest.right - dest.left;
+                float destH = dest.bottom - dest.top;
+                if (destW <= 0 || destH <= 0) break;
+                float dpiX = 96.0f, dpiY = 96.0f;
+                dc->GetDpi(&dpiX, &dpiY);
+                float dpiScale = std::max(1.0f, dpiX / 96.0f);
+                uint32_t pxW = static_cast<uint32_t>(std::ceil(destW * dpiScale));
+                uint32_t pxH = static_cast<uint32_t>(std::ceil(destH * dpiScale));
+                auto *svgBmp = dev.rasterizeSvg(imgPath, pxW, pxH);
+                if (!svgBmp) break;
+                if (clipDest) dc->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                if (hasTint) {
+                    winrt::com_ptr<ID2D1SolidColorBrush> tintBrush;
+                    if (SUCCEEDED(dc->CreateSolidColorBrush(argbToColorF(tint, opacity), tintBrush.put()))) {
+                        auto prevAA = dc->GetAntialiasMode();
+                        dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+                        dc->FillOpacityMask(svgBmp, tintBrush.get(), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &dest);
+                        dc->SetAntialiasMode(prevAA);
+                    }
+                } else {
+                    dc->DrawBitmap(svgBmp, dest, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                }
+                if (clipDest) dc->PopAxisAlignedClip();
+                break;
+            }
+            ID2D1Bitmap1 *bmp = nullptr;
+            if (imgPath.rfind(L"mem:", 0) == 0) {
+                int64_t memID = std::wcstoll(imgPath.c_str() + 4, nullptr, 10);
+                bmp = dev.loadMemoryBitmap(dc, memID);
+            } else {
+                bmp = dev.loadBitmap(dc, imgPath);
+            }
             if (!bmp) break;
             auto bmpSize = bmp->GetSize();
             if (bmpSize.width <= 0 || bmpSize.height <= 0) break;
             D2D1_RECT_F dest = rect;
-            float rw = rect.right - rect.left;
-            float rh = rect.bottom - rect.top;
             bool clipDest = false;
             if (aspect == 0 && rw > 0 && rh > 0) { // fit
                 float s = std::min(rw / bmpSize.width, rh / bmpSize.height);
@@ -556,7 +815,9 @@ void replayCommands(ID2D1DeviceContext *dc, EncodedDisplayCommands const &cmd, b
         }
         case Op::Text: {
             int32_t runCount = r.nextInt();
-            int32_t alignment = r.nextInt();
+            int32_t rawAlign = r.nextInt();
+            int32_t alignment = rawAlign & 0xF;
+            int32_t vAlign = (rawAlign >> 4) & 0xF;
             int32_t lineLimit = r.nextInt();
             uint32_t defaultColor = static_cast<uint32_t>(r.nextInt());
             if (defaultColor == 0) defaultColor = isDark ? 0xFFFFFFFFu : 0xE4000000u;
@@ -566,7 +827,7 @@ void replayCommands(ID2D1DeviceContext *dc, EncodedDisplayCommands const &cmd, b
             auto rect = r.nextRect();
             float lineSpacing = static_cast<float>(r.nextDouble());
             float lineHeight = static_cast<float>(r.nextDouble());
-            (void)r.nextDouble(); // characterSpacing
+            float characterSpacing = static_cast<float>(r.nextDouble());
             float defaultFontSize = static_cast<float>(r.nextDouble());
             float opacity = static_cast<float>(r.nextDouble());
 
@@ -618,6 +879,14 @@ void replayCommands(ID2D1DeviceContext *dc, EncodedDisplayCommands const &cmd, b
             if (FAILED(dev.dwrite->CreateTextLayout(
                     fullText.c_str(), static_cast<UINT32>(fullText.size()), fmt.get(), maxW, maxH, layout.put()))) {
                 break;
+            }
+            if (vAlign == 1) layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            else if (vAlign == 2) layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_FAR);
+            if (characterSpacing != 0.0f) {
+                if (auto layout1 = layout.try_as<IDWriteTextLayout1>()) {
+                    layout1->SetCharacterSpacing(0.0f, characterSpacing, 0.0f,
+                                                 DWRITE_TEXT_RANGE{0, static_cast<UINT32>(fullText.size())});
+                }
             }
             if (lineHeight > 0) {
                 layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lineHeight, lineHeight * 0.8f);
@@ -718,6 +987,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     float lastHeight = 0.0f;
     float tileOriginX = 0.0f;
     float tileOriginY = 0.0f;
+    float paintedOriginX = 0.0f;
+    float paintedOriginY = 0.0f;
     float tileWidth = 0.0f;
     float tileHeight = 0.0f;
     float scale = 1.0f;
@@ -726,10 +997,12 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     bool dirty = false;
     bool subscribed = false;
     bool viewportTiled = false;
+    bool queued = false;
     bool destroyed = false;
 
     void revokeAll() {
         destroyed = true;
+        queued = false;
         renderRevoker.revoke();
         loadedRevoker.revoke();
         unloadedRevoker.revoke();
@@ -745,7 +1018,10 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             auto self = weakSelf.lock();
             if (!self || self->destroyed) return;
             if (auto strong = weak.get()) {
-                if (self->dirty && !self->commands.ints.empty()) {
+                bool needsPaint = self->dirty || !self->surface
+                    || (self->viewportTiled ? (!self->tileHost || self->tileHost.Background() != self->brush)
+                                            : (strong.Background() != self->brush));
+                if (needsPaint && !self->commands.ints.empty()) {
                     float w = self->viewportTiled ? self->tileWidth : self->lastWidth;
                     float h = self->viewportTiled ? self->tileHeight : self->lastHeight;
                     if (w > 0 && h > 0) {
@@ -757,6 +1033,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         unloadedRevoker = owner.Unloaded(winrt::auto_revoke, [weakSelf](auto const &, auto const &) {
             auto self = weakSelf.lock();
             if (!self || self->destroyed) return;
+            self->queued = false;
             self->renderRevoker.revoke();
         });
         themeRevoker = owner.ActualThemeChanged(winrt::auto_revoke, [weakSelf, weak](auto const &, auto const &) {
@@ -774,9 +1051,40 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     }
 
     void schedulePaint(controls::Panel const &owner) {
-        if (renderRevoker || destroyed) return;
+        if (destroyed) return;
+        subscribe(owner);
+        if (queued || renderRevoker) return;
         auto weak = winrt::make_weak(owner);
         std::weak_ptr<Impl> weakSelf = shared_from_this();
+        // Initial paint (no surface bound yet) and viewport-tiled lazy layers
+        // (which share a panel with native sibling rows that already moved in
+        // ArrangeOverride, e.g. DiffView code lines) use High priority so the
+        // GPU surface commits in the same DWM frame as native siblings.
+        // Subsequent repaints of ordinary panels (resize drag) coalesce onto
+        // CompositionTarget::Rendering (max 1 repaint per vsync).
+        bool needsImmediatePaint = commands.ints.empty() || viewportTiled || !surface
+            || (owner.Background() != brush);
+        if (needsImmediatePaint) {
+            if (auto dq = owner.DispatcherQueue()) {
+                queued = true;
+                bool enqueued = dq.TryEnqueue(
+                    winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::High,
+                    [weakSelf, weak]() {
+                        auto self = weakSelf.lock();
+                        if (!self || self->destroyed) return;
+                        self->queued = false;
+                        if (auto strong = weak.get()) {
+                            float w = self->viewportTiled ? self->tileWidth : self->lastWidth;
+                            float h = self->viewportTiled ? self->tileHeight : self->lastHeight;
+                            if (self->commands.ints.empty() || (w > 0 && h > 0)) {
+                                try { self->paint(strong, w, h); } catch (...) {}
+                            }
+                        }
+                    });
+                if (enqueued) return;
+                queued = false;
+            }
+        }
         renderRevoker = media::CompositionTarget::Rendering(winrt::auto_revoke, [weakSelf, weak](auto const &, auto const &) {
             auto self = weakSelf.lock();
             if (!self || self->destroyed) return;
@@ -784,7 +1092,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (auto strong = weak.get()) {
                 float w = self->viewportTiled ? self->tileWidth : self->lastWidth;
                 float h = self->viewportTiled ? self->tileHeight : self->lastHeight;
-                if (w > 0 && h > 0) {
+                if (self->commands.ints.empty() || (w > 0 && h > 0)) {
                     try { self->paint(strong, w, h); } catch (...) {}
                 }
             }
@@ -814,6 +1122,9 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     }
 
     void paint(controls::Panel const &owner, float width, float height) {
+        if (!viewportTiled && tileHost) {
+            detachTile(owner);
+        }
         float paintW = viewportTiled ? tileWidth : width;
         float paintH = viewportTiled ? tileHeight : height;
         float originX = viewportTiled ? tileOriginX : 0.0f;
@@ -833,6 +1144,9 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             brush = nullptr;
             brushScale = nullptr;
             pixelW = pixelH = 0;
+            paintedW = paintedH = 0;
+            paintedOriginX = paintedOriginY = 0.0f;
+            queued = false;
             dirty = false;
             return;
         }
@@ -903,7 +1217,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         };
         if (!dirty && surface && pixelW == allocW && pixelH == allocH
             && paintedW == nextW && paintedH == nextH && scale == nextScale
-            && deviceGen == dev.generation && isDark == lastIsDark) {
+            && deviceGen == dev.generation && isDark == lastIsDark
+            && (!viewportTiled || (paintedOriginX == originX && paintedOriginY == originY))) {
             mapSurface(pixelW, pixelH);
             return;
         }
@@ -955,6 +1270,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     media::ImageBrush painted;
                     painted.ImageSource(target);
                     painted.Stretch(media::Stretch::Fill);
+                    painted.AlignmentX(media::AlignmentX::Left);
+                    painted.AlignmentY(media::AlignmentY::Top);
                     tileHost.Background(painted);
                     brush = std::move(painted);
                     surface = std::move(target);
@@ -967,6 +1284,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     media::ImageBrush painted;
                     painted.ImageSource(target);
                     painted.Stretch(media::Stretch::Fill);
+                    painted.AlignmentX(media::AlignmentX::Left);
+                    painted.AlignmentY(media::AlignmentY::Top);
                     brush = std::move(painted);
                     brushScale = nullptr;
                     surface = std::move(target);
@@ -981,6 +1300,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             }
             paintedW = nextW;
             paintedH = nextH;
+            paintedOriginX = originX;
+            paintedOriginY = originY;
             scale = nextScale;
             lastIsDark = isDark;
             dirty = false;
@@ -996,7 +1317,7 @@ DisplayLayer::~DisplayLayer() {
 
 void DisplayLayer::setCommands(EncodedDisplayCommands commands, controls::Panel const &owner, bool insideArrange) {
     if (impl->viewportTiled) {
-        impl->detachTile(owner);
+        if (!insideArrange) impl->detachTile(owner);
         impl->viewportTiled = false;
     }
     impl->commands = std::move(commands);
@@ -1005,7 +1326,7 @@ void DisplayLayer::setCommands(EncodedDisplayCommands commands, controls::Panel 
     // immediately after callbacks.arrange returns — painting here at the old ActualSize
     // would allocate and render every resized panel twice per frame.
     if (insideArrange) return;
-    if (impl->lastWidth > 0 && impl->lastHeight > 0) {
+    if (impl->commands.ints.empty() || (impl->lastWidth > 0 && impl->lastHeight > 0)) {
         impl->paint(owner, impl->lastWidth, impl->lastHeight);
     }
 }
@@ -1034,28 +1355,29 @@ void DisplayLayer::arrange(controls::Panel const &owner, float width, float heig
     try {
         impl->lastWidth = width;
         impl->lastHeight = height;
-        if (impl->commands.ints.empty()) {
-            impl->paint(owner, width, height);
-            return;
-        }
-        if (!impl->surface) {
-            // First paint: draw synchronously so newly mounted rows and tiles
-            // appear on Frame 1 alongside native controls without flashing blank.
-            impl->renderRevoker.revoke();
-            impl->paint(owner, width, height);
-            return;
-        }
         if (impl->viewportTiled && impl->tileHost && impl->tileWidth > 0 && impl->tileHeight > 0) {
+            // Keep tileHost at the origin where its CURRENT surface was actually
+            // painted so scrolling never shifts stale pixels by 1 frame ahead of
+            // native sibling rows (e.g. DiffView line numbers/backgrounds vs code).
             float tileDipW = (impl->pixelW > 0 && impl->scale > 0)
                 ? static_cast<float>(impl->pixelW) / impl->scale : impl->tileWidth;
             float tileDipH = (impl->pixelH > 0 && impl->scale > 0)
                 ? static_cast<float>(impl->pixelH) / impl->scale : impl->tileHeight;
+            float arrangeX = impl->surface ? impl->paintedOriginX : impl->tileOriginX;
+            float arrangeY = impl->surface ? impl->paintedOriginY : impl->tileOriginY;
             impl->tileHost.Measure(winrt::Windows::Foundation::Size{tileDipW, tileDipH});
             impl->tileHost.Arrange(winrt::Windows::Foundation::Rect{
-                impl->tileOriginX, impl->tileOriginY, tileDipW, tileDipH});
+                arrangeX, arrangeY, tileDipW, tileDipH});
+        } else if (!impl->viewportTiled && impl->brushScale && impl->pixelW > 0 && impl->pixelH > 0
+                   && impl->scale > 0 && width > 0 && height > 0) {
+            // Keep the existing SurfaceImageSource mapped 1:1 to physical pixels
+            // immediately during resize/sidebar drag so Stretch::Fill never
+            // stretches or squishes the previous frame's text before repaint.
+            double sx = (static_cast<double>(impl->pixelW) / impl->scale) / width;
+            double sy = (static_cast<double>(impl->pixelH) / impl->scale) / height;
+            if (impl->brushScale.ScaleX() != sx) impl->brushScale.ScaleX(sx);
+            if (impl->brushScale.ScaleY() != sy) impl->brushScale.ScaleY(sy);
         }
-        // Subsequent updates in the same turn coalesce into CompositionTarget::Rendering
-        // (matching Canvas.cpp), publishing once per frame after layout settles.
         impl->schedulePaint(owner);
     } catch (...) {
         report("arranging a panel's GPU display layer");
@@ -1222,4 +1544,36 @@ extern "C" int32_t swiftomniui_winui_dwrite_selection_geometry(
         report("reading DirectWrite text selection geometry");
         return 0;
     }
+}
+
+extern "C" int64_t swiftomniui_winui_display_register_bitmap(uint8_t const *rgba, int32_t width, int32_t height) {
+    if (!rgba || width <= 0 || height <= 0 || width > 32768 || height > 32768) return 0;
+    try {
+        size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+        MemoryBitmapData data;
+        data.width = width;
+        data.height = height;
+        data.pbgra.resize(pixelCount * 4);
+        for (size_t i = 0; i < pixelCount; ++i) {
+            uint8_t r = rgba[i * 4 + 0];
+            uint8_t g = rgba[i * 4 + 1];
+            uint8_t b = rgba[i * 4 + 2];
+            uint8_t a = rgba[i * 4 + 3];
+            data.pbgra[i * 4 + 0] = static_cast<uint8_t>((static_cast<uint32_t>(b) * a + 127) / 255);
+            data.pbgra[i * 4 + 1] = static_cast<uint8_t>((static_cast<uint32_t>(g) * a + 127) / 255);
+            data.pbgra[i * 4 + 2] = static_cast<uint8_t>((static_cast<uint32_t>(r) * a + 127) / 255);
+            data.pbgra[i * 4 + 3] = a;
+        }
+        int64_t id = nextMemoryBitmapID++;
+        memoryBitmapStore().emplace(id, std::move(data));
+        return id;
+    } catch (...) {
+        return 0;
+    }
+}
+
+extern "C" void swiftomniui_winui_display_unregister_bitmap(int64_t id) {
+    if (id <= 0) return;
+    memoryBitmapStore().erase(id);
+    gpu().memBitmaps.erase(id);
 }

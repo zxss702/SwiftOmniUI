@@ -457,12 +457,23 @@ namespace {
                 callbacks.measure(view, available.Width, available.Height, size);
                 nativeSize = {static_cast<float>(size[0]), static_cast<float>(size[1])};
             }
-            if (auto glyph = centeredGlyph()) {
-                // A centered glyph keeps its nominal size even in a smaller frame.
-                // Prepare its XAML TextBlock before Arrange, when WinUI can
-                // accept the new desired size without restarting its parent.
-                auto em = static_cast<float>(symbol.FontSize());
-                glyph.Measure({em, em});
+            auto glyph = centeredGlyph();
+            for (auto const &child : Children()) {
+                if (child.Visibility() != xaml::Visibility::Visible) continue;
+                if (child == glyph) {
+                    // A centered glyph keeps its nominal size even in a smaller frame.
+                    // Prepare its XAML TextBlock before Arrange, when WinUI can
+                    // accept the new desired size without restarting its parent.
+                    auto em = static_cast<float>(symbol.FontSize());
+                    glyph.Measure({em, em});
+                } else {
+                    auto element = child.as<xaml::FrameworkElement>();
+                    auto width = placement.Width > 0 ? placement.Width
+                        : std::isfinite(element.Width()) ? static_cast<float>(element.Width()) : available.Width;
+                    auto height = placement.Height > 0 ? placement.Height
+                        : std::isfinite(element.Height()) ? static_cast<float>(element.Height()) : available.Height;
+                    child.Measure({width, height});
+                }
             }
             if (nativeContent) return nativeSize;
             // Swift owns the image's intrinsic size and its frame. A native
@@ -479,17 +490,14 @@ namespace {
 
         winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
             if (callbacks.arrange) callbacks.arrange(view, final.Width, final.Height);
-            auto glyph = centeredGlyph();
             for (auto const &child : Children()) {
                 if (child.Visibility() != xaml::Visibility::Visible) continue;
                 auto element = child.as<xaml::FrameworkElement>();
-                if (child != glyph && (placement.Width <= 0 || placement.Height <= 0)) child.Measure(final);
                 auto desired = child.DesiredSize();
                 auto width = placement.Width > 0 ? placement.Width
                     : std::isfinite(element.Width()) ? static_cast<float>(element.Width()) : desired.Width;
                 auto height = placement.Height > 0 ? placement.Height
                     : std::isfinite(element.Height()) ? static_cast<float>(element.Height()) : desired.Height;
-                if (child != glyph) child.Measure({width, height});
                 child.Arrange({(final.Width - width) / 2, (final.Height - height) / 2, width, height});
             }
             return final;
@@ -643,12 +651,19 @@ extern "C" int32_t swiftomniui_winui_picture_probe(
         if (file.empty()) return 0;
         auto dot = file.find_last_of(L'.');
         auto extension = dot == std::wstring::npos ? std::wstring() : file.substr(dot);
-        if (extension == L".svg") return -1; // SVG requires native SvgImageSource
         auto path = picturePath(file);
-        auto bitmap = bitmapSource(path);
-        if (sizeOut) {
-            sizeOut[0] = bitmap.PixelWidth();
-            sizeOut[1] = bitmap.PixelHeight();
+        if (extension == L".svg" || extension == L".SVG") {
+            auto &picture = svgPicture(path, false);
+            if (sizeOut) {
+                sizeOut[0] = picture.size.Width > 0 ? picture.size.Width : 300.0;
+                sizeOut[1] = picture.size.Height > 0 ? picture.size.Height : 150.0;
+            }
+        } else {
+            auto bitmap = bitmapSource(path);
+            if (sizeOut) {
+                sizeOut[0] = bitmap.PixelWidth();
+                sizeOut[1] = bitmap.PixelHeight();
+            }
         }
         std::string bytes = winrt::to_string(path);
         int32_t len = static_cast<int32_t>(bytes.size());

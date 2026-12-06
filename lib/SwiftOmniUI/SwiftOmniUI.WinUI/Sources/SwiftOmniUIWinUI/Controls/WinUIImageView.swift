@@ -55,11 +55,31 @@ final class WinUIImageView: WinUIView {
         hasPreparedCurrentSymbol = false
         symbolGlyph = ""
         resolvedRasterPath = ""
+        releaseMemoryBitmap()
         currentTint = nil
         lastAppliedSource = nil
         lastAppliedFont = TextLook()
         if !hasNativeHandle { setLayoutOnly(true) } else { resetLayoutOnlyForPool() }
         super.prepareForRecycle()
+    }
+
+    override func detach() {
+        releaseMemoryBitmap()
+        super.detach()
+    }
+
+    isolated deinit {
+        if memoryBitmapID > 0 {
+            swiftomniui_winui_display_unregister_bitmap(memoryBitmapID)
+            memoryBitmapID = 0
+        }
+    }
+
+    private func releaseMemoryBitmap() {
+        if memoryBitmapID > 0 {
+            swiftomniui_winui_display_unregister_bitmap(memoryBitmapID)
+            memoryBitmapID = 0
+        }
     }
 
     override func nativeParentChanged() {
@@ -92,6 +112,7 @@ final class WinUIImageView: WinUIView {
     private var symbolGlyph = ""
     private var symbolSize = 16.0
     private var resolvedRasterPath = ""
+    private var memoryBitmapID: Int64 = 0
     private var currentTint: UInt32?
     private var lastAppliedSource: ImageSource?
     private var lastAppliedResizable = false
@@ -160,9 +181,32 @@ final class WinUIImageView: WinUIView {
         resolvedRasterPath = ""
         var size = [0.0, 0.0]
 
-        // Zero-COM GPU path: resolve symbols and raster files without allocating a XAML PicturePanel.
+        // Zero-COM GPU path: resolve symbols, rasters, SVGs, and in-memory bitmaps without allocating a XAML PicturePanel.
         if isLayoutOnly, !hasNativeHandle {
-            if let name = source?.symbol {
+            releaseMemoryBitmap()
+            if let bitmap = source?.bitmap {
+                let id = bitmap.pixels.rgba.withUnsafeBufferPointer { buf in
+                    swiftomniui_winui_display_register_bitmap(
+                        buf.baseAddress, Int32(bitmap.pixels.width), Int32(bitmap.pixels.height))
+                }
+                if id > 0 {
+                    memoryBitmapID = id
+                    resolvedRasterPath = "mem:\(id)"
+                    found = true
+                    declared = bitmap.size.width > 0 && bitmap.size.height > 0
+                        ? LayoutSize(width: bitmap.size.width, height: bitmap.size.height) : nil
+                } else {
+                    found = false
+                    declared = nil
+                }
+                writeTint(font.color?.argb)
+                picturePlace = nil
+                hasPreparedCurrentSymbol = false
+                discardMeasurementResults()
+                nearestNativeHost?.invalidateDisplayList()
+                placingLayout?.invalidateMeasurements()
+                return
+            } else if let name = source?.symbol {
                 symbolGlyph = name
                 let resolved = swiftomniui_winui_symbol_size(font.size ?? 0, font.textStyle?.rawValue ?? -1)
                 symbolSize = resolved
@@ -176,7 +220,7 @@ final class WinUIImageView: WinUIView {
                 nearestNativeHost?.invalidateDisplayList()
                 placingLayout?.invalidateMeasurements()
                 return
-            } else if source?.bitmap == nil {
+            } else {
                 let files = PictureArithmetic.files(for: file)
                 var probedLen: Int32 = 0
                 let probedPath = WinUIStrings.withCStrings(files) { names in
@@ -189,17 +233,19 @@ final class WinUIImageView: WinUIView {
                     found = true
                     resolvedRasterPath = probedPath
                     declared = size[0] > 0 && size[1] > 0 ? LayoutSize(width: size[0], height: size[1]) : nil
-                    writeTint(font.color?.argb)
-                    picturePlace = nil
-                    hasPreparedCurrentSymbol = false
-                    discardMeasurementResults()
-                    nearestNativeHost?.invalidateDisplayList()
-                    placingLayout?.invalidateMeasurements()
-                    return
+                } else {
+                    found = false
+                    declared = nil
+                    if !file.isEmpty { WinUIRenderer.log.error("no picture \(file) among the application's pictures") }
                 }
-                // SVG (probedLen < 0) or missing file falls through to native XAML.
+                writeTint(font.color?.argb)
+                picturePlace = nil
+                hasPreparedCurrentSymbol = false
+                discardMeasurementResults()
+                nearestNativeHost?.invalidateDisplayList()
+                placingLayout?.invalidateMeasurements()
+                return
             }
-            setLayoutOnly(false)
         }
 
         if let bitmap = source?.bitmap {
@@ -248,6 +294,7 @@ final class WinUIImageView: WinUIView {
         let intrinsic: LayoutSize
         if let declared { intrinsic = declared }
         else if symbol { intrinsic = LayoutSize(width: 16, height: 16) }
+        else if isLayoutOnly { intrinsic = LayoutSize(width: 0, height: 0) }
         else {
             var size = [0.0, 0.0]
             swiftomniui_winui_image_size(handle, &size)
