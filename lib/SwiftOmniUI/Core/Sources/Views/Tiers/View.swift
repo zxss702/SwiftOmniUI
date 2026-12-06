@@ -148,7 +148,7 @@ extension View {
 extension View {
     /// Hears one of this view's events that carries nothing, written with its
     /// contract.
-    internal func hearing<Owner: Contract>(
+    package func hearing<Owner: Contract>(
         _ event: ElementEvent<Owner, Void>,
         _ handler: @escaping EventHandler
     ) -> ModifiedContent {
@@ -162,7 +162,7 @@ extension View {
 
     /// Hears one of this view's events, its value handed over as the type its
     /// contract declares.
-    internal func hearing<Owner: Contract, Value: HostRepresentable>(
+    package func hearing<Owner: Contract, Value: HostRepresentable>(
         _ event: ElementEvent<Owner, Value>,
         _ handler: @escaping ValueEventHandler<Value>
     ) -> ModifiedContent {
@@ -177,7 +177,7 @@ extension View {
     }
 
     /// Hears one of this view's events that carries two values.
-    internal func hearing<Owner: Contract, First: HostRepresentable, Second: HostRepresentable>(
+    package func hearing<Owner: Contract, First: HostRepresentable, Second: HostRepresentable>(
         _ event: ElementEvent<Owner, (First, Second)>,
         _ handler: @escaping ValueEventHandler<First, Second>
     ) -> ModifiedContent {
@@ -192,7 +192,7 @@ extension View {
     }
 
     /// Hears one of this view's events that carries three values.
-    internal func hearing<
+    package func hearing<
         Owner: Contract, First: HostRepresentable, Second: HostRepresentable, Third: HostRepresentable
     >(
         _ event: ElementEvent<Owner, (First, Second, Third)>,

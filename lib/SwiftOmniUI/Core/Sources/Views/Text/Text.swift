@@ -74,7 +74,7 @@ public struct Text: VisualElement, TextElement, FontElement, TextAlignmentElemen
     public var node: Node
 
     /// An empty one - what a `Style<Text>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: TextContract.self)
     }
 
@@ -139,7 +139,7 @@ public struct Text: VisualElement, TextElement, FontElement, TextAlignmentElemen
     ///     }
     ///
     /// A Text given both runs and a `text` shows the runs.
-    internal func spans(@ViewBuilder _ spans: () -> any View) -> Self {
+    package func spans(@ViewBuilder _ spans: () -> any View) -> Self {
         modified {
             $0.children = [Node(contract: SpansContract.self, children: spans().node.asChildren)]
         }
