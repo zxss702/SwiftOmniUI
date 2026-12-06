@@ -327,6 +327,13 @@ class WinUILayoutView: WinUIView {
         hearing.union(flattenedTargetsHearing)
     }
 
+    override func heardTap(run: Int, at point: Point) {
+        if !flattenedHitTargets.isEmpty {
+            lastFlattenedPointerPoint = point
+        }
+        super.heardTap(run: run, at: point)
+    }
+
     override func heard(_ heard: HeardInput) {
         if !flattenedHitTargets.isEmpty {
             routeFlattenedInput(heard)
@@ -337,7 +344,9 @@ class WinUILayoutView: WinUIView {
     private func routeFlattenedInput(_ heard: HeardInput) {
         switch heard {
         case .pointer(let event, let point):
-            lastFlattenedPointerPoint = point
+            if event != .pointerExited {
+                lastFlattenedPointerPoint = point
+            }
             switch event {
             case .pointerEntered, .pointerMoved:
                 var nowInside: [ObjectIdentifier: (WinUIView, Rect)] = [:]

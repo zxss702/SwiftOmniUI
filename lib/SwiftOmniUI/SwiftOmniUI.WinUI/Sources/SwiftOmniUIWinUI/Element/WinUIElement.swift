@@ -437,7 +437,7 @@ final class WinUIElement: NativeElement {
     private func updateSubtreeBlocksFlattening() {
         var blocks = selfBlocksFlattening
         if !blocks {
-            for child in element.children {
+            for child in element.children where child.type != .popover {
                 if child.winUI.subtreeBlocksFlattening {
                     blocks = true
                     break

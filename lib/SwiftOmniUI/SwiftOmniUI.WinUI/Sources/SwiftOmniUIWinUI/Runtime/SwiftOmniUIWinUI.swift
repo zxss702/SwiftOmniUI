@@ -217,6 +217,9 @@ enum WinUICallbacks {
                 if what == SwiftOmniUIHeardPress {
                     return MainActor.assumeIsolated { WinUIView.find(view)?.heardPress(phase: phase, at: Point(x: x, y: y)) }
                 }
+                if what == SwiftOmniUIHeardTap {
+                    return MainActor.assumeIsolated { WinUIView.find(view)?.heardTap(run: Int(phase), at: Point(x: x, y: y)) }
+                }
                 guard let heard = HeardInput(what, phase: phase, x: x, y: y, scale: scale) else { return }
                 MainActor.assumeIsolated { WinUIView.find(view)?.heard(heard) }
             },

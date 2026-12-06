@@ -125,6 +125,10 @@ enum WinUIHoverHold {
                 kept.append(held)
                 continue
             }
+            if view.isLayoutOnly {
+                view.deliver(held.exit)
+                continue
+            }
             if let place = pointerPlace(view),
                swiftomniui_winui_content_reaches(view.handle, place.x, place.y) {
                 continue  // the pointer is still on the view: its hover never left.

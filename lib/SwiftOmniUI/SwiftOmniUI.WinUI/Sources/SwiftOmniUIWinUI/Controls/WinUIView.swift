@@ -1520,6 +1520,13 @@ class WinUIView {
     /// the layer it opens in: what stands in a popup - its own card's content, where the pointer is - hears the
     /// pointer's own exits, and so does a card's content while a popup opened from inside it stands over the card.
     /// Design: docs/design/platforms/winui/input.md#a-popup-over-the-pointer
+    /// A tap at `point` in this view's coordinates. Host panels override this to
+    /// hit-test flattened (`isLayoutOnly`) interactive descendants at the exact
+    /// WinUI `Tapped` coordinates rather than relying on prior pointer-move state.
+    func heardTap(run: Int, at point: Point) {
+        heard(.tap(run: run))
+    }
+
     func heard(_ heard: HeardInput) {
         if case .pointer(let event, _) = heard {
             if event == .pointerEntered {

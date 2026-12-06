@@ -412,4 +412,89 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                           "Clicking a zero-COM flattened Button with .popover must open its Flyout")
         }
     }
+
+    private struct FlattenedToolPopoverRow: View {
+        let index: Int
+        let onToggle: (Int, Bool) -> Void
+        @State private var isExpanded = false
+
+        var body: some View {
+            Button {
+                isExpanded.toggle()
+                onToggle(index, isExpanded)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Tool row \(index)")
+                }
+                .padding(.vertical, 4)
+                .popover(isPresented: $isExpanded) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading) {
+                            Text("Popover body \(index)")
+                        }
+                        .padding(.all, 12)
+                    }
+                    .frame(width: 240, height: 120)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    func testMultipleFlattenedPopoverButtonsInLazyVStackRemainClickableAfterOpening() throws {
+        try onUIThread {
+            var toggled: [(Int, Bool)] = []
+            let host = WinUIRenderer.running(room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(0..<10, id: \.self) { index in
+                            FlattenedToolPopoverRow(index: index) { row, open in
+                                toggled.append((row, open))
+                            }
+                        }
+                    }
+                    .padding(.all, 12)
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            for _ in 0..<10 { host.step() }
+
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            let targets = lazy.flattenedHitTargets
+                .filter { ($0.view as? WinUIPlainButtonView) != nil && $0.hearing.contains(.taps) }
+                .sorted { $0.rect.y < $1.rect.y }
+            XCTAssertGreaterThanOrEqual(targets.count, 3)
+
+            for i in 0..<3 {
+                let target = targets[i]
+                let center = Point(target.rect.x + target.rect.width * 0.5,
+                                   target.rect.y + target.rect.height * 0.5)
+                // Simulate WinUI Tapped directly at the target's coordinates (even after PointerExited)
+                lazy.heardTap(run: 1, at: center)
+                host.runtime.pump.turn()
+                host.settle { host.views(WinUIPopoverView.self).contains { $0.showsCard } }
+                XCTAssertEqual(toggled.last?.0, i, "Row \(i) button must fire toggle")
+                XCTAssertEqual(toggled.last?.1, true, "Row \(i) button must set isExpanded = true")
+                let popoversInfo = host.views(WinUIPopoverView.self).map {
+                    "open=\($0.isOpen) shows=\($0.showsCard) layoutOnly=\($0.isLayoutOnly)"
+                }.joined(separator: "; ")
+                let openPopover = try XCTUnwrap(host.views(WinUIPopoverView.self).first { $0.showsCard },
+                                                "Popover \(i) failed to open. States: [\(popoversInfo)]")
+
+                // Dismiss the popover and simulate pointerExited (as WinUI does when a Flyout closes)
+                openPopover.dismissAsUser()
+                lazy.heard(.pointer(.pointerExited, Point(-10, -10)))
+                host.runtime.pump.turn()
+                host.settle { !openPopover.showsCard }
+            }
+
+            // All row buttons must still be zero-COM flattened even after opening popovers containing ScrollView/LazyVStack
+            for item in lazy.mounted.values {
+                XCTAssertTrue(item.view.isLayoutOnly && !item.view.hasNativeHandle,
+                              "Opening a popover containing ScrollView/LazyVStack must not unflatten its anchor row")
+            }
+        }
+    }
 }
