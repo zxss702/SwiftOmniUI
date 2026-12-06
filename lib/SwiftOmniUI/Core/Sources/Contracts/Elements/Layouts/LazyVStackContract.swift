@@ -27,6 +27,9 @@ public enum LazyVStackContract: ElementContract {
     /// Every child's identity in the order it shows.
     public static let items = ElementProperty<Self, [String]>("items", layer: .native, travels: false)
 
+    /// Advisory height in points for unmeasured rows.
+    public static let estimatedItemHeight = ElementProperty<Self, Double>("estimatedItemHeight", layer: .native, travels: false)
+
     /// The identities standing in or near view, whose subtrees the host needs
     /// built.
     public static let realizedChanged = ElementEvent<Self, [String]>(
@@ -35,6 +38,6 @@ public enum LazyVStackContract: ElementContract {
     /// The element's own members.
     public static let leadingItemChanged = ElementEvent<Self, [String]>("leadingItemChanged", layer: .structure)
 
-    public static let members: [any ContractMember] = [items, realizedChanged, leadingItemChanged]
+    public static let members: [any ContractMember] = [items, estimatedItemHeight, realizedChanged, leadingItemChanged]
 }
 
