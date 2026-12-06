@@ -301,6 +301,17 @@ final class GTKLazyStackView: GTKLazyView {
         didSet { cells.extents.spacing = spacing; if spacing != oldValue { invalidateMeasurements() } }
     }
 
+    /// Advisory extent in DIPs for unmeasured rows.
+    var estimatedItemHeight: Double? {
+        didSet {
+            let next = max(1, estimatedItemHeight ?? 44)
+            if cells.extents.defaultEstimate != next {
+                cells.extents.defaultEstimate = next
+                invalidateMeasurements()
+            }
+        }
+    }
+
     /// The room inside the stack's own edge.
     var padding = EdgeInsets(0) {
         didSet {

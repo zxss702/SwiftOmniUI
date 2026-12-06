@@ -58,9 +58,10 @@ extension WinUIRegistrations {
         }
 
         registry.add(LazyVStackContract.self, madeByHost: WinUILazyStackView.self) { lazy in
-            lazy.applies(stackMembers + [LazyVStackContract.items]) { view, values in
+            lazy.applies(stackMembers + [LazyVStackContract.items, LazyVStackContract.estimatedItemHeight]) { view, values in
                 view.spacing = values[StackBaseContract.spacing]
                 view.padding = values[PaddingElementContract.contentPadding] ?? EdgeInsets(0)
+                view.estimatedItemHeight = values[LazyVStackContract.estimatedItemHeight]
             }
             lazy.applies(boxMembers) { view, values in applyBox(view, values) }
             lazy.property(VisualElementContract.ignoresInput) { view, ignores in view.setIgnoresInput(ignores ?? false) }
