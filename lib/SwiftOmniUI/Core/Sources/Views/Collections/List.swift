@@ -129,16 +129,6 @@ extension List {
         let write: ([Id]) -> Void
     }
 
-    /// Down, across, or in columns; eight points between items by default.
-    /// An explicit zero keeps adjacent items flush.
-    ///
-    ///     List(tags) { Tag($0) }.itemsLayout(.row(spacing: 8))
-    @_spi(Host) public func itemsLayout(_ layout: ItemsLayout) -> Self {
-        var copy = self
-        copy.layout = layout
-        return copy
-    }
-
     /// One item chosen at a time, borrowed two-way: the user's choice is
     /// written here, nil where they let it go, and assigning it chooses.
     internal func selection(_ binding: Binding<Id?>) -> Self {
@@ -160,41 +150,17 @@ extension List {
         return copy
     }
 
-    /// Hears the user open an item - a tap on a phone, a double-click or Return
-    /// on a desktop - handed its identity.
-    @_spi(Host) public func onItemActivated(_ handler: @escaping ValueEventHandler<Id>) -> Self {
-        var copy = self
-        copy.activated = handler
-        return copy
-    }
-
-    /// Hears the user scroll within `within` items of the end - where more
-    /// items are loaded. It may be heard again before the items arrive, so a
-    /// handler that loads guards itself.
-    @_spi(Host) public func onEndReached(within: Int = 0, _ handler: @escaping EventHandler) -> Self {
-        var copy = self
-        copy.endReached = (within: max(within, 0), handler: handler)
-        return copy
-    }
-
     /// A view standing before every item, scrolled with them.
-    @_spi(Host) public func header(_ view: any View) -> Self {
+    internal func header(_ view: any View) -> Self {
         var copy = self
         copy.headerView = view
         return copy
     }
 
     /// A view standing after every item, scrolled with them.
-    @_spi(Host) public func footer(_ view: any View) -> Self {
+    internal func footer(_ view: any View) -> Self {
         var copy = self
         copy.footerView = view
-        return copy
-    }
-
-    /// A view shown in the list's place while it has no items.
-    @_spi(Host) public func emptyView(_ view: any View) -> Self {
-        var copy = self
-        copy.empty = view
         return copy
     }
 

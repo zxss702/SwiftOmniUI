@@ -6,23 +6,13 @@
 @preconcurrency @MainActor public protocol PolylineProperties: PropertyContainer {}
 
 extension PolylineProperties {
-    /// The points, in order, left open - the last is not joined back to the
-    /// first.
-    ///
-    ///     Polyline().points([Point(0, 30), Point(20, 5), Point(40, 25)])
-    ///
-    /// The numbers are device units in the shape's own space, which `.aspect`
-    /// fits to the room the layout gives it.
-    @_spi(Host) public func points(_ value: [Point]) -> Modified {
-        setValue(PolylineContract.points, value)
-    }
 
     /// Which parts of a self-crossing outline count as inside it, and so get
     /// painted by `fill`.
     ///
     /// A filled polyline is painted as though its last point were joined back
     /// to the first, so this matters only on a filled line that crosses itself.
-    @_spi(Host) public func fillRule(_ value: FillRule) -> Modified {
+    internal func fillRule(_ value: FillRule) -> Modified {
         setValue(PolylineContract.fillRule, value)
     }
 }

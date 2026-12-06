@@ -116,17 +116,6 @@ extension VisualElementProperties {
         setValue(VisualElementContract.ignoresInput, !allows)
     }
 
-    /// Which way the view lays its content out - and, for a language written
-    /// right to left, the edge everything starts from.
-    ///
-    ///     VStack { … }.layoutDirection(.rightToLeft)
-    ///
-    /// It is INHERITED: a view left at `.inherited` takes whatever the view
-    /// above it has, so an application usually says it once at the top.
-    @_spi(Host) public func layoutDirection(_ value: LayoutDirection) -> Modified {
-        setValue(VisualElementContract.layoutDirection, value)
-    }
-
     /// How opaque the view is, from 0 to 1.
     public func opacity(_ value: Double) -> Modified {
         setValue(VisualElementContract.opacity, value)
@@ -236,37 +225,6 @@ extension VisualElementProperties {
         }
     }
 
-    /// Tips the view about its horizontal axis - the top going away as the
-    /// bottom comes forward - and about its vertical axis.
-    ///
-    /// Each platform projects a turn out of the screen's plane through its own
-    /// camera, so the same angle draws differently; for the same picture
-    /// everywhere, write a `scaleY` of `cos(angle)` instead.
-    @_spi(Host) public func rotation3DEffect(x: Angle = .zero, y: Angle = .zero) -> Modified {
-        modified { node in
-            node.write(VisualElementContract.rotationX, x)
-            node.write(VisualElementContract.rotationY, y)
-        }
-    }
-
-    /// How this view is moved, turned and sized: one transform about the view's
-    /// own centre, the same picture on every platform.
-    ///
-    ///     Card(item).transformEffect(.rotate(14).scale(0.9).translate(100, 200))
-    ///
-    /// The parts apply in the order written, each to what the parts before it
-    /// made; see `ViewTransform`. It writes `offset`, `rotation` and `scale`, so
-    /// use it or those, not both.
-    @_spi(Host) public func transformEffect(_ transform: ViewTransform) -> Modified {
-        modified {
-            $0.write(VisualElementContract.translationX, transform.x)
-            $0.write(VisualElementContract.translationY, transform.y)
-            $0.write(VisualElementContract.rotation, Angle(degrees: transform.rotation))
-            $0.write(VisualElementContract.scaleX, transform.width)
-            $0.write(VisualElementContract.scaleY, transform.height)
-        }
-    }
-
     /// Resizes the view about `anchor`, 1 being its natural size. Drawing
     /// only: the space the layout gave it does not change.
     public func scaleEffect(_ scale: Double, anchor: UnitPoint = .center) -> Modified {
@@ -299,17 +257,6 @@ extension VisualElementProperties {
             node.write(VisualElementContract.translationX, x)
             node.write(VisualElementContract.translationY, y)
         }
-    }
-
-    /// Where rotation and scaling pivot, sideways: 0 the left edge, 1 the right,
-    /// 0.5 the middle. What `anchor:` writes; this library's own.
-    @_spi(Host) public func pivotX(_ value: Double) -> Modified {
-        setValue(VisualElementContract.pivotX, value)
-    }
-
-    /// The same, vertically: 0 the top edge, 1 the bottom.
-    @_spi(Host) public func pivotY(_ value: Double) -> Modified {
-        setValue(VisualElementContract.pivotY, value)
     }
 
     /// Who is drawn on top where a grid's or an absolute layout's children
@@ -465,15 +412,6 @@ extension View {
         }
     }
 
-    /// Tips the view about its horizontal and vertical axes.
-    @_disfavoredOverload
-    @_spi(Host) public func rotation3DEffect(x: Angle = .zero, y: Angle = .zero) -> ModifiedContent {
-        revised { node in
-            node.write(VisualElementContract.rotationX, x)
-            node.write(VisualElementContract.rotationY, y)
-        }
-    }
-
     /// Turns the view about the axis given, in the screen's plane when the
     /// axis is `z` and out of it when `x` or `y` - the SwiftUI spelling.
     public func rotation3DEffect(
@@ -483,19 +421,6 @@ extension View {
             if axis.x != 0 { node.write(VisualElementContract.rotationX, Angle(degrees: angle.degrees * axis.x)) }
             if axis.y != 0 { node.write(VisualElementContract.rotationY, Angle(degrees: angle.degrees * axis.y)) }
             if axis.z != 0 { node.write(VisualElementContract.rotation, Angle(degrees: angle.degrees * axis.z)) }
-        }
-    }
-
-    /// How this view is moved, turned and sized: one transform about the view's
-    /// own centre.
-    @_disfavoredOverload
-    @_spi(Host) public func transformEffect(_ transform: ViewTransform) -> ModifiedContent {
-        revised {
-            $0.write(VisualElementContract.translationX, transform.x)
-            $0.write(VisualElementContract.translationY, transform.y)
-            $0.write(VisualElementContract.rotation, Angle(degrees: transform.rotation))
-            $0.write(VisualElementContract.scaleX, transform.width)
-            $0.write(VisualElementContract.scaleY, transform.height)
         }
     }
 
@@ -531,18 +456,6 @@ extension View {
             node.write(VisualElementContract.translationX, x)
             node.write(VisualElementContract.translationY, y)
         }
-    }
-
-    /// Where rotation and scaling pivot, sideways. This library's own.
-    @_disfavoredOverload
-    @_spi(Host) public func pivotX(_ value: Double) -> ModifiedContent {
-        setting(VisualElementContract.pivotX, value)
-    }
-
-    /// The same, vertically.
-    @_disfavoredOverload
-    @_spi(Host) public func pivotY(_ value: Double) -> ModifiedContent {
-        setting(VisualElementContract.pivotY, value)
     }
 
     /// Who is drawn on top where a grid's or an absolute layout's children

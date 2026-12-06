@@ -7,15 +7,10 @@ public protocol RadioButtonProperties: PropertyContainer {}
 
 extension RadioButtonProperties {
     /// Whether this is the chosen one.
-    @_spi(Host) public func isOn(_ value: Bool) -> Modified {
+    internal func isOn(_ value: Bool) -> Modified {
         setValue(RadioButtonContract.isOn, value)
     }
 
-    /// Which set this belongs to: picking one clears every other button with
-    /// the same name in the window.
-    @_spi(Host) public func groupName(_ value: String) -> Modified {
-        setValue(RadioButtonContract.groupName, Name(value))
-    }
 }
 
 /// One choice out of several, where picking one clears the rest.
@@ -80,11 +75,5 @@ public struct RadioButton: VisualElement, TextElement, FontElement, PaddingEleme
 
     // MARK: Events
 
-    /// Fires when this button is picked or cleared, with the new value: picking
-    /// one raises it on two buttons, false on the one chosen before and true on
-    /// the new one. Runs after a binding's write.
-    @_spi(Host) public func onToggled(_ handler: @escaping ValueEventHandler<Bool>) -> Self {
-        onEvent(RadioButtonContract.toggled, handler)
-    }
 }
 

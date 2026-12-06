@@ -13,7 +13,7 @@ extension GridProperties {
     /// `.auto` fits what is in the row, `.fill` and `.proportional` take a
     /// share of what is left over, and `.fixed` is that many device units. A
     /// grid told nothing has one row and one column.
-    @_spi(Host) public func rows(_ lengths: GridLength...) -> Modified {
+    internal func rows(_ lengths: GridLength...) -> Modified {
         setValue(GridContract.rows, lengths)
     }
 
@@ -29,12 +29,12 @@ extension GridProperties {
 
     /// The gap between one row and the next, in device units - between the rows
     /// only; the space around the whole grid is `.padding`.
-    @_spi(Host) public func rowSpacing(_ value: Double) -> Modified {
+    internal func rowSpacing(_ value: Double) -> Modified {
         setValue(GridContract.rowSpacing, value)
     }
 
     /// The gap between one column and the next, in device units.
-    @_spi(Host) public func columnSpacing(_ value: Double) -> Modified {
+    internal func columnSpacing(_ value: Double) -> Modified {
         setValue(GridContract.columnSpacing, value)
     }
 }

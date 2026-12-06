@@ -4,22 +4,6 @@
 /// `Canvas`'s own properties, shared by the control and its `Style<Canvas>`.
 @preconcurrency @MainActor public protocol CanvasProperties: PropertyContainer {}
 
-extension CanvasProperties {
-    /// What to draw, written as the canvas calls that make the drawing.
-    ///
-    ///     .drawable {
-    ///         Draw.strokeColor(.firebrick)
-    ///         Draw.strokeWidth(2)
-    ///         Draw.drawLine(x1: 0, y1: 0, x2: 120, y2: 0)
-    ///     }
-    ///
-    /// Usually given in the initializer instead; this is how a `Style<Canvas>`
-    /// states one.
-    @_spi(Host) public func drawable(@DrawingBuilder _ drawing: () -> [DrawCommand]) -> Modified {
-        setValue(CanvasContract.drawable, drawing())
-    }
-}
-
 /// A canvas to draw on, one instruction at a time.
 ///
 ///     Canvas {
@@ -78,24 +62,6 @@ public struct Canvas: VisualElement, CanvasProperties{
         self.init(renderer: renderer)
     }
 
-    /// A finger went down, or a mouse button was pressed.
-    ///
-    /// The point is in the canvas's own coordinates - the same ones the drawing
-    /// instructions use, so what arrives can be drawn where it happened.
-    @_spi(Host) public func onPressed(_ handler: @escaping ValueEventHandler<Point>) -> Self {
-        onEvent(CanvasContract.pressed, handler)
-    }
-
-    /// It moved while still down, with where it is now - the canvas's own
-    /// coordinates again.
-    @_spi(Host) public func onDragged(_ handler: @escaping ValueEventHandler<Point>) -> Self {
-        onEvent(CanvasContract.dragged, handler)
-    }
-
-    /// It was lifted, with where it left off.
-    @_spi(Host) public func onReleased(_ handler: @escaping ValueEventHandler<Point>) -> Self {
-        onEvent(CanvasContract.released, handler)
-    }
 }
 
 /// The renderer stays on the core side of the host boundary. Its current

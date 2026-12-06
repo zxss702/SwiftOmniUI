@@ -5,14 +5,6 @@
 /// `Style<ActivityIndicator>`.
 public protocol ActivityIndicatorProperties: PropertyContainer {}
 
-extension ActivityIndicatorProperties {
-    /// Whether it is spinning. A still indicator is invisible on most
-    /// platforms, so this alone shows and hides it.
-    @_spi(Host) public func isRunning(_ value: Bool) -> Modified {
-        setValue(ActivityIndicatorContract.isRunning, value)
-    }
-}
-
 /// The spinner shown while something is happening that has no measurable
 /// length.
 ///

@@ -35,34 +35,6 @@ extension View {
 
     // MARK: Swipe
 
-    /// Runs when the view is swiped, with the one dominant direction it went.
-    ///
-    ///     VStack { … }
-    ///         .onSwiped(direction: [.left, .right]) { direction in
-    ///             if direction == .left { items.removeLast() }
-    ///         }
-    ///
-    /// - Parameters:
-    ///   - direction: which ways to listen for. A view that listens for nothing
-    ///     recognizes nothing, so the default is every direction.
-    ///   - threshold: how far a swipe must travel to count, in device units.
-    @_spi(Host) public func onSwiped(
-        direction: SwipeDirection = .all,
-        threshold: Double? = nil,
-        _ handler: @escaping ValueEventHandler<SwipeDirection>
-    ) -> ModifiedContent {
-        revised {
-            $0.write(ViewContract.swipeDirection, direction)
-            $0.describe(ViewContract.swipeThreshold, threshold)
-            $0.addHandler(ViewContract.swiped.token) {
-                // A payload that does not read leaves the handler alone.
-                if let direction = SwipeDirection(EventBuffer.current.value()) {
-                    try await handler(direction)
-                }
-            }
-        }
-    }
-
     // MARK: Pan
 
     /// Runs as the view is dragged, from the moment it starts until it is let
@@ -79,7 +51,7 @@ extension View {
     /// - Parameter touchCount: how many simultaneous pointers the host must
     ///   require. A host that cannot distinguish that count does not recognize
     ///   the gesture when the requested count is unsupported.
-    @_spi(Host) public func onPanUpdated(
+    internal func onPanUpdated(
         touchCount: Int? = nil,
         _ handler: @escaping ValueEventHandler<PanUpdate>
     ) -> ModifiedContent {
@@ -155,16 +127,6 @@ extension View {
 
     // MARK: Pinch
 
-    /// Runs as two fingers move apart or together.
-    ///
-    /// `scale` is relative - the change since the last report, not since the
-    /// pinch began - so a view being pinched multiplies rather than assigns.
-    @_spi(Host) public func onPinchUpdated(_ handler: @escaping ValueEventHandler<PinchUpdate>) -> ModifiedContent {
-        hearing(ViewContract.pinchUpdated) { phase, scale, origin in
-            try await handler(PinchUpdate(phase: phase, scale: scale, scaleOrigin: origin))
-        }
-    }
-
     // MARK: Scroll
 
     /// Handles trackpad or mouse-wheel scrolling over the view on WinUI and GTK.
@@ -186,21 +148,12 @@ extension View {
 
     /// Continuously reports a pointer's position in the view's local space.
     public func onContinuousHover(perform: @escaping (HoverPhase) -> Void) -> ModifiedContent {
-        onPointerMoved { perform(.active($0)) }
-            .onPointerExited { perform(.ended) }
-    }
-
-    /// Runs when a pointer enters the view.
-    ///
-    /// A pointer is a mouse, a trackpad or a pen; on a touch-only device these
-    /// never fire.
-    @_spi(Host) public func onPointerEntered(_ handler: @escaping EventHandler) -> ModifiedContent {
-        hearing(ViewContract.pointerEntered, handler)
-    }
-
-    /// Runs when a pointer leaves the view - the other half of a hover.
-    @_spi(Host) public func onPointerExited(_ handler: @escaping EventHandler) -> ModifiedContent {
-        hearing(ViewContract.pointerExited, handler)
+        hearing(ViewContract.pointerMoved) { point in
+            if let point {
+                perform(.active(point))
+            }
+        }
+        .hearing(ViewContract.pointerExited) { perform(.ended) }
     }
 
     /// Runs as a pointer's hover over the view begins and ends - `true` on
@@ -218,38 +171,8 @@ extension View {
 
     /// `onHover(perform:)` under the trailing-closure spelling.
     public func onHover(_ perform: @escaping (Bool) -> Void) -> ModifiedContent {
-        onPointerEntered { perform(true) }
-            .onPointerExited { perform(false) }
-    }
-
-    /// Runs as the pointer moves over the view, with where it is in the view's
-    /// own coordinates; a move the platform gives no position for does not run
-    /// it.
-    @_spi(Host) public func onPointerMoved(_ handler: @escaping ValueEventHandler<Point>) -> ModifiedContent {
-        hearing(ViewContract.pointerMoved) { point in
-            if let point {
-                try await handler(point)
-            }
-        }
-    }
-
-    /// Runs when a pointer button goes down over the view, with where it went
-    /// down in the view's own coordinates.
-    @_spi(Host) public func onPointerPressed(_ handler: @escaping ValueEventHandler<Point>) -> ModifiedContent {
-        hearing(ViewContract.pointerPressed) { point in
-            if let point {
-                try await handler(point)
-            }
-        }
-    }
-
-    /// Runs when the pointer button comes back up, with where it came up.
-    @_spi(Host) public func onPointerReleased(_ handler: @escaping ValueEventHandler<Point>) -> ModifiedContent {
-        hearing(ViewContract.pointerReleased) { point in
-            if let point {
-                try await handler(point)
-            }
-        }
+        hearing(ViewContract.pointerEntered) { perform(true) }
+            .hearing(ViewContract.pointerExited) { perform(false) }
     }
 
     // MARK: Drag and drop
@@ -275,11 +198,6 @@ extension View {
                 $0.addHandler(ViewContract.dragStarting.token, onDragStarting)
             }
         }
-    }
-
-    /// Runs when a drag that started here ends, wherever it ended.
-    @_spi(Host) public func onDropCompleted(_ handler: @escaping EventHandler) -> ModifiedContent {
-        hearing(ViewContract.dropCompleted, handler)
     }
 
     /// Accepts what is dropped on the view, with the text it carried.
@@ -338,16 +256,6 @@ extension View {
         }
     }
 
-    /// Runs while a drag is over the view, before it is let go.
-    @_spi(Host) public func onDragOver(_ handler: @escaping EventHandler) -> ModifiedContent {
-        hearing(ViewContract.dragOver, handler)
-    }
-
-    /// Runs when a drag leaves the view without being let go - the mirror of
-    /// `onDragOver`, and where a highlight put up there is taken down.
-    @_spi(Host) public func onDragLeave(_ handler: @escaping EventHandler) -> ModifiedContent {
-        hearing(ViewContract.dragLeave, handler)
-    }
 }
 
 extension View {

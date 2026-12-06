@@ -7,24 +7,13 @@ public protocol PickerProperties: PropertyContainer {}
 extension PickerProperties {
     /// Shows or dismisses the list of choices. The user may still close it by
     /// choosing, clicking away or pressing Escape, which `onClosed` reports.
-    @_spi(Host) public func isOpen(_ value: Bool) -> Modified {
+    internal func isOpen(_ value: Bool) -> Modified {
         setValue(PickerContract.isOpen, value)
-    }
-
-    /// The captions to choose from, in order. Choosing among models, format
-    /// them here and find the chosen one by its index.
-    @_spi(Host) public func options(_ value: [String]) -> Modified {
-        setValue(PickerContract.options, value)
-    }
-
-    /// Which item is chosen, counted from zero; -1 for none.
-    @_spi(Host) public func selectedIndex(_ value: Int) -> Modified {
-        setValue(PickerContract.selectedIndex, value)
     }
 
     /// What the field says while nothing is chosen. A host can also reuse it
     /// as the heading of a separate native choice surface.
-    @_spi(Host) public func title(_ value: String) -> Modified {
+    internal func title(_ value: String) -> Modified {
         setValue(PickerContract.title, value)
     }
 }
@@ -115,7 +104,7 @@ public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmen
             PickerContract.selectedIndex,
             tags.firstIndex(of: selection.wrappedValue.propValue) ?? -1)
 
-        self = onSelectedIndexChanged { index in
+        self = onEvent(PickerContract.selectedIndexChanged) { index in
             guard tags.indices.contains(index),
                   let value = Selection(propValue: tags[index]) else { return }
             selection.wrappedValue = value
@@ -139,21 +128,4 @@ public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmen
 
     // MARK: Events
 
-    /// Fires when the user changes the choice, with the new index - after the
-    /// choice has landed on a state handed as `$size`.
-    @_spi(Host) public func onSelectedIndexChanged(_ handler: @escaping ValueEventHandler<Int>) -> Self {
-        onEvent(PickerContract.selectedIndexChanged, handler)
-    }
-
-    /// The user has opened the list of choices. Opening it with `isOpen(true)`
-    /// raises nothing: the application already knows.
-    @_spi(Host) public func onOpened(_ handler: @escaping EventHandler) -> Self {
-        onEvent(PickerContract.opened, handler)
-    }
-
-    /// The user has closed it - by a choice, a click outside or the platform's
-    /// own dismissal.
-    @_spi(Host) public func onClosed(_ handler: @escaping EventHandler) -> Self {
-        onEvent(PickerContract.closed, handler)
-    }
 }

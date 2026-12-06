@@ -13,19 +13,19 @@ extension StepperProperties {
 
     /// The lowest it goes - the minus button stops here.
     /// It is 0 until told otherwise.
-    @_spi(Host) public func minimum(_ value: Double) -> Modified {
+    internal func minimum(_ value: Double) -> Modified {
         setValue(StepperContract.minimum, value)
     }
 
     /// The highest it goes - the plus button stops here.
     /// It is 100 until told otherwise.
-    @_spi(Host) public func maximum(_ value: Double) -> Modified {
+    internal func maximum(_ value: Double) -> Modified {
         setValue(StepperContract.maximum, value)
     }
 
     /// How far one tap moves the value.
     /// It is 1 until told otherwise.
-    @_spi(Host) public func step(_ value: Double) -> Modified {
+    internal func step(_ value: Double) -> Modified {
         setValue(StepperContract.step, value)
     }
 }
@@ -97,10 +97,5 @@ public struct Stepper: VisualElement, StepperProperties{
 
     // MARK: Events
 
-    /// Fires on every tap of either button, with the value stepped to. Runs
-    /// after a binding's write, if there is one.
-    @_spi(Host) public func onValueChanged(_ handler: @escaping ValueEventHandler<Double>) -> Self {
-        onEvent(StepperContract.valueChanged, handler)
-    }
 }
 

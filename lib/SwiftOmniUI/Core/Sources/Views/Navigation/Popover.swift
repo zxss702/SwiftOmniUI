@@ -39,7 +39,7 @@ struct Popover<Content: View>: View {
 extension Popover: PropertyContainer {
 
     /// Whether the popover shows, by what the value says.
-    @_spi(Host) public func isOpen(_ value: Bool) -> Popover {
+    internal func isOpen(_ value: Bool) -> Popover {
         let content = content
         return modified {
             $0.driven[.isOpen] = nil
@@ -59,10 +59,6 @@ extension Popover: PropertyContainer {
         }
     }
 
-    /// The edge of the anchor the popover's arrow prefers to stand on.
-    @_spi(Host) public func arrowEdge(_ value: Edge) -> Popover {
-        setValue(PopoverContract.arrowEdge, value)
-    }
 }
 
 extension View {

@@ -4,13 +4,6 @@
 /// `Image`'s own properties, shared by the control and its `Style<Image>`.
 public protocol ImageProperties: PropertyContainer {}
 
-extension ImageProperties {
-    /// Whether an animated picture - a GIF, an animated WebP - is running.
-    @_spi(Host) public func isAnimating(_ value: Bool) -> Modified {
-        setValue(ImageContract.isAnimating, value)
-    }
-}
-
 /// A picture from the application's resources.
 ///
 ///     Image("tab_list.png")

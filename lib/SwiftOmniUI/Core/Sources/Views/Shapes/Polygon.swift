@@ -5,15 +5,6 @@
 public protocol PolygonProperties: PropertyContainer {}
 
 extension PolygonProperties {
-    /// The corners, in order, joined last back to first.
-    ///
-    ///     Polygon().points([Point(20, 0), Point(40, 40), Point(0, 40)])
-    ///
-    /// The numbers are device units in the shape's own space, which `.aspect`
-    /// fits to the room the layout gives it.
-    @_spi(Host) public func points(_ value: [Point]) -> Modified {
-        setValue(PolygonContract.points, value)
-    }
 
     /// Which parts of a self-crossing outline count as inside it, and so get
     /// painted by `fill`.
@@ -21,7 +12,7 @@ extension PolygonProperties {
     /// Only the fill looks at it; the outline is drawn the same either way.
     /// The choice shows on a shape whose edges cross - a five-pointed star,
     /// where `.evenOdd` leaves the middle hollow and `.nonzero` fills it.
-    @_spi(Host) public func fillRule(_ value: FillRule) -> Modified {
+    internal func fillRule(_ value: FillRule) -> Modified {
         setValue(PolygonContract.fillRule, value)
     }
 }

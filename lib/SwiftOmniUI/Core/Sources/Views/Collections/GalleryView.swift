@@ -142,19 +142,6 @@ public struct GalleryView<Items: RandomAccessCollection, Id: Hashable>: View {
         source = Source(items: items, path: id, card: content)
     }
 
-    /// Which shape the cards stand in - a wheel unless said. Changing it
-    /// animates every card to the new shape.
-    ///
-    ///     GalleryView(albums) { … }.arrangement(.fan)
-    ///
-    /// - Parameter style: the arrangement.
-    /// - Returns: the gallery, in that shape.
-    @_spi(Host) public func arrangement(_ style: GalleryArrangement) -> Self {
-        var copy = self
-        copy.look = style
-        return copy
-    }
-
     /// Which card is in the middle, counting from 0, two-way: a swipe writes
     /// the card it settled on.
     ///
@@ -174,73 +161,6 @@ public struct GalleryView<Items: RandomAccessCollection, Id: Hashable>: View {
         return copy
     }
 
-    /// Runs when another card comes to the middle, swiped or assigned, with
-    /// its index.
-    ///
-    /// - Parameter handler: what to run, given the card's index.
-    /// - Returns: the gallery, telling that handler.
-    @_spi(Host) public func onPositionChanged(_ handler: @escaping ValueEventHandler<Int>) -> Self {
-        var copy = self
-        copy.moved = handler
-        return copy
-    }
-
-    /// Runs when the user taps the run, with the item in the middle.
-    ///
-    ///     GalleryView(groups, id: \.route) { … }
-    ///         .position($shown)
-    ///         .onItemTapped { group in open(group) }
-    ///
-    /// The tap is about the card the run has settled on, wherever the finger
-    /// landed.
-    ///
-    /// - Parameter handler: what to run, given the middle item.
-    /// - Returns: the gallery, answering a tap.
-    @_spi(Host) public func onItemTapped(_ handler: @escaping ValueEventHandler<Items.Element>) -> Self {
-        var copy = self
-        copy.tapped = handler
-        return copy
-    }
-
-    /// How big a card is, in device units - 176 by 248 unless said.
-    ///
-    /// The run is fitted to its room, up as well as down: a card takes at most
-    /// half the room's width and stands within its height. This states the
-    /// proportions the fitting keeps, and the size a card is drawn at in a
-    /// room exactly its size.
-    ///
-    /// - Parameters:
-    ///   - width: how wide a card is, against its height.
-    ///   - height: how tall.
-    /// - Returns: the gallery, with cards that shape.
-    @_spi(Host) public func itemSize(width: Double, height: Double) -> Self {
-        var copy = self
-        copy.cardWidth = max(1, width)
-        copy.cardHeight = max(1, height)
-        return copy
-    }
-
-    /// Whether the user may swipe at all. A gallery that says no still moves
-    /// when its position is assigned.
-    ///
-    /// - Parameter value: whether a finger, a trackpad or a wheel moves it.
-    /// - Returns: the gallery, hearing the user or not.
-    @_spi(Host) public func isSwipeEnabled(_ value: Bool) -> Self {
-        var copy = self
-        copy.swipes = value
-        return copy
-    }
-
-    /// What the gallery shows while it has no items at all.
-    ///
-    /// - Parameter view: what stands in for the cards.
-    /// - Returns: the gallery, showing that instead of nothing.
-    @_spi(Host) public func emptyView(_ view: any View) -> Self {
-        var copy = self
-        copy.empty = view
-        return copy
-    }
-
     /// What to draw over a card to send it into the background, and how far.
     ///
     ///     GalleryView(covers, id: \.name) { face($0) }
@@ -256,26 +176,10 @@ public struct GalleryView<Items: RandomAccessCollection, Id: Hashable>: View {
     ///   - amount: how dark the furthest card goes, from 0 (not at all) to 1
     ///     (as far as the shape says). The whole of it, unless said.
     /// - Returns: the gallery, darkening its far cards.
-    @_spi(Host) public func shade(_ view: Element, amount: Double = 1) -> Self {
+    internal func shade(_ view: Element, amount: Double = 1) -> Self {
         var copy = self
         copy.mask = view
         copy.shades = Self.fraction(amount)
-        return copy
-    }
-
-    /// How far the cards away from the middle fade, from 0 (not at all) to 1
-    /// (as far as the shape says): all of it unless a `shade(_:amount:)` is
-    /// given, and then a quarter.
-    ///
-    ///     GalleryView(covers, id: \.name) { face($0) }
-    ///         .shade(ColorPicker(Color("#000000")).cornerRadius(14))
-    ///         .fading(0)
-    ///
-    /// - Parameter amount: how far a far card fades.
-    /// - Returns: the gallery, fading that much.
-    @_spi(Host) public func fading(_ amount: Double) -> Self {
-        var copy = self
-        copy.fades = Self.fraction(amount)
         return copy
     }
 

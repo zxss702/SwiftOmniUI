@@ -7,18 +7,3 @@
 /// `PageSession`.
 @preconcurrency @MainActor public protocol BarElement: PropertyContainer {}
 
-extension BarElement {
-    /// What the bar is painted, in one flat colour.
-    ///
-    ///     NavigationStack($path) {
-    ///         HomePage()
-    ///     } destination: { route in
-    ///         DetailPage(route)
-    ///     }
-    ///     .barBackgroundColor(.cornflowerBlue)
-    ///
-    /// Leave it unwritten to retain the native material and appearance.
-    @_spi(Host) public func barBackgroundColor(_ value: Color) -> Modified {
-        setValue(BarElementContract.barBackgroundColor, value)
-    }
-}

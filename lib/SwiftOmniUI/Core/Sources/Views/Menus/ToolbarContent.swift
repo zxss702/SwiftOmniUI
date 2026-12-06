@@ -273,12 +273,6 @@ public struct ToolbarSpacer: ToolbarContent, ToolbarEntry {
         node.write(ToolbarSpacerContract.placement, placement)
     }
 
-    /// A spacer taking `value`'s room instead.
-    @_spi(Host) public func variant(_ value: ToolbarSpacerVariant) -> Self {
-        var copy = self
-        copy.node.write(ToolbarSpacerContract.variant, value)
-        return copy
-    }
 }
 
 extension ToolbarSpacer: PropertyContainer {}

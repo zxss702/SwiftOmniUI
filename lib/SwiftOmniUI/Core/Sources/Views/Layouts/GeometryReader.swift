@@ -30,28 +30,10 @@ public enum CoordinateSpace: Sendable {
 }
 
 extension View {
-    /// Reports this view's own frame as layout settles it - the first layout
-    /// included - and again when an ancestor's frame or a scroll moves it.
-    ///
-    ///     VStack {
-    ///         …
-    ///     }
-    ///     .onFrameChanged { frame in height = frame.height }
-    ///     .onFrameChanged(in: .global) { frame in anchor = frame }
-    ///
-    /// Each handler hears only changes in its own space. A transform -
-    /// `.translationX`, `.rotation`, `.scale` - moves what is drawn and not the
-    /// frame, so it reports nothing; an animated `.width` reports every step.
-    ///
-    /// - Parameters:
-    ///   - space: Which coordinates to answer in - the parent's unless said.
-    ///   - handler: What to run with each settled frame.
-    @_spi(Host) public func onFrameChanged(
+    internal func onFrameChanged(
         in space: CoordinateSpace = .parent,
         _ handler: @escaping ValueEventHandler<Rect>
     ) -> ModifiedContent {
-        // One report serves every space; each handler stays quiet while its
-        // own answer is unchanged.
         let last = LastFrame()
 
         nonisolated(nonsending) func report() async throws {

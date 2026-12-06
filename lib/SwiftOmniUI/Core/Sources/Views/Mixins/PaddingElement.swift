@@ -11,15 +11,15 @@ extension PaddingElement {
     /// Margin is the space outside.
     ///
     ///     VStack { … }.contentPadding(24)
-    @_spi(Host) public func contentPadding(_ value: EdgeInsets) -> Modified { setValue(PaddingElementContract.contentPadding, value) }
+    internal func contentPadding(_ value: EdgeInsets) -> Modified { setValue(PaddingElementContract.contentPadding, value) }
 
     /// Left and right, then top and bottom.
-    @_spi(Host) public func contentPadding(_ horizontalSize: Double, _ verticalSize: Double) -> Modified {
+    internal func contentPadding(_ horizontalSize: Double, _ verticalSize: Double) -> Modified {
         contentPadding(EdgeInsets(horizontalSize, verticalSize))
     }
 
     /// Each side in turn: left, top, right, bottom.
-    @_spi(Host) public func contentPadding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> Modified {
+    internal func contentPadding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> Modified {
         contentPadding(EdgeInsets(left, top, right, bottom))
     }
 }

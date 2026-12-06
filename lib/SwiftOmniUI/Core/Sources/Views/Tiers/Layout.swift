@@ -9,7 +9,7 @@ public protocol LayoutView: VisualElement, LayoutViewProperties, PaddingElement,
 
 extension LayoutViewProperties {
     /// Whether a child drawn outside the layout's bounds is cut off at them.
-    @_spi(Host) public func clipsContent(_ value: Bool) -> Modified {
+    internal func clipsContent(_ value: Bool) -> Modified {
         setValue(LayoutContract.clipsContent, value)
     }
 
@@ -21,14 +21,8 @@ extension LayoutViewProperties {
     ///
     /// `.allowsHitTesting(!true)` is the other half: the view and everything in it
     /// let input through. Where both are set, `ignoresInput` wins.
-    @_spi(Host) public func letsInputThrough(_ value: Bool) -> Modified {
+    internal func letsInputThrough(_ value: Bool) -> Modified {
         setValue(LayoutContract.letsInputThrough, value)
-    }
-
-    /// The outline input on the layout stays within - written by
-    /// `.contentShape`, which wraps the view it shapes in a layout.
-    @_spi(Host) public func hitShape(_ value: ContainerShape) -> Modified {
-        setValue(LayoutContract.hitShape, value)
     }
 
     /// Which parts of the screen's unsafe strip - the notch, the bars, the

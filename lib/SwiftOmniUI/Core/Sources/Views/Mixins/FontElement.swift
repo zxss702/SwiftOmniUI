@@ -7,19 +7,12 @@
 
 extension FontElement {
     /// How big the text is, in device units.
-    @_spi(Host) public func fontSize(_ value: Double) -> Modified { setValue(FontElementContract.fontSize, value) }
-
-    /// Which font, by the alias the app registered it under - not the file name.
-    @_spi(Host) public func fontFamily(_ value: String) -> Modified { setValue(FontElementContract.fontFamily, Name(value)) }
+    internal func fontSize(_ value: Double) -> Modified { setValue(FontElementContract.fontSize, value) }
 
     /// Bold, italic, or both.
     ///
     ///     Text("Total").fontAttributes([.bold, .italic])
-    @_spi(Host) public func fontAttributes(_ value: FontAttributes) -> Modified { setValue(FontElementContract.fontAttributes, value) }
-
-    /// Whether the text grows with the system's text-size setting. On by
-    /// default.
-    @_spi(Host) public func fontAutoScalingEnabled(_ value: Bool) -> Modified { setValue(FontElementContract.fontAutoScalingEnabled, value) }
+    internal func fontAttributes(_ value: FontAttributes) -> Modified { setValue(FontElementContract.fontAttributes, value) }
 
     /// The font text is drawn in - the SwiftUI spelling:
     ///
@@ -76,15 +69,6 @@ extension FontElement {
     ///     Text("Code").fontDesign(.monospaced)
     public func fontDesign(_ design: FontDesign) -> Modified {
         modified { $0.writeOrInherit(FontElementContract.fontDesign, design) }
-    }
-
-    /// One of the platform's named text styles - what `.font(.title)` and the
-    /// rest write. The platform chooses its size and follows the user's
-    /// text-size setting.
-    ///
-    ///     Text("Caption").fontTextStyle(.caption)
-    @_spi(Host) public func fontTextStyle(_ style: FontTextStyle) -> Modified {
-        setValue(FontElementContract.fontTextStyle, style)
     }
 
     /// Bold text - the SwiftUI spelling of `.fontAttributes(.bold)`, added to

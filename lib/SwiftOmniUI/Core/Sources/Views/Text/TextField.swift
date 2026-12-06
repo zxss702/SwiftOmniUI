@@ -7,16 +7,10 @@ public protocol TextFieldProperties: PropertyContainer {}
 
 extension TextFieldProperties {
     /// Whether what is typed is hidden behind the platform's secure-entry marks.
-    @_spi(Host) public func isPassword(_ value: Bool) -> Modified {
+    internal func isPassword(_ value: Bool) -> Modified {
         setValue(TextFieldContract.isPassword, value)
     }
 
-    /// Whether the field shows the native button that empties it - while
-    /// there is text and the field has the focus, on platforms whose ordinary
-    /// text field provides one. It does unless told otherwise.
-    @_spi(Host) public func showsClearButton(_ value: Bool) -> Modified {
-        setValue(TextFieldContract.showsClearButton, value)
-    }
 }
 
 /// A native single-line text field.

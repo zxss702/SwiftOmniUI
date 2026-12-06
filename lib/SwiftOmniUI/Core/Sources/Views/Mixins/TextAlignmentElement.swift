@@ -11,9 +11,5 @@ extension TextAlignmentElement {
         setValue(TextAlignmentElementContract.multilineTextAlignment, value)
     }
 
-    /// Where the text sits within the control's own height.
-    @_spi(Host) public func verticalTextAlignment(_ value: TextAlignment) -> Modified {
-        setValue(TextAlignmentElementContract.verticalTextAlignment, value)
-    }
 }
 

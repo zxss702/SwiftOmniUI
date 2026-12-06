@@ -55,14 +55,14 @@
     }
 
     /// A view standing before the group's items.
-    @_spi(Host) public func header(_ view: any View) -> Self {
+    internal func header(_ view: any View) -> Self {
         var copy = self
         copy.header = view
         return copy
     }
 
     /// A view standing after the group's items.
-    @_spi(Host) public func footer(_ view: any View) -> Self {
+    internal func footer(_ view: any View) -> Self {
         var copy = self
         copy.footer = view
         return copy

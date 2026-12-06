@@ -10,17 +10,17 @@ extension DatePickerProperties {
     ///
     /// Settable, so a button elsewhere on the page can open it - and the
     /// platform closes it by itself, which is what `onClosed` is for.
-    @_spi(Host) public func isOpen(_ value: Bool) -> Modified {
+    internal func isOpen(_ value: Bool) -> Modified {
         setValue(DatePickerContract.isOpen, value)
     }
 
     /// The day the field shows. Usually given in the initializer.
-    @_spi(Host) public func date(_ value: CalendarDate) -> Modified {
+    internal func date(_ value: CalendarDate) -> Modified {
         setValue(DatePickerContract.date, value)
     }
 
     /// The earliest day the calendar offers - everything before it is refused.
-    @_spi(Host) public func minimumDate(_ value: CalendarDate) -> Modified {
+    internal func minimumDate(_ value: CalendarDate) -> Modified {
         setValue(DatePickerContract.minimumDate, value)
     }
 
@@ -31,7 +31,7 @@ extension DatePickerProperties {
     ///
     /// There is no `today` to hand: a page whose limit is the current day
     /// holds that day in state.
-    @_spi(Host) public func maximumDate(_ value: CalendarDate) -> Modified {
+    internal func maximumDate(_ value: CalendarDate) -> Modified {
         setValue(DatePickerContract.maximumDate, value)
     }
 
@@ -109,21 +109,5 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
 
     // MARK: Events
 
-    /// Fires when a date is chosen. Runs after a binding's write, if there is
-    /// one.
-    @_spi(Host) public func onDateChanged(_ handler: @escaping ValueEventHandler<CalendarDate>) -> Self {
-        onEvent(DatePickerContract.dateChanged, handler)
-    }
-
-    /// The user has opened the calendar. Opening it with `isOpen(true)` raises
-    /// nothing: the application already knows.
-    @_spi(Host) public func onOpened(_ handler: @escaping EventHandler) -> Self {
-        onEvent(DatePickerContract.opened, handler)
-    }
-
-    /// It has closed - by a choice, by a tap outside, or by the platform.
-    @_spi(Host) public func onClosed(_ handler: @escaping EventHandler) -> Self {
-        onEvent(DatePickerContract.closed, handler)
-    }
 }
 

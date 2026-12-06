@@ -107,7 +107,7 @@ public struct ScrollReader: View {
     ///
     /// - Parameter handler: what to run once the scroller has stopped.
     /// - Returns: the reader, answering its scroller coming to rest.
-    @_spi(Host) public func onScrollStopped(_ handler: @escaping EventHandler) -> ScrollReader {
+    internal func onScrollStopped(_ handler: @escaping EventHandler) -> ScrollReader {
         var copy = self
         copy.stopped = handler
         return copy
@@ -130,7 +130,7 @@ public struct ScrollReader: View {
     ///
     /// - Parameter handler: what to run as the drag goes on.
     /// - Returns: the reader, answering a drag.
-    @_spi(Host) public func onPanUpdated(_ handler: @escaping ValueEventHandler<PanUpdate>) -> ScrollReader {
+    internal func onPanUpdated(_ handler: @escaping ValueEventHandler<PanUpdate>) -> ScrollReader {
         var copy = self
         copy.dragged = handler
         return copy
@@ -166,7 +166,7 @@ public struct ScrollReader: View {
     ///
     /// - Parameter aim: the aim the scroller answers to.
     /// - Returns: the reader, whose scroller answers there.
-    @_spi(Host) public func aim(_ aim: Aim<ScrollView>) -> ScrollReader {
+    internal func aim(_ aim: Aim<ScrollView>) -> ScrollReader {
         var copy = self
         copy.scroller = aim
         return copy

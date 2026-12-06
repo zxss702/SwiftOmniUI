@@ -9,7 +9,7 @@ extension DecorableTextElement {
     /// A line under the text, through it, or both.
     ///
     ///     Text("Sold out").textDecorations(.strikethrough)
-    @_spi(Host) public func textDecorations(_ value: TextDecorations) -> Modified {
+    internal func textDecorations(_ value: TextDecorations) -> Modified {
         setValue(DecorableTextElementContract.textDecorations, value)
     }
 

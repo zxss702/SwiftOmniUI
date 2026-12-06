@@ -9,7 +9,7 @@ public protocol TextProperties: PropertyContainer {}
 extension TextProperties {
     /// What happens to text too long for the space: wrap it, or cut it and say
     /// so.
-    @_spi(Host) public func lineBreak(_ value: LineBreak) -> Modified {
+    internal func lineBreak(_ value: LineBreak) -> Modified {
         setValue(TextContract.lineBreak, value)
     }
 
@@ -139,7 +139,7 @@ public struct Text: VisualElement, TextElement, FontElement, TextAlignmentElemen
     ///     }
     ///
     /// A Text given both runs and a `text` shows the runs.
-    @_spi(Host) public func spans(@ViewBuilder _ spans: () -> any View) -> Self {
+    internal func spans(@ViewBuilder _ spans: () -> any View) -> Self {
         modified {
             $0.children = [Node(contract: SpansContract.self, children: spans().node.asChildren)]
         }

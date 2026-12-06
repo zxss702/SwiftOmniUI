@@ -125,12 +125,8 @@ public struct ToolbarItem: Element, MenuItemElement {
     }
 
     /// Whether it sits on the bar itself or behind the overflow menu.
-    @_spi(Host) public func placement(_ value: ToolbarItemPlacement) -> Self { setValue(ToolbarItemContract.placement, value) }
+    internal func placement(_ value: ToolbarItemPlacement) -> Self { setValue(ToolbarItemContract.placement, value) }
 
-    /// Where this item sorts among items in the same order group.
-    ///
-    /// Lower values appear first; items of equal priority keep their order.
-    @_spi(Host) public func priority(_ value: Int) -> Self { setValue(ToolbarItemContract.priority, value) }
 }
 
 extension ToolbarItem: ToolbarContent, ToolbarEntry {

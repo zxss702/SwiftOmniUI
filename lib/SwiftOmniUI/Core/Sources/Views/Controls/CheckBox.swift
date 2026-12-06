@@ -7,7 +7,7 @@ public protocol CheckBoxProperties: PropertyContainer {}
 
 extension CheckBoxProperties {
     /// Whether the box is ticked. Usually given in the initializer.
-    @_spi(Host) public func isOn(_ value: Bool) -> Modified {
+    internal func isOn(_ value: Bool) -> Modified {
         setValue(CheckBoxContract.isOn, value)
     }
 }
@@ -63,9 +63,4 @@ public struct CheckBox: VisualElement, TintElement, CheckBoxProperties{
 
     // MARK: Events
 
-    /// Fires when it is ticked or unticked, with the new value. Runs after a
-    /// binding's write, if there is one.
-    @_spi(Host) public func onToggled(_ handler: @escaping ValueEventHandler<Bool>) -> Self {
-        onEvent(CheckBoxContract.toggled, handler)
-    }
 }

@@ -5,14 +5,6 @@
 /// `Style<ProgressBar>`.
 public protocol ProgressBarProperties: PropertyContainer {}
 
-extension ProgressBarProperties {
-    /// How far along, as a fraction from 0 to 1. The host clamps anything
-    /// outside that range.
-    @_spi(Host) public func progress(_ value: Double) -> Modified {
-        setValue(ProgressBarContract.progress, value)
-    }
-}
-
 /// How far along something is, from 0 to 1.
 ///
 ///     @State private var done = 0.0

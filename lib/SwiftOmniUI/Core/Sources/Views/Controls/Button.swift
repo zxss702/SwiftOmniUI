@@ -6,7 +6,7 @@ public protocol ButtonProperties: PropertyContainer {}
 
 extension ButtonProperties {
     /// What happens to a caption too long for the button.
-    @_spi(Host) public func lineBreak(_ value: LineBreak) -> Modified {
+    internal func lineBreak(_ value: LineBreak) -> Modified {
         setValue(ButtonContract.lineBreak, value)
     }
 
@@ -21,26 +21,10 @@ extension ButtonProperties {
     /// `Button(icon:)`.
     ///
     ///     Button("Surprise me").icon("nav_surprise.png")
-    @_spi(Host) public func icon(_ value: ImageSource) -> Modified {
+    internal func icon(_ value: ImageSource) -> Modified {
         setValue(ButtonContract.icon, value)
     }
 
-    /// Which side of the caption the icon stands on. `.leading`, the default,
-    /// is the side a line of text starts from, so it follows the layout
-    /// direction.
-    ///
-    ///     Button("Surprise me")
-    ///         .icon("nav_surprise.png")
-    ///         .iconPosition(.leading)
-    ///         .iconSpacing(8)
-    @_spi(Host) public func iconPosition(_ value: IconPosition) -> Modified {
-        setValue(ButtonContract.iconPosition, value)
-    }
-
-    /// The gap between the icon and the caption, in device units.
-    @_spi(Host) public func iconSpacing(_ value: Double) -> Modified {
-        setValue(ButtonContract.iconSpacing, value)
-    }
 }
 
 /// A button with a caption, and a handler for the press.
@@ -149,26 +133,15 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     /// Runs when the button is pressed AND released on it - the ordinary one.
     /// A second `.onClicked` runs beside the first, like every typed event
     /// modifier.
-    @_spi(Host) public func onClicked(_ handler: @escaping EventHandler) -> Self {
+    internal func onClicked(_ handler: @escaping EventHandler) -> Self {
         onEvent(ButtonContract.clicked, handler)
-    }
-
-    /// Runs the moment a press begins, before it ends.
-    @_spi(Host) public func onPressed(_ handler: @escaping EventHandler) -> Self {
-        onEvent(ButtonContract.pressed, handler)
-    }
-
-    /// Runs when the press ends, wherever the pointer ends up - unlike
-    /// `onClicked`, which needs it to end on the button.
-    @_spi(Host) public func onReleased(_ handler: @escaping EventHandler) -> Self {
-        onEvent(ButtonContract.released, handler)
     }
 
     /// The staying-pressed look: worn at all the button keeps a press down
     /// and lets the next one up, each flip reported by `.onToggled`. What a
     /// `Toggle` in `.button` style is written with; for a button of your own,
     /// say `Toggle`.
-    @_spi(Host) public func isOn(_ value: Bool) -> Modified {
+    internal func isOn(_ value: Bool) -> Modified {
         setValue(ButtonContract.isOn, value)
     }
 
@@ -182,10 +155,6 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
             : plain(ButtonContract.isOn, by: state)
     }
 
-    /// Runs as a staying-pressed button flips - `true` for now pressed.
-    @_spi(Host) public func onToggled(_ handler: @escaping ValueEventHandler<Bool>) -> Self {
-        onEvent(ButtonContract.toggled, handler)
-    }
 }
 
 /// What a button does to what it touches, where the platform marks one.

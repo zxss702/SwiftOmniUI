@@ -10,7 +10,7 @@ extension PositionIndicatorProperties {
     ///
     /// The other way to say it is `PositionIndicator(items) { … }`, which counts
     /// its items itself - one or the other, never both.
-    @_spi(Host) public func count(_ value: Int) -> Modified {
+    internal func count(_ value: Int) -> Modified {
         setValue(PositionIndicatorContract.count, value)
     }
 
@@ -20,35 +20,6 @@ extension PositionIndicatorProperties {
         setValue(PositionIndicatorContract.position, value)
     }
 
-    /// The colour of a dot that is not the current one.
-    @_spi(Host) public func indicatorColor(_ value: Color) -> Modified {
-        setValue(PositionIndicatorContract.indicatorColor, value)
-    }
-
-    /// And of the one that is.
-    @_spi(Host) public func selectedIndicatorColor(_ value: Color) -> Modified {
-        setValue(PositionIndicatorContract.selectedIndicatorColor, value)
-    }
-
-    /// How big each dot is, in device units.
-    @_spi(Host) public func indicatorSize(_ value: Double) -> Modified {
-        setValue(PositionIndicatorContract.indicatorSize, value)
-    }
-
-    /// The most dots to draw, however many items there are.
-    @_spi(Host) public func maximumVisible(_ value: Int) -> Modified {
-        setValue(PositionIndicatorContract.maximumVisible, value)
-    }
-
-    /// A dot or a square, for every dot.
-    @_spi(Host) public func indicatorsShape(_ value: IndicatorShape) -> Modified {
-        setValue(PositionIndicatorContract.indicatorsShape, value)
-    }
-
-    /// Whether one lonely dot is hidden rather than drawn. True by default.
-    @_spi(Host) public func hideSingle(_ value: Bool) -> Modified {
-        setValue(PositionIndicatorContract.hideSingle, value)
-    }
 }
 
 /// The row of dots under a run of cards, saying how many there are and which

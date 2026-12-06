@@ -148,7 +148,7 @@ extension View {
 extension View {
     /// Hears one of this view's events that carries nothing, written with its
     /// contract.
-    @_spi(Host) public func hearing<Owner: Contract>(
+    internal func hearing<Owner: Contract>(
         _ event: ElementEvent<Owner, Void>,
         _ handler: @escaping EventHandler
     ) -> ModifiedContent {
@@ -162,7 +162,7 @@ extension View {
 
     /// Hears one of this view's events, its value handed over as the type its
     /// contract declares.
-    @_spi(Host) public func hearing<Owner: Contract, Value: HostRepresentable>(
+    internal func hearing<Owner: Contract, Value: HostRepresentable>(
         _ event: ElementEvent<Owner, Value>,
         _ handler: @escaping ValueEventHandler<Value>
     ) -> ModifiedContent {
@@ -177,7 +177,7 @@ extension View {
     }
 
     /// Hears one of this view's events that carries two values.
-    @_spi(Host) public func hearing<Owner: Contract, First: HostRepresentable, Second: HostRepresentable>(
+    internal func hearing<Owner: Contract, First: HostRepresentable, Second: HostRepresentable>(
         _ event: ElementEvent<Owner, (First, Second)>,
         _ handler: @escaping ValueEventHandler<First, Second>
     ) -> ModifiedContent {
@@ -192,7 +192,7 @@ extension View {
     }
 
     /// Hears one of this view's events that carries three values.
-    @_spi(Host) public func hearing<
+    internal func hearing<
         Owner: Contract, First: HostRepresentable, Second: HostRepresentable, Third: HostRepresentable
     >(
         _ event: ElementEvent<Owner, (First, Second, Third)>,
@@ -245,12 +245,12 @@ extension ViewProperties {
     }
 
     /// Left and right, then top and bottom. This library's own.
-    @_spi(Host) public func padding(_ horizontalSize: Double, _ verticalSize: Double) -> Modified {
+    internal func padding(_ horizontalSize: Double, _ verticalSize: Double) -> Modified {
         padding(EdgeInsets(horizontalSize, verticalSize))
     }
 
     /// Each side in turn: left, top, right, bottom. This library's own.
-    @_spi(Host) public func padding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> Modified {
+    internal func padding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> Modified {
         padding(EdgeInsets(left, top, right, bottom))
     }
 
@@ -269,19 +269,19 @@ extension ViewProperties {
     /// `.frame(alignment:)` are the view-facing shapes.
     ///
     ///     Button("Save").horizontalAlignment(.center)
-    @_spi(Host) public func horizontalAlignment(_ value: AxisAlignment) -> Modified {
+    internal func horizontalAlignment(_ value: AxisAlignment) -> Modified {
         setValue(ViewContract.horizontalAlignment, value)
     }
 
     /// The same, for the height.
-    @_spi(Host) public func verticalAlignment(_ value: AxisAlignment) -> Modified {
+    internal func verticalAlignment(_ value: AxisAlignment) -> Modified {
         setValue(ViewContract.verticalAlignment, value)
     }
 
     /// The view shares the room its stack has left over along the stack's axis,
     /// never less than `minimum` long. What a `Spacer` is written with; for
     /// anything else, `.frame(maxWidth:)` says it better.
-    @_spi(Host) public func flex(_ minimum: Double) -> Modified {
+    internal func flex(_ minimum: Double) -> Modified {
         setValue(ViewContract.flex, minimum)
     }
 
@@ -385,13 +385,13 @@ extension View {
 
     /// Left and right, then top and bottom. This library's own.
     @_disfavoredOverload
-    @_spi(Host) public func padding(_ horizontalSize: Double, _ verticalSize: Double) -> ModifiedContent {
+    internal func padding(_ horizontalSize: Double, _ verticalSize: Double) -> ModifiedContent {
         padding(EdgeInsets(horizontalSize, verticalSize))
     }
 
     /// Each side in turn: left, top, right, bottom. This library's own.
     @_disfavoredOverload
-    @_spi(Host) public func padding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> ModifiedContent {
+    internal func padding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> ModifiedContent {
         padding(EdgeInsets(left, top, right, bottom))
     }
 
@@ -413,13 +413,13 @@ extension View {
     ///
     ///     Button("Save").horizontalAlignment(.center)
     @_disfavoredOverload
-    @_spi(Host) public func horizontalAlignment(_ value: AxisAlignment) -> ModifiedContent {
+    internal func horizontalAlignment(_ value: AxisAlignment) -> ModifiedContent {
         setting(ViewContract.horizontalAlignment, value)
     }
 
     /// The same, for the height.
     @_disfavoredOverload
-    @_spi(Host) public func verticalAlignment(_ value: AxisAlignment) -> ModifiedContent {
+    internal func verticalAlignment(_ value: AxisAlignment) -> ModifiedContent {
         setting(ViewContract.verticalAlignment, value)
     }
 
@@ -544,7 +544,7 @@ extension View {
     ///   - animation: how those values animate.
     ///   - values: which of them. See `AnimationValues` for what each name covers.
     /// - Returns: the view, with the rule on it.
-    @_spi(Host) public func animation(_ animation: Animation, _ values: AnimationValues) -> ModifiedContent {
+    internal func animation(_ animation: Animation, _ values: AnimationValues) -> ModifiedContent {
         revised { node in
             var plan = node.animation ?? AnimationPlan(base: nil)
             plan.rules.append((values: values, animation: animation))

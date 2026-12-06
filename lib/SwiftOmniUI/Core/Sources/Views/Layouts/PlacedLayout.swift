@@ -122,7 +122,7 @@ public struct PlacedLayout<Items: RandomAccessCollection, Id: Hashable>: View {
     ///
     /// - Parameter view: what to draw over each placed view.
     /// - Returns: the layout, shaded.
-    @_spi(Host) public func shade(_ view: Element) -> PlacedLayout {
+    internal func shade(_ view: Element) -> PlacedLayout {
         var copy = self
         copy.mask = view
         return copy

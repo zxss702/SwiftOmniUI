@@ -5,20 +5,6 @@
 /// `Style<TextEditor>`.
 public protocol TextEditorProperties: PropertyContainer {}
 
-extension TextEditorProperties {
-    /// Whether the editor grows as the text does.
-    ///
-    ///     TextEditor($notes).growsWithText(true)
-    ///
-    /// Growing, the control takes the height of its text on every edit; not
-    /// growing, the default, it keeps the height it was given and scrolls the
-    /// text inside it. A growing editor wants a ScrollView above it, having no
-    /// height of its own to stop at.
-    @_spi(Host) public func growsWithText(_ value: Bool) -> Modified {
-        setValue(TextEditorContract.growsWithText, value)
-    }
-}
-
 /// A text field of several lines.
 ///
 ///     @State private var notes = ""

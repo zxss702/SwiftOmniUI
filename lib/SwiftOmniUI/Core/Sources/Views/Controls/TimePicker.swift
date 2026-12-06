@@ -10,7 +10,7 @@ extension TimePickerProperties {
     ///
     /// Settable, so a button elsewhere on the page can open it - and the
     /// platform closes it by itself, which is what `onClosed` is for.
-    @_spi(Host) public func isOpen(_ value: Bool) -> Modified {
+    internal func isOpen(_ value: Bool) -> Modified {
         setValue(TimePickerContract.isOpen, value)
     }
 
@@ -18,7 +18,7 @@ extension TimePickerProperties {
     /// draws. Usually given in the initializer.
     ///
     ///     TimePicker().time(ClockTime(hour: 7, minute: 30))
-    @_spi(Host) public func time(_ value: ClockTime) -> Modified {
+    internal func time(_ value: ClockTime) -> Modified {
         setValue(TimePickerContract.time, value)
     }
 
@@ -88,20 +88,4 @@ public struct TimePicker: VisualElement, TextStyleElement, FontElement, TimePick
 
     // MARK: Events
 
-    /// Fires when a time is chosen, with the new one. Runs after a binding's
-    /// write.
-    @_spi(Host) public func onTimeChanged(_ handler: @escaping ValueEventHandler<ClockTime>) -> Self {
-        onEvent(TimePickerContract.timeChanged, handler)
-    }
-
-    /// The user has opened the clock face. Opening it with `isOpen(true)` raises
-    /// nothing: the application already knows.
-    @_spi(Host) public func onOpened(_ handler: @escaping EventHandler) -> Self {
-        onEvent(TimePickerContract.opened, handler)
-    }
-
-    /// It has closed - by a choice, by a tap outside, or by the platform.
-    @_spi(Host) public func onClosed(_ handler: @escaping EventHandler) -> Self {
-        onEvent(TimePickerContract.closed, handler)
-    }
 }

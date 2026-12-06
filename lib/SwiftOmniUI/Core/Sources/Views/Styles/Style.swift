@@ -71,50 +71,6 @@ extension StyleBag where Context == StyleBase {
         self.init(key: key)
     }
 
-    /// The style this one starts from, named by the key that style was given.
-    ///
-    /// The one it names must be in the same sheet. A key naming nothing is
-    /// ignored, and a chain that comes back round to itself stops there.
-    @_spi(Host) public func basedOn(_ key: String) -> Self {
-        var copy = self
-        copy.basedOn = key
-        return copy
-    }
-
-    /// What changes while a control of this type is in a state.
-    ///
-    ///     Style<Button>()
-    ///         .background(.cornflowerBlue)
-    ///         .visualState(.disabled) { $0.background(.gray) }
-    ///
-    /// The closure's `$0` offers the style's own property modifiers.
-    ///
-    /// - Parameters:
-    ///   - state: which state these setters describe. What is offered after
-    ///     the dot is the states this target actually enters.
-    ///   - setters: the property values in force while the control is there.
-    @_spi(Host) @MainActor public func visualState(
-        _ state: VisualState<Target>,
-        _ setters: @MainActor (StyleBag<Target, StyleState>) -> StyleBag<Target, StyleState>
-    ) -> Self {
-        var copy = self
-        let values = setters(StyleBag<Target, StyleState>(key: nil)).node.props
-        copy.states = written(copy.states, adding: DeclaredState(name: state.name, setters: values))
-        return copy
-    }
-
-    /// A state that changes nothing - declared so the control can be heard entering it.
-    ///
-    ///     Style<Button>()
-    ///         .visualState(.normal)
-    ///         .visualState(.disabled) { $0.foregroundStyle(.gray) }
-    ///
-    /// - Parameter state: the state, changing nothing.
-    @_spi(Host) public func visualState(_ state: VisualState<Target>) -> Self {
-        var copy = self
-        copy.states = written(copy.states, adding: DeclaredState(name: state.name))
-        return copy
-    }
 }
 
 extension StyleBag where Context == StyleBase {

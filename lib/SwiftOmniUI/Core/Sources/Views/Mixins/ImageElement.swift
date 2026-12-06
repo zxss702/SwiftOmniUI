@@ -13,7 +13,7 @@ extension ImageElement {
     /// `.fill` fills the room and crops what will not fit. `.stretch`
     /// stretches, which distorts, and `.center` draws the picture at its own
     /// size in the middle, scaling nothing.
-    @_spi(Host) public func aspect(_ value: ContentMode) -> Modified {
+    internal func aspect(_ value: ContentMode) -> Modified {
         setValue(ImageElementContract.aspect, value)
     }
 

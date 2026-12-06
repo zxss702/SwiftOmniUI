@@ -438,12 +438,6 @@ extension NavigationStack {
         return copy
     }
 
-    /// The colour the bar draws on its background: the navigation title and
-    /// the native navigation and toolbar affordances. Destructive actions keep
-    /// the platform's warning colour.
-    @_spi(Host) public func barForegroundColor(_ value: Color) -> NavigationStack {
-        setValue(NavigationStackContract.barForegroundColor, value)
-    }
 }
 
 /// A `Page` over an already-built node - what a `.navigationDestination`

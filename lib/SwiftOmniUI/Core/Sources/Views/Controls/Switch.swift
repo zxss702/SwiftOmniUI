@@ -6,7 +6,7 @@ public protocol SwitchProperties: PropertyContainer {}
 
 extension SwitchProperties {
     /// Which way it is thrown - true for on. Usually given in the initializer.
-    @_spi(Host) public func isOn(_ value: Bool) -> Modified {
+    internal func isOn(_ value: Bool) -> Modified {
         setValue(SwitchContract.isOn, value)
     }
 }
@@ -63,9 +63,4 @@ public struct Switch: VisualElement, TintElement, SwitchProperties{
 
     // MARK: Events
 
-    /// Fires when it is flipped, with the way it was flipped to. Runs after a
-    /// binding's write.
-    @_spi(Host) public func onToggled(_ handler: @escaping ValueEventHandler<Bool>) -> Self {
-        onEvent(SwitchContract.toggled, handler)
-    }
 }

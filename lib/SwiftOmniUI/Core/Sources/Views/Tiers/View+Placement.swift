@@ -11,22 +11,16 @@ extension ViewProperties {
     ///
     ///     Text("Name").gridRow(0).gridColumn(0)
     ///     TextField($name).gridRow(0).gridColumn(1)
-    @_spi(Host) public func gridRow(_ value: Int) -> Modified { setValue(ViewContract.gridRow, value) }
+    internal func gridRow(_ value: Int) -> Modified { setValue(ViewContract.gridRow, value) }
 
     /// Which column of the enclosing Grid the view sits in, counting from 0.
     @_spi(Host) public func gridColumn(_ value: Int) -> Modified { setValue(ViewContract.gridColumn, value) }
-
-    /// How many rows the view covers, starting at its own.
-    @_spi(Host) public func gridRowSpan(_ value: Int) -> Modified { setValue(ViewContract.gridRowSpan, value) }
-
-    /// How many columns the view covers, starting at its own.
-    @_spi(Host) public func gridColumnSpan(_ value: Int) -> Modified { setValue(ViewContract.gridColumnSpan, value) }
 
     /// The part of the enclosing ZStack's room the view stands in, in device
     /// units or in fractions of the room; the whole room without it.
     ///
     ///     Text("Right half").area(.proportional(0.5, 0, 0.5, 1))
-    @_spi(Host) public func area(_ value: Area) -> Modified { setValue(ViewContract.area, value) }
+    internal func area(_ value: Area) -> Modified { setValue(ViewContract.area, value) }
 }
 
 extension View {
@@ -35,26 +29,18 @@ extension View {
     ///     Text("Name").gridRow(0).gridColumn(0)
     ///     TextField($name).gridRow(0).gridColumn(1)
     @_disfavoredOverload
-    @_spi(Host) public func gridRow(_ value: Int) -> ModifiedContent { setting(ViewContract.gridRow, value) }
+    internal func gridRow(_ value: Int) -> ModifiedContent { setting(ViewContract.gridRow, value) }
 
     /// Which column of the enclosing Grid the view sits in, counting from 0.
     @_disfavoredOverload
     @_spi(Host) public func gridColumn(_ value: Int) -> ModifiedContent { setting(ViewContract.gridColumn, value) }
-
-    /// How many rows the view covers, starting at its own.
-    @_disfavoredOverload
-    @_spi(Host) public func gridRowSpan(_ value: Int) -> ModifiedContent { setting(ViewContract.gridRowSpan, value) }
-
-    /// How many columns the view covers, starting at its own.
-    @_disfavoredOverload
-    @_spi(Host) public func gridColumnSpan(_ value: Int) -> ModifiedContent { setting(ViewContract.gridColumnSpan, value) }
 
     /// The part of the enclosing ZStack's room the view stands in, in device
     /// units or in fractions of the room; the whole room without it.
     ///
     ///     Text("Right half").area(.proportional(0.5, 0, 0.5, 1))
     @_disfavoredOverload
-    @_spi(Host) public func area(_ value: Area) -> ModifiedContent { setting(ViewContract.area, value) }
+    internal func area(_ value: Area) -> ModifiedContent { setting(ViewContract.area, value) }
 }
 
 extension View {

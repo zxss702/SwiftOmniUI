@@ -32,25 +32,6 @@ extension VisualElementProperties {
     /// user has to act on.
     public func accessibilityHidden(_ value: Bool) -> Modified { setValue(VisualElementContract.isAccessibilityHidden, value) }
 
-    /// The member's own spelling, kept for code that already says it.
-    @_spi(Host) public func isAccessibilityHidden(_ value: Bool) -> Modified { accessibilityHidden(value) }
-
-    /// Whether a screen reader skips this view and everything inside it.
-    ///
-    ///     VStack { … }.automationExcludedWithChildren(true)
-    ///
-    /// For a panel on screen that is not the user's business - a decorative
-    /// header, a card standing behind the one in front.
-    @_spi(Host) public func automationExcludedWithChildren(_ value: Bool) -> Modified { setValue(VisualElementContract.automationExcludedWithChildren, value) }
-
-    /// That this view is a heading, and how deep.
-    ///
-    ///     Text("Settings").fontSize(24).accessibilityHeadingLevel(.level1)
-    ///
-    /// A screen-reader user moves through a long page by its headings; a Text
-    /// drawn big is not one until this says so.
-    @_spi(Host) public func accessibilityHeadingLevel(_ value: HeadingLevel) -> Modified { setValue(VisualElementContract.accessibilityHeadingLevel, value) }
-
     /// The tip the platform shows under a pointer resting on the view:
     ///
     ///     Button("Crop").help("Cuts the picture to what is selected")
@@ -84,14 +65,6 @@ extension View {
     /// Whether a screen reader skips this view.
     @_disfavoredOverload
     public func accessibilityHidden(_ value: Bool) -> ModifiedContent { setting(VisualElementContract.isAccessibilityHidden, value) }
-
-    /// Whether a screen reader skips this view and everything inside it.
-    @_disfavoredOverload
-    @_spi(Host) public func automationExcludedWithChildren(_ value: Bool) -> ModifiedContent { setting(VisualElementContract.automationExcludedWithChildren, value) }
-
-    /// That this view is a heading, and how deep.
-    @_disfavoredOverload
-    @_spi(Host) public func accessibilityHeadingLevel(_ value: HeadingLevel) -> ModifiedContent { setting(VisualElementContract.accessibilityHeadingLevel, value) }
 
     /// Adds to what a screen reader says this view is and does.
     ///

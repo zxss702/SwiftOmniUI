@@ -11,7 +11,7 @@ extension ScrollViewProperties {
     /// `.neither` is for a scroller with nothing to scroll, such as an emptied
     /// list: it goes back to the beginning. To stop the user's hand and leave
     /// the scroller where it stands, write `.allowsHitTesting(!true)` instead.
-    @_spi(Host) public func orientation(_ value: Axis) -> Modified {
+    internal func orientation(_ value: Axis) -> Modified {
         setValue(ScrollViewContract.orientation, value)
     }
 
@@ -19,14 +19,6 @@ extension ScrollViewProperties {
     /// fractions across and down the content and the room.
     @_spi(Host) public func defaultScrollAnchor(_ value: UnitPoint) -> Modified {
         setValue(ScrollViewContract.defaultScrollAnchor, value)
-    }
-
-    /// Whether the hand's scroll is answered. The default is answered.
-    ///
-    /// `ScrollView`'s own spelling of `.scrollDisabled` - the scroller written
-    /// to, not every view.
-    @_spi(Host) public func isScrollDisabled(_ value: Bool) -> Modified {
-        setValue(ScrollViewContract.isScrollDisabled, value)
     }
 
     /// Whether it springs back past its content's end.
@@ -43,12 +35,12 @@ extension ScrollViewProperties {
     ///
     /// `.never` is what a scroller inside a page of cards usually wants - the
     /// bar says the same thing the content already does.
-    @_spi(Host) public func verticalScrollIndicators(_ value: ScrollIndicatorVisibility) -> Modified {
+    internal func verticalScrollIndicators(_ value: ScrollIndicatorVisibility) -> Modified {
         setValue(ScrollViewContract.verticalScrollIndicators, value)
     }
 
     /// The same, along the bottom.
-    @_spi(Host) public func horizontalScrollIndicators(_ value: ScrollIndicatorVisibility) -> Modified {
+    internal func horizontalScrollIndicators(_ value: ScrollIndicatorVisibility) -> Modified {
         setValue(ScrollViewContract.horizontalScrollIndicators, value)
     }
 
@@ -127,7 +119,7 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollVi
     /// runs once per movement the user makes - a drag let go, a throw that ran
     /// out, a wheel, a key - and not for one that leaves the offset where it
     /// was, nor for one the application wrote.
-    @_spi(Host) public func onScrollStopped(_ handler: @escaping EventHandler) -> Self {
+    internal func onScrollStopped(_ handler: @escaping EventHandler) -> Self {
         onEvent(ScrollViewContract.scrollStopped, handler)
     }
 }

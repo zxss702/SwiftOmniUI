@@ -5,22 +5,12 @@
 public protocol TitleBarProperties: PropertyContainer {}
 
 extension TitleBarProperties {
-    /// Adds a second line that identifies the current document or section.
-    @_spi(Host) public func subtitle(_ value: String) -> Modified {
-        setValue(TitleBarContract.subtitle, value)
-    }
 
     /// Places a small image beside the authored title.
-    @_spi(Host) public func icon(_ value: ImageSource) -> Modified {
+    internal func icon(_ value: ImageSource) -> Modified {
         setValue(TitleBarContract.icon, value)
     }
 
-    /// The colour the bar draws its authored title and subtitle in.
-    ///
-    /// Use `background(_:)` for the title area's background.
-    @_spi(Host) public func barForegroundColor(_ value: Color) -> Modified {
-        setValue(TitleBarContract.barForegroundColor, value)
-    }
 }
 
 /// An authored title area attached to a window through `WindowSession`.
@@ -74,19 +64,6 @@ public struct TitleBar: VisualElement, TitleBarProperties{
 
     // MARK: The slots
 
-    /// Places one root view before the title, such as a sidebar toggle.
-    ///
-    ///     TitleBar("Notes")
-    ///         .leadingContent {
-    ///             Button(icon: "menu.png").onClicked { showsPane.toggle() }
-    ///         }
-    ///
-    /// A closure producing nothing empties the slot, which is what an `if` in
-    /// one is for.
-    @_spi(Host) public func leadingContent(@ViewBuilder _ content: () -> any View) -> Self {
-        slot(LeadingContentContract.self, content())
-    }
-
     /// Places one root view in the central title-area position.
     ///
     ///     TitleBar("Notes")
@@ -95,15 +72,8 @@ public struct TitleBar: VisualElement, TitleBarProperties{
     ///         }
     ///
     /// A closure producing nothing empties the slot.
-    @_spi(Host) public func content(@ViewBuilder _ content: () -> any View) -> Self {
+    internal func content(@ViewBuilder _ content: () -> any View) -> Self {
         slot(ContentContract.self, content())
-    }
-
-    /// Places one root view at the far end of the title area.
-    ///
-    /// A closure producing nothing empties the slot.
-    @_spi(Host) public func trailingContent(@ViewBuilder _ content: () -> any View) -> Self {
-        slot(TrailingContentContract.self, content())
     }
 
     /// Replaces one named slot while keeping structural children last.
