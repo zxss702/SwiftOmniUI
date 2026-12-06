@@ -28,13 +28,13 @@ public struct ActivityIndicator: VisualElement, TintElement, ActivityIndicatorPr
     public var node: Node
 
     /// An empty one - what a `Style<ActivityIndicator>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: ActivityIndicatorContract.self)
     }
 
     /// A spinner, spinning or still - and still is invisible on most
     /// platforms, so `ActivityIndicator(loading)` shows only while work runs.
-    public init(_ isRunning: Bool) {
+    internal init(_ isRunning: Bool) {
         node = Node(contract: ActivityIndicatorContract.self)
         node.write(ActivityIndicatorContract.isRunning, isRunning)
     }

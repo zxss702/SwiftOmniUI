@@ -74,7 +74,7 @@ public struct Text: VisualElement, TextElement, FontElement, TextAlignmentElemen
     public var node: Node
 
     /// An empty one - what a `Style<Text>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: TextContract.self)
     }
 
@@ -256,7 +256,7 @@ public struct TextSpan: View, ModifiableElement, TextElement, FontElement,
     public var node: Node
 
     /// An empty one, for a run built up by modifiers.
-    public init() {
+    internal init() {
         node = Node(contract: SpanContract.self)
     }
 

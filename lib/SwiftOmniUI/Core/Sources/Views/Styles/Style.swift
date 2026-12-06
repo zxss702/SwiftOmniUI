@@ -38,7 +38,7 @@ public struct StyleBag<Target: StyleTarget, Context> {
     var states: [DeclaredState] = []
 
     @MainActor init(key: String?) {
-        node = Node(type: Target().node.type)
+        node = Node(type: Target.styleNodeType)
         self.key = key
     }
 }

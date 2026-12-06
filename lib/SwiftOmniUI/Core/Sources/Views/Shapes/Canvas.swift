@@ -43,12 +43,12 @@ public struct Canvas: VisualElement, CanvasProperties{
     public var node: Node
 
     /// An empty canvas - what a `Style<Canvas>` is written against.
-    public init() {
+    internal init() {
         node = Node(shape: CanvasContract.self)
     }
 
     /// A canvas showing what the closure draws.
-    public init(@DrawingBuilder _ drawing: () -> [DrawCommand]) {
+    internal init(@DrawingBuilder _ drawing: () -> [DrawCommand]) {
         node = Node(shape: CanvasContract.self)
         node.write(CanvasContract.drawable, drawing())
     }

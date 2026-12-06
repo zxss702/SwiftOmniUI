@@ -88,7 +88,7 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollVi
     public var node: Node
 
     /// An empty one - what a `Style<ScrollView>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: ScrollViewContract.self)
     }
 

@@ -68,20 +68,6 @@ public struct Toggle: View {
         self.label = label()
     }
 
-    /// A toggle that only shows `isOn` - the flip reaches `.onToggled` on a
-    /// `Switch` or `CheckBox`.
-    public init(_ isOn: Bool, @ViewBuilder label: () -> any View) {
-        self.isOn = nil
-        self.initial = isOn
-        self.label = label()
-    }
-
-    /// A toggle showing as unset, with its label - the flip reaches
-    /// `.onToggled` on a `Switch` or `CheckBox`.
-    public init(@ViewBuilder label: () -> any View) {
-        self.init(false, label: label)
-    }
-
     /// A toggle with its words - `Toggle("Sound", isOn: $soundOn)`.
     @_disfavoredOverload public init<S: StringProtocol>(_ title: S, isOn: Binding<Bool>) {
         self.init(isOn: isOn) { Text(title) }
@@ -90,36 +76,6 @@ public struct Toggle: View {
     /// A toggle with its words looked up.
     public init(_ titleKey: LocalizedStringKey, isOn: Binding<Bool>) {
         self.init(isOn: isOn) { Text(titleKey) }
-    }
-
-    /// A one-way toggle with its words.
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, isOn: Bool) {
-        self.init(isOn) { Text(title) }
-    }
-
-    /// A one-way toggle with its words looked up.
-    public init(_ titleKey: LocalizedStringKey, isOn: Bool) {
-        self.init(isOn) { Text(titleKey) }
-    }
-
-    /// A one-way toggle with its words, showing as unset.
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S) {
-        self.init(false) { Text(title) }
-    }
-
-    /// A one-way toggle with its words looked up, showing as unset.
-    public init(_ titleKey: LocalizedStringKey) {
-        self.init(false) { Text(titleKey) }
-    }
-
-    /// The control alone, two-way.
-    public init(isOn: Binding<Bool>) {
-        self.init(isOn: isOn) { EmptyView() }
-    }
-
-    /// The control alone, showing `isOn`.
-    public init(_ isOn: Bool) {
-        self.init(isOn) { EmptyView() }
     }
 
     /// The control and its label: the device or the `.toggleStyle` above

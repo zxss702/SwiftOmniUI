@@ -35,7 +35,7 @@ public struct Image: VisualElement, ImageElement, ImageProperties, FontElement, 
     public var node: Node
 
     /// An empty one - what a `Style<Image>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: ImageContract.self)
     }
 
@@ -44,11 +44,6 @@ public struct Image: VisualElement, ImageElement, ImageProperties, FontElement, 
     public init(_ source: ImageSource) {
         node = Node(contract: ImageContract.self)
         node.write(ImageContract.source, source)
-    }
-
-    /// One picture per color scheme, following the system color scheme.
-    public init(light: String, dark: String) {
-        self.init(ImageSource(light: light, dark: dark))
     }
 
     /// A picture in the app's images, by name - SwiftUI's `Image(_:)`:

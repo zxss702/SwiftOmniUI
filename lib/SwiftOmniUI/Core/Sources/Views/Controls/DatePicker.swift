@@ -60,13 +60,13 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
     public var node: Node
 
     /// An empty one - what a `Style<DatePicker>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: DatePickerContract.self)
     }
 
     /// A picker showing `date`. One-way: what is chosen goes nowhere without
     /// `.onDateChanged`.
-    public init(_ date: CalendarDate) {
+    internal init(_ date: CalendarDate) {
         node = Node(contract: DatePickerContract.self)
         node.write(DatePickerContract.date, date)
     }
@@ -83,7 +83,7 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
     }
 
     /// A one-way picker over `range`, reporting through `.onDateChanged`.
-    public init(_ date: CalendarDate, in range: ClosedRange<CalendarDate>) {
+    internal init(_ date: CalendarDate, in range: ClosedRange<CalendarDate>) {
         self = DatePicker(date).minimumDate(range.lowerBound).maximumDate(range.upperBound)
     }
 

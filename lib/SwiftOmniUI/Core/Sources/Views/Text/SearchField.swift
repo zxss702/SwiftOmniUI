@@ -28,19 +28,19 @@ public struct SearchField: InputView, TextElement, FontElement, TextAlignmentEle
     public var node: Node
 
     /// An empty one - what a `Style<SearchField>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: SearchFieldContract.self)
     }
 
     /// A search box showing `text`. One-way: what is typed goes nowhere without
     /// `.onTextChanged`.
-    public init(_ text: String) {
+    internal init(_ text: String) {
         node = Node(contract: SearchFieldContract.self)
         node.write(TextElementContract.text, text)
     }
 
     /// Two-way: shows what the binding holds, and writes back what is typed.
-    public init(_ text: Binding<String>) {
+    internal init(_ text: Binding<String>) {
         self = SearchField().text(text)
     }
 

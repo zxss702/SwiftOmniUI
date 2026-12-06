@@ -66,7 +66,7 @@ public struct Grid: LayoutView, GridProperties {
     public var node: Node
 
     /// An empty one - what a `Style<Grid>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: GridContract.self)
     }
 

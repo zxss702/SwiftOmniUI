@@ -47,13 +47,13 @@ public struct Stepper: VisualElement, StepperProperties{
     public var node: Node
 
     /// An empty one - what a `Style<Stepper>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: StepperContract.self)
     }
 
     /// A stepper sitting at `value`. One-way: the step goes nowhere without
     /// `.onValueChanged`.
-    public init(_ value: Double) {
+    internal init(_ value: Double) {
         node = Node(contract: StepperContract.self)
         node.write(StepperContract.value, value)
     }
@@ -78,7 +78,7 @@ public struct Stepper: VisualElement, StepperProperties{
     }
 
     /// A one-way stepper over `bounds`, reporting through `.onValueChanged`.
-    public init(_ value: Double, in bounds: ClosedRange<Double>, step: Double = 1) {
+    internal init(_ value: Double, in bounds: ClosedRange<Double>, step: Double = 1) {
         self = Stepper(value).minimum(bounds.lowerBound).maximum(bounds.upperBound).step(step)
     }
 

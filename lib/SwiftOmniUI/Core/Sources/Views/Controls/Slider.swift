@@ -38,13 +38,13 @@ public struct Slider: VisualElement, TintElement, SliderProperties{
     public var node: Node
 
     /// An empty one - what a `Style<Slider>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: SliderContract.self)
     }
 
     /// A slider sitting at `value`. One-way: the drag goes nowhere without
     /// `.onValueChanged`.
-    public init(_ value: Double) {
+    internal init(_ value: Double) {
         node = Node(contract: SliderContract.self)
         node.write(SliderContract.value, value)
     }
@@ -72,7 +72,7 @@ public struct Slider: VisualElement, TintElement, SliderProperties{
     }
 
     /// A one-way slider over `bounds`, reporting through `.onValueChanged`.
-    public init(_ value: Double, in bounds: ClosedRange<Double>) {
+    internal init(_ value: Double, in bounds: ClosedRange<Double>) {
         self = Slider(value).minimum(bounds.lowerBound).maximum(bounds.upperBound)
     }
 

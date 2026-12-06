@@ -36,47 +36,21 @@ public struct ProgressView: View {
         self.init(progress: nil, value: nil, label: label)
     }
 
-    /// Determinate - `value` of `total` done.
-    public init(_ value: Double, total: Double, @ViewBuilder label: () -> any View) {
-        self.init(progress: nil, value: total > 0 ? value / total : 0, label: label)
-    }
-
-    /// Determinate - the value is the fraction itself, 0…1.
-    public init(_ value: Double, @ViewBuilder label: () -> any View) {
-        self.init(value, total: 1.0, label: label)
-    }
-
-    /// Determinate and driven - the binding is the fraction itself, 0…1, and
-    /// the host animates the bar to each new value.
-    public init(value: Binding<Double>, @ViewBuilder label: () -> any View) {
-        self.init(progress: value, value: nil, label: label)
-    }
-
     /// Indeterminate - work running whose length is not known.
     public init() {
         self.init { EmptyView() }
     }
 
-    /// Determinate - `value` of `total` done.
-    public init(_ value: Double, total: Double) {
-        self.init(value, total: total) { EmptyView() }
+    /// Determinate - `value` of `total` done, with a label, the SwiftUI spelling.
+    public init(value: Double, total: Double = 1.0, @ViewBuilder label: () -> any View) {
+        self.init(progress: nil, value: total > 0 ? value / total : 0, label: label)
     }
 
     /// Determinate - `value` of `total` done, the SwiftUI spelling.
     ///
     ///     ProgressView(value: downloaded, total: size)
-    public init(value: Double, total: Double) {
-        self.init(value, total: total) { EmptyView() }
-    }
-
-    /// Determinate - the value is the fraction itself, 0…1.
-    public init(_ value: Double) {
-        self.init(value, total: 1.0) { EmptyView() }
-    }
-
-    /// Determinate and driven - the binding is the fraction itself, 0…1.
-    public init(value: Binding<Double>) {
-        self.init(value: value) { EmptyView() }
+    public init(value: Double, total: Double = 1.0) {
+        self.init(value: value, total: total) { EmptyView() }
     }
 
     /// Indeterminate, with its words - `ProgressView("Loading")`.
@@ -91,27 +65,22 @@ public struct ProgressView: View {
 
     /// Determinate, with its words.
     @_disfavoredOverload public init<S: StringProtocol>(_ title: S, value: Double, total: Double) {
-        self.init(value, total: total) { Text(title) }
+        self.init(value: value, total: total) { Text(title) }
     }
 
     /// Determinate, with its words looked up.
     public init(_ titleKey: LocalizedStringKey, value: Double, total: Double) {
-        self.init(value, total: total) { Text(titleKey) }
+        self.init(value: value, total: total) { Text(titleKey) }
     }
 
     /// Determinate, with its words - the value is the fraction itself, 0…1.
     @_disfavoredOverload public init<S: StringProtocol>(_ title: S, value: Double) {
-        self.init(value, total: 1.0) { Text(title) }
+        self.init(value: value, total: 1.0) { Text(title) }
     }
 
     /// Determinate, with its words looked up.
     public init(_ titleKey: LocalizedStringKey, value: Double) {
-        self.init(value, total: 1.0) { Text(titleKey) }
-    }
-
-    /// Determinate and driven, with its words.
-    public init(_ title: String, value: Binding<Double>) {
-        self.init(value: value) { Text(title) }
+        self.init(value: value, total: 1.0) { Text(titleKey) }
     }
 
     /// The bar or the spinner, under its label where it has one.

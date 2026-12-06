@@ -60,7 +60,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     public var node: Node
 
     /// An empty one - what a `Style<Button>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: ButtonContract.self)
     }
 
@@ -72,7 +72,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     ///
     /// The same button as one with a caption - the same outline, shape and
     /// pressed state - with `.aspect` for how its picture fills it.
-    public init(icon: ImageSource) {
+    internal init(icon: ImageSource) {
         node = Node(contract: ButtonContract.self)
         node.write(ButtonContract.icon, icon)
     }
@@ -80,31 +80,17 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     /// A button captioned `content`, verbatim - a `String` is never looked
     /// up; the literal that is a key is `Button(_ key:)`, which a literal
     /// prefers.
-    @_disfavoredOverload public init<S: StringProtocol>(_ content: S) {
+    @_disfavoredOverload internal init<S: StringProtocol>(_ content: S) {
         node = Node(contract: ButtonContract.self)
         node.write(TextElementContract.text, String(content))
     }
 
     /// A button captioned what `key` looks up - `Button("Save")` looks "Save"
     /// up, as SwiftUI's does; `Button(someString)` shows it verbatim.
-    public init(_ key: LocalizedStringKey) {
+    internal init(_ key: LocalizedStringKey) {
         node = Node(contract: ButtonContract.self)
         node.write(TextElementContract.text, key.displayString)
         node.write(TextElementContract.textKey, key)
-    }
-
-    /// A button captioned `title`, marked as a destructive or a cancelling
-    /// action where the platform marks one.
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, role: ButtonRole) {
-        self.init(title)
-        node.write(ButtonContract.role, role)
-    }
-
-    /// A button captioned what `key` looks up, marked as a destructive or a
-    /// cancelling action where the platform marks one.
-    public init(_ key: LocalizedStringKey, role: ButtonRole) {
-        self.init(key)
-        node.write(ButtonContract.role, role)
     }
 
     /// A button captioned `title`, running `action` on a press - the SwiftUI
@@ -128,7 +114,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     }
 
     /// An icon button running `action` on a press.
-    public init(icon: ImageSource, action: @escaping EventHandler) {
+    internal init(icon: ImageSource, action: @escaping EventHandler) {
         self = Button(icon: icon).onClicked(action)
     }
 

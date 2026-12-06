@@ -28,13 +28,13 @@ public struct Switch: VisualElement, TintElement, SwitchProperties{
 
     /// An empty one - what a `Style<Switch>` is written against, and what
     /// `.isOn(_:)` plus `.onToggled` build on.
-    public init() {
+    internal init() {
         node = Node(contract: SwitchContract.self)
     }
 
     /// A switch showing `isOn`. One-way: the flip goes nowhere without
     /// `.onToggled`.
-    public init(_ isOn: Bool) {
+    internal init(_ isOn: Bool) {
         node = Node(contract: SwitchContract.self)
         node.write(SwitchContract.isOn, isOn)
     }

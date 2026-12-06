@@ -60,7 +60,7 @@ public struct Map: VisualElement, MapProperties{
     public var node: Node
 
     /// An empty one - what a `Style<Map>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: MapContract.self)
     }
 

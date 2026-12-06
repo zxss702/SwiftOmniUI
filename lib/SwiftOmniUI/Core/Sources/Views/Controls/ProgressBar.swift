@@ -30,13 +30,13 @@ public struct ProgressBar: VisualElement, TintElement, ProgressBarProperties{
     public var node: Node
 
     /// An empty one - what a `Style<ProgressBar>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: ProgressBarContract.self)
     }
 
     /// A bar filled `progress` of the way, from 0 to 1. The host clamps
     /// anything outside that.
-    public init(_ progress: Double) {
+    internal init(_ progress: Double) {
         node = Node(contract: ProgressBarContract.self)
         node.write(ProgressBarContract.progress, progress)
     }

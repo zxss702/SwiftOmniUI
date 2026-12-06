@@ -57,13 +57,13 @@ public struct ColorPicker: VisualElement, ColorPickerProperties{
     public var node: Node
 
     /// An empty one - what a `Style<ColorPicker>` is written against.
-    public init() {
+    internal init() {
         node = Node(shape: ColorPickerContract.self)
     }
 
     /// A rectangle drawn in `color`. Sized by `.width` and
     /// `.height`, or by the room the layout gives it.
-    public init(_ color: Color) {
+    internal init(_ color: Color) {
         node = Node(shape: ColorPickerContract.self)
         node.write(ColorPickerContract.color, color)
     }

@@ -41,19 +41,19 @@ public struct TextField: InputView, TextElement, FontElement, TextAlignmentEleme
     public var node: Node
 
     /// An empty one - what a `Style<TextField>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: TextFieldContract.self)
     }
 
     /// A field showing `text`. One-way: what is typed goes nowhere without
     /// `.onTextChanged`, which is what the binding form does for you.
-    public init(_ text: String) {
+    internal init(_ text: String) {
         node = Node(contract: TextFieldContract.self)
         node.write(TextElementContract.text, text)
     }
 
     /// Two-way: shows what the binding holds, and writes back what is typed.
-    public init(_ text: Binding<String>) {
+    internal init(_ text: Binding<String>) {
         self = TextField().text(text)
     }
 

@@ -68,7 +68,7 @@ public struct PositionIndicator: VisualElement, PositionIndicatorProperties{
     public var node: Node
 
     /// An empty one - what a `Style<PositionIndicator>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: PositionIndicatorContract.self)
     }
 

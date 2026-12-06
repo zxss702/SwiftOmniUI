@@ -47,13 +47,13 @@ public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmen
     public var node: Node
 
     /// An empty one - what a `Style<Picker>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: PickerContract.self)
     }
 
     /// A picker offering `items`, with nothing chosen until `.selectedIndex`
     /// says so.
-    public init(_ items: [String]) {
+    internal init(_ items: [String]) {
         node = Node(contract: PickerContract.self)
         node.write(PickerContract.options, items)
     }

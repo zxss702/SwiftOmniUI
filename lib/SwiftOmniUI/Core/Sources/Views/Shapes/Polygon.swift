@@ -39,7 +39,7 @@ public struct Polygon: Shape, VisualElement, ShapeProperties, PolygonProperties 
 
     /// A polygon with no points yet - what a `Style<Polygon>` is written
     /// against.
-    public init() {
+    internal init() {
         node = Node(shape: PolygonContract.self)
     }
 

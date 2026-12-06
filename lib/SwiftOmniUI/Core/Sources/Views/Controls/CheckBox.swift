@@ -32,13 +32,13 @@ public struct CheckBox: VisualElement, TintElement, CheckBoxProperties{
     public var node: Node
 
     /// An empty one - what a `Style<CheckBox>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: CheckBoxContract.self)
     }
 
     /// A box that is ticked or not. One-way: what is ticked goes nowhere
     /// without `.onToggled`.
-    public init(_ isOn: Bool) {
+    internal init(_ isOn: Bool) {
         node = Node(contract: CheckBoxContract.self)
         node.write(CheckBoxContract.isOn, isOn)
     }

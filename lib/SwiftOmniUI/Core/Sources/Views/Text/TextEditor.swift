@@ -36,13 +36,13 @@ public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElem
     public var node: Node
 
     /// An empty one - what a `Style<TextEditor>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: TextEditorContract.self)
     }
 
     /// An editor showing `text`. One-way: what is typed goes nowhere without
     /// `.onTextChanged`, which is what the binding form does for you.
-    public init(_ text: String) {
+    internal init(_ text: String) {
         node = Node(contract: TextEditorContract.self)
         node.write(TextElementContract.text, text)
     }
@@ -54,7 +54,7 @@ public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElem
     }
 
     /// The same two-way editor, under the bare label - `TextEditor($text)`.
-    public init(_ text: Binding<String>) {
+    internal init(_ text: Binding<String>) {
         self = TextEditor().text(text)
     }
 
@@ -62,13 +62,13 @@ public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElem
     /// SwiftUI spelling of `TextEditor(text).placeholder(title)`.
     ///
     ///     TextEditor("Notes", text: $draft)
-    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, text: Binding<String>) {
+    @_disfavoredOverload internal init<S: StringProtocol>(_ title: S, text: Binding<String>) {
         self = TextEditor(text).placeholder(String(title))
     }
 
     /// The same, its caption looked up - `TextEditor("Notes", text: $draft)`
     /// looks "Notes" up, as SwiftUI's does.
-    public init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
+    internal init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
         self = TextEditor(text).placeholder(titleKey)
     }
 

@@ -4,43 +4,43 @@
 // A control a style can be written for, and every control that is one.
 // Design: docs/design/views/styles.md#what-can-be-styled
 
-/// A control a style can be written for: one with an initializer that sets
-/// nothing, from which the style takes its node type.
+/// A control a style can be written for: one that declares the node type a
+/// style targets.
 public protocol StyleTarget: VisualElement {
-    /// A control with nothing set. Where a style reads its target's type.
-    init()
+    /// The node type a style for this control targets.
+    static var styleNodeType: NodeType { get }
 }
 
-extension Text: StyleTarget {}
-extension Button: StyleTarget {}
-extension TextField: StyleTarget {}
-extension TextEditor: StyleTarget {}
-extension Picker: StyleTarget {}
-extension DatePicker: StyleTarget {}
-extension TimePicker: StyleTarget {}
-extension Switch: StyleTarget {}
-extension CheckBox: StyleTarget {}
-extension RadioButton: StyleTarget {}
-extension Slider: StyleTarget {}
-extension Stepper: StyleTarget {}
-extension SearchField: StyleTarget {}
-extension ActivityIndicator: StyleTarget {}
-extension ProgressBar: StyleTarget {}
-extension Image: StyleTarget {}
-extension ColorPicker: StyleTarget {}
-extension Grid: StyleTarget {}
-extension ScrollView: StyleTarget {}
-extension VStack: StyleTarget {}
-extension HStack: StyleTarget {}
-extension ZStack: StyleTarget {}
-extension Rectangle: StyleTarget {}
-extension Ellipse: StyleTarget {}
-extension Line: StyleTarget {}
-extension Path: StyleTarget {}
-extension Polygon: StyleTarget {}
-extension Polyline: StyleTarget {}
-extension Canvas: StyleTarget {}
-extension PositionIndicator: StyleTarget {}
-extension WebView: StyleTarget {}
-extension Map: StyleTarget {}
-extension TitleBar: StyleTarget {}
+extension Text: StyleTarget { public static var styleNodeType: NodeType { TextContract.nodeType } }
+extension Button: StyleTarget { public static var styleNodeType: NodeType { ButtonContract.nodeType } }
+extension TextField: StyleTarget { public static var styleNodeType: NodeType { TextFieldContract.nodeType } }
+extension TextEditor: StyleTarget { public static var styleNodeType: NodeType { TextEditorContract.nodeType } }
+extension Picker: StyleTarget { public static var styleNodeType: NodeType { PickerContract.nodeType } }
+extension DatePicker: StyleTarget { public static var styleNodeType: NodeType { DatePickerContract.nodeType } }
+extension TimePicker: StyleTarget { public static var styleNodeType: NodeType { TimePickerContract.nodeType } }
+extension Switch: StyleTarget { public static var styleNodeType: NodeType { SwitchContract.nodeType } }
+extension CheckBox: StyleTarget { public static var styleNodeType: NodeType { CheckBoxContract.nodeType } }
+extension RadioButton: StyleTarget { public static var styleNodeType: NodeType { RadioButtonContract.nodeType } }
+extension Slider: StyleTarget { public static var styleNodeType: NodeType { SliderContract.nodeType } }
+extension Stepper: StyleTarget { public static var styleNodeType: NodeType { StepperContract.nodeType } }
+extension SearchField: StyleTarget { public static var styleNodeType: NodeType { SearchFieldContract.nodeType } }
+extension ActivityIndicator: StyleTarget { public static var styleNodeType: NodeType { ActivityIndicatorContract.nodeType } }
+extension ProgressBar: StyleTarget { public static var styleNodeType: NodeType { ProgressBarContract.nodeType } }
+extension Image: StyleTarget { public static var styleNodeType: NodeType { ImageContract.nodeType } }
+extension ColorPicker: StyleTarget { public static var styleNodeType: NodeType { ColorPickerContract.nodeType } }
+extension Grid: StyleTarget { public static var styleNodeType: NodeType { GridContract.nodeType } }
+extension ScrollView: StyleTarget { public static var styleNodeType: NodeType { ScrollViewContract.nodeType } }
+extension VStack: StyleTarget { public static var styleNodeType: NodeType { VStackContract.nodeType } }
+extension HStack: StyleTarget { public static var styleNodeType: NodeType { HStackContract.nodeType } }
+extension ZStack: StyleTarget { public static var styleNodeType: NodeType { ZStackContract.nodeType } }
+extension Rectangle: StyleTarget { public static var styleNodeType: NodeType { RectangleContract.nodeType } }
+extension Ellipse: StyleTarget { public static var styleNodeType: NodeType { EllipseContract.nodeType } }
+extension Line: StyleTarget { public static var styleNodeType: NodeType { LineContract.nodeType } }
+extension Path: StyleTarget { public static var styleNodeType: NodeType { PathContract.nodeType } }
+extension Polygon: StyleTarget { public static var styleNodeType: NodeType { PolygonContract.nodeType } }
+extension Polyline: StyleTarget { public static var styleNodeType: NodeType { PolylineContract.nodeType } }
+extension Canvas: StyleTarget { public static var styleNodeType: NodeType { CanvasContract.nodeType } }
+extension PositionIndicator: StyleTarget { public static var styleNodeType: NodeType { PositionIndicatorContract.nodeType } }
+extension WebView: StyleTarget { public static var styleNodeType: NodeType { WebViewContract.nodeType } }
+extension Map: StyleTarget { public static var styleNodeType: NodeType { MapContract.nodeType } }
+extension TitleBar: StyleTarget { public static var styleNodeType: NodeType { TitleBarContract.nodeType } }

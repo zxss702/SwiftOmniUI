@@ -43,7 +43,7 @@ public struct Polyline: Shape, VisualElement, ShapeProperties, PolylinePropertie
 
     /// A polyline with no points yet - what a `Style<Polyline>` is written
     /// against.
-    public init() {
+    internal init() {
         node = Node(shape: PolylineContract.self)
     }
 

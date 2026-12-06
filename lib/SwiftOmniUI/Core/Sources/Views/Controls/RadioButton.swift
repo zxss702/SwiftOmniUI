@@ -45,7 +45,7 @@ public struct RadioButton: VisualElement, TextElement, FontElement, PaddingEleme
     public var node: Node
 
     /// An empty one - what a `Style<RadioButton>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: RadioButtonContract.self)
     }
 

@@ -51,13 +51,13 @@ public struct TimePicker: VisualElement, TextStyleElement, FontElement, TimePick
     public var node: Node
 
     /// An empty one - what a `Style<TimePicker>` is written against.
-    public init() {
+    internal init() {
         node = Node(contract: TimePickerContract.self)
     }
 
     /// A picker showing `time`. One-way: what is chosen goes nowhere without
     /// `.onTimeChanged`.
-    public init(_ time: ClockTime) {
+    internal init(_ time: ClockTime) {
         node = Node(contract: TimePickerContract.self)
         node.write(TimePickerContract.time, time)
     }
