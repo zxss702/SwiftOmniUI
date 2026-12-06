@@ -723,8 +723,12 @@
     public var usesMeasuredEstimate = false {
         didSet { if usesMeasuredEstimate != oldValue { revision += 1 } }
     }
+    /// Advisory extent for unmeasured items (defaults to 44 DIP).
+    public var defaultEstimate: Double = 44 {
+        didSet { if defaultEstimate != oldValue { revision += 1 } }
+    }
     public var estimate: Double {
-        usesMeasuredEstimate ? max(1, sums.measuredAverage ?? 44) : 44
+        usesMeasuredEstimate ? max(1, sums.measuredAverage ?? defaultEstimate) : max(1, defaultEstimate)
     }
     /// Geometry version used to reuse viewport searches.
     public private(set) var revision = 0
