@@ -28,9 +28,12 @@ extension GTKRegistrations {
         }, members: { editor in
             editor.applies(inputMembers) { view, values in applyInput(view, values) }
             editor.property(TextEditorContract.growsWithText) { view, grows in view.setGrowsWithText(grows ?? false) }
-        editor.property(TextEditorContract.pasteTextTransform) { view, name in
-            view.pasteTextTransform = name.flatMap { TextEditorPasteTransforms.resolve($0) }
-        }
+            editor.property(TextEditorContract.pasteTextTransform) { view, name in
+                view.pasteTextTransform = name.flatMap { TextEditorPasteTransforms.resolve($0) }
+            }
+            editor.property(TextEditorContract.selectionObserver) { view, name in
+                view.onSelectionChanged = name.flatMap { TextEditorSelectionObservers.resolve($0) }
+            }
             editor.property(ScrollContentElementContract.scrollContentBackground) { view, visibility in
                 view.setContentBackground(visibility)
             }
@@ -93,8 +96,10 @@ extension GTKRegistrations {
         if values.changed(TextAlignmentElementContract.multilineTextAlignment) {
             view.setAlignment(values[TextAlignmentElementContract.multilineTextAlignment] ?? .start)
         }
-        if values.changed(InputViewContract.cursorPosition) || values.changed(InputViewContract.selectionLength),
-           let caret = values[InputViewContract.cursorPosition] {
+        let selectionChanged = values.changed(InputViewContract.cursorPosition) || values.changed(InputViewContract.selectionLength)
+        let rewroteEditor = (view as? GTKTextEditorView)?.didRewriteNativeText ?? false
+        if (selectionChanged || rewroteEditor),
+           let caret = values[InputViewContract.cursorPosition], caret >= 0 {
             view.select(start: caret, length: values[InputViewContract.selectionLength] ?? 0)
         }
     }

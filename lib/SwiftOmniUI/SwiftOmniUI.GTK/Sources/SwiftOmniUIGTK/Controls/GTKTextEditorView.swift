@@ -11,6 +11,7 @@ import CSwiftOmniUIGTK
 @MainActor
 final class GTKTextEditorView: GTKView, GTKInputView {
     var onTextChanged: ((String) -> Void)?
+    var onSelectionChanged: ((Int, Int) -> Void)?
     var pasteTextTransform: ((String) -> String?)?
 
     /// Whether the editor takes the height of its words.
@@ -52,6 +53,12 @@ final class GTKTextEditorView: GTKView, GTKInputView {
         connectSignal(UnsafeMutableRawPointer(editor), "paste-clipboard", number: number) { _, data in
             MainActor.assumeIsolated { (GTKView.find(viewNumber(data)) as? GTKTextEditorView)?.pasteClipboard() }
         }
+        connectSignal(UnsafeMutableRawPointer(buffer), "notify::cursor-position", number: number) { _, _, data in
+            MainActor.assumeIsolated { (GTKView.find(viewNumber(data)) as? GTKTextEditorView)?.selectionChanged() }
+        }
+        connectSignal(UnsafeMutableRawPointer(buffer), "notify::has-selection", number: number) { _, _, data in
+            MainActor.assumeIsolated { (GTKView.find(viewNumber(data)) as? GTKTextEditorView)?.selectionChanged() }
+        }
     }
 
     /// The room between the editor's edge and its words: an entry's.
@@ -78,8 +85,14 @@ final class GTKTextEditorView: GTKView, GTKInputView {
         gtk_widget_set_direction(editor, direction)
     }
 
+    private(set) var didRewriteNativeText = false
+
     func setText(_ text: String) {
-        guard text != self.text else { return }
+        guard text != self.text else {
+            didRewriteNativeText = false
+            return
+        }
+        didRewriteNativeText = true
         gtk_text_buffer_set_text(buffer, text, -1)
         var end = GtkTextIter()
         gtk_text_buffer_get_end_iter(buffer, &end)
@@ -122,11 +135,35 @@ final class GTKTextEditorView: GTKView, GTKInputView {
     }
 
     func select(start: Int, length: Int) {
+        let scalars = InputWords.scalarSelection(start: start, length: length, in: text)
+        let targetStart = Int32(clamping: scalars.start)
+        let targetEnd = Int32(clamping: scalars.start + scalars.length)
+        var currentStart = GtkTextIter()
+        var currentEnd = GtkTextIter()
+        gtk_text_buffer_get_selection_bounds(buffer, &currentStart, &currentEnd)
+        if gtk_text_iter_get_offset(&currentStart) == targetStart && gtk_text_iter_get_offset(&currentEnd) == targetEnd {
+            return
+        }
         var from = GtkTextIter()
         var to = GtkTextIter()
-        gtk_text_buffer_get_iter_at_offset(buffer, &from, Int32(clamping: max(0, start)))
-        gtk_text_buffer_get_iter_at_offset(buffer, &to, Int32(clamping: max(0, start) + max(0, length)))
+        gtk_text_buffer_get_iter_at_offset(buffer, &from, targetStart)
+        gtk_text_buffer_get_iter_at_offset(buffer, &to, targetEnd)
         gtk_text_buffer_select_range(buffer, &to, &from)
+    }
+
+    private func selectionChanged() {
+        guard !ProgramWrite.isWriting, let onSelectionChanged else { return }
+        var startIter = GtkTextIter()
+        var endIter = GtkTextIter()
+        gtk_text_buffer_get_selection_bounds(buffer, &startIter, &endIter)
+        let startOffset = Int(gtk_text_iter_get_offset(&startIter))
+        let endOffset = Int(gtk_text_iter_get_offset(&endIter))
+        let selection = InputWords.characterSelection(
+            scalarStart: min(startOffset, endOffset),
+            scalarLength: abs(endOffset - startOffset),
+            in: text
+        )
+        onSelectionChanged(selection.start, selection.length)
     }
 
     func setGrowsWithText(_ grows: Bool) {
@@ -214,6 +251,7 @@ final class GTKTextEditorView: GTKView, GTKInputView {
     override func detach() {
         super.detach()
         onTextChanged = nil
+        onSelectionChanged = nil
         pasteTextTransform = nil
     }
 }
