@@ -26,6 +26,10 @@ struct ControlLabelsHiddenKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+struct EstimatedItemHeightKey: EnvironmentKey {
+    static let defaultValue: Double? = nil
+}
+
 extension EnvironmentValues {
     /// Whether a control should omit its separate caption from layout.
     var controlLabelsHidden: Bool {
@@ -55,5 +59,11 @@ extension EnvironmentValues {
     public var accessibilityReduceMotion: Bool {
         get { self[AccessibilityReduceMotionKey.self] }
         set { self[AccessibilityReduceMotionKey.self] = newValue }
+    }
+
+    /// Advisory height in points used by lazy vertical stacks for unmeasured rows.
+    public var estimatedItemHeight: Double? {
+        get { self[EstimatedItemHeightKey.self] }
+        set { self[EstimatedItemHeightKey.self] = newValue }
     }
 }

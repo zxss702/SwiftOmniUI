@@ -52,6 +52,9 @@ public struct LazyVStack: View, FragmentDistributionBarrier {
     /// The identity index survives parent updates; builders stay current.
     @State private var children = LazyChildren()
 
+    /// Advisory height for unmeasured rows from the enclosing environment.
+    @Environment(\.estimatedItemHeight) private var estimatedItemHeight
+
     /// A lazy column of whatever the closure describes.
     /// The closure is kept and run when the differ describes the stack.
     public init(@ViewBuilder content: @escaping () -> any View) {
@@ -85,6 +88,9 @@ public struct LazyVStack: View, FragmentDistributionBarrier {
     public var body: some View {
         var element = LazyVStackElement()
         if let spacing { element.node.write(StackBaseContract.spacing, spacing) }
+        if let estimatedItemHeight, estimatedItemHeight > 0 {
+            element.node.write(LazyVStackContract.estimatedItemHeight, estimatedItemHeight)
+        }
         let held = $realized
         let heldGeneration = $realizedGeneration
         element.node.lazyRequestGeneration = realizedGeneration
