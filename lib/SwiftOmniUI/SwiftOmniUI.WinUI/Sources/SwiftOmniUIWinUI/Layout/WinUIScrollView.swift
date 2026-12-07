@@ -412,6 +412,16 @@ final class WinUIScrollView: WinUILayoutView {
             case .leading: target.x = direction == .rightToLeft ? standing.reach.x : 0
             case .trailing: target.x = direction == .rightToLeft ? 0 : standing.reach.x
             }
+            if let room = scroller.placed, room.width > 0, room.height > 0 {
+                let content = document.contentSize(width: room.width)
+                if edge == .bottom, abs(max(0, content.height - room.height) - standing.reach.y) > 0.5 {
+                    return
+                }
+                if (edge == .leading || edge == .trailing),
+                   abs(max(0, content.width - room.width) - standing.reach.x) > 0.5 {
+                    return
+                }
+            }
             let needsMove = ScrollArithmetic.differs(standing.offset, target)
             if waitingForInitialEdge {
                 let directStack = document.items.first.flatMap { item in
@@ -510,6 +520,9 @@ final class WinUIScrollView: WinUILayoutView {
         } else {
             lazyMotionStart = nil
             movement.holdEnded(rests: false)
+            if !movement.wantsFrames {
+                WinUITextView.flushDeferredScrollTextLayouts()
+            }
         }
         for ear in scroller.ears { ear.moved() }
     }
@@ -590,10 +603,15 @@ final class WinUIScrollView: WinUILayoutView {
             if let frame = ear.frame { frame() }
             else { ear.moved() }
         }
+        if pinnedEdge != nil {
+            resolvePositionRequest()
+        }
         for report in movement.frame(now: now) {
             switch report {
             case .moved(let from, let to): onOffsetChanged?(from, to)
-            case .rested: onScrollStopped?()
+            case .rested:
+                onScrollStopped?()
+                WinUITextView.flushDeferredScrollTextLayouts()
             }
         }
     }
@@ -688,49 +706,62 @@ final class WinUIScrollView: WinUILayoutView {
         let rowsReady = readerLazy.map { $0.cells.requestedItemsAreCurrent && !$0.needsRowMeasurements
             && !$0.cells.needsMeasurement } ?? true
         guard rowsReady else { return }
-        var place = [0.0, 0.0]
-        var found: Int32 = 0
-        if descendant.isLayoutOnly, let placed = descendant.placed,
-           let host = descendant.nearestNativeHost {
-            var hostOrigin = [0.0, 0.0]
-            swiftomniui_winui_scroller_place_for(scroller.handle, host.handle, 0, 0, &found, &hostOrigin)
-            if found != 0 {
-                let offset = scroller.standing.offset
-                let room = scroller.laidOutFrame
-                let itemX = hostOrigin[0] + descendant.flattenedOriginInHost.x
-                let itemY = hostOrigin[1] + descendant.flattenedOriginInHost.y
-                if let ax = request.x {
-                    place[0] = itemX + ax * placed.width - ax * room.width
-                } else if itemX < offset.x {
-                    place[0] = itemX
-                } else if itemX + placed.width > offset.x + room.width {
-                    place[0] = itemX + placed.width - room.width
-                } else {
-                    place[0] = offset.x
-                }
-                if let ay = request.y {
-                    place[1] = itemY + ay * placed.height - ay * room.height
-                } else if itemY < offset.y {
-                    place[1] = itemY
-                } else if itemY + placed.height > offset.y + room.height {
-                    place[1] = itemY + placed.height - room.height
-                } else {
-                    place[1] = offset.y
-                }
-            }
-        } else {
-            swiftomniui_winui_scroller_place_for(
-                scroller.handle, descendant.handle, request.x ?? .nan, request.y ?? .nan, &found, &place)
-        }
-        guard found != 0 else { return }
+        guard let resolved = resolvePlace(for: descendant, anchorX: request.x, anchorY: request.y) else { return }
         let standing = scroller.standing
-        let destination = ScrollArithmetic.kept(Point(x: place[0], y: place[1]), reach: standing.reach)
+        let destination = ScrollArithmetic.kept(resolved, reach: standing.reach)
         if !ScrollArithmetic.differs(destination, standing.offset) {
             finishReaderDestination()
         } else if readerMove.map({ ScrollArithmetic.differs($0, destination) }) ?? true {
             readerMove = destination
             move(to: destination)
         }
+    }
+
+    private func resolvePlace(for descendant: WinUIView, anchorX: Double?, anchorY: Double?) -> Point? {
+        var place = [0.0, 0.0]
+        var found: Int32 = 0
+        if descendant.isLayoutOnly, let placed = descendant.placed,
+           let host = descendant.nearestNativeHost {
+            var hostOrigin = [0.0, 0.0]
+            swiftomniui_winui_scroller_place_for(scroller.handle, host.handle, 0, 0, &found, &hostOrigin)
+            guard found != 0 else { return nil }
+            let local = descendant.layoutOffset(relativeTo: host) ?? descendant.flattenedOriginInHost
+            let offset = scroller.standing.offset
+            let room = scroller.laidOutFrame
+            let itemX = hostOrigin[0] + local.x
+            let itemY = hostOrigin[1] + local.y
+            if scroller.standing.reach.x > 0 {
+                if let ax = anchorX {
+                    place[0] = itemX + ax * placed.width - ax * room.width
+                } else if placed.width > room.width || itemX + placed.width > offset.x + room.width {
+                    place[0] = itemX + placed.width - room.width
+                } else if itemX < offset.x {
+                    place[0] = itemX
+                } else {
+                    place[0] = offset.x
+                }
+            } else {
+                place[0] = offset.x
+            }
+            if scroller.standing.reach.y > 0 {
+                if let ay = anchorY {
+                    place[1] = itemY + ay * placed.height - ay * room.height
+                } else if placed.height > room.height || itemY + placed.height > offset.y + room.height {
+                    place[1] = itemY + placed.height - room.height
+                } else if itemY < offset.y {
+                    place[1] = itemY
+                } else {
+                    place[1] = offset.y
+                }
+            } else {
+                place[1] = offset.y
+            }
+            return Point(x: place[0], y: place[1])
+        }
+        swiftomniui_winui_scroller_place_for(
+            scroller.handle, descendant.handle, anchorX ?? .nan, anchorY ?? .nan, &found, &place)
+        guard found != 0 else { return nil }
+        return Point(x: place[0], y: place[1])
     }
 
     private func configure() {
@@ -743,12 +774,8 @@ final class WinUIScrollView: WinUILayoutView {
     /// across and down it and the room, an absent one for "only where it is
     /// not wholly in view".
     func scroll(toDescendant descendant: WinUIView, anchorX: Double?, anchorY: Double?) {
-        var place = [0.0, 0.0]
-        var found: Int32 = 0
-        swiftomniui_winui_scroller_place_for(
-            scroller.handle, descendant.handle, anchorX ?? .nan, anchorY ?? .nan, &found, &place)
-        guard found != 0 else { return }
-        move(to: Point(x: place[0], y: place[1]))
+        guard let destination = resolvePlace(for: descendant, anchorX: anchorX, anchorY: anchorY) else { return }
+        move(to: destination)
     }
 
     var scrollGeometryNumbers: [Double]? {
