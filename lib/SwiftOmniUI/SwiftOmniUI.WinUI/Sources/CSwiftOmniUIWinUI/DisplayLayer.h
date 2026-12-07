@@ -24,11 +24,17 @@ struct DisplayLayer {
     DisplayLayer();
     ~DisplayLayer();
 
+    void enableViewportTiling(controls::Panel const &owner);
+    bool hasPersistentTileContainer() const;
     void setCommands(EncodedDisplayCommands commands, controls::Panel const &owner, bool insideArrange);
     void setViewportCommands(EncodedDisplayCommands commands,
                              float originX, float originY, float tileW, float tileH,
                              controls::Panel const &owner, bool insideArrange);
+    void updateViewportWindow(float originX, float originY, float tileW, float tileH,
+                              controls::Panel const &owner, bool insideArrange);
     void arrange(controls::Panel const &owner, float width, float height);
+    void flushPendingPaint(controls::Panel const &owner);
+    xaml::FrameworkElement tileElementAt(float x, float y, float &outOriginX, float &outOriginY) const;
     void clear(controls::Panel const &owner);
     xaml::UIElement tileElement() const;
     bool isEmpty() const;
@@ -37,5 +43,9 @@ private:
     struct Impl;
     std::shared_ptr<Impl> impl;
 };
+
+void flushPanelDisplayLayer(xaml::FrameworkElement const &element);
+xaml::FrameworkElement panelTileElementAt(
+    xaml::FrameworkElement const &element, double x, double y, double &outOriginX, double &outOriginY);
 
 } // namespace swiftomniui

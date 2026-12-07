@@ -1472,6 +1472,7 @@ void swiftomniui_winui_copy_image(uint8_t const *png, int64_t count);
 void swiftomniui_winui_copy_html(char const *html, char const *plainText);
 
 /// GPU DisplayLayer on a SwiftOmniUIPanel's Background (Direct2D + DirectWrite + WIC).
+void swiftomniui_winui_panel_enable_viewport_tiles(SwiftOmniUIObjectRef panel);
 void swiftomniui_winui_panel_set_display_list(
     SwiftOmniUIObjectRef panel,
     int32_t const *ints, int32_t intCount,
@@ -1483,6 +1484,9 @@ void swiftomniui_winui_panel_set_viewport_display_list(
     int32_t const *ints, int32_t intCount,
     double const *doubles, int32_t doubleCount,
     char const *const *strings, int32_t stringCount);
+void swiftomniui_winui_panel_update_viewport_display_window(
+    SwiftOmniUIObjectRef panel,
+    double originX, double originY, double tileWidth, double tileHeight);
 void swiftomniui_winui_panel_clear_display_list(SwiftOmniUIObjectRef panel);
 
 /// DirectWrite text measurement for whole-layer GPU-drawn text (zero XAML COM objects).
@@ -1490,11 +1494,21 @@ void swiftomniui_winui_dwrite_measure(
     char const *utf8, char const *family, double fontSize, int32_t weight, bool italic,
     int32_t lineLimit, double lineSpacing, double lineHeight, double maxWidth, double maxHeight,
     double *sizeOut);
+void swiftomniui_winui_dwrite_measure_encoded(
+    int32_t const *ints, int32_t intCount,
+    double const *doubles, int32_t doubleCount,
+    char const *const *strings, int32_t stringCount,
+    double maxWidth, double maxHeight, double *sizeOut);
 
 /// DirectWrite per-UTF-16-code-unit hit-test rectangles for GPU-drawn selectable text (zero XAML COM objects).
 int32_t swiftomniui_winui_dwrite_selection_geometry(
     char const *utf8, char const *family, double fontSize, int32_t weight, bool italic,
     int32_t alignment, int32_t lineLimit, double lineSpacing, double lineHeight,
+    double maxWidth, double maxHeight, double *rectsOut, int32_t utf16Capacity);
+int32_t swiftomniui_winui_dwrite_selection_geometry_encoded(
+    int32_t const *ints, int32_t intCount,
+    double const *doubles, int32_t doubleCount,
+    char const *const *strings, int32_t stringCount,
     double maxWidth, double maxHeight, double *rectsOut, int32_t utf16Capacity);
 
 /// Handle-less symbol size and raster/SVG picture probe for zero-COM GPU images/symbols.
