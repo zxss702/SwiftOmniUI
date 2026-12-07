@@ -635,7 +635,7 @@ class WinUILayoutView: WinUIView {
 
     /// Collects real native views directly in drawing order, lifting children
     /// of layout-only containers into the same native host.
-    private func collectNativeViews(from proposed: [WinUIView], owner: WinUILayoutView, into result: inout [WinUIView]) {
+    func collectNativeViews(from proposed: [WinUIView], owner: WinUILayoutView, into result: inout [WinUIView]) {
         for view in proposed {
             guard !view.isDetached, !view.isPooled else { continue }
             guard allowsNativeSafeBars || view.nativeSafeBarOwner == nil else { continue }

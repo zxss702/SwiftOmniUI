@@ -456,6 +456,11 @@ final class WinUIElement: NativeElement {
               layout.rootSafeAreaContext == nil else { return false }
         guard layout.boxView == nil, !layout.box.clips, !layout.hasPathClip,
               layout.isShown, layout.hasIdentityDrawing else { return false }
+        if let zstack = parentLayout as? WinUIZStackView,
+           let index = zstack.items.firstIndex(where: { $0.view === layout }), index > 0,
+           zstack.items[..<index].contains(where: { !$0.view.isLayoutOnly }) {
+            return false
+        }
         if let zstack = layout as? WinUIZStackView, zstack.placement != nil { return false }
         if let button = layout as? WinUIPlainButtonView, !button.enabled { return false }
         guard !hasNativeEvents,

@@ -13,6 +13,11 @@ class WinUIZStackView: WinUITravellingLayout {
 
     override func layoutOnlyChanged() {
         super.layoutOnlyChanged()
+        if !canHostFlattenedChildren {
+            for item in items where item.view.isLayoutOnly && item.view is WinUILayoutView {
+                item.view.setLayoutOnly(false)
+            }
+        }
         holdInDrawingOrder()
     }
 
@@ -94,6 +99,11 @@ class WinUIZStackView: WinUITravellingLayout {
     override func setItems(_ items: [WinUILayoutItem]) -> Bool {
         let changed = super.setItems(items)
         if !changed, safeAreaBackground != nil { holdChildren() }
+        if !canHostFlattenedChildren {
+            for item in items where item.view.isLayoutOnly && item.view is WinUILayoutView {
+                item.view.setLayoutOnly(false)
+            }
+        }
         if items.count > 1 {
             var sawNative = false
             for item in items {
@@ -352,24 +362,29 @@ class WinUIZStackView: WinUITravellingLayout {
             // Native `heldViews()` keeps surviving children ahead of newly inserted
             // ones (e.g. a `.background` pill inserted before an existing icon).
             // Skip `Canvas::SetZIndex` only when native child order already matches
-            // logical `items` order.
+            // logical `items` order (ignoring GPU-flattened `isLayoutOnly` items).
+            var expectedNative: [WinUIView] = []
+            collectNativeViews(from: items.map(\.view), owner: self, into: &expectedNative)
             let nativeChildren = attachedChildren
-            var nativeIndex = boxView != nil ? 1 : 0
-            var matchesOrder = true
-            for item in items {
-                guard nativeIndex < nativeChildren.count,
-                      nativeChildren[nativeIndex] === item.view else {
-                    matchesOrder = false
-                    break
-                }
-                nativeIndex += 1
+            let offset = boxView != nil ? 1 : 0
+            if nativeChildren.count - offset == expectedNative.count,
+               zip(nativeChildren.dropFirst(offset), expectedNative).allSatisfy({ $0 === $1 }) {
+                return
             }
-            if matchesOrder { return }
         }
         hasCustomZIndex = true
         let ordered = ZStackArithmetic.drawingOrder(of: items.count, placedBy: placements)
         for (rank, index) in ordered.enumerated() {
-            items[index].view.setZIndex(Int32(rank + 1))
+            let view = items[index].view
+            if !view.isLayoutOnly {
+                view.setZIndex(Int32(rank + 1))
+            } else if let layout = view as? WinUILayoutView {
+                var lifted: [WinUIView] = []
+                layout.collectNativeViews(from: layout.heldViews(), owner: self, into: &lifted)
+                for child in lifted {
+                    child.setZIndex(Int32(rank + 1))
+                }
+            }
         }
     }
 

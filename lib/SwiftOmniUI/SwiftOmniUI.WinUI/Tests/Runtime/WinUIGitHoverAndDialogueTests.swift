@@ -465,4 +465,91 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             }
         }
     }
+
+    private struct ConditionalHoverFolderRow: View {
+        @State private var isHovered = false
+        var body: some View {
+            Button(action: {}) {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("SwiftOmniUI")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text("/C:/Users/zxs20/SwiftOmniUI/")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 38)
+                .padding(.horizontal, 8)
+                .background {
+                    if isHovered {
+                        RoundedRectangle(cornerRadius: 16)
+                            .foregroundStyle(.black.opacity(0.1))
+                    }
+                }
+                .padding(.horizontal, 8)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    isHovered = hovering
+                }
+            }
+            .contextMenu {
+                Button("Remove", role: .destructive) {}
+            }
+        }
+    }
+
+    func testRecentFolderHoverConditionalBackgroundKeepsTextHostStable() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    LazyVStack {
+                        ConditionalHoverFolderRow()
+                    }
+                    .padding(.all, 8)
+                }
+                .buttonStyle(.plain)
+            }
+            for _ in 0..<10 { host.step() }
+
+            let labels = host.views(WinUILabelView.self)
+            XCTAssertEqual(labels.count, 2)
+            let beforeHosts = labels.map { $0.nearestNativeHost.map(ObjectIdentifier.init) }
+            let beforeLayoutOnly = labels.map(\.isLayoutOnly)
+            let hoverView = try XCTUnwrap(host.views(WinUILayoutView.self).first { $0.sourceElement?.events[.pointerEntered] != nil })
+            let textHost = try XCTUnwrap(labels[0].nearestNativeHost)
+
+            hoverView.heard(.pointer(.pointerEntered, .zero))
+            host.runtime.pump.turn()
+            let midHosts = labels.map { $0.nearestNativeHost.map(ObjectIdentifier.init) }
+            let midLayoutOnly = labels.map(\.isLayoutOnly)
+            let paths = host.views(WinUIPathView.self)
+            for _ in 0..<5 { host.step() }
+            let afterHosts = labels.map { $0.nearestNativeHost.map(ObjectIdentifier.init) }
+
+            XCTAssertEqual(beforeHosts, midHosts, "Hovering a row with conditional .background must not reparent text labels to a different native DisplayLayer host")
+            XCTAssertEqual(beforeHosts, afterHosts, "Hovering must keep text labels on the same native DisplayLayer host after layout")
+            XCTAssertEqual(beforeLayoutOnly, midLayoutOnly, "Text labels must not flip isLayoutOnly on hover")
+            XCTAssertEqual(textHost.readNative("panelHasDisplayBackground"), "1", "Text host must retain its DisplayLayer background across hover")
+            XCTAssertEqual(paths.count, 1)
+            for path in paths {
+                XCTAssertTrue(path.isLayoutOnly, "Hover background RoundedRectangle should stay GPU-flattened")
+                XCTAssertFalse(path.hasNativeHandle, "Hover background RoundedRectangle must not allocate a native COM handle via setZIndex")
+            }
+
+            // Exit hover and verify the text host remains stable with zero reparenting.
+            hoverView.heard(.pointer(.pointerExited, .zero))
+            host.runtime.pump.turn()
+            let exitHosts = labels.map { $0.nearestNativeHost.map(ObjectIdentifier.init) }
+            for _ in 0..<5 { host.step() }
+            let afterExitHosts = labels.map { $0.nearestNativeHost.map(ObjectIdentifier.init) }
+            XCTAssertEqual(beforeHosts, exitHosts)
+            XCTAssertEqual(beforeHosts, afterExitHosts)
+            XCTAssertEqual(textHost.readNative("panelHasDisplayBackground"), "1", "Text host must still render text on its DisplayLayer after hover exit")
+        }
+    }
 }
