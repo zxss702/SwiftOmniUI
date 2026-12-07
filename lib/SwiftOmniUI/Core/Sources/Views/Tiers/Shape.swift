@@ -25,7 +25,7 @@ extension Shape {
     @_disfavoredOverload public func fill(_ style: some ShapeStyle, style fillStyle: FillStyle) -> ModifiedContent {
         fill(style.brush).setValue(ShapeContract.fillRule, fillStyle.isEOFilled ? .evenOdd : .nonzero)
     }
-    @_disfavoredOverload internal func aspect(_ value: ContentMode) -> ModifiedContent {
+    @_disfavoredOverload package func aspect(_ value: ContentMode) -> ModifiedContent {
         revised { $0.write(ShapeContract.aspect, value) }
     }
     @_disfavoredOverload public func stroke(_ value: Brush) -> ModifiedContent { revised { $0.write(ShapeContract.stroke, value) } }
@@ -119,12 +119,12 @@ extension ShapeProperties {
 
     /// How thick the outline is, in device units - 1 unless said. A thickness
     /// with no `.stroke` draws nothing.
-    internal func strokeWidth(_ value: Double) -> Modified {
+    package func strokeWidth(_ value: Double) -> Modified {
         setValue(ShapeContract.strokeWidth, value)
     }
 
     /// How the ends of an open line are drawn.
-    internal func strokeLineCap(_ value: LineCap) -> Modified {
+    package func strokeLineCap(_ value: LineCap) -> Modified {
         setValue(ShapeContract.strokeLineCap, value)
     }
 
@@ -132,7 +132,7 @@ extension ShapeProperties {
     /// takes too. `.fit`, the default, scales the drawing to fit and keeps its
     /// proportions; `.center` keeps the size its own numbers say. A Path retains
     /// local coordinates until an aspect is explicitly set.
-    internal func aspect(_ value: ContentMode) -> Modified { setValue(ShapeContract.aspect, value) }
+    package func aspect(_ value: ContentMode) -> Modified { setValue(ShapeContract.aspect, value) }
 }
 
 extension ShapeProperties {

@@ -40,7 +40,7 @@ extension BorderElement {
     }
 
     /// How wide the outline is, in device units; one where none is said.
-    internal func strokeWidth(_ value: Double) -> Modified {
+    package func strokeWidth(_ value: Double) -> Modified {
         setValue(BorderElementContract.strokeWidth, value)
     }
 }

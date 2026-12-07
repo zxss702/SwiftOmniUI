@@ -9,7 +9,7 @@
 extension Node {
     /// Carries a property from a state, written on the node itself: the image,
     /// never the value - nothing is read at build.
-    mutating func drive<Value: StateValue>(
+    package mutating func drive<Value: StateValue>(
         _ property: Prop,
         on state: Binding<Value>,
         mode: StateMode,
@@ -32,7 +32,7 @@ extension Node {
 
     /// The same for a value the host can animate: `.property` carries it as a
     /// journey, any other kind as itself.
-    mutating func drive<Value: Walked>(
+    package mutating func drive<Value: Walked>(
         _ property: Prop,
         on state: Binding<Value>,
         mode: StateMode,
@@ -128,7 +128,7 @@ extension Node {
 
     /// Writes the number of a carried state onto a property - how a drag is
     /// told where to report (`panX`, `panY`).
-    mutating func driveNumber<Value: StateValue>(_ property: Prop, by state: Binding<Value>) {
+    package mutating func driveNumber<Value: StateValue>(_ property: Prop, by state: Binding<Value>) {
         guard let image = state.image else {
             return
         }

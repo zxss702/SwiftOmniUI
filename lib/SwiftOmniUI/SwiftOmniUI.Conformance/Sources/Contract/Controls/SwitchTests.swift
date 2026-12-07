@@ -19,7 +19,7 @@
                 let heard = Received<Bool>()
                 s.start {
                     VStack {
-                        Switch(on.projectedValue).onToggled { heard.values.append($0) }.id("switch")
+                        Switch(on.projectedValue).onEvent(SwitchContract.toggled) { heard.values.append($0) }.id("switch")
                         Button("On").onClicked { on.wrappedValue = true }.id("on")
                     }
                 }
@@ -41,7 +41,7 @@
                 s.start {
                     VStack {
                         Text(on.wrappedValue ? "on" : "off").id("label")
-                        Switch(on.projectedValue).onToggled { heard.values.append($0) }.id("switch")
+                        Switch(on.projectedValue).onEvent(SwitchContract.toggled) { heard.values.append($0) }.id("switch")
                     }
                 }
                 let toggle = try s.element("switch")
@@ -59,7 +59,7 @@
             ]) { s in
                 let on = State(wrappedValue: true)
                 let heard = Received<Bool>()
-                s.start { VStack { Switch(on.projectedValue).onToggled { heard.values.append($0) }.id("switch") } }
+                s.start { VStack { Switch(on.projectedValue).onEvent(SwitchContract.toggled) { heard.values.append($0) }.id("switch") } }
                 let toggle = try s.element("switch")
 
                 try s.perform(.toggle, on: toggle)

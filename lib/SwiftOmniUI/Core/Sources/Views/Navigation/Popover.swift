@@ -39,7 +39,7 @@ struct Popover<Content: View>: View {
 extension Popover: PropertyContainer {
 
     /// Whether the popover shows, by what the value says.
-    internal func isOpen(_ value: Bool) -> Popover {
+    package func isOpen(_ value: Bool) -> Popover {
         let content = content
         return modified {
             $0.driven[.isOpen] = nil
@@ -49,7 +49,7 @@ extension Popover: PropertyContainer {
     }
 
     /// Whether the popover shows, by what the binding says.
-    internal func isOpen(_ binding: Binding<Bool>) -> Popover {
+    package func isOpen(_ binding: Binding<Bool>) -> Popover {
         let content = content
         return modified {
             $0.drivePlain(PopoverContract.isOpen, by: binding)

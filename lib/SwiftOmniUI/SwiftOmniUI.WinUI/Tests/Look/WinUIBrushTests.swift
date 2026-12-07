@@ -25,7 +25,8 @@ final class WinUIBrushTests: XCTestCase {
             let corner = State(wrappedValue: 20.0)
             let host = WinUIRenderer.running(reducesMotion: true) {
                 VStack {
-                    ColorPicker().color(color.projectedValue).cornerRadius(corner.projectedValue)
+                    ColorPicker().color(color.projectedValue)
+                        .revised { $0.drive(ColorPickerContract.cornerRadius.token, on: corner.projectedValue, mode: .out, kind: .property) }
                         .frame(width: 80).frame(height: 80).id("swatch-frame")
                     Rectangle().fill(Color("#0000FF")).frame(width: 36, height: 32)
                 }

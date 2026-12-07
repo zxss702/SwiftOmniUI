@@ -39,7 +39,7 @@
                 s.expect((try? s.item("999", of: s.element(ofType: .list))) == nil, true, "an item far out of view is not built")
             },
             ConformanceCase("aListLaysItsItemsDown", proves: [Covered(ListContract.itemsLayout)]) { s in
-                s.start { VStack { numbers().itemsLayout(.list(spacing: 6)).frame(width: 300).frame(height: 400) } }
+                s.start { VStack { numbers().revised { $0.write(ListContract.itemsLayout, .list(spacing: 6)) }.frame(width: 300).frame(height: 400) } }
                 s.settle { (try? s.item("1", of: s.element(ofType: .list))) != nil }
                 let (first, second) = (try s.place(of: s.item("0", of: s.element(ofType: .list))), try s.place(of: s.item("1", of: s.element(ofType: .list))))
 
@@ -59,7 +59,7 @@
                 }
             },
             ConformanceCase("aRowLaysItsItemsAcross", proves: [Covered(ListContract.itemsLayout)]) { s in
-                s.start { VStack { numbers().itemsLayout(.row(spacing: 8)).frame(width: 300).frame(height: 60) } }
+                s.start { VStack { numbers().revised { $0.write(ListContract.itemsLayout, .row(spacing: 8)) }.frame(width: 300).frame(height: 60) } }
                 s.settle { (try? s.item("1", of: s.element(ofType: .list))) != nil }
                 let (first, second) = (try s.place(of: s.item("0", of: s.element(ofType: .list))), try s.place(of: s.item("1", of: s.element(ofType: .list))))
 
@@ -84,7 +84,7 @@
                 let extent = State(wrappedValue: 300.0)
                 s.start {
                     VStack {
-                        numbers().itemsLayout(.grid(minimumItemWidth: 90, spacing: 10)).frame(width: extent.wrappedValue).frame(height: 400)
+                        numbers().revised { $0.write(ListContract.itemsLayout, .grid(minimumItemWidth: 90, spacing: 10)) }.frame(width: extent.wrappedValue).frame(height: 400)
                     }
                 }
                 s.settle { (try? s.item("3", of: s.element(ofType: .list))) != nil }
@@ -180,7 +180,7 @@
                 let opened = Received<Int>()
                 s.start {
                     VStack {
-                        numbers().onItemActivated { opened.values.append($0) }.frame(width: 300).frame(height: 400)
+                        numbers().hearing(ListContract.itemActivated) { if let id = Int($0) { opened.values.append(id) } }.frame(width: 300).frame(height: 400)
                     }
                 }
                 s.settle { (try? s.item("2", of: s.element(ofType: .list))) != nil }
@@ -196,7 +196,7 @@
                 s.start {
                     VStack {
                         List(0..<count.wrappedValue) { Text("Item \($0)").contentPadding(12) }
-                            .onEndReached(within: 5) { count.wrappedValue += 30 }
+                            .revised { $0.write(ListContract.endReachedWithin, 5) }.hearing(ListContract.endReached) { count.wrappedValue += 30 }
                             .frame(width: 300).frame(height: 300)
                     }
                 }
@@ -218,7 +218,7 @@
                     VStack {
                         Button("Start over").onClicked { count.wrappedValue = 30 }.id("again")
                         List(0..<count.wrappedValue) { Text("Item \($0)").contentPadding(12) }
-                            .onEndReached(within: 5) {
+                            .revised { $0.write(ListContract.endReachedWithin, 5) }.hearing(ListContract.endReached) {
                                 heard.values.append(count.wrappedValue)
                                 count.wrappedValue += 30
                             }

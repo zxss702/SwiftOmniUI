@@ -10,17 +10,17 @@ extension DatePickerProperties {
     ///
     /// Settable, so a button elsewhere on the page can open it - and the
     /// platform closes it by itself, which is what `onClosed` is for.
-    internal func isOpen(_ value: Bool) -> Modified {
+    package func isOpen(_ value: Bool) -> Modified {
         setValue(DatePickerContract.isOpen, value)
     }
 
     /// The day the field shows. Usually given in the initializer.
-    internal func date(_ value: CalendarDate) -> Modified {
+    package func date(_ value: CalendarDate) -> Modified {
         setValue(DatePickerContract.date, value)
     }
 
     /// The earliest day the calendar offers - everything before it is refused.
-    internal func minimumDate(_ value: CalendarDate) -> Modified {
+    package func minimumDate(_ value: CalendarDate) -> Modified {
         setValue(DatePickerContract.minimumDate, value)
     }
 
@@ -31,7 +31,7 @@ extension DatePickerProperties {
     ///
     /// There is no `today` to hand: a page whose limit is the current day
     /// holds that day in state.
-    internal func maximumDate(_ value: CalendarDate) -> Modified {
+    package func maximumDate(_ value: CalendarDate) -> Modified {
         setValue(DatePickerContract.maximumDate, value)
     }
 
@@ -60,13 +60,13 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
     public var node: Node
 
     /// An empty one - what a `Style<DatePicker>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: DatePickerContract.self)
     }
 
     /// A picker showing `date`. One-way: what is chosen goes nowhere without
     /// `.onDateChanged`.
-    internal init(_ date: CalendarDate) {
+    package init(_ date: CalendarDate) {
         node = Node(contract: DatePickerContract.self)
         node.write(DatePickerContract.date, date)
     }
@@ -83,7 +83,7 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
     }
 
     /// A one-way picker over `range`, reporting through `.onDateChanged`.
-    internal init(_ date: CalendarDate, in range: ClosedRange<CalendarDate>) {
+    package init(_ date: CalendarDate, in range: ClosedRange<CalendarDate>) {
         self = DatePicker(date).minimumDate(range.lowerBound).maximumDate(range.upperBound)
     }
 
@@ -101,7 +101,7 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
     /// - Parameter value: the state shown, and written back into when a day is
     ///   chosen.
     /// - Returns: the control, wearing and reporting that day.
-    internal func date(_ value: Binding<CalendarDate>) -> Modified {
+    package func date(_ value: Binding<CalendarDate>) -> Modified {
         value.image == nil
             ? described(.date, value, on: .dateChanged)
             : plain(.date, by: value, mode: .inOut)

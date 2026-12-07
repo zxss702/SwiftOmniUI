@@ -89,7 +89,7 @@ final class WinUIDeferredMenuTests: XCTestCase {
             let host = WinUIRenderer.running {
                 VStack {
                     Menu { MenuItem("Item") } label: { Text("Bound") }
-                        .buttonStyle(style.projectedValue).id("bound-menu")
+                        .revised { $0.drive(ButtonContract.buttonStyle.token, on: style.projectedValue, mode: .out, kind: .property) }.id("bound-menu")
                     Menu { MenuItem("Item") } label: { Text("Explicit") }
                         .buttonStyle(.plain).id("explicit-menu")
                 }

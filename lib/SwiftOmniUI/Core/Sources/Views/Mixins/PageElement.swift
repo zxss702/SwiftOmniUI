@@ -28,13 +28,13 @@ extension PageElement {
     ///
     /// Not the text on a navigation bar, which belongs to the page on top of
     /// the stack; a title on the `NavigationStack` itself names the whole stack.
-    internal func title(_ value: String) -> Modified {
+    package func title(_ value: String) -> Modified {
         setValue(PageElementContract.title, value)
     }
 
     /// The picture that stands for the page: a tab's icon. A page not shown as
     /// an item of something else has nowhere to draw it.
-    internal func icon(_ value: ImageSource) -> Modified {
+    package func icon(_ value: ImageSource) -> Modified {
         setValue(PageElementContract.icon, value)
     }
 

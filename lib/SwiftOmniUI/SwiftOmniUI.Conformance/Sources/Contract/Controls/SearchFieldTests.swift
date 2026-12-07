@@ -22,7 +22,7 @@
                 s.start {
                     VStack {
                         SearchField(query.projectedValue)
-                            .onTextChanged { heard.values.append($0) }
+                            .onEvent(InputViewContract.textChanged) { heard.values.append($0) }
                             .onSubmit { heard.values.append("submitted") }
                             .id("search")
                         Button("Tea").onClicked { query.wrappedValue = "tea" }.id("tea")

@@ -7,7 +7,7 @@ public protocol RadioButtonProperties: PropertyContainer {}
 
 extension RadioButtonProperties {
     /// Whether this is the chosen one.
-    internal func isOn(_ value: Bool) -> Modified {
+    package func isOn(_ value: Bool) -> Modified {
         setValue(RadioButtonContract.isOn, value)
     }
 
@@ -40,7 +40,7 @@ public struct RadioButton: VisualElement, TextElement, FontElement, PaddingEleme
     public var node: Node
 
     /// An empty one - what a `Style<RadioButton>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: RadioButtonContract.self)
     }
 
@@ -67,7 +67,7 @@ public struct RadioButton: VisualElement, TextElement, FontElement, PaddingEleme
     /// - Parameter binding: the state shown, and written back into as the
     ///   user picks or clears it.
     /// - Returns: the button, wearing and reporting that value.
-    internal func isOn(_ binding: Binding<Bool>) -> Self {
+    package func isOn(_ binding: Binding<Bool>) -> Self {
         binding.image == nil
             ? described(RadioButtonContract.isOn.token, binding, on: RadioButtonContract.toggled.token)
             : plain(RadioButtonContract.isOn.token, by: binding, mode: .inOut)

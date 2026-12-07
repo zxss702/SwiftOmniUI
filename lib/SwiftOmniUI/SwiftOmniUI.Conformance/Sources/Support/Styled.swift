@@ -61,69 +61,55 @@
     /// The style for `Target`, dimming it to half its opacity.
     private static func dimmed<Target: StyleTarget>(_ target: Target.Type) -> [AnyStyle] {
         StyleBuilder.buildExpression(
-            Style<Target>(key(Target().node.type.name)).setValue(VisualElementContract.opacity, 0.5))
+            Style<Target>(key(Target.styleNodeType.name)).setValue(VisualElementContract.opacity, 0.5))
     }
 }
 
 /// The target a style for `CustomLayout` is written against: the container is generic over its layout, so a
 /// bare stand-in gives the style the node type it reads.
 private struct CustomLayoutStyleTarget: StyleTarget {
-    /// A `CustomLayout` node.
+    static var styleNodeType: NodeType { CustomLayoutContract.nodeType }
     var node = Node(contract: CustomLayoutContract.self)
-
-    init() {}
 }
 
 /// The target a style for `Masked` is written against: `.mask` writes the
 /// node, so a bare stand-in gives the style the node type it reads.
 private struct MaskedStyleTarget: StyleTarget {
-    /// A `Masked` node.
+    static var styleNodeType: NodeType { MaskedContract.nodeType }
     var node = Node(contract: MaskedContract.self)
-
-    init() {}
 }
 
 /// The target a style for `MenuButton` is written against: `Menu`'s labelled
 /// form writes the node, so a bare stand-in gives the style the node type it
 /// reads.
 private struct MenuButtonStyleTarget: StyleTarget {
-    /// A `MenuButton` node.
+    static var styleNodeType: NodeType { MenuButtonContract.nodeType }
     var node = Node(contract: MenuButtonContract.self)
-
-    init() {}
 }
 
 /// The target a style for `LazyVStack` is written against: the container is a
 /// composed view, so a bare stand-in gives the style the node type it reads.
 private struct LazyVStackStyleTarget: StyleTarget {
-    /// A `LazyVStack` node.
+    static var styleNodeType: NodeType { LazyVStackContract.nodeType }
     var node = Node(contract: LazyVStackContract.self)
-
-    init() {}
 }
 
 /// The target a style for `LazyHStack` is written against.
 private struct LazyHStackStyleTarget: StyleTarget {
-    /// A `LazyHStack` node.
+    static var styleNodeType: NodeType { LazyHStackContract.nodeType }
     var node = Node(contract: LazyHStackContract.self)
-
-    init() {}
 }
 
 /// The target a style for `LazyVGrid` is written against.
 private struct LazyVGridStyleTarget: StyleTarget {
-    /// A `LazyVGrid` node.
+    static var styleNodeType: NodeType { LazyVGridContract.nodeType }
     var node = Node(contract: LazyVGridContract.self)
-
-    init() {}
 }
 
 /// The target a style for `LazyHGrid` is written against.
 private struct LazyHGridStyleTarget: StyleTarget {
-    /// A `LazyHGrid` node.
+    static var styleNodeType: NodeType { LazyHGridContract.nodeType }
     var node = Node(contract: LazyHGridContract.self)
-
-    init() {}
 }
 
 /// A page whose application wears `Styled.sheet`, holding `inner`.

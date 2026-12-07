@@ -18,7 +18,7 @@ struct LayeredBoxes: View {
             nativeBox(width: 40, height: 40) {
                 Color("#FF0000").frame(width: 10).zIndex(blueInFront ? 0 : 1)
                 Color("#0000FF").frame(width: 20).zIndex(blueInFront ? 1 : 0)
-                Color("#008000").frame(width: 30).zIndex($green)
+                Color("#008000").frame(width: 30).revised { $0.drive(VisualElementContract.zIndex.token, on: $green, mode: .out, kind: .property) }
             }
             .horizontalAlignment(.start)
 
@@ -115,16 +115,16 @@ final class WinUIZStackViewTests: XCTestCase {
                         .contentPadding(10)
                         .background(Color("#00FF00"))
                         .stroke(Color("#0000FF"))
-                        .strokeWidth(2)
+                        .setValue(ShapeContract.strokeWidth, 2)
                         .shape(.roundedRectangle(20))
-                        .clipsContent(true)
+                        .clipped()
                         .horizontalAlignment(.start)
                     nativeBox(width: 100, height: 80) { Color("#FF0000") }
                         .shape(.roundedRectangle(20))
                         .horizontalAlignment(.start)
                     nativeBox(width: 100, height: 80) { Color("#FF0000") }
                         .shape(.roundedRectangle(20))
-                        .clipsContent(true)
+                        .clipped()
                         .horizontalAlignment(.start)
                 }
                 .verticalAlignment(.start)

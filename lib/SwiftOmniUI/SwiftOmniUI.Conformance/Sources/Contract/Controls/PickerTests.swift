@@ -34,7 +34,7 @@
                         Text("size \(size.wrappedValue)").id("label")
                         Picker(["S", "M", "L"])
                             .selectedIndex(size.projectedValue)
-                            .onSelectedIndexChanged { heard.values.append("chose \($0)") }
+                            .onEvent(PickerContract.selectedIndexChanged) { heard.values.append("chose \($0)") }
                             .id("picker")
                         Button("Small").onClicked { size.wrappedValue = 0 }.id("small")
                     }
@@ -93,8 +93,8 @@
                 s.start {
                     VStack {
                         Picker(["S", "M", "L"])
-                            .onOpened { heard.values.append("opened") }
-                            .onClosed { heard.values.append("closed") }
+                            .onEvent(PickerContract.opened) { heard.values.append("opened") }
+                            .onEvent(PickerContract.closed) { heard.values.append("closed") }
                             .id("picker")
                     }
                 }
@@ -118,8 +118,8 @@
                     VStack {
                         Picker(["S", "M", "L"])
                             .isOpen(showing.wrappedValue)
-                            .onOpened { heard.values.append("opened") }
-                            .onClosed {
+                            .onEvent(PickerContract.opened) { heard.values.append("opened") }
+                            .onEvent(PickerContract.closed) {
                                 heard.values.append("closed")
                                 showing.wrappedValue = false
                             }

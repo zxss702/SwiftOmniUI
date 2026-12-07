@@ -10,6 +10,6 @@
     public static let name = "LeadingContent"
 
     public static var cases: [ConformanceCase] {
-        [TitleBarSlots.stands(LeadingContentContract.self) { bar, button in bar.leadingContent { button } }]
+        [TitleBarSlots.stands(LeadingContentContract.self) { bar, button in bar.modified { $0.children.append(Node(contract: LeadingContentContract.self, children: [button.node])) } }]
     }
 }

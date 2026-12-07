@@ -12,14 +12,14 @@ public protocol InputView: VisualElement, InputViewProperties {}
 extension InputViewProperties {
 
     /// What the field says while it is empty.
-    @_disfavoredOverload internal func placeholder(_ value: String) -> Modified {
+    @_disfavoredOverload package func placeholder(_ value: String) -> Modified {
         setValue(InputViewContract.placeholder, value)
     }
 
     /// What the field says while it is empty, looked up - the caption's key
     /// beside its `displayString` fallback, which the host's answer stands in
     /// for.
-    internal func placeholder(_ key: LocalizedStringKey) -> Modified {
+    package func placeholder(_ key: LocalizedStringKey) -> Modified {
         modified {
             $0.props[InputViewContract.placeholder.token] = key.displayString.propValue
             $0.props[InputViewContract.placeholderKey.token] = key.propValue

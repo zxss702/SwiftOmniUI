@@ -21,7 +21,7 @@
                 s.start {
                     VStack {
                         Stepper(count.projectedValue).minimum(0).maximum(10).step(1)
-                            .onValueChanged { heard.values.append($0) }.id("stepper")
+                            .onEvent(StepperContract.valueChanged) { heard.values.append($0) }.id("stepper")
                         Button("Too many").onClicked { count.wrappedValue = 20 }.id("more")
                     }
                 }
@@ -46,7 +46,7 @@
                 s.start {
                     VStack {
                         Stepper(count.projectedValue).minimum(2).maximum(10).step(1)
-                            .onValueChanged { heard.values.append($0) }.id("stepper")
+                            .onEvent(StepperContract.valueChanged) { heard.values.append($0) }.id("stepper")
                     }
                 }
                 let stepper = try s.element("stepper")
@@ -72,7 +72,7 @@
                 s.start {
                     VStack {
                         Stepper(count.projectedValue).minimum(0).maximum(10).step(1)
-                            .onValueChanged { heard.values.append($0) }.id("stepper")
+                            .onEvent(StepperContract.valueChanged) { heard.values.append($0) }.id("stepper")
                     }
                 }
                 let stepper = try s.element("stepper")
@@ -114,7 +114,7 @@
                     VStack {
                         Stepper(count.projectedValue).minimum(range.wrappedValue.lowerBound)
                             .maximum(range.wrappedValue.upperBound).step(1)
-                            .onValueChanged { heard.values.append($0) }.id("stepper")
+                            .onEvent(StepperContract.valueChanged) { heard.values.append($0) }.id("stepper")
                         Button("Up").onClicked {
                             range.wrappedValue = 20...30
                             count.wrappedValue = 25

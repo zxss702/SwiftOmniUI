@@ -53,12 +53,11 @@ private struct HomePage: View {
     let count: Binding<Int>
 
     var body: some View {
-        VStack {
+        VStack(spacing: 12) {
             Counter(count: count)
-            Button("Open").onClicked {}
+            Button("Open") {}
             Text("themed").foregroundStyle(Color(light: .black, dark: .white))
         }
-        .spacing(12)
         .onAppear {
             page.title = "Home"
             page.icon = ImageSource("home.png")
@@ -79,7 +78,7 @@ private struct SettingsPage: View {
     var body: some View {
         VStack {
             Text("Settings").fontAttributes(.bold)
-            Switch(true).onToggled { _ in }
+            Switch(true).onEvent(SwitchContract.toggled) { _ in }
         }
         .onAppear {
             page.title = "Settings"
@@ -107,8 +106,8 @@ private struct DeterminismWindow: WindowScene {
                     }
                 }
                 .title("Home")
-                .barBackgroundColor(Color("#512BD4"))
-                .barForegroundColor(.white)
+                .setValue(BarElementContract.barBackgroundColor, Color("#512BD4"))
+                .setValue(NavigationStackContract.barForegroundColor, .white)
 
             case .settings:
                 return SettingsPage()

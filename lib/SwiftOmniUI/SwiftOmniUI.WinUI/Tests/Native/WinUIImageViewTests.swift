@@ -17,7 +17,7 @@ final class WinUIImageViewTests: XCTestCase {
                 let image = showsBitmap.wrappedValue ? Image("test_large_halves.png") : Image(systemName: "\u{E8B7}")
                 return image.accessibilityIdentifier("preview")
                     .accessibilityLabel(showsBitmap.wrappedValue ? "Bitmap preview" : "Symbol preview")
-                    .accessibilityHeadingLevel(showsBitmap.wrappedValue ? .level3 : .level2)
+                    .setValue(VisualElementContract.accessibilityHeadingLevel, showsBitmap.wrappedValue ? .level3 : .level2)
             }
             let view = try XCTUnwrap(host.views(WinUIImageView.self).first)
             XCTAssertEqual(view.automationWords.identifier, "preview")

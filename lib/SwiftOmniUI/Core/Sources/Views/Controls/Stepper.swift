@@ -13,19 +13,19 @@ extension StepperProperties {
 
     /// The lowest it goes - the minus button stops here.
     /// It is 0 until told otherwise.
-    internal func minimum(_ value: Double) -> Modified {
+    package func minimum(_ value: Double) -> Modified {
         setValue(StepperContract.minimum, value)
     }
 
     /// The highest it goes - the plus button stops here.
     /// It is 100 until told otherwise.
-    internal func maximum(_ value: Double) -> Modified {
+    package func maximum(_ value: Double) -> Modified {
         setValue(StepperContract.maximum, value)
     }
 
     /// How far one tap moves the value.
     /// It is 1 until told otherwise.
-    internal func step(_ value: Double) -> Modified {
+    package func step(_ value: Double) -> Modified {
         setValue(StepperContract.step, value)
     }
 }
@@ -47,13 +47,13 @@ public struct Stepper: VisualElement, StepperProperties{
     public var node: Node
 
     /// An empty one - what a `Style<Stepper>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: StepperContract.self)
     }
 
     /// A stepper sitting at `value`. One-way: the step goes nowhere without
     /// `.onValueChanged`.
-    internal init(_ value: Double) {
+    package init(_ value: Double) {
         node = Node(contract: StepperContract.self)
         node.write(StepperContract.value, value)
     }
@@ -78,7 +78,7 @@ public struct Stepper: VisualElement, StepperProperties{
     }
 
     /// A one-way stepper over `bounds`, reporting through `.onValueChanged`.
-    internal init(_ value: Double, in bounds: ClosedRange<Double>, step: Double = 1) {
+    package init(_ value: Double, in bounds: ClosedRange<Double>, step: Double = 1) {
         self = Stepper(value).minimum(bounds.lowerBound).maximum(bounds.upperBound).step(step)
     }
 
@@ -91,7 +91,7 @@ public struct Stepper: VisualElement, StepperProperties{
     /// - Parameter value: the state the stepper shows and writes back into,
     ///   carried by the host as a journey.
     /// - Returns: the control, wearing and reporting that value.
-    internal func value(_ value: Binding<Double>) -> Modified {
+    package func value(_ value: Binding<Double>) -> Modified {
         journey(StepperContract.value.token, by: value)
     }
 

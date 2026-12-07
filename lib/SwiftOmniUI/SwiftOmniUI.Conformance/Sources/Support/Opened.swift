@@ -8,17 +8,17 @@
 @MainActor enum Opened {
     /// `view`, its frame landing in `room`.
     static func framed<V: View>(_ view: V, into room: Binding<Rect>) -> Element {
-        view.frame(room)
+        view.revised { $0.drive(VisualElementContract.frame.token, on: room, mode: .in, kind: .feed) }
     }
 
     /// `view`, a pan across it carrying `x`.
     static func pannedAcross<V: View>(_ view: V, carrying x: Binding<Double>) -> Element {
-        view.panX(x)
+        view.revised { $0.driveNumber(ViewContract.panXChannel.token, by: x) }
     }
 
     /// `view`, a pan down it carrying `y`.
     static func pannedDown<V: View>(_ view: V, carrying y: Binding<Double>) -> Element {
-        view.panY(y)
+        view.revised { $0.driveNumber(ViewContract.panYChannel.token, by: y) }
     }
 
     /// `view`, aimed at by `focus`.

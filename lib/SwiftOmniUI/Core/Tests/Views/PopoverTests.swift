@@ -69,7 +69,7 @@ import XCTest
 
         XCTAssertEqual(card.props[.arrowEdge], Edge.trailing.propValue)
 
-        let adjusted = Popover(isPresented: $shown, arrowEdge: .top) { Text("card") }.arrowEdge(.leading)
+        let adjusted = Popover(isPresented: $shown, arrowEdge: .leading) { Text("card") }
         XCTAssertEqual(adjusted.node.props[.arrowEdge], Edge.leading.propValue)
 
     }

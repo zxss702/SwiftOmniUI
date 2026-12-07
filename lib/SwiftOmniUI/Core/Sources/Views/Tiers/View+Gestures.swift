@@ -51,7 +51,7 @@ extension View {
     /// - Parameter touchCount: how many simultaneous pointers the host must
     ///   require. A host that cannot distinguish that count does not recognize
     ///   the gesture when the requested count is unsupported.
-    internal func onPanUpdated(
+    package func onPanUpdated(
         touchCount: Int? = nil,
         _ handler: @escaping ValueEventHandler<PanUpdate>
     ) -> ModifiedContent {

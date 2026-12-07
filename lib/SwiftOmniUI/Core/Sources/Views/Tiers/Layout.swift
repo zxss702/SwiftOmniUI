@@ -9,7 +9,7 @@ public protocol LayoutView: VisualElement, LayoutViewProperties, PaddingElement,
 
 extension LayoutViewProperties {
     /// Whether a child drawn outside the layout's bounds is cut off at them.
-    internal func clipsContent(_ value: Bool) -> Modified {
+    package func clipsContent(_ value: Bool) -> Modified {
         setValue(LayoutContract.clipsContent, value)
     }
 
@@ -21,7 +21,7 @@ extension LayoutViewProperties {
     ///
     /// `.allowsHitTesting(!true)` is the other half: the view and everything in it
     /// let input through. Where both are set, `ignoresInput` wins.
-    internal func letsInputThrough(_ value: Bool) -> Modified {
+    package func letsInputThrough(_ value: Bool) -> Modified {
         setValue(LayoutContract.letsInputThrough, value)
     }
 

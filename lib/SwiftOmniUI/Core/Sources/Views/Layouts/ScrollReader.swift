@@ -90,7 +90,7 @@ public struct ScrollReader: View {
     ///
     /// - Parameter state: the state the offset is carried on.
     /// - Returns: the reader, moving with that state and reporting into it.
-    internal func scrollOffset(_ state: Binding<Point>) -> ScrollReader {
+    package func scrollOffset(_ state: Binding<Point>) -> ScrollReader {
         var copy = self
         copy.reports = state
         return copy
@@ -107,7 +107,7 @@ public struct ScrollReader: View {
     ///
     /// - Parameter handler: what to run once the scroller has stopped.
     /// - Returns: the reader, answering its scroller coming to rest.
-    internal func onScrollStopped(_ handler: @escaping EventHandler) -> ScrollReader {
+    package func onScrollStopped(_ handler: @escaping EventHandler) -> ScrollReader {
         var copy = self
         copy.stopped = handler
         return copy
@@ -130,7 +130,7 @@ public struct ScrollReader: View {
     ///
     /// - Parameter handler: what to run as the drag goes on.
     /// - Returns: the reader, answering a drag.
-    internal func onPanUpdated(_ handler: @escaping ValueEventHandler<PanUpdate>) -> ScrollReader {
+    package func onPanUpdated(_ handler: @escaping ValueEventHandler<PanUpdate>) -> ScrollReader {
         var copy = self
         copy.dragged = handler
         return copy
@@ -166,7 +166,7 @@ public struct ScrollReader: View {
     ///
     /// - Parameter aim: the aim the scroller answers to.
     /// - Returns: the reader, whose scroller answers there.
-    internal func aim(_ aim: Aim<ScrollView>) -> ScrollReader {
+    package func aim(_ aim: Aim<ScrollView>) -> ScrollReader {
         var copy = self
         copy.scroller = aim
         return copy

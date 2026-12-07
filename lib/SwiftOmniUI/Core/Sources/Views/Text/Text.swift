@@ -9,7 +9,7 @@ public protocol TextProperties: PropertyContainer {}
 extension TextProperties {
     /// What happens to text too long for the space: wrap it, or cut it and say
     /// so.
-    internal func lineBreak(_ value: LineBreak) -> Modified {
+    package func lineBreak(_ value: LineBreak) -> Modified {
         setValue(TextContract.lineBreak, value)
     }
 
@@ -256,7 +256,7 @@ public struct TextSpan: View, ModifiableElement, TextElement, FontElement,
     public var node: Node
 
     /// An empty one, for a run built up by modifiers.
-    internal init() {
+    package init() {
         node = Node(contract: SpanContract.self)
     }
 

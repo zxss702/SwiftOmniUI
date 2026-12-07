@@ -41,7 +41,7 @@ extension TextStyleElement {
     public func foregroundColor(_ value: Color) -> Modified { foregroundStyle(value) }
 
     /// The space added between letters, in device units.
-    internal func characterSpacing(_ value: Double) -> Modified { setValue(TextStyleElementContract.characterSpacing, value) }
+    package func characterSpacing(_ value: Double) -> Modified { setValue(TextStyleElementContract.characterSpacing, value) }
 
     /// The space added between letters, the SwiftUI spelling of
     /// `.characterSpacing`.

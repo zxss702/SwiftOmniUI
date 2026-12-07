@@ -20,7 +20,7 @@
                 let heard = Received<CalendarDate>()
                 s.start {
                     VStack {
-                        DatePicker(due.projectedValue).onDateChanged { heard.values.append($0) }.id("picker")
+                        DatePicker(due.projectedValue).onEvent(DatePickerContract.dateChanged) { heard.values.append($0) }.id("picker")
                         Button("New Year").onClicked { due.wrappedValue = CalendarDate(year: 2027, month: 1, day: 1) }
                             .id("change")
                     }
@@ -45,8 +45,8 @@
                 s.start {
                     VStack {
                         DatePicker(CalendarDate(year: 2026, month: 9, day: 25))
-                            .onOpened { heard.values.append("opened") }
-                            .onClosed { heard.values.append("closed") }
+                            .onEvent(DatePickerContract.opened) { heard.values.append("opened") }
+                            .onEvent(DatePickerContract.closed) { heard.values.append("closed") }
                             .id("picker")
                     }
                 }
@@ -70,8 +70,8 @@
                     VStack {
                         DatePicker(CalendarDate(year: 2026, month: 9, day: 25))
                             .isOpen(showing.wrappedValue)
-                            .onOpened { heard.values.append("opened") }
-                            .onClosed {
+                            .onEvent(DatePickerContract.opened) { heard.values.append("opened") }
+                            .onEvent(DatePickerContract.closed) {
                                 heard.values.append("closed")
                                 showing.wrappedValue = false
                             }

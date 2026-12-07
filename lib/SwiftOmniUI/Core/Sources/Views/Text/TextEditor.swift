@@ -22,13 +22,13 @@ public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElem
     public var node: Node
 
     /// An empty one - what a `Style<TextEditor>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: TextEditorContract.self)
     }
 
     /// An editor showing `text`. One-way: what is typed goes nowhere without
     /// `.onTextChanged`, which is what the binding form does for you.
-    internal init(_ text: String) {
+    package init(_ text: String) {
         node = Node(contract: TextEditorContract.self)
         node.write(TextElementContract.text, text)
     }
@@ -40,7 +40,7 @@ public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElem
     }
 
     /// The same two-way editor, under the bare label - `TextEditor($text)`.
-    internal init(_ text: Binding<String>) {
+    package init(_ text: Binding<String>) {
         self = TextEditor().text(text)
     }
 
@@ -48,19 +48,19 @@ public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElem
     /// SwiftUI spelling of `TextEditor(text).placeholder(title)`.
     ///
     ///     TextEditor("Notes", text: $draft)
-    @_disfavoredOverload internal init<S: StringProtocol>(_ title: S, text: Binding<String>) {
+    @_disfavoredOverload package init<S: StringProtocol>(_ title: S, text: Binding<String>) {
         self = TextEditor(text).placeholder(String(title))
     }
 
     /// The same, its caption looked up - `TextEditor("Notes", text: $draft)`
     /// looks "Notes" up, as SwiftUI's does.
-    internal init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
+    package init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
         self = TextEditor(text).placeholder(titleKey)
     }
 
     /// The same two-way text as `TextEditor($text)`, written as a modifier.
     /// Design: docs/design/views/bindings.md#two-way-controls
-    internal func text(_ value: Binding<String>) -> Modified {
+    package func text(_ value: Binding<String>) -> Modified {
         value.image == nil
             ? described(TextElementContract.text.token, value, on: .textChanged)
             : words(TextElementContract.text.token, by: value, mode: .inOut)

@@ -107,11 +107,11 @@ import XCTest
         let page = try page(
             VStack {
                 Text("bound")
-                    .fontSize(size.projectedValue)
+                    .journey(FontElementContract.fontSize, by: size.projectedValue)
                     .hidden(hidden.projectedValue)
-                    .horizontalAlignment(side.projectedValue)
+                    .plain(ViewContract.horizontalAlignment, by: side.projectedValue)
                 TextField()
-                    .placeholder(hint.projectedValue)
+                    .setValue(InputViewContract.placeholder, on: hint.projectedValue, mode: .out, kind: .text)
                 Picker(["S", "M", "L"])
                     .selectedIndex(choice.projectedValue)
                 Switch(on.projectedValue)
@@ -140,48 +140,48 @@ import XCTest
 
         let card = ZStack {
             Text("words")
-                .fontSize(number.projectedValue)
-                .foregroundStyle(colour.projectedValue)
-                .characterSpacing(number.projectedValue)
+                .journey(FontElementContract.fontSize, by: number.projectedValue)
+                .journey(TextStyleElementContract.foregroundStyle.token, by: colour.projectedValue)
+                .journey(TextStyleElementContract.characterSpacing, by: number.projectedValue)
         }
         .opacity(number.projectedValue)
         .background(colour.projectedValue)
         .frame(width: number.projectedValue)
         .frame(height: number.projectedValue)
-        .frame(minWidth: number.projectedValue)
-        .frame(minHeight: number.projectedValue)
-        .frame(maxWidth: number.projectedValue)
-        .frame(maxHeight: number.projectedValue)
-        .rotationEffect(turn.projectedValue)
-        .rotation3DEffect(x: turn.projectedValue)
-        .rotation3DEffect(y: turn.projectedValue)
+        .journey(VisualElementContract.minimumWidth, by: number.projectedValue)
+        .journey(VisualElementContract.minimumHeight, by: number.projectedValue)
+        .journey(VisualElementContract.maximumWidth, by: number.projectedValue)
+        .journey(VisualElementContract.maximumHeight, by: number.projectedValue)
+        .journey(VisualElementContract.rotation, by: turn.projectedValue)
+        .journey(VisualElementContract.rotationX, by: turn.projectedValue)
+        .journey(VisualElementContract.rotationY, by: turn.projectedValue)
         .scaleEffect(number.projectedValue)
-        .scaleEffect(x: number.projectedValue)
-        .scaleEffect(y: number.projectedValue)
+        .journey(VisualElementContract.scaleX, by: number.projectedValue)
+        .journey(VisualElementContract.scaleY, by: number.projectedValue)
         .offset(x: number.projectedValue)
         .offset(y: number.projectedValue)
-        .pivotX(number.projectedValue)
-        .pivotY(number.projectedValue)
-        .padding(inset.projectedValue)
-        .contentPadding(inset.projectedValue)
-        .strokeWidth(number.projectedValue)
+        .journey(VisualElementContract.pivotX, by: number.projectedValue)
+        .journey(VisualElementContract.pivotY, by: number.projectedValue)
+        .journey(ViewContract.padding, by: inset.projectedValue)
+        .journey(PaddingElementContract.contentPadding, by: inset.projectedValue)
+        .journey(BorderElementContract.strokeWidth, by: number.projectedValue)
 
         let shape = Rectangle()
-            .strokeWidth(number.projectedValue)
-            .strokeDashOffset(number.projectedValue)
-            .strokeMiterLimit(number.projectedValue)
+            .journey(ShapeContract.strokeWidth, by: number.projectedValue)
+            .journey(ShapeContract.strokeDashOffset, by: number.projectedValue)
+            .journey(ShapeContract.strokeMiterLimit, by: number.projectedValue)
 
         // A Button for the outline the mixin is about, and a TextField for the
         // placeholder - neither of them a layout's.
         let button = Button("press")
-            .strokeWidth(number.projectedValue)
+            .journey(BorderElementContract.strokeWidth, by: number.projectedValue)
 
-        let entry = TextField("").placeholderColor(colour.projectedValue)
+        let entry = TextField("").journey(InputViewContract.placeholderColor, by: colour.projectedValue)
 
         // And the one modifier that is a control's own rather than a tier's.
         let box = ColorPicker().color(colour.projectedValue)
 
-        let page = try page(VStack { card; shape; button; entry; box }.spacing(number.projectedValue).node)
+        let page = try page(VStack { card; shape; button; entry; box }.journey(StackBaseContract.spacing, by: number.projectedValue).node)
 
         // A state binds where the walk first meets it: the number is state 1
         // on the stack, the insets 2 on the padding cell, the turn 3 on the
@@ -239,7 +239,7 @@ import XCTest
         let page = try page(VStack {
             // A handler BESIDE the state, so the host side can prove the
             // state's own words raise no event.
-            TextField(name.projectedValue).onTextChanged { _ in }
+            TextField(name.projectedValue).onEvent(InputViewContract.textChanged) { _ in }
             TextEditor(name.projectedValue)
             SearchField(name.projectedValue)
         }.node)
@@ -256,7 +256,7 @@ import XCTest
         let alarm = State(wrappedValue: ClockTime(hour: 9, minute: 30, second: 5))
 
         let page = try page(VStack {
-            DatePicker(due.projectedValue).onDateChanged { _ in }
+            DatePicker(due.projectedValue).onEvent(DatePickerContract.dateChanged) { _ in }
             TimePicker(alarm.projectedValue)
         }.node)
 

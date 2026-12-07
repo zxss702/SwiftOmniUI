@@ -28,7 +28,7 @@ public struct Image: VisualElement, ImageElement, ImageProperties, FontElement, 
     public var node: Node
 
     /// An empty one - what a `Style<Image>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: ImageContract.self)
     }
 

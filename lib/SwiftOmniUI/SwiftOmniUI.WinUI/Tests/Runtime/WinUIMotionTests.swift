@@ -386,7 +386,7 @@ final class WinUIMotionTests: XCTestCase {
                         .rotationEffect(30)
                         .scaleEffect(2)
                         .scaleEffect(x: 1.5)
-                        .pivotX(0)
+                        .revised { $0.write(VisualElementContract.pivotX, 0) }
                         .id("transformed-frame")
                 }
             }
@@ -409,7 +409,7 @@ final class WinUIMotionTests: XCTestCase {
             let offset = State(wrappedValue: 0.0)
             let host = WinUIRenderer.running(clock: clock) {
                 VStack {
-                    Text("moving").offset(x: offset.projectedValue)
+                    Text("moving").revised { $0.drive(VisualElementContract.translationX.token, on: offset.projectedValue, mode: .out, kind: .property) }
                     Button("Go").onClicked {
                         try await offset.projectedValue.journey.move(to: 100, .eased(200, .linear))
                     }
@@ -438,7 +438,7 @@ final class WinUIMotionTests: XCTestCase {
                     VStack { Text("cut") }
                         .frame(width: 40, height: 40)
                         .background(Color("#FF0000"))
-                        .clipsContent(true)
+                        .clipped()
                         .horizontalAlignment(.start)
                         .offset(x: moved.wrappedValue ? 50 : 0)
                     Button("Move") { moved.wrappedValue = true }

@@ -37,7 +37,7 @@
                 let heard = Received<String>()
                 s.start {
                     VStack {
-                        TextEditor(words.projectedValue).maximumLength(5).onTextChanged { heard.values.append($0) }
+                        TextEditor(words.projectedValue).setValue(InputViewContract.maximumLength, 5).onEvent(InputViewContract.textChanged) { heard.values.append($0) }
                             .id("editor")
                     }
                 }
@@ -60,10 +60,10 @@
                     VStack {
                         HStack {
                             IntrinsicEditorColumn {
-                                TextEditor(words.projectedValue).growsWithText(true)
+                                TextEditor(words.projectedValue).setValue(TextEditorContract.growsWithText, true)
                             }
                             IntrinsicEditorColumn {
-                                TextEditor(words.projectedValue).growsWithText(false)
+                                TextEditor(words.projectedValue).setValue(TextEditorContract.growsWithText, false)
                             }
                         }
                         Button("More").onClicked { words.wrappedValue = more }.id("change")

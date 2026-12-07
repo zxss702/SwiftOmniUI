@@ -168,7 +168,7 @@ final class WinUIIndicatorViewTests: XCTestCase {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Fast")
-                        Toggle(true) { Text("Duplicate fast label") }
+                        Toggle(isOn: Binding(get: { true }, set: { _ in })) { Text("Duplicate fast label") }
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }

@@ -7,7 +7,7 @@ public protocol CheckBoxProperties: PropertyContainer {}
 
 extension CheckBoxProperties {
     /// Whether the box is ticked. Usually given in the initializer.
-    internal func isOn(_ value: Bool) -> Modified {
+    package func isOn(_ value: Bool) -> Modified {
         setValue(CheckBoxContract.isOn, value)
     }
 }
@@ -32,13 +32,13 @@ public struct CheckBox: VisualElement, TintElement, CheckBoxProperties{
     public var node: Node
 
     /// An empty one - what a `Style<CheckBox>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: CheckBoxContract.self)
     }
 
     /// A box that is ticked or not. One-way: what is ticked goes nowhere
     /// without `.onToggled`.
-    internal init(_ isOn: Bool) {
+    package init(_ isOn: Bool) {
         node = Node(contract: CheckBoxContract.self)
         node.write(CheckBoxContract.isOn, isOn)
     }
@@ -55,7 +55,7 @@ public struct CheckBox: VisualElement, TintElement, CheckBoxProperties{
     /// - Parameter value: the state shown, and written back into as the user
     ///   ticks it.
     /// - Returns: the box, wearing and reporting that value.
-    internal func isOn(_ value: Binding<Bool>) -> Modified {
+    package func isOn(_ value: Binding<Bool>) -> Modified {
         value.image == nil
             ? described(CheckBoxContract.isOn.token, value, on: CheckBoxContract.toggled.token)
             : plain(CheckBoxContract.isOn.token, by: value, mode: .inOut)

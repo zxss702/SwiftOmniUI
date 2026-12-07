@@ -87,7 +87,7 @@ public struct TabView: VisualElement, BarElement, PageElement, PageArrangement {
     /// tab the platform then shows.
     ///
     /// - Parameter binding: the tab that is showing, of the tabs' own type.
-    internal func selection<Tab: Hashable>(_ binding: Binding<Tab>) -> TabView {
+    package func selection<Tab: Hashable>(_ binding: Binding<Tab>) -> TabView {
         var copy = self
         let ordered = tabs
 

@@ -157,7 +157,7 @@
                         ScrollView { ColorPicker(.red).frame(height: 2000) }
                             .scrollOffset(offset.projectedValue)
                             .onEvent(ScrollViewContract.scrollYChanged) { heard.values.append($0) }
-                            .onScrollStopped { rests.values.append(1) }
+                            .onEvent(ScrollViewContract.scrollStopped) { rests.values.append(1) }
                             .frame(width: 200).frame(height: 500)
                     }
                     .horizontalAlignment(.start)

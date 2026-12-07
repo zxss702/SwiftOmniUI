@@ -79,7 +79,7 @@ extension Never: View {
 extension View {
     /// One modifier step on any view: the change lands on the view's root
     /// node, and the result is opaque the way `some View` is.
-    func revised(_ change: (inout Node) -> Void) -> ModifiedContent {
+    package func revised(_ change: (inout Node) -> Void) -> ModifiedContent {
         var node = node
         change(&node)
         return ModifiedContent(node: node)
@@ -245,12 +245,12 @@ extension ViewProperties {
     }
 
     /// Left and right, then top and bottom. This library's own.
-    internal func padding(_ horizontalSize: Double, _ verticalSize: Double) -> Modified {
+    package func padding(_ horizontalSize: Double, _ verticalSize: Double) -> Modified {
         padding(EdgeInsets(horizontalSize, verticalSize))
     }
 
     /// Each side in turn: left, top, right, bottom. This library's own.
-    internal func padding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> Modified {
+    package func padding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> Modified {
         padding(EdgeInsets(left, top, right, bottom))
     }
 
@@ -269,19 +269,19 @@ extension ViewProperties {
     /// `.frame(alignment:)` are the view-facing shapes.
     ///
     ///     Button("Save").horizontalAlignment(.center)
-    internal func horizontalAlignment(_ value: AxisAlignment) -> Modified {
+    package func horizontalAlignment(_ value: AxisAlignment) -> Modified {
         setValue(ViewContract.horizontalAlignment, value)
     }
 
     /// The same, for the height.
-    internal func verticalAlignment(_ value: AxisAlignment) -> Modified {
+    package func verticalAlignment(_ value: AxisAlignment) -> Modified {
         setValue(ViewContract.verticalAlignment, value)
     }
 
     /// The view shares the room its stack has left over along the stack's axis,
     /// never less than `minimum` long. What a `Spacer` is written with; for
     /// anything else, `.frame(maxWidth:)` says it better.
-    internal func flex(_ minimum: Double) -> Modified {
+    package func flex(_ minimum: Double) -> Modified {
         setValue(ViewContract.flex, minimum)
     }
 
@@ -385,13 +385,13 @@ extension View {
 
     /// Left and right, then top and bottom. This library's own.
     @_disfavoredOverload
-    internal func padding(_ horizontalSize: Double, _ verticalSize: Double) -> ModifiedContent {
+    package func padding(_ horizontalSize: Double, _ verticalSize: Double) -> ModifiedContent {
         padding(EdgeInsets(horizontalSize, verticalSize))
     }
 
     /// Each side in turn: left, top, right, bottom. This library's own.
     @_disfavoredOverload
-    internal func padding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> ModifiedContent {
+    package func padding(_ left: Double, _ top: Double, _ right: Double, _ bottom: Double) -> ModifiedContent {
         padding(EdgeInsets(left, top, right, bottom))
     }
 
@@ -413,13 +413,13 @@ extension View {
     ///
     ///     Button("Save").horizontalAlignment(.center)
     @_disfavoredOverload
-    internal func horizontalAlignment(_ value: AxisAlignment) -> ModifiedContent {
+    package func horizontalAlignment(_ value: AxisAlignment) -> ModifiedContent {
         setting(ViewContract.horizontalAlignment, value)
     }
 
     /// The same, for the height.
     @_disfavoredOverload
-    internal func verticalAlignment(_ value: AxisAlignment) -> ModifiedContent {
+    package func verticalAlignment(_ value: AxisAlignment) -> ModifiedContent {
         setting(ViewContract.verticalAlignment, value)
     }
 
@@ -544,7 +544,7 @@ extension View {
     ///   - animation: how those values animate.
     ///   - values: which of them. See `AnimationValues` for what each name covers.
     /// - Returns: the view, with the rule on it.
-    internal func animation(_ animation: Animation, _ values: AnimationValues) -> ModifiedContent {
+    package func animation(_ animation: Animation, _ values: AnimationValues) -> ModifiedContent {
         revised { node in
             var plan = node.animation ?? AnimationPlan(base: nil)
             plan.rules.append((values: values, animation: animation))

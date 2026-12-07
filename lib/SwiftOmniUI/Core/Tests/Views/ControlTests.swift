@@ -91,14 +91,14 @@ private struct ControlCase {
         let case0 =             ControlCase("Text", source: "Text.swift",
                 Text("Total")
                     .lineBreak(.tailTruncation)
-                    .lineHeight(1.5)
+                    .setValue(LineHeightElementContract.lineHeight, 1.5)
                     .lineSpacing(8)
                     .lineLimit(2)
                     .minimumScaleFactor(0.5)
                     .baselineOffset(2)
                     .textRenderer(ProbeTextRenderer())
                     .textSelection(.enabled)
-                    .textDecorations([.underline, .strikethrough])
+                    .setValue(DecorableTextElementContract.textDecorations, [.underline, .strikethrough])
                     // The runs go here rather than in a case of their own: a
                     // Span is not a view, so it has no case, and Text.swift
                     // is the file that declares it.
@@ -107,16 +107,16 @@ private struct ControlCase {
                             .foregroundStyle(.purple)
                             .background(.whiteSmoke)
                             .fontSize(13)
-                            .fontFamily("Menlo")
+                            .setValue(FontElementContract.fontFamily, Name("Menlo"))
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .fontAttributes(.bold)
                             .fontWeight(.medium)
                             .fontDesign(.serif)
-                            .fontTextStyle(.caption)
-                            .fontAutoScalingEnabled(false)
-                            .characterSpacing(0.5)
-                            .lineHeight(1.2)
-                            .textDecorations(.underline)
+                            .setValue(FontElementContract.fontTextStyle, .caption)
+                            .setValue(FontElementContract.fontAutoScalingEnabled, false)
+                            .setValue(TextStyleElementContract.characterSpacing, 0.5)
+                            .setValue(LineHeightElementContract.lineHeight, 1.2)
+                            .setValue(DecorableTextElementContract.textDecorations, .underline)
 
                         TextSpan("counter").foregroundStyle(.steelBlue)
                     }
@@ -126,19 +126,19 @@ private struct ControlCase {
                 Text(Image("tab_list.png")) + Text(" marked")
                     .baselineOffset(1))
         let case1 =             ControlCase("Button", source: "Button.swift",
-                Button("Increment", role: .destructive)
+                Button("Increment", role: .destructive) {}
                     .stroke(.gray)
-                    .strokeWidth(1)
+                    .setValue(ShapeContract.strokeWidth, 1)
                     .shape(.roundedRectangle(8))
                     .lineBreak(.noWrap)
                     .icon("tab_list.png")
-                    .iconPosition(.leading)
-                    .iconSpacing(8)
+                    .setValue(ButtonContract.iconPosition, .leading)
+                    .setValue(ButtonContract.iconSpacing, 8)
                     .isOn(true)
-                    .onToggled { _ in }
+                    .onEvent(ButtonContract.toggled) { _ in }
                     .onClicked {}
-                    .onPressed {}
-                    .onReleased {}
+                    .onEvent(ButtonContract.pressed) {}
+                    .onEvent(ButtonContract.released) {}
                     .keyboardShortcut(.return)
                     .buttonStyle(.borderedProminent))
         let case2 =             ControlCase("IconButton", source: "Button.swift",
@@ -147,22 +147,22 @@ private struct ControlCase {
                     .onClicked {})
         let case3 =             ControlCase("TextField", source: "TextField.swift",
                 TextField("Ada")
-                    .isPassword(false)
-                    .showsClearButton(true)
-                    .onTextChanged { _ in }
+                    .setValue(TextFieldContract.isPassword, false)
+                    .setValue(TextFieldContract.showsClearButton, true)
+                    .onEvent(InputViewContract.textChanged) { _ in }
                     .onSubmit {}
                     .submitLabel(.done)
                     .textFieldStyle(.roundedBorder))
         let case4 =             ControlCase("TextEditor", source: "TextEditor.swift",
                 TextEditor("Notes")
-                    .growsWithText(true)
-                    .onTextChanged { _ in })
+                    .setValue(TextEditorContract.growsWithText, true)
+                    .onEvent(InputViewContract.textChanged) { _ in })
         let case5 =             ControlCase("Image", source: "Image.swift",
                 Image("tab_list.png")
                     .resizable()
                     .renderingMode(.original)
                     .aspect(.fill)
-                    .isAnimating(true))
+                    .setValue(ImageContract.isAnimating, true))
         let case6 =             ControlCase("Picker", source: "Picker.swift",
                 Picker("Size", selection: State("Medium").projectedValue) {
                     Text("Small")
@@ -171,9 +171,9 @@ private struct ControlCase {
                 }
                     .tint(.gray)
                     .isOpen(false)
-                    .onSelectedIndexChanged { _ in }
-                    .onOpened {}
-                    .onClosed {}
+                    .onEvent(PickerContract.selectedIndexChanged) { _ in }
+                    .onEvent(PickerContract.opened) {}
+                    .onEvent(PickerContract.closed) {}
                     .pickerStyle(.automatic))
         let case7 =             ControlCase("DatePicker", source: "DatePicker.swift",
                 DatePicker(CalendarDate(year: 2026, month: 8, day: 2))
@@ -182,81 +182,81 @@ private struct ControlCase {
                     .maximumDate(CalendarDate(year: 2026, month: 12, day: 31))
                     .format("D")
                     .isOpen(false)
-                    .onDateChanged { _ in }
-                    .onOpened {}
-                    .onClosed {})
+                    .onEvent(DatePickerContract.dateChanged) { _ in }
+                    .onEvent(DatePickerContract.opened) {}
+                    .onEvent(DatePickerContract.closed) {})
         let case8 =             ControlCase("TimePicker", source: "TimePicker.swift",
                 TimePicker(ClockTime(hour: 9, minute: 30))
                     .time(ClockTime(hour: 21, minute: 5, second: 30))
                     .format("t")
                     .isOpen(false)
-                    .onTimeChanged { _ in }
-                    .onOpened {}
-                    .onClosed {})
+                    .onEvent(TimePickerContract.timeChanged) { _ in }
+                    .onEvent(TimePickerContract.opened) {}
+                    .onEvent(TimePickerContract.closed) {})
         let case9 =             ControlCase("Switch", source: "Switch.swift",
                 Switch(true)
                     .isOn(true)
                     .tint(.green)
-                    .onToggled { _ in })
+                    .onEvent(SwitchContract.toggled) { _ in })
         let case10 =             ControlCase("CheckBox", source: "CheckBox.swift",
                 CheckBox(true)
                     .isOn(true)
                     .tint(.firebrick)
-                    .onToggled { _ in })
+                    .onEvent(CheckBoxContract.toggled) { _ in })
         let case11 =             ControlCase("RadioButton", source: "RadioButton.swift",
                 RadioButton("Medium")
                     .text("Medium")
                     .isOn(true)
-                    .groupName("size")
+                    .setValue(RadioButtonContract.groupName, "size")
                     .textCase(.uppercase)
                     .stroke(.gray)
-                    .strokeWidth(1)
+                    .setValue(ShapeContract.strokeWidth, 1)
                     .shape(.roundedRectangle(8))
-                    .onToggled { _ in })
+                    .onEvent(RadioButtonContract.toggled) { _ in })
         let case12 =             ControlCase("Slider", source: "Slider.swift",
                 Slider(40)
                     .minimum(0)
                     .maximum(100)
                     .tint(.cornflowerBlue)
-                    .onValueChanged { _ in }
-                    .onDragStarted {}
-                    .onDragCompleted {})
+                    .onEvent(SliderContract.valueChanged) { _ in }
+                    .onEvent(SliderContract.dragStarted) {}
+                    .onEvent(SliderContract.dragCompleted) {})
         let case13 =             ControlCase("Stepper", source: "Stepper.swift",
                 Stepper(4)
                     .value(4)
                     .minimum(1)
                     .maximum(12)
                     .step(2)
-                    .onValueChanged { _ in })
+                    .onEvent(StepperContract.valueChanged) { _ in })
         let case14 =             ControlCase("SearchField", source: "SearchField.swift",
                 SearchField("al")
-                    .onTextChanged { _ in }
+                    .onEvent(InputViewContract.textChanged) { _ in }
                     .onSubmit {}
                     .submitLabel(.search)
                     .tint(.gray))
         let case15 =             ControlCase("ActivityIndicator", source: "ActivityIndicator.swift",
                 ActivityIndicator(true)
                     .progressViewStyle(.circular)
-                    .isRunning(true)
+                    .setValue(ActivityIndicatorContract.isRunning, true)
                     .tint(.cornflowerBlue))
         let case16 =             ControlCase("ProgressBar", source: "ProgressBar.swift",
                 ProgressBar(0.4)
                     .progressViewStyle(.linear)
-                    .progress(0.4)
+                    .setValue(ProgressBarContract.progress, 0.4)
                     .tint(.cornflowerBlue))
         let case17 =             ControlCase("ColorPicker", source: "ColorPicker.swift",
                 ColorPicker(.cornflowerBlue)
                     .cornerRadius(8))
         let case18 =             ControlCase("PositionIndicator", source: "PositionIndicator.swift",
                 PositionIndicator()
-                    .count(3)
+                    .setValue(PositionIndicatorContract.count, 3)
                     .position(1)
-                    .indicatorColor(.lightGray)
-                    .selectedIndicatorColor(.cornflowerBlue)
-                    .indicatorSize(8)
-                    .maximumVisible(5)
-                    .indicatorsShape(.square)
-                    .hideSingle(false))
+                    .setValue(PositionIndicatorContract.indicatorColor, .lightGray)
+                    .setValue(PositionIndicatorContract.selectedIndicatorColor, .cornflowerBlue)
+                    .setValue(PositionIndicatorContract.indicatorSize, 8)
+                    .setValue(PositionIndicatorContract.maximumVisible, 5)
+                    .setValue(PositionIndicatorContract.indicatorsShape, .square)
+                    .setValue(PositionIndicatorContract.hideSingle, false))
         // The dots as VIEWS - the second shape the same control takes:
         // the items run the template here, and the host counts them itself.
         let case19 =             ControlCase("IndicatorDots", source: "PositionIndicator.swift",
@@ -350,16 +350,16 @@ private struct ControlCase {
                     Text("Bottom right")
                 }
                 .stroke(.lightGray)
-                .strokeWidth(1)
+                .setValue(ShapeContract.strokeWidth, 1)
                 .shape(.roundedRectangle(12))
-                .clipsContent(true))
+                .clipped())
         let case24 =             ControlCase("ScrollView", source: "ScrollView.swift",
                 ScrollView {
                     Text("content")
                 }
                 .orientation(.both)
                 .defaultScrollAnchor(.bottom)
-                .isScrollDisabled(!false)
+                .setValue(ScrollViewContract.isScrollDisabled, !false)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollTargetBehavior(.viewAligned())
                 .verticalScrollIndicators(.hidden)
@@ -367,7 +367,7 @@ private struct ControlCase {
                 // The offset is ONE POINT - both axes on one state - written
                 // by the host on its own frames and walked by it on a write.
                 .scrollOffset(offset.projectedValue)
-                .onScrollStopped {}
+                .onEvent(ScrollViewContract.scrollStopped) {}
                 // The axes form, last: it is the view-level spelling, which
                 // answers a ModifiedContent rather than the control's own.
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal))
@@ -390,24 +390,29 @@ private struct ControlCase {
         // in ActCallShapeTests rather than here.
         let case26 =             ControlCase("Map", source: "Map.swift",
                 Map(latitude: 52.2297, longitude: 21.0122, radiusMeters: 3000)
-                    .mapType(.hybrid)
-                    .isScrollEnabled(true)
-                    .isZoomEnabled(true)
-                    .isTrafficEnabled(false)
-                    .showsUserLocation(false)
-                    .pins {
-                        Pin("Royal Castle")
-                            .address("Plac Zamkowy 4")
-                            .type(.place)
-                            .location(latitude: 52.2479, longitude: 21.0155)
-                            .onPinClicked {}
-                            .onPinDetailsClicked {}
-
-                        Pin("Second")
-                            .label("Lazienki Park")
-                            .location(latitude: 52.2151, longitude: 21.0355)
+                    .setValue(MapContract.mapType, .hybrid)
+                    .setValue(MapContract.isScrollEnabled, true)
+                    .setValue(MapContract.isZoomEnabled, true)
+                    .setValue(MapContract.isTrafficEnabled, false)
+                    .setValue(MapContract.showsUserLocation, false)
+                    .modified {
+                        $0.children.append(
+                            Pin("Royal Castle")
+                                .location(latitude: 52.2479, longitude: 21.0155)
+                                .revised {
+                                    $0.write(PinContract.address, "Plac Zamkowy 4")
+                                    $0.write(PinContract.type, .place)
+                                }
+                                .onEvent(PinContract.pinClicked) {}
+                                .onEvent(PinContract.pinDetailsClicked) {}
+                                .node)
+                        $0.children.append(
+                            Pin("Second")
+                                .location(latitude: 52.2151, longitude: 21.0355)
+                                .revised { $0.write(PinContract.label, "Lazienki Park") }
+                                .node)
                     }
-                    .onMapClicked { _ in })
+                    .onEvent(MapContract.mapClicked) { _ in })
         // The case's source is the URL form; HTML written in place
         // travels as a list under the same name - the brush rule, one
         // level up. The canGoBack and canGoForward bindings are watches
@@ -455,17 +460,17 @@ private struct ControlCase {
                     // The one transform, sent as its whole matrix: a matrix
                     // with a lean in it exercises the part only a geometry
                     // can draw.
-                    .renderTransform(Self.leaned))
+                    .setValue(ShapeContract.renderTransform, Self.leaned))
         var legacyPath = Node(shape: PathContract.self)
         legacyPath.write(PathContract.data, "M 0,40 L 20,0 L 40,40 Z")
         let case32b = ControlCase("PathSVG", source: "Path.swift", legacyPath)
         let case33 =             ControlCase("Polygon", source: "Polygon.swift",
                 Polygon([Point(20, 0), Point(40, 40), Point(0, 40)])
-                    .points([Point(20, 0), Point(40, 40), Point(0, 40)])
+                    .setValue(PolygonContract.points, [Point(20, 0), Point(40, 40), Point(0, 40)])
                     .fillRule(.nonzero))
         let case34 =             ControlCase("Polyline", source: "Polyline.swift",
                 Polyline([Point(0, 30), Point(20, 5), Point(40, 25)])
-                    .points([Point(0, 30), Point(20, 5), Point(40, 25)])
+                    .setValue(PolylineContract.points, [Point(0, 30), Point(20, 5), Point(40, 25)])
                     .fillRule(.evenOdd))
         // A canvas, and the instructions it draws - every one of them, since
         // the format they travel in is read in one place by a host.
@@ -507,9 +512,9 @@ private struct ControlCase {
                     Draw.scale(sx: 2, sy: 2)
                     Draw.restoreState()
                 }
-                .onPressed { _ in }
-                .onDragged { _ in }
-                .onReleased { _ in })
+                .onEvent(CanvasContract.pressed) { _ in }
+                .onEvent(CanvasContract.dragged) { _ in }
+                .onEvent(CanvasContract.released) { _ in })
         // The protocol tiers, once, on the three controls it takes to reach all
         // of them: a stack for spacing and padding, a label for text, font and
         // alignment, and a shape for what a shape is drawn with. The grid
@@ -536,17 +541,17 @@ private struct ControlCase {
 
                         ], startPoint: Point(0, 0), endPoint: Point(1, 1)))
 
-                        .strokeWidth(2)
+                        .setValue(ShapeContract.strokeWidth, 2)
 
-                        .strokeDashPattern([4, 2])
+                        .setValue(ShapeContract.strokeDashPattern, [4, 2])
 
-                        .strokeDashOffset(1)
+                        .setValue(ShapeContract.strokeDashOffset, 1)
 
-                        .strokeLineCap(.round)
+                        .setValue(ShapeContract.strokeLineCap, .round)
 
-                        .strokeLineJoin(.bevel)
+                        .setValue(ShapeContract.strokeLineJoin, .bevel)
 
-                        .strokeMiterLimit(4)
+                        .setValue(ShapeContract.strokeMiterLimit, 4)
 
                         .strokeBorder(.tomato, lineWidth: 3)
 
@@ -556,7 +561,7 @@ private struct ControlCase {
 
                         // lean in it exercises the part only a geometry draws.
 
-                        .renderTransform(Self.leaned)
+                        .setValue(ShapeContract.renderTransform, Self.leaned)
 
                         // A gradient behind a view, which is what a Brush is for
 
@@ -568,21 +573,21 @@ private struct ControlCase {
 
                         .foregroundStyle(.firebrick)
 
-                        .characterSpacing(1.5)
+                        .setValue(TextStyleElementContract.characterSpacing, 1.5)
 
                         .textCase(.uppercase)
 
                         .fontSize(20)
 
-                        .fontFamily("OpenSansRegular")
+                        .setValue(FontElementContract.fontFamily, Name("OpenSansRegular"))
 
                         .fontAttributes(.bold)
 
-                        .fontAutoScalingEnabled(false)
+                        .setValue(FontElementContract.fontAutoScalingEnabled, false)
 
                         .multilineTextAlignment(.center)
 
-                        .verticalTextAlignment(.end)
+                        .setValue(TextAlignmentElementContract.verticalTextAlignment, .end)
 
                         // What the view says about itself: a handle for a
 
@@ -594,11 +599,11 @@ private struct ControlCase {
 
                         .accessibilityHint("Everything every view can be told")
 
-                        .accessibilityHeadingLevel(.level2)
+                        .setValue(VisualElementContract.accessibilityHeadingLevel, .level2)
 
                         .accessibilityHidden(false)
 
-                        .automationExcludedWithChildren(false)
+                        .setValue(VisualElementContract.automationExcludedWithChildren, false)
 
                         .help("The shared tier")
 
@@ -606,9 +611,9 @@ private struct ControlCase {
 
                         .gridColumn(2)
 
-                        .gridRowSpan(3)
+                        .setValue(ViewContract.gridRowSpan, 3)
 
-                        .gridColumnSpan(4)
+                        .setValue(ViewContract.gridColumnSpan, 4)
 
                         // The other layout that asks a child where it goes.
 
@@ -635,21 +640,21 @@ private struct ControlCase {
 
                         .placeholder("Name")
 
-                        .placeholderColor(.lightGray)
+                        .setValue(InputViewContract.placeholderColor, .lightGray)
 
-                        .isReadOnly(false)
+                        .setValue(InputViewContract.isReadOnly, false)
 
                         .textContentType(.email)
 
-                        .maximumLength(40)
+                        .setValue(InputViewContract.maximumLength, 40)
 
-                        .isSpellCheckEnabled(false)
+                        .setValue(InputViewContract.isSpellCheckEnabled, false)
 
-                        .isTextPredictionEnabled(false)
+                        .setValue(InputViewContract.isTextPredictionEnabled, false)
 
-                        .cursorPosition(1)
+                        .setValue(InputViewContract.cursorPosition, 1)
 
-                        .selectionLength(2)
+                        .setValue(InputViewContract.selectionLength, 2)
 
         let elv1 = VStack {
             el0
@@ -660,13 +665,13 @@ private struct ControlCase {
 
         }
 
-                .spacing(12)
+                .setValue(StackBaseContract.spacing, 12)
                 // The safe strip is the LAYOUT tier's one property of its own;
                 // the four-value form pins its full spelling in the patch.
                 .ignoresSafeArea(.none, .keyboard, .container, .all)
-                .clipsContent(true)
-                .letsInputThrough(true)
-                .hitShape(.capsule)
+                .clipped()
+                .setValue(LayoutContract.letsInputThrough, true)
+                .setValue(LayoutContract.hitShape, .capsule)
                 .style("Card")
                 .contentPadding(24, 16, 24, 16)
                 .padding(4, 8, 4, 8)
@@ -708,16 +713,16 @@ private struct ControlCase {
                 .symbolEffect(.pulse, options: .repeating, isActive: true)
                 .contentTransition(.numericText())
                 .rotationEffect(15)
-                .rotation3DEffect(x: 30)
-                .rotation3DEffect(y: 45)
+                .revised { $0.write(VisualElementContract.rotationX, Angle(degrees: 30)) }
+                .revised { $0.write(VisualElementContract.rotationY, Angle(degrees: 45)) }
                 .scaleEffect(1.5)
                 .scaleEffect(x: 2)
                 .scaleEffect(y: 3)
                 .offset(x: 10)
                 .offset(y: 20)
-                .pivotX(0.25)
-                .pivotY(0.75)
-                .flex(0)
+                .revised { $0.write(VisualElementContract.pivotX, 0.25) }
+                .revised { $0.write(VisualElementContract.pivotY, 0.75) }
+                .revised { $0.write(ViewContract.flex, 0) }
                 .tag("shared")
                 .zIndex(3)
                 // Every gesture SwiftOmniUI has, on one view - which is legal, and the
@@ -938,7 +943,7 @@ private struct ControlCase {
 
             read += declared.count
 
-            // A test writes `.strokeWidth(`, and the anchors are what keep
+            // A test writes `.setValue(ShapeContract.strokeWidth, `, and the anchors are what keep
             // `text` from being answered by `textColor`.
             for key in declared.sorted() where !rendered.contains(key) && !tests.contains(".\(key)(") {
                 missing.append("\(source) declares \(key)")
@@ -1324,7 +1329,7 @@ private struct ControlCase {
         renders.render(
             RadioButton("Medium")
                 .isOn(chosen.projectedValue)
-                .groupName("size")
+                .setValue(RadioButtonContract.groupName, "size")
                 .node)
 
         moved(chosen.number, to: 0)
@@ -1410,7 +1415,7 @@ private struct ControlCase {
         let renders = Renders()
         let patch = renders.render(
             TextField(text.projectedValue)
-                .onTextChanged { seen.append($0) }
+                .onEvent(InputViewContract.textChanged) { seen.append($0) }
                 .node)
 
         // The host lands the typed words on the state first and raises the
@@ -1426,7 +1431,7 @@ private struct ControlCase {
     /// The same rule in the other order: the binding written AFTER the handler
     /// must not replace it. A binding that stored its write-back directly
     /// would kill the handler in
-    /// `.onSelectedIndexChanged { } .selectedIndex($size)` without a word.
+    /// `.onEvent(PickerContract.selectedIndexChanged) { } .selectedIndex($size)` without a word.
     func testABindingWrittenAfterAHandlerRunsBesideIt() {
         let size = State(0)
         var seen: [Int] = []
@@ -1435,7 +1440,7 @@ private struct ControlCase {
         let renders = Renders()
         let patch = renders.render(
             Picker(["S", "M", "L"])
-                .onSelectedIndexChanged {
+                .onEvent(PickerContract.selectedIndexChanged) {
                     seen.append($0)
                     stateAsTheHandlerRan.append(size.wrappedValue)
                 }
@@ -1494,8 +1499,8 @@ private struct ControlCase {
         seen = []
         let pin = renders.render(
             Pin("Office")
-                .onPinClicked { seen.append("first") }
-                .onPinClicked { seen.append("second") }
+                .onEvent(PinContract.pinClicked) { seen.append("first") }
+                .onEvent(PinContract.pinClicked) { seen.append("second") }
                 .node)
 
         renders.fire(handler(pin, "pinClicked"))
@@ -1516,7 +1521,7 @@ private struct ControlCase {
         let patch = renders.render(
             Picker(["S", "M", "L"])
                 .selectedIndex(size.projectedValue)
-                .onSelectedIndexChanged { seen.append($0) }
+                .onEvent(PickerContract.selectedIndexChanged) { seen.append($0) }
                 .node)
 
         renders.fire(handler(patch, "selectedIndexChanged"), with: [.string("not-a-number")])
@@ -1636,7 +1641,7 @@ private struct ControlCase {
         let renders = Renders()
         let patch = renders.render(
             Slider(volume.projectedValue)
-                .onValueChanged { seen.append($0) }
+                .onEvent(SliderContract.valueChanged) { seen.append($0) }
                 .node)
 
         renders.fire(handler(patch, "valueChanged"), with: [.string("12,5")])

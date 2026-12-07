@@ -143,7 +143,7 @@ private func flyout(
                 DetailPage(section: "level \(depth)")
             }
             .title("Diary")
-            .barBackgroundColor(Color("#512BD4"))
+            .setValue(BarElementContract.barBackgroundColor, Color("#512BD4"))
         }
         .node
 

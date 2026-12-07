@@ -10,7 +10,7 @@ extension PositionIndicatorProperties {
     ///
     /// The other way to say it is `PositionIndicator(items) { … }`, which counts
     /// its items itself - one or the other, never both.
-    internal func count(_ value: Int) -> Modified {
+    package func count(_ value: Int) -> Modified {
         setValue(PositionIndicatorContract.count, value)
     }
 
@@ -39,7 +39,7 @@ public struct PositionIndicator: VisualElement, PositionIndicatorProperties{
     public var node: Node
 
     /// An empty one - what a `Style<PositionIndicator>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: PositionIndicatorContract.self)
     }
 

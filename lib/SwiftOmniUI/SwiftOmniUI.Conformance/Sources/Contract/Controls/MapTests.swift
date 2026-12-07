@@ -49,7 +49,7 @@
                 s.start {
                     VStack {
                         Map(latitude: 52.23, longitude: 21.01, radiusMeters: 5_000)
-                            .onMapClicked { heard.values.append($0) }.frame(height: 300).id("map")
+                            .onEvent(MapContract.mapClicked) { heard.values.append($0) }.frame(height: 300).id("map")
                     }
                 }
 

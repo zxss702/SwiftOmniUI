@@ -118,9 +118,9 @@
                 s.start {
                     VStack {
                         Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
-                            .onPressed { heard.values.append("pressed \(Int($0.x)),\(Int($0.y))") }
-                            .onDragged { heard.values.append("dragged \(Int($0.x)),\(Int($0.y))") }
-                            .onReleased { heard.values.append("released \(Int($0.x)),\(Int($0.y))") }
+                            .onEvent(CanvasContract.pressed) { heard.values.append("pressed \(Int($0.x)),\(Int($0.y))") }
+                            .onEvent(CanvasContract.dragged) { heard.values.append("dragged \(Int($0.x)),\(Int($0.y))") }
+                            .onEvent(CanvasContract.released) { heard.values.append("released \(Int($0.x)),\(Int($0.y))") }
                             .frame(width: 100).frame(height: 40).id("canvas")
                     }
                     .horizontalAlignment(.start)

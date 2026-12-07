@@ -73,7 +73,7 @@
                 s.start {
                     VStack {
                         Slider(level.projectedValue).minimum(range.wrappedValue.lowerBound)
-                            .maximum(range.wrappedValue.upperBound).onValueChanged { heard.values.append($0) }.id("slider")
+                            .maximum(range.wrappedValue.upperBound).onEvent(SliderContract.valueChanged) { heard.values.append($0) }.id("slider")
                         Button("Up").onClicked {
                             range.wrappedValue = 20...30
                             level.wrappedValue = 25
@@ -107,7 +107,7 @@
                 let heard = Received<Double>()
                 s.start(clock: clock) {
                     VStack {
-                        Slider(level.projectedValue).onValueChanged { heard.values.append($0) }.id("slider")
+                        Slider(level.projectedValue).onEvent(SliderContract.valueChanged) { heard.values.append($0) }.id("slider")
                         Button("Full").onClicked { level.wrappedValue = 1 }.id("full")
                     }
                 }
@@ -131,7 +131,7 @@
                 s.start {
                     VStack {
                         Text("level \(level.wrappedValue)").id("label")
-                        Slider(level.projectedValue).onValueChanged { moves.values.append($0) }.id("slider")
+                        Slider(level.projectedValue).onEvent(SliderContract.valueChanged) { moves.values.append($0) }.id("slider")
                     }
                 }
                 let slider = try s.element("slider")

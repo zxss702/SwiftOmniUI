@@ -10,7 +10,7 @@ extension TimePickerProperties {
     ///
     /// Settable, so a button elsewhere on the page can open it - and the
     /// platform closes it by itself, which is what `onClosed` is for.
-    internal func isOpen(_ value: Bool) -> Modified {
+    package func isOpen(_ value: Bool) -> Modified {
         setValue(TimePickerContract.isOpen, value)
     }
 
@@ -18,7 +18,7 @@ extension TimePickerProperties {
     /// draws. Usually given in the initializer.
     ///
     ///     TimePicker().time(ClockTime(hour: 7, minute: 30))
-    internal func time(_ value: ClockTime) -> Modified {
+    package func time(_ value: ClockTime) -> Modified {
         setValue(TimePickerContract.time, value)
     }
 
@@ -51,13 +51,13 @@ public struct TimePicker: VisualElement, TextStyleElement, FontElement, TimePick
     public var node: Node
 
     /// An empty one - what a `Style<TimePicker>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: TimePickerContract.self)
     }
 
     /// A picker showing `time`. One-way: what is chosen goes nowhere without
     /// `.onTimeChanged`.
-    internal init(_ time: ClockTime) {
+    package init(_ time: ClockTime) {
         node = Node(contract: TimePickerContract.self)
         node.write(TimePickerContract.time, time)
     }
@@ -80,7 +80,7 @@ public struct TimePicker: VisualElement, TextStyleElement, FontElement, TimePick
     /// - Parameter value: the state shown, and written back into when a time
     ///   is chosen.
     /// - Returns: the control, wearing and reporting that time.
-    internal func time(_ value: Binding<ClockTime>) -> Modified {
+    package func time(_ value: Binding<ClockTime>) -> Modified {
         value.image == nil
             ? described(.time, value, on: .timeChanged)
             : plain(.time, by: value, mode: .inOut)

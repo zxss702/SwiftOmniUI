@@ -19,7 +19,7 @@
                 let heard = Received<Bool>()
                 s.start {
                     VStack {
-                        CheckBox(ticked.projectedValue).onToggled { heard.values.append($0) }.id("box")
+                        CheckBox(ticked.projectedValue).onEvent(CheckBoxContract.toggled) { heard.values.append($0) }.id("box")
                         Button("Untick").onClicked { ticked.wrappedValue = false }.id("untick")
                     }
                 }
@@ -40,7 +40,7 @@
             ]) { s in
                 let ticked = State(wrappedValue: true)
                 let heard = Received<Bool>()
-                s.start { VStack { CheckBox(ticked.projectedValue).onToggled { heard.values.append($0) }.id("box") } }
+                s.start { VStack { CheckBox(ticked.projectedValue).onEvent(CheckBoxContract.toggled) { heard.values.append($0) }.id("box") } }
                 let box = try s.element("box")
                 s.expect(try s.held(CheckBoxContract.isOn, on: box), true, "ticked as the tree made it")
 

@@ -10,6 +10,6 @@
     public static let name = "TrailingContent"
 
     public static var cases: [ConformanceCase] {
-        [TitleBarSlots.stands(TrailingContentContract.self) { bar, button in bar.trailingContent { button } }]
+        [TitleBarSlots.stands(TrailingContentContract.self) { bar, button in bar.modified { $0.children.append(Node(contract: TrailingContentContract.self, children: [button.node])) } }]
     }
 }

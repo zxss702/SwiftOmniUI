@@ -65,7 +65,7 @@
                                 .onEvent(ViewContract.frameChanged) { a.values.append($0) }
                             ColorPicker(.green).frame(height: 20).gridColumn(1)
                                 .onEvent(ViewContract.frameChanged) { b.values.append($0) }
-                            ColorPicker(.blue).frame(width: 30).frame(height: 40).gridRow(1).gridColumnSpan(2).horizontalAlignment(.end)
+                            ColorPicker(.blue).frame(width: 30).frame(height: 40).gridRow(1).setValue(ViewContract.gridColumnSpan, 2).horizontalAlignment(.end)
                                 .onEvent(ViewContract.frameChanged) { c.values.append($0) }
                         }
                         .columns(.fixed(100), .fill)
@@ -115,7 +115,7 @@
                 s.start {
                     VStack {
                         Grid {
-                            ColorPicker(.red).gridRowSpan(2).onEvent(ViewContract.frameChanged) { box.values.append($0) }
+                            ColorPicker(.red).setValue(ViewContract.gridRowSpan, 2).onEvent(ViewContract.frameChanged) { box.values.append($0) }
                             ColorPicker(.green).frame(height: 20).gridColumn(1)
                             ColorPicker(.blue).frame(height: 30).gridRow(1).gridColumn(1)
                         }

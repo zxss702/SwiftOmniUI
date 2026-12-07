@@ -6,7 +6,7 @@ public protocol ButtonProperties: PropertyContainer {}
 
 extension ButtonProperties {
     /// What happens to a caption too long for the button.
-    internal func lineBreak(_ value: LineBreak) -> Modified {
+    package func lineBreak(_ value: LineBreak) -> Modified {
         setValue(ButtonContract.lineBreak, value)
     }
 
@@ -21,7 +21,7 @@ extension ButtonProperties {
     /// `Button(icon:)`.
     ///
     ///     Button("Surprise me").icon("nav_surprise.png")
-    internal func icon(_ value: ImageSource) -> Modified {
+    package func icon(_ value: ImageSource) -> Modified {
         setValue(ButtonContract.icon, value)
     }
 
@@ -44,7 +44,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     public var node: Node
 
     /// An empty one - what a `Style<Button>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: ButtonContract.self)
     }
 
@@ -56,7 +56,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     ///
     /// The same button as one with a caption - the same outline, shape and
     /// pressed state - with `.aspect` for how its picture fills it.
-    internal init(icon: ImageSource) {
+    package init(icon: ImageSource) {
         node = Node(contract: ButtonContract.self)
         node.write(ButtonContract.icon, icon)
     }
@@ -64,14 +64,14 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     /// A button captioned `content`, verbatim - a `String` is never looked
     /// up; the literal that is a key is `Button(_ key:)`, which a literal
     /// prefers.
-    @_disfavoredOverload internal init<S: StringProtocol>(_ content: S) {
+    @_disfavoredOverload package init<S: StringProtocol>(_ content: S) {
         node = Node(contract: ButtonContract.self)
         node.write(TextElementContract.text, String(content))
     }
 
     /// A button captioned what `key` looks up - `Button("Save")` looks "Save"
     /// up, as SwiftUI's does; `Button(someString)` shows it verbatim.
-    internal init(_ key: LocalizedStringKey) {
+    package init(_ key: LocalizedStringKey) {
         node = Node(contract: ButtonContract.self)
         node.write(TextElementContract.text, key.displayString)
         node.write(TextElementContract.textKey, key)
@@ -98,7 +98,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     }
 
     /// An icon button running `action` on a press.
-    internal init(icon: ImageSource, action: @escaping EventHandler) {
+    package init(icon: ImageSource, action: @escaping EventHandler) {
         self = Button(icon: icon).onClicked(action)
     }
 
@@ -133,7 +133,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     /// Runs when the button is pressed AND released on it - the ordinary one.
     /// A second `.onClicked` runs beside the first, like every typed event
     /// modifier.
-    internal func onClicked(_ handler: @escaping EventHandler) -> Self {
+    package func onClicked(_ handler: @escaping EventHandler) -> Self {
         onEvent(ButtonContract.clicked, handler)
     }
 
@@ -141,12 +141,12 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
     /// and lets the next one up, each flip reported by `.onToggled`. What a
     /// `Toggle` in `.button` style is written with; for a button of your own,
     /// say `Toggle`.
-    internal func isOn(_ value: Bool) -> Modified {
+    package func isOn(_ value: Bool) -> Modified {
         setValue(ButtonContract.isOn, value)
     }
 
     /// `isOn` from a state, `$x`: the host sets each new look as it stands.
-    internal func isOn(_ state: Binding<Bool>) -> Modified {
+    package func isOn(_ state: Binding<Bool>) -> Modified {
         // Model properties and closure bindings have no host storage. The
         // member must still be present so native buttons keep their check;
         // Toggle writes the reported flip through its original binding.

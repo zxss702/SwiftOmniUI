@@ -171,7 +171,7 @@ private func stack(_ path: Binding<[Route]>) -> NavigationStack {
         let path = State<[Route]>([])
 
         let node = stack(path.projectedValue)
-            .barBackgroundColor(Color("#512BD4"))
+            .setValue(BarElementContract.barBackgroundColor, Color("#512BD4"))
             .barForegroundColor(.white)
             .node
             .built
@@ -190,7 +190,7 @@ private func stack(_ path: Binding<[Route]>) -> NavigationStack {
 
         let sent = Set(
             stack(path.projectedValue)
-                .barBackgroundColor(.black)
+                .setValue(BarElementContract.barBackgroundColor, .black)
                 .barForegroundColor(.white)
                 .node
                 .built
@@ -228,7 +228,7 @@ private func stack(_ path: Binding<[Route]>) -> NavigationStack {
             case .level(let depth): DressedDestination(depth: depth)
             }
         }
-        .barBackgroundColor(Color("#512BD4"))
+        .setValue(BarElementContract.barBackgroundColor, Color("#512BD4"))
         .barForegroundColor(.white)
         .node
 

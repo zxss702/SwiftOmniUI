@@ -12,7 +12,7 @@ extension PolylineProperties {
     ///
     /// A filled polyline is painted as though its last point were joined back
     /// to the first, so this matters only on a filled line that crosses itself.
-    internal func fillRule(_ value: FillRule) -> Modified {
+    package func fillRule(_ value: FillRule) -> Modified {
         setValue(PolylineContract.fillRule, value)
     }
 }
@@ -33,7 +33,7 @@ public struct Polyline: Shape, VisualElement, ShapeProperties, PolylinePropertie
 
     /// A polyline with no points yet - what a `Style<Polyline>` is written
     /// against.
-    internal init() {
+    package init() {
         node = Node(shape: PolylineContract.self)
     }
 

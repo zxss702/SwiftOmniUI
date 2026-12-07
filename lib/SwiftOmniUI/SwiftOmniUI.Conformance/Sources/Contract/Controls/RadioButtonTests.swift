@@ -21,9 +21,9 @@
                     VStack {
                         ForEach(["Small", "Large"]) { name in
                             RadioButton(name)
-                                .groupName("size")
+                                .setValue(RadioButtonContract.groupName, "size")
                                 .isOn(choice.wrappedValue == name)
-                                .onToggled { chosen in
+                                .onEvent(RadioButtonContract.toggled) { chosen in
                                     heard.values.append("\(name) \(chosen)")
                                     if chosen { choice.wrappedValue = name }
                                 }
@@ -48,11 +48,11 @@
                 s.start {
                     VStack {
                         ForEach(["A", "B"]) { name in
-                            RadioButton(name).isOn(name == "A").onToggled { heard.values.append("\(name) \($0)") }
+                            RadioButton(name).isOn(name == "A").onEvent(RadioButtonContract.toggled) { heard.values.append("\(name) \($0)") }
                                 .id(name)
                         }
                         HStack {
-                            RadioButton("C").isOn(true).onToggled { heard.values.append("C \($0)") }.id("C")
+                            RadioButton("C").isOn(true).onEvent(RadioButtonContract.toggled) { heard.values.append("C \($0)") }.id("C")
                         }
                     }
                 }
@@ -70,9 +70,9 @@
             ]) { s in
                 s.start {
                     VStack {
-                        RadioButton("Small").groupName("size").isOn(true).id("small")
-                        RadioButton("Large").groupName("size").id("large")
-                        RadioButton("Red").groupName("colour").isOn(true).id("red")
+                        RadioButton("Small").setValue(RadioButtonContract.groupName, "size").isOn(true).id("small")
+                        RadioButton("Large").setValue(RadioButtonContract.groupName, "size").id("large")
+                        RadioButton("Red").setValue(RadioButtonContract.groupName, "colour").isOn(true).id("red")
                     }
                 }
 

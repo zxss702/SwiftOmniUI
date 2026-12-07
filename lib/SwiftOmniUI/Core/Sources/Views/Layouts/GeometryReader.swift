@@ -30,7 +30,7 @@ public enum CoordinateSpace: Sendable {
 }
 
 extension View {
-    internal func onFrameChanged(
+    package func onFrameChanged(
         in space: CoordinateSpace = .parent,
         _ handler: @escaping ValueEventHandler<Rect>
     ) -> ModifiedContent {

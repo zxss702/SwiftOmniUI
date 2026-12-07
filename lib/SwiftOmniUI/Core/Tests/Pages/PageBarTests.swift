@@ -27,7 +27,7 @@ private struct BarredPage: View {
                     .id("save")
                     .text("Save")
                     .icon("nav_media.png")
-                    .priority(1)
+                    .setValue(ToolbarItemContract.priority, 1)
                     .disabled(!true)
                     .onClicked {},
 

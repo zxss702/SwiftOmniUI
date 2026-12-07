@@ -119,7 +119,7 @@ final class WinUITextFieldViewTests: XCTestCase {
                         .placeholder("Prompt")
                         .area(.absolute(10, 10, 160, 40))
                     if bound {
-                        input.textFieldStyle(style.projectedValue)
+                        input.revised { $0.drive(TextFieldContract.textFieldStyle.token, on: style.projectedValue, mode: .out, kind: .property) }
                     } else {
                         input.textFieldStyle(Self.styleValue(style.wrappedValue))
                     }

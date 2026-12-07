@@ -189,7 +189,7 @@ private func tabs(
         let selection = State<Tab>(.home)
 
         let node = tabs(selection.projectedValue)
-            .barBackgroundColor(Color("#512BD4"))
+            .setValue(BarElementContract.barBackgroundColor, Color("#512BD4"))
             .node
             .built
 
@@ -207,7 +207,7 @@ private func tabs(
 
         let sent = Set(
             tabs(selection.projectedValue)
-                .barBackgroundColor(.black)
+                .setValue(BarElementContract.barBackgroundColor, .black)
                 .node
                 .built
                 .props
@@ -254,7 +254,7 @@ private func tabs(
             }
         }
         .selection(selection.projectedValue)
-        .barBackgroundColor(Color("#512BD4"))
+        .setValue(BarElementContract.barBackgroundColor, Color("#512BD4"))
         .node
 
         // As the message that brings the tabs carries them - with the caption

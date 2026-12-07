@@ -20,7 +20,7 @@
                 let heard = Received<ClockTime>()
                 s.start {
                     VStack {
-                        TimePicker(alarm.projectedValue).onTimeChanged { heard.values.append($0) }.id("picker")
+                        TimePicker(alarm.projectedValue).onEvent(TimePickerContract.timeChanged) { heard.values.append($0) }.id("picker")
                         Button("Midnight").onClicked { alarm.wrappedValue = ClockTime(hour: 0, minute: 0) }.id("change")
                     }
                 }
@@ -44,8 +44,8 @@
                 s.start {
                     VStack {
                         TimePicker(ClockTime(hour: 7, minute: 30))
-                            .onOpened { heard.values.append("opened") }
-                            .onClosed { heard.values.append("closed") }
+                            .onEvent(TimePickerContract.opened) { heard.values.append("opened") }
+                            .onEvent(TimePickerContract.closed) { heard.values.append("closed") }
                             .id("picker")
                     }
                 }
@@ -69,8 +69,8 @@
                     VStack {
                         TimePicker(ClockTime(hour: 7, minute: 30))
                             .isOpen(showing.wrappedValue)
-                            .onOpened { heard.values.append("opened") }
-                            .onClosed {
+                            .onEvent(TimePickerContract.opened) { heard.values.append("opened") }
+                            .onEvent(TimePickerContract.closed) {
                                 heard.values.append("closed")
                                 showing.wrappedValue = false
                             }

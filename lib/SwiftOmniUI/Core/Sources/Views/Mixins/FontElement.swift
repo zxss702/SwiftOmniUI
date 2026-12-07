@@ -7,12 +7,12 @@
 
 extension FontElement {
     /// How big the text is, in device units.
-    internal func fontSize(_ value: Double) -> Modified { setValue(FontElementContract.fontSize, value) }
+    package func fontSize(_ value: Double) -> Modified { setValue(FontElementContract.fontSize, value) }
 
     /// Bold, italic, or both.
     ///
     ///     Text("Total").fontAttributes([.bold, .italic])
-    internal func fontAttributes(_ value: FontAttributes) -> Modified { setValue(FontElementContract.fontAttributes, value) }
+    package func fontAttributes(_ value: FontAttributes) -> Modified { setValue(FontElementContract.fontAttributes, value) }
 
     /// The font text is drawn in - the SwiftUI spelling:
     ///

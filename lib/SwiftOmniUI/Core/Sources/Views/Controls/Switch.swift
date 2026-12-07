@@ -6,7 +6,7 @@ public protocol SwitchProperties: PropertyContainer {}
 
 extension SwitchProperties {
     /// Which way it is thrown - true for on. Usually given in the initializer.
-    internal func isOn(_ value: Bool) -> Modified {
+    package func isOn(_ value: Bool) -> Modified {
         setValue(SwitchContract.isOn, value)
     }
 }
@@ -28,13 +28,13 @@ public struct Switch: VisualElement, TintElement, SwitchProperties{
 
     /// An empty one - what a `Style<Switch>` is written against, and what
     /// `.isOn(_:)` plus `.onToggled` build on.
-    internal init() {
+    package init() {
         node = Node(contract: SwitchContract.self)
     }
 
     /// A switch showing `isOn`. One-way: the flip goes nowhere without
     /// `.onToggled`.
-    internal init(_ isOn: Bool) {
+    package init(_ isOn: Bool) {
         node = Node(contract: SwitchContract.self)
         node.write(SwitchContract.isOn, isOn)
     }
@@ -55,7 +55,7 @@ public struct Switch: VisualElement, TintElement, SwitchProperties{
     /// - Parameter value: the state shown, and written back into as the user
     ///   flips it.
     /// - Returns: the switch, wearing and reporting that value.
-    internal func isOn(_ value: Binding<Bool>) -> Modified {
+    package func isOn(_ value: Binding<Bool>) -> Modified {
         value.image == nil
             ? described(SwitchContract.isOn.token, value, on: SwitchContract.toggled.token)
             : plain(SwitchContract.isOn.token, by: value, mode: .inOut)

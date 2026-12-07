@@ -51,7 +51,7 @@ final class WinUIDirectionTests: XCTestCase {
                 Rectangle().fill(Color("#FF0000")).frame(width: 20, height: 20)
                 Rectangle().fill(Color("#0000FF")).frame(width: 20, height: 20)
             }
-            .spacing(0)
+            .setValue(StackBaseContract.spacing, 0)
         }
         XCTAssertEqual(colours, [Self.red, Self.blue, 0])
     }

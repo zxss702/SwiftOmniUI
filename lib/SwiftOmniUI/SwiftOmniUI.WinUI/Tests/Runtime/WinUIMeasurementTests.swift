@@ -819,19 +819,19 @@ final class WinUIMeasurementTests: XCTestCase {
                                 }
                                 .background(Color("#4828D6"))
                                 .shape(.roundedRectangle(32))
-                                .clipsContent(true)
+                                .clipped()
                                 .horizontalAlignment(.center)
                                 .id("capsule")
                                 HStack { Button("Fade"); Button("Move"); Button("Scale"); Button("Spin") }
-                                    .spacing(8)
+                                    .setValue(StackBaseContract.spacing, 8)
                                     .horizontalAlignment(.center)
                             }
-                            .spacing(12)
+                            .setValue(StackBaseContract.spacing, 12)
                             .contentPadding(16)
                         }
                         Text("Notes below the example").frame(height: 900)
                     }
-                    .spacing(24)
+                    .setValue(StackBaseContract.spacing, 24)
                     .contentPadding(24)
                 }
                 .frame(width: width.wrappedValue)

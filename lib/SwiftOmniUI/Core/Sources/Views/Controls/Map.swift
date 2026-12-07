@@ -30,7 +30,7 @@ public struct Map: VisualElement, MapProperties{
     public var node: Node
 
     /// An empty one - what a `Style<Map>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: MapContract.self)
     }
 
@@ -79,14 +79,14 @@ public struct Pin: View {
 
     /// The callout's first line, in bold. The initializer takes the same
     /// value and is where a pin usually gets it.
-    internal func label(_ value: String) -> Self {
+    package func label(_ value: String) -> Self {
         var copy = self
         copy.node.write(PinContract.label, value)
         return copy
     }
 
     /// The line under the label in the callout.
-    internal func address(_ value: String) -> Self {
+    package func address(_ value: String) -> Self {
         var copy = self
         copy.node.write(PinContract.address, value)
         return copy
@@ -94,7 +94,7 @@ public struct Pin: View {
 
     /// What the pin stands for, which is what decides the icon the platform
     /// draws for it.
-    internal func type(_ value: PinType) -> Self {
+    package func type(_ value: PinType) -> Self {
         var copy = self
         copy.node.write(PinContract.type, value)
         return copy

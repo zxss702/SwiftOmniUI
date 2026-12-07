@@ -12,7 +12,7 @@ extension PolygonProperties {
     /// Only the fill looks at it; the outline is drawn the same either way.
     /// The choice shows on a shape whose edges cross - a five-pointed star,
     /// where `.evenOdd` leaves the middle hollow and `.nonzero` fills it.
-    internal func fillRule(_ value: FillRule) -> Modified {
+    package func fillRule(_ value: FillRule) -> Modified {
         setValue(PolygonContract.fillRule, value)
     }
 }
@@ -30,7 +30,7 @@ public struct Polygon: Shape, VisualElement, ShapeProperties, PolygonProperties 
 
     /// A polygon with no points yet - what a `Style<Polygon>` is written
     /// against.
-    internal init() {
+    package init() {
         node = Node(shape: PolygonContract.self)
     }
 

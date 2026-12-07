@@ -51,7 +51,7 @@ import XCTest
 
     /// The member modifier a wrapped layout can be handed directly.
     func testTheHitShapeMemberWritesItsOutline() throws {
-        let stack = ZStack { Text("dot") }.hitShape(.capsule)
+        let stack = ZStack { Text("dot") }.setValue(LayoutContract.hitShape, .capsule)
 
         XCTAssertEqual(stack.node.props[.hitShape], ContainerShape.capsule.propValue)
     }

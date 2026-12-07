@@ -2261,7 +2261,7 @@ final class WinUILazyTests: XCTestCase {
                     }
                     .frame(height: 200)
                 }
-                .spacing(10)
+                .setValue(StackBaseContract.spacing, 10)
                 .frame(width: 480)
             }
             for _ in 0..<20 { host.step() }
@@ -2336,7 +2336,7 @@ final class WinUILazyTests: XCTestCase {
                                             }
                                         }
                                     }
-                                    .spacing(10)
+                                    .setValue(StackBaseContract.spacing, 10)
                                 }
                                 .contentPadding(16)
                             }
@@ -2835,11 +2835,11 @@ final class WinUILazyTests: XCTestCase {
                                         }
                                     }
                                 }
-                                .spacing(10)
+                                .setValue(StackBaseContract.spacing, 10)
                             }
                             .contentPadding(16)
                         }
-                        .clipsContent(true)
+                        .clipped()
                         .gridRow(1)
                     }
                     .rows(.auto, .fill)

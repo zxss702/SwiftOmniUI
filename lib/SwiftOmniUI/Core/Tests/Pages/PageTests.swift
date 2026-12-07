@@ -53,7 +53,7 @@ private struct EveryPropertyPage: View {
                     .accessibilityIdentifier("bar.save")
                     .icon(ImageSource("mark.png"))
                     .placement(.overflow)
-                    .priority(2)
+                    .setValue(ToolbarItemContract.priority, 2)
                     .isDestructive(true)
                     .disabled(!false)
                     .onClicked {},

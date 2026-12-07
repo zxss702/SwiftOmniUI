@@ -24,9 +24,9 @@ private struct PressPage: View {
                 .frame(width: wide ? 200 : 100)
                 .frame(height: 20)
                 .horizontalAlignment(.start)
-                .onPressed { point in said += "pressed \(Int(point.x)),\(Int(point.y)); " }
-                .onDragged { point in said += "dragged \(Int(point.x)),\(Int(point.y)); " }
-                .onReleased { point in said += "released \(Int(point.x)),\(Int(point.y)); " }
+                .onEvent(CanvasContract.pressed) { point in said += "pressed \(Int(point.x)),\(Int(point.y)); " }
+                .onEvent(CanvasContract.dragged) { point in said += "dragged \(Int(point.x)),\(Int(point.y)); " }
+                .onEvent(CanvasContract.released) { point in said += "released \(Int(point.x)),\(Int(point.y)); " }
             }
             Button("Widen").onClicked { wide = true }
             Button("Hide").onClicked { shown = false }
@@ -120,9 +120,9 @@ final class WinUICanvasViewTests: XCTestCase {
                         Canvas { Draw.fillColor(.blue); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
                             .frame(width: 100, height: 40)
                         Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
-                            .onPressed { frontLog.phases.append("press \($0.x),\($0.y)") }
-                            .onDragged { frontLog.phases.append("drag \($0.x),\($0.y)") }
-                            .onReleased { frontLog.phases.append("release \($0.x),\($0.y)") }
+                            .onEvent(CanvasContract.pressed) { frontLog.phases.append("press \($0.x),\($0.y)") }
+                            .onEvent(CanvasContract.dragged) { frontLog.phases.append("drag \($0.x),\($0.y)") }
+                            .onEvent(CanvasContract.released) { frontLog.phases.append("release \($0.x),\($0.y)") }
                             .onTapGesture { frontLog.taps += 1 }
                             .disabled(disabled.wrappedValue)
                             .allowsHitTesting(hitTestable.wrappedValue)
@@ -130,7 +130,7 @@ final class WinUICanvasViewTests: XCTestCase {
                     }
                     VStack {
                         Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
-                            .onPressed { _ in inheritedLog.phases.append("press") }
+                            .onEvent(CanvasContract.pressed) { _ in inheritedLog.phases.append("press") }
                             .disabled(false)
                             .frame(width: 100, height: 40)
                     }

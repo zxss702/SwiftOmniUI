@@ -125,7 +125,7 @@ public struct ToolbarItem: Element, MenuItemElement {
     }
 
     /// Whether it sits on the bar itself or behind the overflow menu.
-    internal func placement(_ value: ToolbarItemPlacement) -> Self { setValue(ToolbarItemContract.placement, value) }
+    package func placement(_ value: ToolbarItemPlacement) -> Self { setValue(ToolbarItemContract.placement, value) }
 
 }
 

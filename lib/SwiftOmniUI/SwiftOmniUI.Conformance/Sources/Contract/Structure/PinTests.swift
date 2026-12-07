@@ -17,8 +17,15 @@
             ]) { s in
                 s.start {
                     VStack {
-                        Map(latitude: 52.23, longitude: 21.01, radiusMeters: 5_000).pins {
-                            Pin("Home").address("Nowy Świat 1").type(.place).location(latitude: 52.23, longitude: 21.02)
+                        Map(latitude: 52.23, longitude: 21.01, radiusMeters: 5_000).modified {
+                            $0.children.append(
+                                Pin("Home")
+                                    .location(latitude: 52.23, longitude: 21.02)
+                                    .revised {
+                                        $0.write(PinContract.address, "Nowy Świat 1")
+                                        $0.write(PinContract.type, .place)
+                                    }
+                                    .node)
                         }.frame(height: 300)
                     }
                 }
@@ -35,10 +42,12 @@
                 let heard = Received<String>()
                 s.start {
                     VStack {
-                        Map(latitude: 52.23, longitude: 21.01, radiusMeters: 5_000).pins {
-                            Pin("Home").location(latitude: 52.23, longitude: 21.02)
-                                .onPinClicked { heard.values.append("pin") }
-                                .onPinDetailsClicked { heard.values.append("details") }
+                        Map(latitude: 52.23, longitude: 21.01, radiusMeters: 5_000).modified {
+                            $0.children.append(
+                                Pin("Home").location(latitude: 52.23, longitude: 21.02)
+                                    .onEvent(PinContract.pinClicked) { heard.values.append("pin") }
+                                    .onEvent(PinContract.pinDetailsClicked) { heard.values.append("details") }
+                                    .node)
                         }.frame(height: 300)
                     }
                 }

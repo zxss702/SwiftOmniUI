@@ -11,7 +11,7 @@ extension ScrollViewProperties {
     /// `.neither` is for a scroller with nothing to scroll, such as an emptied
     /// list: it goes back to the beginning. To stop the user's hand and leave
     /// the scroller where it stands, write `.allowsHitTesting(!true)` instead.
-    internal func orientation(_ value: Axis) -> Modified {
+    package func orientation(_ value: Axis) -> Modified {
         setValue(ScrollViewContract.orientation, value)
     }
 
@@ -35,12 +35,12 @@ extension ScrollViewProperties {
     ///
     /// `.never` is what a scroller inside a page of cards usually wants - the
     /// bar says the same thing the content already does.
-    internal func verticalScrollIndicators(_ value: ScrollIndicatorVisibility) -> Modified {
+    package func verticalScrollIndicators(_ value: ScrollIndicatorVisibility) -> Modified {
         setValue(ScrollViewContract.verticalScrollIndicators, value)
     }
 
     /// The same, along the bottom.
-    internal func horizontalScrollIndicators(_ value: ScrollIndicatorVisibility) -> Modified {
+    package func horizontalScrollIndicators(_ value: ScrollIndicatorVisibility) -> Modified {
         setValue(ScrollViewContract.horizontalScrollIndicators, value)
     }
 
@@ -80,7 +80,7 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollVi
     public var node: Node
 
     /// An empty one - what a `Style<ScrollView>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: ScrollViewContract.self)
     }
 
@@ -105,7 +105,7 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollVi
     /// Where the scroller stands, both ways - the host writes the user's
     /// scrolling into the state and a value written there moves the scroller.
     /// Design: docs/design/views/bindings.md#feeds
-    internal func scrollOffset(_ state: Binding<Point>) -> Self {
+    package func scrollOffset(_ state: Binding<Point>) -> Self {
         journey(.scrollOffset, by: state)
     }
 
@@ -119,7 +119,7 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollVi
     /// runs once per movement the user makes - a drag let go, a throw that ran
     /// out, a wheel, a key - and not for one that leaves the offset where it
     /// was, nor for one the application wrote.
-    internal func onScrollStopped(_ handler: @escaping EventHandler) -> Self {
+    package func onScrollStopped(_ handler: @escaping EventHandler) -> Self {
         onEvent(ScrollViewContract.scrollStopped, handler)
     }
 }

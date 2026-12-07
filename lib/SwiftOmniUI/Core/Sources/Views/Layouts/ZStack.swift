@@ -22,7 +22,7 @@ public struct ZStack: LayoutView {
     public var node: Node
 
     /// An empty one - what a `Style<ZStack>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: ZStackContract.self)
     }
 

@@ -25,7 +25,7 @@ private struct MenuRowsPage: View {
                         .foregroundStyle(index == chosen ? Color("#FF6A00") : Color("#5A5A5A"))
                         .fontWeight(index == chosen ? .bold : .regular)
                 }
-                .spacing(14)
+                .setValue(StackBaseContract.spacing, 14)
                 .contentPadding(EdgeInsets(18, 13))
                 .background(index == chosen ? Color("#E5DFF5") : .transparent)
                 .onTapGesture { chosen = index }
@@ -58,7 +58,7 @@ private struct SplitMenuPage: View {
                                 .foregroundStyle(index == chosen ? Color("#FF6A00") : Color("#5A5A5A"))
                                 .fontWeight(index == chosen ? .bold : .regular)
                         }
-                        .spacing(14)
+                        .setValue(StackBaseContract.spacing, 14)
                         .contentPadding(EdgeInsets(18, 13))
                         .background(index == chosen ? Color("#E5DFF5") : .transparent)
                         .accessibilityIdentifier("menu.\(index)")

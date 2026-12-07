@@ -12,7 +12,7 @@ final class WinUIPickerDeletionTests: XCTestCase {
         try onUIThread {
             let longName = String(repeating: "Selected model ", count: 12)
             let host = WinUIRenderer.running {
-                VStack { Picker(["Alpha", longName]).selectedIndex(1) }
+                VStack { Picker(["Alpha", longName]).setValue(PickerContract.selectedIndex, 1) }
             }
             let picker = try XCTUnwrap(host.views(WinUIPickerView.self).first)
             let selectedSize = WinUILayoutView.querySize { picker.measure(width: nil, height: nil) }

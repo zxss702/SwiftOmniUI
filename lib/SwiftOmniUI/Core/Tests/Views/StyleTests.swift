@@ -69,7 +69,7 @@ private struct Home: View {
     /// values too: a name, a group and what they set.
     func testAStyleCarriesValuesAndStatesOnly() {
         let style = Style<Button>()
-            .strokeWidth(2)
+            .setValue(ShapeContract.strokeWidth, 2)
             .visualState(.disabled) { $0.foregroundStyle(.gray) }
             .erased
 
@@ -479,7 +479,7 @@ private struct Home: View {
     /// names, and the element showing it is built with the one in force - so
     /// one name crosses.
     func testAPictureCanBeDrawnOncePerTheme() {
-        func both() -> Node { Image(light: "nav_home.png", dark: "nav_home_dark.png").node }
+        func both() -> Node { Image(ImageSource(light: "nav_home.png", dark: "nav_home_dark.png")).node }
 
         XCTAssertEqual(
             both().props["source"],
@@ -702,7 +702,7 @@ private struct Home: View {
 
             Style<ZStack>()
                 .stroke(Color("#C8C8C8"))
-                .strokeWidth(1)
+                .setValue(ShapeContract.strokeWidth, 1)
                 .shape(.roundedRectangle(12))
         }
 

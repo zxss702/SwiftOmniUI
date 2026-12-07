@@ -98,8 +98,8 @@
                 s.start {
                     VStack {
                         let button = Button("Hold")
-                            .onPressed { heard.values.append("pressed") }
-                            .onReleased { heard.values.append("released") }
+                            .onEvent(ButtonContract.pressed) { heard.values.append("pressed") }
+                            .onEvent(ButtonContract.released) { heard.values.append("released") }
                         if needsButtonTarget {
                             button.modified {
                                 $0.write(VisualElementContract.width, 120)

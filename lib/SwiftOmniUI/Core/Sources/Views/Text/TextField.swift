@@ -7,7 +7,7 @@ public protocol TextFieldProperties: PropertyContainer {}
 
 extension TextFieldProperties {
     /// Whether what is typed is hidden behind the platform's secure-entry marks.
-    internal func isPassword(_ value: Bool) -> Modified {
+    package func isPassword(_ value: Bool) -> Modified {
         setValue(TextFieldContract.isPassword, value)
     }
 
@@ -35,19 +35,19 @@ public struct TextField: InputView, TextElement, FontElement, TextAlignmentEleme
     public var node: Node
 
     /// An empty one - what a `Style<TextField>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: TextFieldContract.self)
     }
 
     /// A field showing `text`. One-way: what is typed goes nowhere without
     /// `.onTextChanged`, which is what the binding form does for you.
-    internal init(_ text: String) {
+    package init(_ text: String) {
         node = Node(contract: TextFieldContract.self)
         node.write(TextElementContract.text, text)
     }
 
     /// Two-way: shows what the binding holds, and writes back what is typed.
-    internal init(_ text: Binding<String>) {
+    package init(_ text: Binding<String>) {
         self = TextField().text(text)
     }
 
@@ -78,7 +78,7 @@ public struct TextField: InputView, TextElement, FontElement, TextAlignmentEleme
     /// - Parameter value: the state shown, and written back into as the user
     ///   types.
     /// - Returns: the control, wearing and reporting that text.
-    internal func text(_ value: Binding<String>) -> Modified {
+    package func text(_ value: Binding<String>) -> Modified {
         value.image == nil
             ? described(TextElementContract.text.token, value, on: .textChanged)
             : words(TextElementContract.text.token, by: value, mode: .inOut)

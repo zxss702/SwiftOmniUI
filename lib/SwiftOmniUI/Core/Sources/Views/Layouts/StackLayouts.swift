@@ -25,7 +25,7 @@ public struct VStack: StackBase {
     public var node: Node
 
     /// An empty stack, suitable as a `Style<VStack>` target.
-    internal init() {
+    package init() {
         node = Node(contract: VStackContract.self)
     }
 
@@ -93,7 +93,7 @@ public struct HStack: StackBase {
     public var node: Node
 
     /// An empty stack, suitable as a `Style<HStack>` target.
-    internal init() {
+    package init() {
         node = Node(contract: HStackContract.self)
     }
 

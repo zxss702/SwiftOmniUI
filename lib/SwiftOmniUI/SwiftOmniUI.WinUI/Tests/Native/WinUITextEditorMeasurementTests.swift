@@ -289,7 +289,7 @@ final class WinUITextEditorMeasurementTests: XCTestCase {
             let words = "A long editor line and more words"
             let host = WinUIRenderer.running(reducesMotion: true) {
                 NativeEditorSlot(width: 240, height: 104) {
-                    TextEditor(words).growsWithText(growing.wrappedValue)
+                    TextEditor(words).setValue(TextEditorContract.growsWithText, growing.wrappedValue)
                 }
             }
             let editor = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
@@ -588,8 +588,8 @@ final class WinUITextEditorMeasurementTests: XCTestCase {
             let words = State(wrappedValue: "one")
             let host = WinUIRenderer.running(reducesMotion: true) {
                 HStack {
-                    IntrinsicEditorColumn { TextEditor(words.projectedValue).growsWithText(true) }
-                    IntrinsicEditorColumn { TextEditor(words.projectedValue).growsWithText(false) }
+                    IntrinsicEditorColumn { TextEditor(words.projectedValue).setValue(TextEditorContract.growsWithText, true) }
+                    IntrinsicEditorColumn { TextEditor(words.projectedValue).setValue(TextEditorContract.growsWithText, false) }
                 }
             }
             let originals = host.views(WinUITextEditorView.self)

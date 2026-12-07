@@ -57,13 +57,13 @@ public struct ColorPicker: VisualElement, ColorPickerProperties{
     public var node: Node
 
     /// An empty one - what a `Style<ColorPicker>` is written against.
-    internal init() {
+    package init() {
         node = Node(shape: ColorPickerContract.self)
     }
 
     /// A rectangle drawn in `color`. Sized by `.width` and
     /// `.height`, or by the room the layout gives it.
-    internal init(_ color: Color) {
+    package init(_ color: Color) {
         node = Node(shape: ColorPickerContract.self)
         node.write(ColorPickerContract.color, color)
     }
@@ -74,7 +74,7 @@ extension ColorPicker {
     /// `color` from a state, `$x`: the host animates the property to each new
     /// value, and no view is rebuilt for it.
     /// Not `.background`, which is a second square behind the one a box draws.
-    internal func color(_ state: Binding<Color>) -> Modified {
+    package func color(_ state: Binding<Color>) -> Modified {
         journey(.color, by: state)
     }
 

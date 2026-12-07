@@ -353,7 +353,7 @@ final class WinUIPagesTests: XCTestCase {
                 NavigationStack(State(wrappedValue: [Int]()).projectedValue) {
                     Text("Root")
                 } destination: { _ in Text("Pushed") }
-                    .barBackgroundColor(dark.wrappedValue ? navy : yellow)
+                    .setValue(BarElementContract.barBackgroundColor, dark.wrappedValue ? navy : yellow)
             }
             let bar = try XCTUnwrap(host.window).titleBar
             XCTAssertEqual(swiftomniui_winui_title_bar_words(bar.handle), 1, "light on navy")

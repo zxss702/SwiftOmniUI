@@ -93,7 +93,7 @@ final class WinUIScrollViewTests: XCTestCase {
                 .contentPadding(10)
                 .shape(.roundedRectangle(20))
                 .stroke(Color("#0000FF"))
-                .strokeWidth(2)
+                .setValue(ShapeContract.strokeWidth, 2)
                 .frame(width: 100)
                 .frame(height: 80)
                 .horizontalAlignment(.start)

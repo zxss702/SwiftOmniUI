@@ -234,7 +234,7 @@ final class WinUIViewportClippingTests: XCTestCase {
                         }.frame(height: 600)
                     }
                     .frame(width: 260, height: height.wrappedValue)
-                    .clipsContent(true)
+                    .clipped()
                     .id("clip")
                     Spacer()
                 }.frame(width: 300, height: 500)
@@ -272,7 +272,7 @@ final class WinUIViewportClippingTests: XCTestCase {
                     }.frame(width: 260, height: 220)
                 }
                 .frame(width: width.wrappedValue, height: 220)
-                .clipsContent(true)
+                .clipped()
                 .id("zero-width-clip")
             }
             let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)

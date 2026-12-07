@@ -7,13 +7,13 @@ public protocol PickerProperties: PropertyContainer {}
 extension PickerProperties {
     /// Shows or dismisses the list of choices. The user may still close it by
     /// choosing, clicking away or pressing Escape, which `onClosed` reports.
-    internal func isOpen(_ value: Bool) -> Modified {
+    package func isOpen(_ value: Bool) -> Modified {
         setValue(PickerContract.isOpen, value)
     }
 
     /// What the field says while nothing is chosen. A host can also reuse it
     /// as the heading of a separate native choice surface.
-    internal func title(_ value: String) -> Modified {
+    package func title(_ value: String) -> Modified {
         setValue(PickerContract.title, value)
     }
 }
@@ -36,13 +36,13 @@ public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmen
     public var node: Node
 
     /// An empty one - what a `Style<Picker>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: PickerContract.self)
     }
 
     /// A picker offering `items`, with nothing chosen until `.selectedIndex`
     /// says so.
-    internal init(_ items: [String]) {
+    package init(_ items: [String]) {
         node = Node(contract: PickerContract.self)
         node.write(PickerContract.options, items)
     }
@@ -120,7 +120,7 @@ public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmen
     /// - Parameter binding: the state shown, and written back into as the
     ///   user chooses.
     /// - Returns: the picker, wearing and reporting that choice.
-    internal func selectedIndex(_ binding: Binding<Int>) -> Self {
+    package func selectedIndex(_ binding: Binding<Int>) -> Self {
         binding.image == nil
             ? described(.selectedIndex, binding, on: .selectedIndexChanged)
             : plain(.selectedIndex, by: binding, mode: .inOut)

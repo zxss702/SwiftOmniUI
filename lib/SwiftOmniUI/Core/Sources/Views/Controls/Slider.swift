@@ -12,13 +12,13 @@ extension SliderProperties {
     }
 
     /// The value at the near end of the track, 0 until told otherwise.
-    internal func minimum(_ value: Double) -> Modified {
+    package func minimum(_ value: Double) -> Modified {
         setValue(SliderContract.minimum, value)
     }
 
     /// The value at the far end of the track, 1 until told otherwise - so a
     /// slider meant to run to 100 must say so.
-    internal func maximum(_ value: Double) -> Modified {
+    package func maximum(_ value: Double) -> Modified {
         setValue(SliderContract.maximum, value)
     }
 }
@@ -38,13 +38,13 @@ public struct Slider: VisualElement, TintElement, SliderProperties{
     public var node: Node
 
     /// An empty one - what a `Style<Slider>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: SliderContract.self)
     }
 
     /// A slider sitting at `value`. One-way: the drag goes nowhere without
     /// `.onValueChanged`.
-    internal init(_ value: Double) {
+    package init(_ value: Double) {
         node = Node(contract: SliderContract.self)
         node.write(SliderContract.value, value)
     }
@@ -72,7 +72,7 @@ public struct Slider: VisualElement, TintElement, SliderProperties{
     }
 
     /// A one-way slider over `bounds`, reporting through `.onValueChanged`.
-    internal init(_ value: Double, in bounds: ClosedRange<Double>) {
+    package init(_ value: Double, in bounds: ClosedRange<Double>) {
         self = Slider(value).minimum(bounds.lowerBound).maximum(bounds.upperBound)
     }
 
@@ -100,7 +100,7 @@ public struct Slider: VisualElement, TintElement, SliderProperties{
     /// - Parameter value: the state the thumb shows and writes back into,
     ///   carried by the host as a journey.
     /// - Returns: the control, wearing and reporting that value.
-    internal func value(_ value: Binding<Double>) -> Modified {
+    package func value(_ value: Binding<Double>) -> Modified {
         journey(SliderContract.value.token, by: value)
     }
 

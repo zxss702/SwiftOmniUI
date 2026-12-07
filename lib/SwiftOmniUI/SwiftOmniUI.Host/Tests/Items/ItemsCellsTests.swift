@@ -27,8 +27,11 @@ private struct ListPage: View {
     var body: some View {
         List(0..<100) { Text("\($0)") }
             .selection($chosen)
-            .onItemActivated { Heard.opened.append($0) }
-            .onEndReached(within: 5) { Heard.ends += 1 }
+            .revised { $0.write(ListContract.endReachedWithin, 5) }
+            .hearing(ListContract.itemActivated) { identity in
+                if let id = Int(identity) { Heard.opened.append(id) }
+            }
+            .hearing(ListContract.endReached) { Heard.ends += 1 }
             .onChange(of: chosen) { Heard.chosen.append(chosen) }
     }
 }

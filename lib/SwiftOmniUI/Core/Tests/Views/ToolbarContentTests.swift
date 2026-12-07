@@ -121,7 +121,7 @@ private struct Composed: ToolbarContent {
     func testAToolbarToggleCarriesItsFramedPictureOnTheButton() throws {
         let items = try XCTUnwrap(slot(VStack { Text("content") }.toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Toggle(true) {
+                Toggle(isOn: Binding(get: { true }, set: { _ in })) {
                     Label {
                         Text("Group chat")
                     } icon: {
@@ -147,7 +147,7 @@ private struct Composed: ToolbarContent {
     func testASpacerCarriesItsVariantAndPlacement() throws {
         let items = try XCTUnwrap(slot(VStack { Text("x") }.toolbar {
             ToolbarItem { Text("a") }
-            ToolbarSpacer(placement: .primaryAction).variant(.fixed)
+            ToolbarSpacer(.fixed, placement: .primaryAction)
         }))
 
         let spacer = try XCTUnwrap(items.children.last)

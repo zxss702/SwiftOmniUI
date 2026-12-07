@@ -28,19 +28,19 @@ public struct SearchField: InputView, TextElement, FontElement, TextAlignmentEle
     public var node: Node
 
     /// An empty one - what a `Style<SearchField>` is written against.
-    internal init() {
+    package init() {
         node = Node(contract: SearchFieldContract.self)
     }
 
     /// A search box showing `text`. One-way: what is typed goes nowhere without
     /// `.onTextChanged`.
-    internal init(_ text: String) {
+    package init(_ text: String) {
         node = Node(contract: SearchFieldContract.self)
         node.write(TextElementContract.text, text)
     }
 
     /// Two-way: shows what the binding holds, and writes back what is typed.
-    internal init(_ text: Binding<String>) {
+    package init(_ text: Binding<String>) {
         self = SearchField().text(text)
     }
 
@@ -60,7 +60,7 @@ public struct SearchField: InputView, TextElement, FontElement, TextAlignmentEle
 
     /// The same two-way text as `SearchField($text)`, written as a modifier.
     /// Design: docs/design/views/bindings.md#two-way-controls
-    internal func text(_ value: Binding<String>) -> Modified {
+    package func text(_ value: Binding<String>) -> Modified {
         value.image == nil
             ? described(TextElementContract.text.token, value, on: .textChanged)
             : words(TextElementContract.text.token, by: value, mode: .inOut)

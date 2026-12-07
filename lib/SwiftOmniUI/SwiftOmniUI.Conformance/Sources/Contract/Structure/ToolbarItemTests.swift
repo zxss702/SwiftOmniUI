@@ -52,9 +52,9 @@
                 s.start {
                     Self.page {
                         [
-                            ToolbarItem("Later").priority(2).id("later"),
-                            ToolbarItem("First").priority(0).id("first"),
-                            ToolbarItem("Second").priority(1).id("second"),
+                            ToolbarItem("Later").setValue(ToolbarItemContract.priority, 2).id("later"),
+                            ToolbarItem("First").setValue(ToolbarItemContract.priority, 0).id("first"),
+                            ToolbarItem("Second").setValue(ToolbarItemContract.priority, 1).id("second"),
                         ]
                     }
                 }

@@ -7,7 +7,7 @@ public protocol TitleBarProperties: PropertyContainer {}
 extension TitleBarProperties {
 
     /// Places a small image beside the authored title.
-    internal func icon(_ value: ImageSource) -> Modified {
+    package func icon(_ value: ImageSource) -> Modified {
         setValue(TitleBarContract.icon, value)
     }
 
@@ -72,7 +72,7 @@ public struct TitleBar: VisualElement, TitleBarProperties{
     ///         }
     ///
     /// A closure producing nothing empties the slot.
-    internal func content(@ViewBuilder _ content: () -> any View) -> Self {
+    package func content(@ViewBuilder _ content: () -> any View) -> Self {
         slot(ContentContract.self, content())
     }
 

@@ -105,7 +105,7 @@ final class WinUIDenseLazyTests: XCTestCase {
             let visible = State(wrappedValue: false)
             let interactive = State(wrappedValue: false)
             @MainActor func emptySeat() -> ModifiedContent {
-                var seat = Rectangle().fill(visible.wrappedValue ? Color("#FF0000") : .clear).flex(0).node
+                var seat = Rectangle().fill(visible.wrappedValue ? Color("#FF0000") : .clear).setValue(ViewContract.flex, 0).node
                 seat.write(VisualElementContract.width, 80)
                 seat.write(VisualElementContract.height, 20)
                 let view = ModifiedContent(node: seat).id("retained-space")

@@ -539,7 +539,7 @@ private final class Builds {
         let patch = renders.render(
             ScrollReader(across: 540) { Text("under") }
                 .scrollOffset(across.projectedValue)
-                .onScrollStopped {}
+                .onEvent(ScrollViewContract.scrollStopped) {}
                 .id("reader")
                 .node)
 
