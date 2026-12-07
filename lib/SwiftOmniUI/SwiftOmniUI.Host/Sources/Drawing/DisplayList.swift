@@ -60,6 +60,11 @@
     public var fontFamily: String?
     public var underline: Bool
     public var strikethrough: Bool
+    public var baselineOffset: Double
+    public var inlineImagePath: String?
+    public var inlineSymbolGlyph: String?
+    public var inlineWidth: Double
+    public var inlineHeight: Double
 
     public init(
         text: String,
@@ -70,7 +75,12 @@
         italic: Bool? = nil,
         fontFamily: String? = nil,
         underline: Bool = false,
-        strikethrough: Bool = false
+        strikethrough: Bool = false,
+        baselineOffset: Double = 0,
+        inlineImagePath: String? = nil,
+        inlineSymbolGlyph: String? = nil,
+        inlineWidth: Double = 0,
+        inlineHeight: Double = 0
     ) {
         self.text = text
         self.color = color
@@ -81,6 +91,11 @@
         self.fontFamily = fontFamily
         self.underline = underline
         self.strikethrough = strikethrough
+        self.baselineOffset = baselineOffset
+        self.inlineImagePath = inlineImagePath
+        self.inlineSymbolGlyph = inlineSymbolGlyph
+        self.inlineWidth = inlineWidth
+        self.inlineHeight = inlineHeight
     }
 }
 
@@ -308,6 +323,9 @@ extension DisplayList {
                     if run.fontFamily != nil { flags |= 32 }
                     if run.underline { flags |= 64 }
                     if run.strikethrough { flags |= 128 }
+                    if run.baselineOffset != 0 { flags |= 256 }
+                    if run.inlineImagePath != nil { flags |= 512 }
+                    if run.inlineSymbolGlyph != nil { flags |= 1024 }
                     out.ints.append(flags)
                     if let c = run.color { out.ints.append(Int32(bitPattern: c)) }
                     if let bg = run.background { out.ints.append(Int32(bitPattern: bg)) }
@@ -315,6 +333,17 @@ extension DisplayList {
                     if let fw = run.fontWeight { out.ints.append(fw) }
                     if let it = run.italic { out.ints.append(it ? 1 : 0) }
                     if let ff = run.fontFamily { out.ints.append(intern(ff)) }
+                    if run.baselineOffset != 0 { out.doubles.append(run.baselineOffset) }
+                    if let imgPath = run.inlineImagePath {
+                        out.ints.append(intern(imgPath))
+                        out.doubles.append(run.inlineWidth)
+                        out.doubles.append(run.inlineHeight)
+                    }
+                    if let symGlyph = run.inlineSymbolGlyph {
+                        out.ints.append(intern(symGlyph))
+                        out.doubles.append(run.inlineWidth)
+                        out.doubles.append(run.inlineHeight)
+                    }
                 }
 
             case .pushClip(let rect, let radius):
