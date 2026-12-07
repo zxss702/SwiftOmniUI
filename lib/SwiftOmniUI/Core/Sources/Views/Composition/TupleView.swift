@@ -99,6 +99,13 @@ public struct Group<Content: View>: View {
     }
 }
 
+extension Group: LazyRowsSource {
+    static var providesLazyRows: Bool {
+        Content.self is any LazyRows.Type
+            || (Content.self as? any LazyRowsSource.Type)?.providesLazyRows == true
+    }
+}
+
 /// A view that shows nothing: the empty case of an `if` with no `else`.
 public struct EmptyView: View {
     /// An empty fragment - no children, nothing to splice.

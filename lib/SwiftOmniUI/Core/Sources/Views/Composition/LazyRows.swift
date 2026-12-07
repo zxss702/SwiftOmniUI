@@ -1,13 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+/// A body type that promises deferred `LazyRows` without building row closures eagerly.
+@MainActor protocol LazyRowsSource {
+    static var providesLazyRows: Bool { get }
+}
+
 /// A view that can name its children without building them - what a lazy
 /// container asks of its content before anything is made. `ForEach` is the
 /// one: it keeps its items and the row closure, so a lazy stack learns every
 /// identity up front and runs the closure only for the ones a scroller's
 /// window asks for. Transparent fragments and their node modifiers retain
 /// this source; other content is lazy in mounting, not in building.
-protocol LazyRows: Element {
+protocol LazyRows: Element, LazyRowsSource {
     /// The rows' nodes, all of them - the eager reading, for a container that
     /// does not ask lazily.
     var lazyChildren: [Node] { get }
@@ -38,6 +43,7 @@ protocol LazyRows: Element {
 }
 
 extension LazyRows {
+    static var providesLazyRows: Bool { true }
     func lazyScrollIdentity(_ id: String) -> String { id }
     func lazyRowID(at index: Int) -> AnyHashable? { lazyRowIdentity(at: index).map(AnyHashable.init) }
     func changedLazyIdentityRanges(comparedTo other: any LazyRows)
@@ -179,7 +185,9 @@ extension Node {
             return nil
         }
         let ownsState = !stateful.boxes.isEmpty
-        guard !ownsState || (stateful.bodyType is any LazyRows.Type && id == nil && session == nil) else { return nil }
+        let promisesLazyRows = stateful.bodyType is any LazyRows.Type
+            || (stateful.bodyType as? any LazyRowsSource.Type)?.providesLazyRows == true
+        guard !ownsState || (promisesLazyRows && id == nil && session == nil) else { return nil }
         let ownerPath = path + ["key:\(key ?? "")", "body:\(stateful.viewType)"]
         let namespace = ownsState ? owners.restore(stateful, at: ownerPath) : nil
         let curScope = startScope + environments
