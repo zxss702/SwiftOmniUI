@@ -17,10 +17,35 @@ final class WinUILabelView: WinUITextView {
     private var runsLook: TextLook?
     private var hasEverUsedRichText = false
     private var hasStaleNativeText = false
+    private var inlineBitmapIDs: [Int64] = []
+    private var cachedDisplayRuns: [DisplayTextRun]?
+    private var cachedDisplayRunsDecorations: (underline: Bool, strikethrough: Bool) = (false, false)
+    private var cachedDisplayRunsLook = TextLook()
     /// Unwrapped single-line inner size measured via DirectWrite: invariant for any width >= unwrappedFit.width.
     private var unwrappedFit: (width: Double, height: Double)?
     /// Last wrapped DirectWrite measurement cache for repeated probes at the same width during resize.
     private var lastWrappedMeasure: (width: Double, height: Double, size: LayoutSize)?
+
+    isolated deinit {
+        for id in inlineBitmapIDs where id > 0 {
+            swiftomniui_winui_display_unregister_bitmap(id)
+        }
+    }
+
+    private func releaseInlineBitmaps() {
+        if !inlineBitmapIDs.isEmpty {
+            for id in inlineBitmapIDs where id > 0 {
+                swiftomniui_winui_display_unregister_bitmap(id)
+            }
+            inlineBitmapIDs.removeAll(keepingCapacity: true)
+        }
+        cachedDisplayRuns = nil
+    }
+
+    override func detach() {
+        releaseInlineBitmaps()
+        super.detach()
+    }
 
     override var widthInvariantGlyphMinimum: Double? {
         guard writtenHorizontalAlignment == .start, let fit = unwrappedFit else { return nil }
@@ -45,22 +70,13 @@ final class WinUILabelView: WinUITextView {
     }
 
     override var canRecycle: Bool {
-        hasNativeHandle && super.canRecycle && !hasEverUsedRichText && writtenBackground == nil
+        !hasNativeHandle && isLayoutOnly && canRecycleBase && !hasEverUsedRichText && writtenBackground == nil && !writtenSelectable
     }
 
     /// Whether this label can be measured and drawn directly via DirectWrite
     /// in the enclosing host panel's GPU `DisplayLayer` (zero XAML TextBlock COM objects).
     var canDrawInDisplayList: Bool {
-        guard !writtenSelectable,
-              !hasEverUsedRichText else { return false }
-        if let runs {
-            for run in runs {
-                if run.image != nil || (run.look.baselineOffset ?? 0) != 0 {
-                    return false
-                }
-            }
-        }
-        return true
+        !writtenSelectable && !hasEverUsedRichText
     }
 
     override var drawsIntoHostDisplayList: Bool {
@@ -118,12 +134,34 @@ final class WinUILabelView: WinUITextView {
         let observe = WinUIElement.workObserver
         let measureStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
         var size = [0.0, 0.0]
-        plain.withCString { utf8 in
-            family.withCString { fam in
-                swiftomniui_winui_dwrite_measure(
-                    utf8, fam, fontSize, weight, italic,
-                    lineLimit, look.lineSpacing, resolvedLineHeight,
-                    queryW, innerH, &size)
+        if let runs, !runs.isEmpty {
+            let encoded = makeEncodedTextDisplayItem(
+                rect: Rect(
+                    x: 0, y: 0,
+                    width: queryW.isFinite ? max(1, queryW) : 1_000_000,
+                    height: innerH.isFinite ? max(1, innerH) : 1_000_000),
+                opacity: 1)
+            if let encoded {
+                WinUIStrings.withCStrings(encoded.strings) { strings in
+                    encoded.ints.withUnsafeBufferPointer { ints in
+                        encoded.doubles.withUnsafeBufferPointer { doubles in
+                            swiftomniui_winui_dwrite_measure_encoded(
+                                ints.baseAddress, Int32(ints.count),
+                                doubles.baseAddress, Int32(doubles.count),
+                                strings, Int32(encoded.strings.count),
+                                queryW, innerH, &size)
+                        }
+                    }
+                }
+            }
+        } else {
+            plain.withCString { utf8 in
+                family.withCString { fam in
+                    swiftomniui_winui_dwrite_measure(
+                        utf8, fam, fontSize, weight, italic,
+                        lineLimit, look.lineSpacing, resolvedLineHeight,
+                        queryW, innerH, &size)
+                }
             }
         }
         if let observe {
@@ -139,37 +177,165 @@ final class WinUILabelView: WinUITextView {
         return result
     }
 
-    override func emitDisplayItems(into list: inout DisplayList, origin: Point, size: LayoutSize) {
-        guard size.width > 0, size.height > 0 else { return }
-        let alpha = effectiveOpacity
-        guard alpha > 0 else { return }
-        let displayRuns: [DisplayTextRun]
-        if let runs, !runs.isEmpty {
-            displayRuns = runs.map { run in
-                DisplayTextRun(
-                    text: run.text,
-                    color: run.look.color?.argb,
-                    background: run.look.background?.argb,
-                    fontSize: run.look.size,
-                    fontWeight: run.look.weight.map { Int32($0) } ?? (run.look.attributes.contains(.bold) ? 700 : nil),
-                    italic: run.look.attributes.contains(.italic) ? true : nil,
-                    fontFamily: run.look.winUIFontFamily,
-                    underline: run.look.decorations.contains(.underline) || writtenDecorations.underline,
-                    strikethrough: run.look.decorations.contains(.strikethrough) || writtenDecorations.strikethrough)
-            }
-        } else {
-            guard !ownText.isEmpty else { return }
-            displayRuns = [DisplayTextRun(
+    private func resolvedDisplayRuns() -> [DisplayTextRun] {
+        guard let runs, !runs.isEmpty else {
+            guard !ownText.isEmpty else { return [] }
+            return [DisplayTextRun(
                 text: ownText,
                 underline: writtenDecorations.underline,
                 strikethrough: writtenDecorations.strikethrough)]
         }
+        if let cached = cachedDisplayRuns,
+           cachedDisplayRunsDecorations == writtenDecorations,
+           cachedDisplayRunsLook == look {
+            return cached
+        }
+        releaseInlineBitmaps()
+        var built: [DisplayTextRun] = []
+        built.reserveCapacity(runs.count)
+        for run in runs {
+            let runWeight = run.look.weight.map { Int32($0) } ?? (run.look.attributes.contains(.bold) ? 700 : nil)
+            let runItalic: Bool? = run.look.attributes.contains(.italic) ? true : nil
+            let runUnderline = run.look.decorations.contains(.underline) || writtenDecorations.underline
+            let runStrike = run.look.decorations.contains(.strikethrough) || writtenDecorations.strikethrough
+            let baseline = run.look.baselineOffset ?? 0
+            if let source = run.image {
+                if let sym = source.symbol, !sym.isEmpty {
+                    let symSize = swiftomniui_winui_symbol_size(
+                        run.look.size ?? look.size ?? 0,
+                        run.look.textStyle?.rawValue ?? look.textStyle?.rawValue ?? -1)
+                    built.append(DisplayTextRun(
+                        text: "\u{FFFC}",
+                        color: run.look.color?.argb,
+                        background: run.look.background?.argb,
+                        fontSize: run.look.size,
+                        fontWeight: runWeight,
+                        italic: runItalic,
+                        underline: runUnderline,
+                        strikethrough: runStrike,
+                        baselineOffset: baseline,
+                        inlineSymbolGlyph: sym,
+                        inlineWidth: symSize,
+                        inlineHeight: symSize))
+                } else if let bitmap = source.bitmap,
+                          bitmap.pixels.width > 0, bitmap.pixels.height > 0,
+                          bitmap.size.width > 0, bitmap.size.height > 0 {
+                    let id = bitmap.pixels.rgba.withUnsafeBufferPointer { buf in
+                        swiftomniui_winui_display_register_bitmap(
+                            buf.baseAddress, Int32(bitmap.pixels.width), Int32(bitmap.pixels.height))
+                    }
+                    if id > 0 {
+                        inlineBitmapIDs.append(id)
+                        built.append(DisplayTextRun(
+                            text: "\u{FFFC}",
+                            color: run.look.color?.argb,
+                            background: run.look.background?.argb,
+                            baselineOffset: baseline,
+                            inlineImagePath: "mem:\(id)",
+                            inlineWidth: bitmap.size.width,
+                            inlineHeight: bitmap.size.height))
+                    }
+                } else {
+                    let files = PictureArithmetic.files(for: source.file)
+                    var probedSize = [0.0, 0.0]
+                    var probedLen: Int32 = 0
+                    let probedPath = WinUIStrings.withCStrings(files) { names in
+                        WinUIStrings.read { buffer, capacity in
+                            probedLen = swiftomniui_winui_picture_probe(
+                                names, Int32(files.count), &probedSize, buffer, capacity)
+                            return max(0, probedLen)
+                        }
+                    }
+                    if probedLen > 0, probedSize[0] > 0, probedSize[1] > 0 {
+                        built.append(DisplayTextRun(
+                            text: "\u{FFFC}",
+                            color: run.look.color?.argb,
+                            background: run.look.background?.argb,
+                            baselineOffset: baseline,
+                            inlineImagePath: probedPath,
+                            inlineWidth: probedSize[0],
+                            inlineHeight: probedSize[1]))
+                    }
+                }
+            } else {
+                built.append(DisplayTextRun(
+                    text: run.text,
+                    color: run.look.color?.argb,
+                    background: run.look.background?.argb,
+                    fontSize: run.look.size,
+                    fontWeight: runWeight,
+                    italic: runItalic,
+                    fontFamily: run.look.winUIFontFamily,
+                    underline: runUnderline,
+                    strikethrough: runStrike,
+                    baselineOffset: baseline))
+            }
+        }
+        cachedDisplayRuns = built
+        cachedDisplayRunsDecorations = writtenDecorations
+        cachedDisplayRunsLook = look
+        return built
+    }
+
+    private func makeTextDisplayItem(rect: Rect, opacity: Double) -> DisplayItem? {
+        let displayRuns = resolvedDisplayRuns()
+        guard !displayRuns.isEmpty else { return nil }
         let family = look.winUIFontFamily ?? ""
         let fontSize = look.size ?? Self.platformFontSize
         let weight = Int32(look.weight ?? (look.attributes.contains(.bold) ? 700 : 400))
         let italic = look.attributes.contains(.italic)
         let lineLimit: Int32 = writtenLines.wraps ? writtenLines.maxLines : 1
         let resolvedLineHeight = look.lineHeight.map { fontSize * Self.lineHeightOfFont * $0 } ?? 0
+        return .text(
+            rect: rect,
+            runs: displayRuns,
+            alignment: writtenHorizontalAlignment.rawValue | (writtenVerticalAlignment.rawValue << 4),
+            lineLimit: lineLimit,
+            lineSpacing: look.lineSpacing,
+            lineHeight: resolvedLineHeight,
+            characterSpacing: look.letterSpacing,
+            defaultColor: writtenForegroundArgb ?? 0,
+            defaultFontSize: fontSize,
+            defaultFontWeight: weight,
+            defaultItalic: italic,
+            defaultFontFamily: family,
+            opacity: opacity)
+    }
+
+    private func makeEncodedTextDisplayItem(rect: Rect, opacity: Double) -> EncodedDisplayList? {
+        guard let item = makeTextDisplayItem(rect: rect, opacity: opacity) else { return nil }
+        return DisplayList([item]).encode()
+    }
+
+    override func fillZeroComSelectionRectangles(
+        text: String, innerWidth: Double, innerHeight: Double, count: Int, into rectangles: inout [Double]
+    ) -> Int32 {
+        if let runs, !runs.isEmpty {
+            let rect = Rect(
+                x: 0, y: 0,
+                width: innerWidth.isFinite ? max(1, innerWidth) : 1_000_000,
+                height: innerHeight.isFinite ? max(1, innerHeight) : 1_000_000)
+            guard let encoded = makeEncodedTextDisplayItem(rect: rect, opacity: 1) else { return 0 }
+            return WinUIStrings.withCStrings(encoded.strings) { strings in
+                encoded.ints.withUnsafeBufferPointer { ints in
+                    encoded.doubles.withUnsafeBufferPointer { doubles in
+                        swiftomniui_winui_dwrite_selection_geometry_encoded(
+                            ints.baseAddress, Int32(ints.count),
+                            doubles.baseAddress, Int32(doubles.count),
+                            strings, Int32(encoded.strings.count),
+                            innerWidth, innerHeight, &rectangles, Int32(count))
+                    }
+                }
+            }
+        }
+        return super.fillZeroComSelectionRectangles(
+            text: text, innerWidth: innerWidth, innerHeight: innerHeight, count: count, into: &rectangles)
+    }
+
+    override func emitDisplayItems(into list: inout DisplayList, origin: Point, size: LayoutSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let alpha = effectiveOpacity
+        guard alpha > 0 else { return }
         if let bg = writtenBackground {
             let brush = WinUIBrush(bg)
             if brush.drawsInk {
@@ -186,23 +352,14 @@ final class WinUILabelView: WinUITextView {
             width: max(0, size.width - pad.left - pad.right),
             height: max(0, size.height - pad.top - pad.bottom))
         guard textRect.width > 0, textRect.height > 0 else { return }
-        list.append(.text(
-            rect: textRect,
-            runs: displayRuns,
-            alignment: writtenHorizontalAlignment.rawValue | (writtenVerticalAlignment.rawValue << 4),
-            lineLimit: lineLimit,
-            lineSpacing: look.lineSpacing,
-            lineHeight: resolvedLineHeight,
-            characterSpacing: look.letterSpacing,
-            defaultColor: writtenForegroundArgb ?? 0,
-            defaultFontSize: fontSize,
-            defaultFontWeight: weight,
-            defaultItalic: italic,
-            defaultFontFamily: family,
-            opacity: alpha))
+        if let item = makeTextDisplayItem(rect: textRect, opacity: alpha) {
+            list.append(item)
+        }
     }
 
     override func prepareForRecycle() {
+        releaseInlineBitmaps()
+        invalidateCachedPlainText()
         hasStaleNativeText = hasNativeHandle && (hasStaleNativeText || runs != nil || !ownText.isEmpty)
         ownText = ""
         runs = nil
@@ -271,12 +428,13 @@ final class WinUILabelView: WinUITextView {
     /// Runs of words shown in place of the label's own (`MountedElement.textRuns`), each in its own look over the
     /// label's; nil shows its own words again.
     func setRuns(_ runs: [TextRun]?) {
-        if let runs, runs.contains(where: { $0.image != nil || ($0.look.baselineOffset ?? 0) != 0 }) {
+        if !isLayoutOnly, let runs, runs.contains(where: { $0.image != nil || ($0.look.baselineOffset ?? 0) != 0 }) {
             hasEverUsedRichText = true
         }
         invalidateCachedPlainText()
         let lookChanged = runsLook != look
         guard self.runs != runs || (runs != nil && lookChanged) else { return }
+        releaseInlineBitmaps()
         let paintOnly = !lookChanged && Self.onlyRunPaintChanged(from: self.runs, to: runs)
         self.runs = runs
         invalidateTextLayout()

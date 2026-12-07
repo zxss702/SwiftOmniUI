@@ -30,11 +30,10 @@ final class WinUIStackView: WinUITravellingLayout {
     }
 
     override func prepareForRecycle() {
-        super.prepareForRecycle()
         spacing = nil
         padding = EdgeInsets(0)
         onConsumeTransition = nil
-        resetLayoutForRecycle()
+        super.prepareForRecycle()
     }
 
     override func heldViews() -> [WinUIView] {

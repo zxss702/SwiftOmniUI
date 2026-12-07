@@ -54,7 +54,6 @@ final class WinUIGridView: WinUITravellingLayout {
     }
 
     override func prepareForRecycle() {
-        super.prepareForRecycle()
         contentSizedTracks = false
         rows = []
         columns = []
@@ -63,7 +62,7 @@ final class WinUIGridView: WinUITravellingLayout {
         flowColumns = []
         padding = EdgeInsets(0)
         onConsumeTransition = nil
-        resetLayoutForRecycle()
+        super.prepareForRecycle()
     }
 
     /// Draws the shade a placed layout lays over its card - the grid's second child - `opacity` opaque.

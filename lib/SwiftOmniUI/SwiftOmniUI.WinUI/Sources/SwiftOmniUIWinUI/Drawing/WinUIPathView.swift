@@ -47,7 +47,7 @@ final class WinUIPathView: WinUIView {
     }
 
     override var canRecycle: Bool {
-        hasNativeHandle && canRecycleBase
+        !hasNativeHandle && isLayoutOnly && canRecycleBase
     }
 
     /// Whether this shape's geometry can be rendered directly on the host GPU DisplayLayer.

@@ -47,7 +47,7 @@ final class WinUIImageView: WinUIView {
     }
 
     override var canRecycle: Bool {
-        hasNativeHandle && super.canRecycle && symbol && aspect == .center && !measuresAsNativeContent
+        !hasNativeHandle && isLayoutOnly && canRecycleBase && !measuresAsNativeContent
     }
 
     override func prepareForRecycle() {
@@ -56,9 +56,17 @@ final class WinUIImageView: WinUIView {
         symbolGlyph = ""
         resolvedRasterPath = ""
         releaseMemoryBitmap()
+        file = ""
+        found = false
+        declared = nil
+        loaded = nil
+        symbol = false
+        writtenTint = nil
         currentTint = nil
         lastAppliedSource = nil
+        lastAppliedResizable = false
         lastAppliedFont = TextLook()
+        aspect = .center
         if !hasNativeHandle { setLayoutOnly(true) } else { resetLayoutOnlyForPool() }
         super.prepareForRecycle()
     }

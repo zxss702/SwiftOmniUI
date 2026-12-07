@@ -144,7 +144,7 @@ class WinUILayoutView: WinUIView {
     }
 
     var canRecycleFlattenedLayout: Bool {
-        hasNativeHandle && isLayoutOnly && canRecycleBase && rootSafeAreaContext == nil
+        !hasNativeHandle && isLayoutOnly && canRecycleBase && rootSafeAreaContext == nil
             && !hasPathClip && boxView == nil && heldBox == nil
             && box.fill == nil && box.stroke == nil && !box.clips
             && attachedChildren.isEmpty && !hasNativeMeasurement && !hasNativeArrangement
@@ -179,7 +179,7 @@ class WinUILayoutView: WinUIView {
     func resetLayoutForRecycle() {
         if !attachedChildren.isEmpty {
             attachedChildren.removeAll(keepingCapacity: true)
-            swiftomniui_winui_panel_set_children(handle, nil, 0)
+            if hasNativeHandle { swiftomniui_winui_panel_set_children(handle, nil, 0) }
         }
         if boxView != nil || box.fill != nil || box.stroke != nil || box.clips {
             setBackground(nil)
@@ -192,7 +192,7 @@ class WinUILayoutView: WinUIView {
             hasNativeDisplayList = false
             lastDisplayList = nil
             lastDisplayViewport = nil
-            swiftomniui_winui_panel_clear_display_list(handle)
+            if hasNativeHandle { swiftomniui_winui_panel_clear_display_list(handle) }
         } else {
             lastDisplayList = nil
             lastDisplayViewport = nil
@@ -299,8 +299,8 @@ class WinUILayoutView: WinUIView {
     /// Active GPU DisplayList being collected by the currently arranging host panel.
     static var activeDisplayList: DisplayList?
     private var lastDisplayList: DisplayList?
-    private var lastDisplayViewport: Rect?
-    private var hasNativeDisplayList = false
+    private(set) var lastDisplayViewport: Rect?
+    private(set) var hasNativeDisplayList = false
 
     /// A flattened (`isLayoutOnly`) interactive descendant's hit rect in this host
     /// panel's coordinates, collected in paint (back-to-front) order during Arrange.
@@ -464,8 +464,8 @@ class WinUILayoutView: WinUIView {
         }
     }
 
-    /// Commits a virtualized container's batched GPU `DisplayList` to a single
-    /// viewport-sized `DisplayLayer` tile, rendering all pure-GPU rows in one GPU pass.
+    /// Commits a virtualized container's batched GPU `DisplayList` to a fixed-coordinate
+    /// tiled `DisplayLayer` pool, rendering only dirty/incoming GPU strips.
     func commitViewportDisplayList(_ list: DisplayList, viewport: Rect?) {
         guard !list.isEmpty, let viewport, viewport.width > 0, viewport.height > 0 else {
             guard hasNativeDisplayList else { return }
@@ -475,7 +475,14 @@ class WinUILayoutView: WinUIView {
             swiftomniui_winui_panel_clear_display_list(handle)
             return
         }
-        guard list != lastDisplayList || viewport != lastDisplayViewport else { return }
+        if hasNativeDisplayList, list == lastDisplayList {
+            if viewport != lastDisplayViewport {
+                lastDisplayViewport = viewport
+                swiftomniui_winui_panel_update_viewport_display_window(
+                    handle, viewport.x, viewport.y, viewport.width, viewport.height)
+            }
+            return
+        }
         lastDisplayList = list
         lastDisplayViewport = viewport
         hasNativeDisplayList = true
@@ -501,6 +508,17 @@ class WinUILayoutView: WinUIView {
         if let observe, let sourceElement {
             observe("displaylist-commit", sourceElement.type, WinUIFrameClock.monotonic() - commitStart)
         }
+    }
+
+    /// Slides the active tile coverage window for an already-committed `DisplayList`
+    /// without re-running layout or re-encoding commands (used when scrolling across
+    /// an oversized mounted span > 12,288 DIP).
+    func updateViewportDisplayWindow(_ viewport: Rect) {
+        guard hasNativeDisplayList, viewport.width > 0, viewport.height > 0,
+              viewport != lastDisplayViewport else { return }
+        lastDisplayViewport = viewport
+        swiftomniui_winui_panel_update_viewport_display_window(
+            handle, viewport.x, viewport.y, viewport.width, viewport.height)
     }
 
     private func emitBoxIntoDisplayList(_ list: inout DisplayList, bounds: Rect) {
@@ -562,7 +580,8 @@ class WinUILayoutView: WinUIView {
     /// Puts `items` in the panel, in order, where they differ from the children it holds; whether they did.
     @discardableResult
     func setItems(_ items: [WinUILayoutItem]) -> Bool {
-        let sameArrangement = items.count == self.items.count
+        let sameArrangement = !hasDetachedRecycledChild
+            && items.count == self.items.count
             && zip(items, self.items).allSatisfy { $0.arranges(like: $1) }
         if sameArrangement,
            items.count == itemMeasurementRevisions.count,

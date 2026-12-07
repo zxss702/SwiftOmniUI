@@ -70,18 +70,18 @@ extension WinUIElement {
         }
         if canCreateZeroComGPULeaf() {
             switch type {
-            case .text: return WinUILabelView(gpuOnly: true)
-            case .image: return WinUIImageView(gpuOnly: true)
-            case .rectangle, .ellipse, .line, .path, .polygon, .polyline: return WinUIPathView(gpuOnly: true)
+            case .text: return WinUIRecyclePool.dequeueZeroComLabel()
+            case .image: return WinUIRecyclePool.dequeueZeroComImage()
+            case .rectangle, .ellipse, .line, .path, .polygon, .polyline: return WinUIRecyclePool.dequeueZeroComPath()
             default: break
             }
         }
         if canCreateZeroComFlattenedLayout() {
             switch type {
-            case .vStack: return WinUIStackView(axis: .vertical, flattened: true)
-            case .hStack: return WinUIStackView(axis: .horizontal, flattened: true)
+            case .vStack: return WinUIRecyclePool.dequeueZeroComStack(axis: .vertical)
+            case .hStack: return WinUIRecyclePool.dequeueZeroComStack(axis: .horizontal)
             case .zStack: return WinUIZStackView(flattened: true)
-            case .grid: return WinUIGridView(flattened: true)
+            case .grid: return WinUIRecyclePool.dequeueZeroComGrid()
             default: break
             }
         }

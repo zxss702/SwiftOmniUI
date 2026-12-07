@@ -139,7 +139,7 @@ class WinUIView {
     }
 
     func resetLayoutOnlyForPool() {
-        isLayoutOnly = false
+        isLayoutOnly = !hasNativeHandle
         flattenedOriginInHost = Point(x: 0, y: 0)
     }
     var safeAreaContext: SafeAreaContext? {
@@ -1528,13 +1528,20 @@ class WinUIView {
     }
 
     func heard(_ heard: HeardInput) {
-        if case .pointer(let event, _) = heard {
-            if event == .pointerEntered {
+        switch heard {
+        case .pointer(let event, _):
+            if event == .pointerPressed {
+                WinUITextView.flushDeferredScrollTextLayouts(force: true)
+            } else if event == .pointerEntered {
                 WinUIHoverHold.resumed(self)
             } else if event == .pointerExited, WinUIHoverHold.standsOver(self) {
                 WinUIHoverHold.withhold(heard, for: self)
                 return
             }
+        case .tap:
+            WinUITextView.flushDeferredScrollTextLayouts(force: true)
+        default:
+            break
         }
         deliver(heard)
     }
@@ -1557,6 +1564,7 @@ class WinUIView {
     func heardPress(phase: Int32, at point: Point) {
         switch phase {
         case 0:
+            WinUITextView.flushDeferredScrollTextLayouts(force: true)
             press.pressed(at: point)
         case 1:
             let wasDragging = press.isDragging
@@ -1621,7 +1629,9 @@ class WinUIView {
             }
         }
         WinUILayoutUpdates.forget(self)
-        swiftomniui_winui_detach_from_parent(presentationHandle)
+        if hasNativeHandle {
+            swiftomniui_winui_detach_from_parent(presentationHandle)
+        }
         sourceElement = nil
         placingLayout = nil
         placed = nil
@@ -1643,15 +1653,26 @@ class WinUIView {
     }
 }
 
-/// Disabled COM view recycle pool: GPU-flattened leaves (Text, Image, Path)
-/// create zero COM objects, and native controls/panels are always created fresh
-/// so stale XAML/DisplayLayer surfaces can never leak across views.
+/// Bounded LIFO recycle pool strictly for pure Zero-COM flattened views
+/// (`!hasNativeHandle && isLayoutOnly`). Native XAML controls/panels are always
+/// created fresh so stale XAML/DisplayLayer surfaces can never leak across views.
 @MainActor
 final class WinUIRecyclePool {
     static var current: WinUIRecyclePool?
     private(set) static var totalCount = 0
+    private static let bucketLimit = 96
 
-    var count: Int { 0 }
+    private var gpuLabels: [WinUILabelView] = []
+    private var gpuImages: [WinUIImageView] = []
+    private var gpuPaths: [WinUIPathView] = []
+    private var flatVStacks: [WinUIStackView] = []
+    private var flatHStacks: [WinUIStackView] = []
+    private var flatGrids: [WinUIGridView] = []
+
+    var count: Int {
+        gpuLabels.count + gpuImages.count + gpuPaths.count
+            + flatVStacks.count + flatHStacks.count + flatGrids.count
+    }
 
     static func dequeueDivider() -> WinUIDividerView { WinUIDividerView() }
     static func dequeueLabel() -> WinUILabelView { WinUILabelView() }
@@ -1666,8 +1687,111 @@ final class WinUIRecyclePool {
     static func dequeueSlider() -> WinUISliderView { WinUISliderView() }
     static func dequeueProgressBar() -> WinUIProgressBarView { WinUIProgressBarView() }
 
-    func recycle(_ view: WinUIView) -> Bool { false }
-    func drain() {}
+    static func dequeueZeroComLabel() -> WinUILabelView {
+        if let pool = current, let reused = pool.gpuLabels.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUILabelView(gpuOnly: true)
+    }
+
+    static func dequeueZeroComImage() -> WinUIImageView {
+        if let pool = current, let reused = pool.gpuImages.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIImageView(gpuOnly: true)
+    }
+
+    static func dequeueZeroComPath() -> WinUIPathView {
+        if let pool = current, let reused = pool.gpuPaths.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIPathView(gpuOnly: true)
+    }
+
+    static func dequeueZeroComStack(axis: StackArithmetic.Axis) -> WinUIStackView {
+        if let pool = current {
+            let reused = axis == .vertical ? pool.flatVStacks.popLast() : pool.flatHStacks.popLast()
+            if let reused {
+                totalCount -= 1
+                reused.reclaimFromPool()
+                return reused
+            }
+        }
+        return WinUIStackView(axis: axis, flattened: true)
+    }
+
+    static func dequeueZeroComGrid() -> WinUIGridView {
+        if let pool = current, let reused = pool.flatGrids.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIGridView(flattened: true)
+    }
+
+    func recycle(_ view: WinUIView) -> Bool {
+        guard !view.hasNativeHandle, view.isLayoutOnly, view.canRecycle else { return false }
+        if type(of: view) == WinUILabelView.self, let label = view as? WinUILabelView {
+            guard gpuLabels.count < Self.bucketLimit else { return false }
+            label.prepareForRecycle()
+            gpuLabels.append(label)
+            Self.totalCount += 1
+            return true
+        }
+        if type(of: view) == WinUIImageView.self, let image = view as? WinUIImageView {
+            guard gpuImages.count < Self.bucketLimit else { return false }
+            image.prepareForRecycle()
+            gpuImages.append(image)
+            Self.totalCount += 1
+            return true
+        }
+        if type(of: view) == WinUIPathView.self, let path = view as? WinUIPathView {
+            guard gpuPaths.count < Self.bucketLimit else { return false }
+            path.prepareForRecycle()
+            gpuPaths.append(path)
+            Self.totalCount += 1
+            return true
+        }
+        if type(of: view) == WinUIStackView.self, let stack = view as? WinUIStackView {
+            if stack.axis == .vertical {
+                guard flatVStacks.count < Self.bucketLimit else { return false }
+                stack.prepareForRecycle()
+                flatVStacks.append(stack)
+            } else {
+                guard flatHStacks.count < Self.bucketLimit else { return false }
+                stack.prepareForRecycle()
+                flatHStacks.append(stack)
+            }
+            Self.totalCount += 1
+            return true
+        }
+        if type(of: view) == WinUIGridView.self, let grid = view as? WinUIGridView {
+            guard flatGrids.count < Self.bucketLimit else { return false }
+            grid.prepareForRecycle()
+            flatGrids.append(grid)
+            Self.totalCount += 1
+            return true
+        }
+        return false
+    }
+
+    func drain() {
+        let removed = count
+        guard removed > 0 else { return }
+        gpuLabels.removeAll()
+        gpuImages.removeAll()
+        gpuPaths.removeAll()
+        flatVStacks.removeAll()
+        flatHStacks.removeAll()
+        flatGrids.removeAll()
+        Self.totalCount = max(0, Self.totalCount - removed)
+    }
 }
 
 /// Native parent walks shared only within one geometry reporting transaction.

@@ -25,6 +25,7 @@ final class WinUIElement: NativeElement {
     var hadContextMenu = false
     var contextMenuChanged = false
     var scrollGeometryReportPending = false
+    var lastReportedLayoutGen: UInt64 = .max
     private var isFollowingFrame = false
     private var subtreeBlocksFlattening = false
     private var cachedInContextMenu: Bool?
@@ -694,6 +695,7 @@ final class WinUIElement: NativeElement {
         if !element.isDeparting { recordMatchedGeometrySourceIfNeeded() }
         if parent?.hasLeftTree != true { layoutItemChanged() }
         hasLeftTree = true
+        lastReportedLayoutGen = .max
         if let view {
             if isFollowingFrame {
                 isFollowingFrame = false
@@ -704,6 +706,7 @@ final class WinUIElement: NativeElement {
                 || element.value(.allowDrop)?.bool == true
                 || !MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
             if !element.isDeparting, !hasCustomChrome,
+               !(parent?.view is WinUILazyView),
                let pool = activeRecyclePool() {
                 if view.owningRecyclePool == nil { view.owningRecyclePool = pool }
                 if pool.recycle(view) { return }

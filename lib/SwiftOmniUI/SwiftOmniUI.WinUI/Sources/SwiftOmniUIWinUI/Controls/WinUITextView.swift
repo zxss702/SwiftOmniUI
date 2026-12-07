@@ -221,12 +221,34 @@ class WinUITextView: WinUIView {
         }
     }
 
-    static var hasPendingTextLayouts: Bool { !pendingTextLayouts.isEmpty }
+    static var hasPendingTextLayouts: Bool { !pendingTextLayouts.isEmpty || !deferredScrollTextLayouts.isEmpty }
     static var deferredFrameCommit = false
+
+    private var isInsideMovingScroller: Bool {
+        var cursor: WinUILayoutView? = placingLayout
+        while let current = cursor {
+            if let doc = current as? WinUIScrollDocument,
+               let scroll = doc.scrollView,
+               (scroll.held || scroll.wantsFrames) {
+                return true
+            }
+            cursor = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
+        }
+        return false
+    }
+
+    static func flushDeferredScrollTextLayouts(force: Bool = false) {
+        guard !deferredScrollTextLayouts.isEmpty || (force && !pendingTextLayouts.isEmpty) else { return }
+        if !deferredScrollTextLayouts.isEmpty {
+            pendingTextLayouts.append(contentsOf: deferredScrollTextLayouts)
+            deferredScrollTextLayouts.removeAll(keepingCapacity: true)
+        }
+        flushTextLayouts(force: force)
+    }
 
     /// Reads all pending dirty text layouts in one straight pass and publishes
     /// them in a single transaction so preference readers rebuild once per batch.
-    private static func flushTextLayouts() {
+    private static func flushTextLayouts(force: Bool = false) {
         let labels = Self.pendingTextLayouts
         Self.pendingTextLayouts.removeAll(keepingCapacity: true)
         let hadDeferredFrame = Self.deferredFrameCommit
@@ -235,8 +257,15 @@ class WinUITextView: WinUIView {
         reports.reserveCapacity(labels.count)
         for held in labels {
             guard let label = held.view else { continue }
+            guard !label.isDetached, label.isAttached, label.onTextLayout != nil else {
+                label.textLayoutPending = false
+                continue
+            }
+            if !force && label.isInsideMovingScroller {
+                Self.deferredScrollTextLayouts.append(held)
+                continue
+            }
             label.textLayoutPending = false
-            guard !label.isDetached, label.isAttached, label.onTextLayout != nil else { continue }
             if let report = label.readTextLayout() {
                 reports.append((label, label.textLayoutRevision, report))
             }
@@ -269,12 +298,34 @@ class WinUITextView: WinUIView {
     }
 
     private static var pendingTextLayouts: [PendingTextLayout] = []
+    private static var deferredScrollTextLayouts: [PendingTextLayout] = []
     static var textWorkObserver: ((String, Double) -> Void)?
 
     private var cachedPlainText: String?
 
     func invalidateCachedPlainText() {
         cachedPlainText = nil
+    }
+
+    func fillZeroComSelectionRectangles(
+        text: String, innerWidth: Double, innerHeight: Double, count: Int, into rectangles: inout [Double]
+    ) -> Int32 {
+        let family = look.winUIFontFamily ?? ""
+        let fontSize = look.size ?? Self.platformFontSize
+        let weight = Int32(look.weight ?? (look.attributes.contains(.bold) ? 700 : 400))
+        let italic = look.attributes.contains(.italic)
+        let lineLimit: Int32 = writtenLines.wraps ? writtenLines.maxLines : 1
+        let resolvedLineHeight = look.lineHeight.map { fontSize * Self.lineHeightOfFont * $0 } ?? 0
+        return text.withCString { utf8 in
+            family.withCString { fam in
+                swiftomniui_winui_dwrite_selection_geometry(
+                    utf8, fam, fontSize, weight, italic,
+                    writtenHorizontalAlignment.rawValue, lineLimit,
+                    look.lineSpacing, resolvedLineHeight,
+                    innerWidth, innerHeight,
+                    &rectangles, Int32(count))
+            }
+        }
     }
 
     private func readTextLayout() -> TextLayoutReport? {
@@ -294,22 +345,8 @@ class WinUITextView: WinUIView {
             let pad = writtenPaddingInsets
             let innerW = currentSize.width > 0 ? max(0, currentSize.width - pad.left - pad.right) : .infinity
             let innerH = currentSize.height > 0 ? max(0, currentSize.height - pad.top - pad.bottom) : .infinity
-            let family = look.winUIFontFamily ?? ""
-            let fontSize = look.size ?? Self.platformFontSize
-            let weight = Int32(look.weight ?? (look.attributes.contains(.bold) ? 700 : 400))
-            let italic = look.attributes.contains(.italic)
-            let lineLimit: Int32 = writtenLines.wraps ? writtenLines.maxLines : 1
-            let resolvedLineHeight = look.lineHeight.map { fontSize * Self.lineHeightOfFont * $0 } ?? 0
-            let filled = text.withCString { utf8 in
-                family.withCString { fam in
-                    swiftomniui_winui_dwrite_selection_geometry(
-                        utf8, fam, fontSize, weight, italic,
-                        writtenHorizontalAlignment.rawValue, lineLimit,
-                        look.lineSpacing, resolvedLineHeight,
-                        innerW, innerH,
-                        &rectangles, Int32(count))
-                }
-            }
+            let filled = fillZeroComSelectionRectangles(
+                text: text, innerWidth: innerW, innerHeight: innerH, count: count, into: &rectangles)
             guard filled == count,
                   stride(from: 3, to: rectangles.count, by: 4).contains(where: { rectangles[$0] > 0 }) else {
                 return nil

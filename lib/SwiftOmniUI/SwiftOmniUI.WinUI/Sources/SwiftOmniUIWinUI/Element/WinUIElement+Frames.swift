@@ -12,11 +12,28 @@ extension WinUIElement: FrameReporter {
         view != nil && element.readsOwnFrame
     }
 
+    /// Passive document-space reporters (`.anchorPreference` and `Text` origin reports inside a
+    /// `WinUIScrollDocument`, whose 14-number `FrameReport` already carries document coordinates)
+    /// do not change document coordinates during pure scrolling (`layoutGeneration` unchanged).
+    var reportsOnScroll: Bool {
+        guard let host, lastReportedLayoutGen == host.runtime.frames.layoutGeneration else { return true }
+        guard !element.isGeometryReader,
+              element.driven[.frame] == nil,
+              element.events[.frameChanged] == nil,
+              element.events[.namedFramesChanged] == nil,
+              element.events[.safeAreaInsetsChanged] == nil,
+              element.events[.scrollGeometryChanged] == nil else {
+            return true
+        }
+        return !element.hasReportedDocumentFrame
+    }
+
     /// Says where the element stands, where that changed (`MountedElement.reportFrame`).
     func reportFrame() {
         guard let host, let view else { return }
         let layoutGeneration = host.runtime.frames.layoutGeneration
         guard view.isAttached(forLayoutGeneration: layoutGeneration) else { return }
+        lastReportedLayoutGen = layoutGeneration
         var frame = view.laidOutFrame(forLayoutGeneration: layoutGeneration)
         // Retained navigation pages have no current layout. Their temporary
         // empty attachment must not replace a reader's last real proposal.
