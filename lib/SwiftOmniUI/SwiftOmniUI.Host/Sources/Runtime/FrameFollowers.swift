@@ -14,8 +14,15 @@
 
 /// An element whose frame the tree reads.
 @_spi(Host) @MainActor public protocol FrameReporter: AnyObject {
+    /// Whether scrolling alone (with no layout generation change) can change what this reporter feeds.
+    var reportsOnScroll: Bool { get }
+
     /// Says where it stands, where that changed.
     func reportFrame()
+}
+
+extension FrameReporter {
+    public var reportsOnScroll: Bool { true }
 }
 
 /// What the display's frames serve besides the core's cycle: every scroller moving or with something to say, and
@@ -69,6 +76,7 @@
 
     /// A layout moved: report it when the host finishes layout, or on the next display frame.
     public private(set) var layoutGeneration: UInt64 = 0
+    private var lastReportedLayoutGeneration: UInt64 = .max
 
     public func laidOut() {
         layoutGeneration &+= 1
@@ -94,6 +102,8 @@
     private func reportFrames() {
         guard moved else { return }
         moved = false
+        let scrollOnly = (lastReportedLayoutGeneration == layoutGeneration)
+        lastReportedLayoutGeneration = layoutGeneration
         reportGeneration &+= 1
         if reportersDirty {
             sortedReporterOrders = reporters.keys.sorted()
@@ -106,6 +116,7 @@
                 stale = true
                 continue
             }
+            if scrollOnly && !reporter.reportsOnScroll { continue }
             reporter.reportFrame()
         }
         if stale { sortedReporterOrders.removeAll { reporters[$0] == nil } }

@@ -43,6 +43,11 @@ extension MountedElement {
         return insets
     }
 
+    /// Whether the last reported frame carried scroll-document coordinates (14 numbers).
+    public var hasReportedDocumentFrame: Bool {
+        reportedFrame.count >= 14
+    }
+
     /// Whether this element receives its position, including internal layout
     /// and text reports. Only external frame feeds set `framesRead`.
     public var readsOwnFrame: Bool {
