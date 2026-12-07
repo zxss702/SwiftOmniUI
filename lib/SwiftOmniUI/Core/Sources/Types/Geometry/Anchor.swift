@@ -103,7 +103,21 @@ final class AnchorBox: @unchecked Sendable {
         if let source = storage.document, let target = report.document, source.identity == target.identity {
             return read(source.frame, target.frame)
         }
-        return read(storage.frame ?? Rect(0, 0, 0, 0), report.global)
+        guard let frame = storage.frame else {
+            return read(Rect(0, 0, 0, 0), Rect(0, 0, 0, 0))
+        }
+        return read(frame, report.global)
+    }
+
+    func resolve<Value>(against proxy: GeometryProxy, read: (Rect, Rect) -> Value) -> Value {
+        if let source = storage.document, let target = proxy.document, source.identity == target.identity {
+            return read(source.frame, target.frame)
+        }
+        guard storage.frame != nil else {
+            _ = proxy.document
+            return read(Rect(0, 0, 0, 0), Rect(0, 0, 0, 0))
+        }
+        return resolve(against: proxy.report, read: read)
     }
 
     /// Rebuilding a value does not recreate its mounted element. Both old
@@ -115,6 +129,6 @@ extension GeometryProxy {
     /// The anchored view's frame in this proxy's coordinate space, or zero
     /// where the host has reported none yet.
     public subscript<Value>(anchor: Anchor<Value>) -> Value {
-        anchor.box.resolve(against: report, read: anchor.read)
+        anchor.box.resolve(against: self, read: anchor.read)
     }
 }

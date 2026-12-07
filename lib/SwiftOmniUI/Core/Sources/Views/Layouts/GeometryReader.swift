@@ -143,6 +143,7 @@ public struct GeometryProxy: Sendable {
         case constant(FrameReport)
         case state(
             size: State<Size?>,
+            document: State<FrameReport.Document?>,
             report: State<FrameReport>,
             named: State<[NamedSpaceFrame]>,
             insets: State<EdgeInsets?>
@@ -157,11 +158,23 @@ public struct GeometryProxy: Sendable {
 
     init(
         size: State<Size?>,
+        document: State<FrameReport.Document?>,
         report: State<FrameReport>,
         named: State<[NamedSpaceFrame]>,
         insets: State<EdgeInsets?>
     ) {
-        self.source = .state(size: size, report: report, named: named, insets: insets)
+        self.source = .state(size: size, document: document, report: report, named: named, insets: insets)
+    }
+
+    /// Optional scroll-document placement so anchor resolution inside the same
+    /// scroller never subscribes the reader to moving window-global coordinates.
+    var document: FrameReport.Document? {
+        switch source {
+        case .constant(let report):
+            return report.document
+        case .state(_, let document, _, _, _):
+            return document.wrappedValue
+        }
     }
 
     /// The full report this proxy resolves anchors against.
@@ -169,7 +182,7 @@ public struct GeometryProxy: Sendable {
         switch source {
         case .constant(let report):
             return report
-        case .state(_, let report, let named, let insets):
+        case .state(_, _, let report, let named, let insets):
             var resolved = report.wrappedValue
             resolved.named = named.wrappedValue
             resolved.reportedInsets = insets.wrappedValue
@@ -182,7 +195,7 @@ public struct GeometryProxy: Sendable {
         switch source {
         case .constant(let report):
             return Size(report.frame.width, report.frame.height)
-        case .state(let size, _, _, _):
+        case .state(let size, _, _, _, _):
             return size.wrappedValue ?? Size(0, 0)
         }
     }
@@ -194,7 +207,7 @@ public struct GeometryProxy: Sendable {
         switch source {
         case .constant(let report):
             return report.safeAreaInsets
-        case .state(_, let report, _, let insets):
+        case .state(_, _, let report, _, let insets):
             return insets.wrappedValue ?? report.wrappedValue.safeAreaInsets
         }
     }
@@ -208,7 +221,7 @@ public struct GeometryProxy: Sendable {
         switch source {
         case .constant(let report):
             return report.frame(in: space)
-        case .state(let size, let report, let named, _):
+        case .state(let size, _, let report, let named, _):
             switch space {
             case .local:
                 let current = size.wrappedValue ?? Size(0, 0)
@@ -247,6 +260,7 @@ public struct GeometryReader: View, DistributableView {
     @State private var size: Size? = nil
     /// Mount once. Subsequent resizes invalidate only content that reads the proxy.
     @State private var hasAllocation = false
+    @State private var document: FrameReport.Document? = nil
     @State private var report: FrameReport = .zero
 
     /// The named spaces the last report travelled with.
@@ -271,7 +285,7 @@ public struct GeometryReader: View, DistributableView {
 
     private var content: any View {
         let hasSize = hasAllocation
-        let proxy = GeometryProxy(size: _size, report: _report, named: _named, insets: _insets)
+        let proxy = GeometryProxy(size: _size, document: _document, report: _report, named: _named, insets: _insets)
         var container = Grid {
             if hasSize { build(proxy) }
         }
@@ -279,13 +293,21 @@ public struct GeometryReader: View, DistributableView {
         return container
         .flex(0)
         .hearing(ViewContract.namedFramesChanged) { frames in
-            guard frames != self.named else { return }
+            guard frames != _named.storage.value else { return }
+            if !_named.storage.readAtBuild {
+                _named.storage.value = frames
+                return
+            }
             var transaction = Transaction()
             transaction.isGeometryFeedback = true
             withTransaction(transaction) { self.named = frames }
         }
         .hearing(ViewContract.safeAreaInsetsChanged) { insets in
-            guard insets != self.insets else { return }
+            guard insets != _insets.storage.value else { return }
+            if !_insets.storage.readAtBuild {
+                _insets.storage.value = insets
+                return
+            }
             var transaction = Transaction()
             transaction.isGeometryFeedback = true
             withTransaction(transaction) { self.insets = insets }
@@ -293,15 +315,22 @@ public struct GeometryReader: View, DistributableView {
         .hearing(ViewContract.layoutFrameChanged) { numbers in
             guard let report = FrameReport(numbers) else { return }
             let nextSize = Size(report.frame.width, report.frame.height)
-            let sizeChanged = self.size != nextSize
-            let reportChanged = self.report != report
-            guard sizeChanged || reportChanged else { return }
+            let sizeChanged = _size.storage.value != nextSize
+            let documentChanged = _document.storage.value != report.document
+            let reportChanged = _report.storage.value != report
+            let allocated = _hasAllocation.storage.value
+            guard sizeChanged || documentChanged || reportChanged || !allocated else { return }
+            if !sizeChanged && !documentChanged && allocated && !_report.storage.readAtBuild {
+                _report.storage.value = report
+                return
+            }
             var transaction = Transaction()
             transaction.isGeometryFeedback = true
             withTransaction(transaction) {
                 if sizeChanged { self.size = nextSize }
+                if documentChanged { self.document = report.document }
                 if reportChanged { self.report = report }
-                if !self.hasAllocation { self.hasAllocation = true }
+                if !allocated { self.hasAllocation = true }
             }
         }
     }
