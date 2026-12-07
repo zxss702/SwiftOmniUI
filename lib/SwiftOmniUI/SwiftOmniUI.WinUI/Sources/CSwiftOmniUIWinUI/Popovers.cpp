@@ -23,6 +23,7 @@ namespace {
     struct PopoverProxy {
         winrt::weak_ref<controls::Panel> host;
         winrt::weak_ref<controls::Border> element;
+        winrt::Windows::Foundation::Rect rect{};
     };
     std::unordered_map<SwiftOmniUIObjectRef, PopoverProxy> proxies;
 
@@ -69,18 +70,35 @@ namespace {
         float h = std::max(1.0f, height);
         proxy.Width(w);
         proxy.Height(h);
+        winrt::Windows::Foundation::Rect rect{x, y, w, h};
+        proxies[handle] = PopoverProxy{winrt::make_weak(host), winrt::make_weak(proxy), rect};
         host.Children().Append(proxy);
+        host.UpdateLayout();
         proxy.Measure(winrt::Windows::Foundation::Size{w, h});
-        proxy.Arrange(winrt::Windows::Foundation::Rect{x, y, w, h});
-        proxies[handle] = PopoverProxy{winrt::make_weak(host), winrt::make_weak(proxy)};
+        proxy.Arrange(rect);
         open(flyout, proxy, edge);
+    }
+}
+
+namespace swiftomniui {
+    void arrangePopoverProxies(controls::Panel const &owner) {
+        if (proxies.empty()) return;
+        for (auto const &entry : proxies) {
+            auto host = entry.second.host.get();
+            if (!host || host != owner) continue;
+            auto elem = entry.second.element.get();
+            if (!elem) continue;
+            auto const &r = entry.second.rect;
+            elem.Measure(winrt::Windows::Foundation::Size{r.Width, r.Height});
+            elem.Arrange(r);
+        }
     }
 }
 
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_popover_make(int64_t view, SwiftOmniUIObjectRef content) {
     try {
         controls::Flyout flyout;
-        flyout.ShouldConstrainToRootBounds(true);
+        flyout.ShouldConstrainToRootBounds(false);
         // The card sizes to its content without extra platform padding or its own scroller.
         // The flyout can extend beyond the window bounds.
         xaml::Style style{winrt::xaml_typename<controls::FlyoutPresenter>()};

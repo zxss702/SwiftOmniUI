@@ -489,7 +489,10 @@ namespace {
         }
         if (auto panel = object.try_as<controls::Panel>(); panel && what.rfind("box.", 0) == 0) {
             auto children = panel.Children();
-            auto box = children.Size() > 0 ? children.GetAt(0).try_as<shapes::Shape>() : shapes::Shape{nullptr};
+            shapes::Shape box{nullptr};
+            for (uint32_t i = 0; i < std::min<uint32_t>(2, children.Size()) && !box; ++i) {
+                box = children.GetAt(i).try_as<shapes::Shape>();
+            }
             if (!box) return std::string();
             return painted(box, what.substr(4));
         }

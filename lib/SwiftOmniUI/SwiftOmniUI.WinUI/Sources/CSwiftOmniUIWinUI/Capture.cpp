@@ -5,13 +5,16 @@
 // where the test asks, the thread's messages run while WinUI renders it.
 
 #include "Relay.h"
+#include "DisplayLayer.h"
 
 #include <chrono>
 #include <cmath>
+#include <unordered_map>
 
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Microsoft.UI.Windowing.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 
 using namespace swiftomniui;
 using winrt::Windows::Foundation::AsyncStatus;
@@ -91,34 +94,74 @@ extern "C" bool swiftomniui_winui_presented_pixels(
 
 extern "C" bool swiftomniui_winui_pixels(SwiftOmniUIObjectRef handle, double const *points, int32_t count, uint32_t *argb) {
     try {
+        if (count < 0 || (count > 0 && (!points || !argb))) return false;
         auto element = as<xaml::FrameworkElement>(handle);
-        WholeBounds whole(element);
-        xaml::Media::Imaging::RenderTargetBitmap bitmap;
-        auto rendering = bitmap.RenderAsync(element);
-        if (!wait(rendering)) return false;
-        auto reading = bitmap.GetPixelsAsync();
-        if (!wait(reading)) return false;
+        flushPanelDisplayLayer(element);
 
-        auto buffer = reading.GetResults();
-        auto const *bytes = buffer.data();
-        auto width = bitmap.PixelWidth(), height = bitmap.PixelHeight();
-        // A large element's bitmap is rendered smaller than the screen shows it: a point is read by the bitmap's own
-        // scale.
-        auto rasterized = element.XamlRoot().RasterizationScale();
-        auto across = element.ActualWidth() > 0 ? width / element.ActualWidth() : rasterized;
-        auto down = element.ActualHeight() > 0 ? height / element.ActualHeight() : rasterized;
-        for (int32_t index = 0; index < count; ++index) {
-            auto x = static_cast<int32_t>(points[2 * index] * across);
-            auto y = static_cast<int32_t>(points[2 * index + 1] * down);
-            if (x < 0 || y < 0 || x >= width || y >= height) {
-                argb[index] = 0;
-                continue;
+        auto renderAndSample = [&](xaml::FrameworkElement const &target, double originX, double originY,
+                                   std::vector<int32_t> const &indices) -> bool {
+            WholeBounds whole(target);
+            xaml::Media::Imaging::RenderTargetBitmap bitmap;
+            auto rendering = bitmap.RenderAsync(target);
+            if (!wait(rendering)) return false;
+            auto reading = bitmap.GetPixelsAsync();
+            if (!wait(reading)) return false;
+
+            auto buffer = reading.GetResults();
+            auto const *bytes = buffer.data();
+            auto width = bitmap.PixelWidth(), height = bitmap.PixelHeight();
+            auto rasterized = target.XamlRoot().RasterizationScale();
+            auto across = target.ActualWidth() > 0 ? width / target.ActualWidth() : rasterized;
+            auto down = target.ActualHeight() > 0 ? height / target.ActualHeight() : rasterized;
+            for (int32_t index : indices) {
+                auto x = static_cast<int32_t>((points[2 * index] - originX) * across);
+                auto y = static_cast<int32_t>((points[2 * index + 1] - originY) * down);
+                if (x < 0 || y < 0 || x >= width || y >= height) {
+                    argb[index] = 0;
+                    continue;
+                }
+                auto const *pixel = bytes + 4 * (static_cast<size_t>(y) * width + x);
+                argb[index] = static_cast<uint32_t>(pixel[3]) << 24 | static_cast<uint32_t>(pixel[2]) << 16
+                    | static_cast<uint32_t>(pixel[1]) << 8 | pixel[0];
             }
-            auto const *pixel = bytes + 4 * (static_cast<size_t>(y) * width + x);
-            argb[index] = static_cast<uint32_t>(pixel[3]) << 24 | static_cast<uint32_t>(pixel[2]) << 16
-                | static_cast<uint32_t>(pixel[1]) << 8 | pixel[0];
+            return true;
+        };
+
+        if (element.ActualWidth() > 2048.0 || element.ActualHeight() > 2048.0) {
+            struct TileBatch {
+                xaml::FrameworkElement tile{nullptr};
+                double originX = 0.0;
+                double originY = 0.0;
+                std::vector<int32_t> indices;
+            };
+            std::unordered_map<void *, TileBatch> batches;
+            std::vector<int32_t> fallback;
+            for (int32_t i = 0; i < count; ++i) {
+                double ox = 0.0, oy = 0.0;
+                if (auto tile = panelTileElementAt(element, points[2 * i], points[2 * i + 1], ox, oy)) {
+                    auto &b = batches[winrt::get_abi(tile)];
+                    if (!b.tile) {
+                        b.tile = tile;
+                        b.originX = ox;
+                        b.originY = oy;
+                    }
+                    b.indices.push_back(i);
+                } else {
+                    fallback.push_back(i);
+                }
+            }
+            for (auto const &[_, b] : batches) {
+                if (!renderAndSample(b.tile, b.originX, b.originY, b.indices)) return false;
+            }
+            if (!fallback.empty()) {
+                if (!renderAndSample(element, 0.0, 0.0, fallback)) return false;
+            }
+            return true;
         }
-        return true;
+
+        std::vector<int32_t> all(static_cast<size_t>(count));
+        for (int32_t i = 0; i < count; ++i) all[static_cast<size_t>(i)] = i;
+        return renderAndSample(element, 0.0, 0.0, all);
     } catch (...) {
         report("reading pixels");
         return false;

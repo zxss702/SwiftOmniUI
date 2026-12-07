@@ -23,9 +23,11 @@
 #include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 #include <winrt/Microsoft.UI.Xaml.Navigation.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
 
 using namespace swiftomniui;
+namespace swiftomniui { void arrangePopoverProxies(controls::Panel const &owner); }
 using winrt::Windows::Foundation::Size;
 namespace peers = winrt::Microsoft::UI::Xaml::Automation::Peers;
 namespace provider = winrt::Microsoft::UI::Xaml::Automation::Provider;
@@ -273,22 +275,23 @@ namespace {
         }
 
         uint32_t oldStart;
-        if (items.IndexOf(held.front(), oldStart) && oldStart > 0
-            && oldCount - oldStart <= newCount) {
+        if (items.IndexOf(held[prefix], oldStart) && oldStart > prefix
+            && oldCount - oldStart <= newCount - prefix) {
             auto overlap = oldCount - oldStart;
             bool equal = true;
             for (uint32_t index = 0; index < overlap; ++index) {
-                if (items.GetAt(oldStart + index) != held[index]) { equal = false; break; }
+                if (items.GetAt(oldStart + index) != held[prefix + index]) { equal = false; break; }
             }
             if (equal) {
                 // A transition can move a retained input to the other edge.
                 // Let the general reorder keep its native subtree attached.
-                if (auto focused = focusedChildIndex(owner); focused && *focused < oldStart) return EdgeSyncResult::Fallback;
-                for (uint32_t index = 0; index < oldStart; ++index) {
-                    clearChildPanelOwner(items.GetAt(0), owner);
-                    items.RemoveAt(0);
+                if (auto focused = focusedChildIndex(owner); focused && *focused >= prefix && *focused < oldStart)
+                    return EdgeSyncResult::Fallback;
+                for (uint32_t index = prefix; index < oldStart; ++index) {
+                    clearChildPanelOwner(items.GetAt(prefix), owner);
+                    items.RemoveAt(prefix);
                 }
-                for (uint32_t index = overlap; index < newCount; ++index) {
+                for (uint32_t index = prefix + overlap; index < newCount; ++index) {
                     detachFromForeignPanel(owner, held[index]);
                     items.Append(held[index]);
                     recordChildPanelOwner(owner, held[index]);
@@ -297,26 +300,27 @@ namespace {
             }
         }
 
-        auto firstOld = items.GetAt(0);
-        auto newStart = std::find(held.begin(), held.end(), firstOld);
+        auto firstOld = items.GetAt(prefix);
+        auto newStart = std::find(held.begin() + prefix, held.end(), firstOld);
         if (newStart != held.end()) {
-            auto offset = static_cast<uint32_t>(newStart - held.begin());
-            if (offset > 0 && newCount - offset <= oldCount) {
-                auto overlap = newCount - offset;
+            auto offset = static_cast<uint32_t>(newStart - (held.begin() + prefix));
+            if (offset > 0 && newCount - prefix - offset <= oldCount - prefix) {
+                auto overlap = newCount - prefix - offset;
                 bool equal = true;
                 for (uint32_t index = 0; index < overlap; ++index) {
-                    if (items.GetAt(index) != held[offset + index]) { equal = false; break; }
+                    if (items.GetAt(prefix + index) != held[prefix + offset + index]) { equal = false; break; }
                 }
                 if (equal) {
-                    if (auto focused = focusedChildIndex(owner); focused && *focused >= overlap) return EdgeSyncResult::Fallback;
-                    while (items.Size() > overlap) {
+                    if (auto focused = focusedChildIndex(owner); focused && *focused >= prefix + overlap)
+                        return EdgeSyncResult::Fallback;
+                    while (items.Size() > prefix + overlap) {
                         clearChildPanelOwner(items.GetAt(items.Size() - 1), owner);
                         items.RemoveAtEnd();
                     }
                     for (uint32_t index = offset; index > 0; --index) {
-                        detachFromForeignPanel(owner, held[index - 1]);
-                        items.InsertAt(0, held[index - 1]);
-                        recordChildPanelOwner(owner, held[index - 1]);
+                        detachFromForeignPanel(owner, held[prefix + index - 1]);
+                        items.InsertAt(prefix, held[prefix + index - 1]);
+                        recordChildPanelOwner(owner, held[prefix + index - 1]);
                     }
                     return EdgeSyncResult::Synced;
                 }
@@ -389,6 +393,7 @@ namespace {
     /// measures and arranges the original children in the parent's coordinates.
     struct MaskSourcePanel : controls::PanelT<MaskSourcePanel> {
         explicit MaskSourcePanel(bool mask) : mask(mask) {
+            Tag(winrt::box_value(L"maskSource"));
             HorizontalAlignment(xaml::HorizontalAlignment::Stretch);
             VerticalAlignment(xaml::VerticalAlignment::Stretch);
             if (mask) {
@@ -557,6 +562,10 @@ namespace {
                     displayLayer->arrange(held, final.Width, final.Height);
                 }
             }
+            {
+                IInspectable self = *this;
+                arrangePopoverProxies(self.as<controls::Panel>());
+            }
             if (navigationViewport) {
                 auto bounds = Rect(0, -navigationTop, final.Width, final.Height + navigationTop + navigationBottom);
                 auto clip = Rect(0, 0, bounds.Width, bounds.Height);
@@ -610,6 +619,65 @@ namespace {
     winrt::Windows::Foundation::Collections::IVector<peers::AutomationPeer> SwiftOmniUIPanelPeer::GetChildrenCore() {
         if (panel(Owner())->childrenHidden) return winrt::single_threaded_vector<peers::AutomationPeer>();
         return Base::GetChildrenCore();
+    }
+}
+
+void swiftomniui::flushPanelDisplayLayer(xaml::FrameworkElement const &element) {
+    try {
+        auto overrides = element.try_as<xaml::IFrameworkElementOverrides>();
+        auto held = element.try_as<controls::Panel>();
+        if (!overrides || !held) return;
+        // Verify this Panel is actually a SwiftOmniUIPanel by checking our child/panel cast safely.
+        // Only SwiftOmniUIPanel, HostedViewport, and MaskSourcePanel implement IFrameworkElementOverrides in this module.
+        if (auto tag = element.Tag().try_as<winrt::hstring>();
+            tag && (*tag == L"acrylicViewport" || *tag == L"maskSource")) return;
+        auto *owner = winrt::get_self<SwiftOmniUIPanel>(overrides);
+        if (owner && owner->displayLayer && !owner->inArrange) {
+            owner->displayLayer->flushPendingPaint(held);
+        }
+    } catch (...) {}
+}
+
+xaml::FrameworkElement swiftomniui::panelTileElementAt(
+    xaml::FrameworkElement const &element, double x, double y, double &outOriginX, double &outOriginY
+) {
+    try {
+        auto overrides = element.try_as<xaml::IFrameworkElementOverrides>();
+        auto held = element.try_as<controls::Panel>();
+        if (!overrides || !held) return nullptr;
+        if (auto tag = element.Tag().try_as<winrt::hstring>();
+            tag && (*tag == L"acrylicViewport" || *tag == L"maskSource")) return nullptr;
+        auto *owner = winrt::get_self<SwiftOmniUIPanel>(overrides);
+        if (!owner || !owner->displayLayer) return nullptr;
+        if (!owner->inArrange) {
+            owner->displayLayer->flushPendingPaint(held);
+        }
+        auto tileElem = owner->displayLayer->tileElement();
+        if (!tileElem) return nullptr;
+        // If a native sibling covers (x, y), let the panel itself render so the native child appears on top.
+        auto children = held.Children();
+        for (uint32_t i = 0; i < children.Size(); ++i) {
+            auto child = children.GetAt(i);
+            if (child == tileElem || child.Visibility() != xaml::Visibility::Visible) continue;
+            if (auto fe = child.try_as<xaml::FrameworkElement>()) {
+                if (auto shape = fe.try_as<xaml::Shapes::Shape>(); shape && !shape.Fill() && !shape.Stroke()) {
+                    continue; // transparent anchorStandIn
+                }
+                auto off = child.ActualOffset();
+                auto sz = child.ActualSize();
+                if (x >= off.x && x < off.x + sz.x && y >= off.y && y < off.y + sz.y) {
+                    return nullptr;
+                }
+            }
+        }
+        float ox = 0.0f, oy = 0.0f;
+        auto border = owner->displayLayer->tileElementAt(static_cast<float>(x), static_cast<float>(y), ox, oy);
+        if (!border) return nullptr;
+        outOriginX = ox;
+        outOriginY = oy;
+        return border;
+    } catch (...) {
+        return nullptr;
     }
 }
 
@@ -945,6 +1013,17 @@ extern "C" void swiftomniui_winui_panel_hide_children(SwiftOmniUIObjectRef handl
     }
 }
 
+extern "C" void swiftomniui_winui_panel_enable_viewport_tiles(SwiftOmniUIObjectRef handle) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
+        owner->displayLayer->enableViewportTiling(held);
+    } catch (...) {
+        report("enabling viewport GPU tiles on a panel");
+    }
+}
+
 extern "C" void swiftomniui_winui_panel_set_display_list(
     SwiftOmniUIObjectRef handle,
     int32_t const *ints, int32_t intCount,
@@ -956,8 +1035,8 @@ extern "C" void swiftomniui_winui_panel_set_display_list(
         auto owner = panel(held);
         if (intCount <= 0) {
             if (owner->displayLayer) {
-                if (owner->inArrange) {
-                    owner->displayLayer->setCommands({}, held, true);
+                if (owner->inArrange || owner->displayLayer->hasPersistentTileContainer()) {
+                    owner->displayLayer->setCommands({}, held, owner->inArrange);
                 } else {
                     owner->displayLayer->clear(held);
                     owner->displayLayer.reset();
@@ -994,8 +1073,8 @@ extern "C" void swiftomniui_winui_panel_set_viewport_display_list(
         auto owner = panel(held);
         if (intCount <= 0 || tileWidth <= 0 || tileHeight <= 0) {
             if (owner->displayLayer) {
-                if (owner->inArrange) {
-                    owner->displayLayer->setCommands({}, held, true);
+                if (owner->inArrange || owner->displayLayer->hasPersistentTileContainer()) {
+                    owner->displayLayer->setViewportCommands({}, 0.0f, 0.0f, 0.0f, 0.0f, held, owner->inArrange);
                 } else {
                     owner->displayLayer->clear(held);
                     owner->displayLayer.reset();
@@ -1024,13 +1103,36 @@ extern "C" void swiftomniui_winui_panel_set_viewport_display_list(
     }
 }
 
+extern "C" void swiftomniui_winui_panel_update_viewport_display_window(
+    SwiftOmniUIObjectRef handle,
+    double originX, double originY, double tileWidth, double tileHeight
+) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (!owner->displayLayer) return;
+        owner->displayLayer->updateViewportWindow(
+            static_cast<float>(originX), static_cast<float>(originY),
+            static_cast<float>(tileWidth), static_cast<float>(tileHeight),
+            held, owner->inArrange);
+    } catch (...) {
+        report("updating a panel's viewport GPU display window");
+    }
+}
+
 extern "C" void swiftomniui_winui_panel_clear_display_list(SwiftOmniUIObjectRef handle) {
     try {
         auto held = as<controls::Panel>(handle);
         auto owner = panel(held);
         if (owner->displayLayer) {
             if (owner->inArrange) {
-                owner->displayLayer->setCommands({}, held, true);
+                if (owner->displayLayer->hasPersistentTileContainer()) {
+                    owner->displayLayer->setViewportCommands({}, 0.0f, 0.0f, 0.0f, 0.0f, held, true);
+                } else {
+                    owner->displayLayer->setCommands({}, held, true);
+                }
+            } else if (owner->displayLayer->hasPersistentTileContainer()) {
+                owner->displayLayer->clear(held);
             } else {
                 owner->displayLayer->clear(held);
                 owner->displayLayer.reset();
