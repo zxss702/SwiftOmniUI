@@ -552,4 +552,61 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             XCTAssertEqual(textHost.readNative("panelHasDisplayBackground"), "1", "Text host must still render text on its DisplayLayer after hover exit")
         }
     }
+
+    func testAgentDialogueInlineImageBaselineAndOversizedTiledDisplayLayerRenderZeroCom() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 960, height: 800)) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(0..<160, id: \.self) { idx in
+                            (Text("段落 \(idx)：").bold()
+                             + Text("内联图标与基线偏移应完全通过 DirectWrite GPU 绘制，不回退 RichTextBlock ")
+                             + Text(Image(systemName: "\u{E943}")).baselineOffset(-2)
+                             + Text(" WinSpeechRecognizer.cpp").foregroundStyle(Color("#2563EB")))
+                                .padding(.vertical, 4)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            for _ in 0..<15 { host.step() }
+
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            let labels = host.views(WinUILabelView.self)
+            XCTAssertGreaterThan(labels.count, 10)
+            for label in labels {
+                XCTAssertTrue(label.isLayoutOnly, "Inline-image + baselineOffset Text must remain isLayoutOnly")
+                XCTAssertFalse(label.hasNativeHandle, "Inline-image + baselineOffset Text must not allocate a native RichTextBlock COM handle")
+            }
+
+            // Scroll well past 2048 DIP (> 4096 physical pixels at 200% DPI) and verify
+            // the fixed-coordinate 512 DIP tiled DisplayLayer paints real ink on the visible row
+            // AND survives a full XAML UpdateLayout() pass inside tileContainer (Canvas).
+            scroll.scroller.move(to: Point(0, 2600))
+            for _ in 0..<12 { host.step() }
+            swiftomniui_winui_update_layout(scroll.handle)
+            let visibleOffset = scroll.scroller.standing.offset.y
+            XCTAssertGreaterThan(visibleOffset, 2400)
+            let targetLabel = try XCTUnwrap(host.views(WinUILabelView.self).first { label in
+                guard let offset = label.layoutOffset(relativeTo: lazy) else { return false }
+                return offset.y >= visibleOffset + 40 && offset.y <= visibleOffset + 400
+            })
+            let frame = targetLabel.laidOutFrame
+            XCTAssertGreaterThan(frame.width, 40)
+            XCTAssertGreaterThan(frame.height, 12)
+            let samplePoints = stride(from: 2.0, to: min(frame.height - 1, 22), by: 2).flatMap { y in
+                stride(from: 2.0, to: min(frame.width - 1, 120), by: 4).map { x in (x, y) }
+            }
+            XCTAssertTrue(targetLabel.pixels(at: samplePoints).contains { ($0 >> 24) != 0 },
+                          "Tiled GPU DisplayLayer must paint non-blank text/glyph ink past 2400 DIP (>4096px at 200% DPI)")
+            // Also sample through the outer ScrollView (rendering tileContainer Canvas -> TileSlot Borders)
+            // after UpdateLayout(), ensuring Canvas::ArrangeOverride never collapses TileSlot borders to 0x0.
+            let scrollSamples = stride(from: 40.0, to: 360.0, by: 6).flatMap { y in
+                stride(from: 24.0, to: 220.0, by: 6).map { x in (x, y) }
+            }
+            XCTAssertTrue(scroll.pixels(at: scrollSamples).contains { ($0 >> 24) != 0 },
+                          "Outer ScrollView must composite non-blank tiled DisplayLayer pixels after UpdateLayout()")
+        }
+    }
 }
