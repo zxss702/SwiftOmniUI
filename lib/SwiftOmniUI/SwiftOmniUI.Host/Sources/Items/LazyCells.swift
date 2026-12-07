@@ -846,10 +846,12 @@
         at origin: Double, in identities: Identities
     ) -> Int? where Identities.Element == String, Identities.Index == Int {
         guard !identities.isEmpty else { return nil }
+        // Absorb sub-pixel DPI snapping when a programmatic scroll lands at an item's exact top.
+        let probe = origin + 0.5
         var lower = 0, upper = identities.count
         while lower < upper {
             let middle = lower + (upper - lower) / 2
-            if offset(of: middle, in: identities) <= origin { lower = middle + 1 }
+            if offset(of: middle, in: identities) <= probe { lower = middle + 1 }
             else { upper = middle }
         }
         return max(0, lower - 1)
