@@ -496,12 +496,12 @@ final class WinUIItemsStack: WinUILayoutView {
             maxY = max(maxY, place.y + place.height)
         }
         guard minX.isFinite, minY.isFinite, maxX > minX, maxY > minY else { return nil }
-        let x = max(bounds.x, minX.rounded(.down))
-        let y = max(bounds.y, minY.rounded(.down))
-        let right = min(bounds.x + bounds.width, maxX.rounded(.up))
-        let bottom = min(bounds.y + bounds.height, maxY.rounded(.up))
-        let w = min(right - x, 3200)
-        let h = min(bottom - y, 3200)
+        let x = across ? max(bounds.x, minX.rounded(.down)) : bounds.x
+        let y = across ? bounds.y : max(bounds.y, minY.rounded(.down))
+        let right = across ? min(bounds.x + bounds.width, maxX.rounded(.up)) : bounds.x + bounds.width
+        let bottom = across ? bounds.y + bounds.height : min(bounds.y + bounds.height, maxY.rounded(.up))
+        let w = min(right - x, 12288)
+        let h = min(bottom - y, 12288)
         guard w > 0, h > 0 else { return nil }
         return Rect(x: x, y: y, width: w, height: h)
     }

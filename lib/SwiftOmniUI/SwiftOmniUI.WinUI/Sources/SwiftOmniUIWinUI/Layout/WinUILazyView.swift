@@ -77,8 +77,59 @@ class WinUILazyView: WinUITravellingLayout {
     override var canHostDisplayList: Bool { true }
     override var usesViewportDisplayList: Bool { true }
 
+    private static let maxTileCoverageSpan = 12288.0
+    private var lastMountedGPUContentBounds: Rect?
+
+    private func clampedTileWindow(within content: Rect, liveViewport: Rect?) -> Rect {
+        var x = content.x
+        var y = content.y
+        var w = content.width
+        var h = content.height
+        if w > Self.maxTileCoverageSpan, let live = liveViewport {
+            let center = live.x + live.width * 0.5
+            let desiredStart = (center - Self.maxTileCoverageSpan * 0.5).rounded(.down)
+            let maxStart = content.x + content.width - Self.maxTileCoverageSpan
+            x = min(max(content.x, desiredStart), maxStart)
+            w = Self.maxTileCoverageSpan
+        } else if w > Self.maxTileCoverageSpan {
+            w = Self.maxTileCoverageSpan
+        }
+        if h > Self.maxTileCoverageSpan, let live = liveViewport {
+            let center = live.y + live.height * 0.5
+            let desiredStart = (center - Self.maxTileCoverageSpan * 0.5).rounded(.down)
+            let maxStart = content.y + content.height - Self.maxTileCoverageSpan
+            y = min(max(content.y, desiredStart), maxStart)
+            h = Self.maxTileCoverageSpan
+        } else if h > Self.maxTileCoverageSpan {
+            h = Self.maxTileCoverageSpan
+        }
+        return Rect(x: x, y: y, width: w, height: h)
+    }
+
+    private func refreshDisplayViewportWindowIfNeeded(for liveViewport: Rect) {
+        guard hasNativeDisplayList,
+              let content = lastMountedGPUContentBounds,
+              let current = lastDisplayViewport,
+              content.width > Self.maxTileCoverageSpan || content.height > Self.maxTileCoverageSpan else { return }
+        let margin = 1536.0
+        let needsShiftY = content.height > Self.maxTileCoverageSpan
+            && ((liveViewport.y - current.y < margin && current.y > content.y)
+                || ((current.y + current.height) - (liveViewport.y + liveViewport.height) < margin
+                    && current.y + current.height < content.y + content.height))
+        let needsShiftX = content.width > Self.maxTileCoverageSpan
+            && ((liveViewport.x - current.x < margin && current.x > content.x)
+                || ((current.x + current.width) - (liveViewport.x + liveViewport.width) < margin
+                    && current.x + current.width < content.x + content.width))
+        if needsShiftX || needsShiftY {
+            updateViewportDisplayWindow(clampedTileWindow(within: content, liveViewport: liveViewport))
+        }
+    }
+
     override func displayListViewport(in bounds: Rect) -> Rect? {
-        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        guard bounds.width > 0, bounds.height > 0 else {
+            lastMountedGPUContentBounds = nil
+            return nil
+        }
         var minX = Double.infinity, minY = Double.infinity
         var maxX = -Double.infinity, maxY = -Double.infinity
         for item in mounted.values {
@@ -88,17 +139,37 @@ class WinUILazyView: WinUITravellingLayout {
             maxX = max(maxX, place.x + place.width)
             maxY = max(maxY, place.y + place.height)
         }
-        guard minX.isFinite, minY.isFinite, maxX > minX, maxY > minY else { return nil }
-        let x = max(bounds.x, minX.rounded(.down))
-        let y = max(bounds.y, minY.rounded(.down))
-        let maxRight = bounds.x + bounds.width
-        let maxBottom = bounds.y + bounds.height
-        let contentW = min(maxRight, maxX.rounded(.up)) - x
-        let contentH = min(maxBottom, maxY.rounded(.up)) - y
-        let w = min(contentW, 3200)
-        let h = min(contentH, 3200)
-        guard w > 0, h > 0 else { return nil }
-        return Rect(x: x, y: y, width: w, height: h)
+        guard minX.isFinite, minY.isFinite, maxX > minX, maxY > minY else {
+            lastMountedGPUContentBounds = nil
+            return nil
+        }
+        let x: Double
+        let right: Double
+        if axis == .vertical {
+            x = bounds.x
+            right = bounds.x + bounds.width
+        } else {
+            x = max(bounds.x, minX.rounded(.down))
+            right = min(bounds.x + bounds.width, maxX.rounded(.up))
+        }
+        let y: Double
+        let bottom: Double
+        if axis == .horizontal {
+            y = bounds.y
+            bottom = bounds.y + bounds.height
+        } else {
+            y = max(bounds.y, minY.rounded(.down))
+            bottom = min(bounds.y + bounds.height, maxY.rounded(.up))
+        }
+        let w = right - x
+        let h = bottom - y
+        guard w > 0, h > 0 else {
+            lastMountedGPUContentBounds = nil
+            return nil
+        }
+        let content = Rect(x: x, y: y, width: w, height: h)
+        lastMountedGPUContentBounds = content
+        return clampedTileWindow(within: content, liveViewport: jumpViewport ?? lastTargetViewport ?? announcedRect ?? effectiveViewport)
     }
     /// The direction the children stack in.
     let axis: StackArithmetic.Axis
@@ -365,6 +436,7 @@ class WinUILazyView: WinUITravellingLayout {
             }
             return reason == "ready"
         }
+        swiftomniui_winui_panel_enable_viewport_tiles(handle)
         swiftomniui_winui_panel_watch_viewport(handle, true)
     }
 
@@ -848,6 +920,13 @@ class WinUILazyView: WinUITravellingLayout {
             }
             // XAML must measure the changed extent before placing the new rows.
             if needsArrangement {
+                if (completingJump || fillingVisible), edge == nil, placedFirstWindow,
+                   !cells.animatesChanges, WinUIView.arranging == 0, WinUIView.measuring == 0 {
+                    let actual = laidOutFrame
+                    if actual.width > 0, actual.height > 0 {
+                        placeWhileMeasuring(makeLayoutPlan(in: Rect(0, 0, actual.width, actual.height)))
+                    }
+                }
                 if WinUIView.arranging == 0, WinUIView.measuring == 0 { invalidateNativeAnchorLayout() }
                 invalidateArrange()
             }
@@ -1472,11 +1551,16 @@ class WinUILazyView: WinUITravellingLayout {
             }
         }
         // Replenish physical travel for optional trailing/extra prefetch.
-        let viewportLength = axis == .vertical ? rect.height : rect.width
-        cells.prefetchStepDistance = max(abs(scrollVelocity) * displayInterval * 3.0, viewportLength)
+        if motionDirection != nil {
+            let viewportLength = axis == .vertical ? rect.height : rect.width
+            cells.prefetchStepDistance = max(abs(scrollVelocity) * displayInterval * 3.0, viewportLength)
+        } else {
+            cells.prefetchStepDistance = 0
+        }
         // A native scroll notification records position only. Coalesce row
         // realization outside the ScrollPresenter's callback/layout stack.
         announcedRect = rect
+        refreshDisplayViewportWindowIfNeeded(for: rect)
         if let target = pendingScrollTarget {
             pendingScrollTarget = nil
             prepareFor(target)
