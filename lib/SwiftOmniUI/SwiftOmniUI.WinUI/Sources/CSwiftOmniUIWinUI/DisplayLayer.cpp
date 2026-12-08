@@ -1938,6 +1938,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     int32_t paintedH = 0;
     float lastWidth = 0.0f;
     float lastHeight = 0.0f;
+    float lastContainerW = -1.0f;
+    float lastContainerH = -1.0f;
     float tileOriginX = 0.0f;
     float tileOriginY = 0.0f;
     float tileWidth = 0.0f;
@@ -1946,6 +1948,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     uint32_t deviceGen = 0;
     bool lastIsDark = false;
     bool dirty = false;
+    bool tilesLayoutDirty = true;
     bool subscribed = false;
     bool viewportTiled = false;
     bool persistentTileContainer = false;
@@ -2102,7 +2105,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             tileContainer.HorizontalAlignment(xaml::HorizontalAlignment::Stretch);
             tileContainer.VerticalAlignment(xaml::VerticalAlignment::Stretch);
             tileSlots.reserve(16);
-            for (int i = 0; i < 12; ++i) {
+            for (int i = 0; i < 16; ++i) {
                 tileSlots.push_back(makeEmptySlot(false));
             }
         }
@@ -2256,6 +2259,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             }
         }
 
+        bool anyFailed = false;
+
         // Pass 2: Recycle evicted/idle slots (preferring matching surface dimensions) or grow pool.
         for (auto &nt : needed) {
             if (nt.assignedSlot >= 0) continue;
@@ -2276,11 +2281,13 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (chosen >= 0) {
                 nt.assignedSlot = chosen;
                 slotUsed[static_cast<size_t>(chosen)] = true;
-            } else {
+            } else if (!insideOwnerArrange) {
                 TileSlot fresh = makeEmptySlot(true);
                 nt.assignedSlot = static_cast<int32_t>(tileSlots.size());
                 tileSlots.push_back(std::move(fresh));
                 slotUsed.push_back(true);
+            } else {
+                anyFailed = true;
             }
         }
 
@@ -2304,9 +2311,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             }
         }
 
-        bool anyFailed = false;
-
         for (auto const &nt : needed) {
+            if (nt.assignedSlot < 0) continue;
             auto &slot = tileSlots[static_cast<size_t>(nt.assignedSlot)];
             const int32_t bucket = 256;
             bool reuseSurface = slot.surface && slot.deviceGen == dev.generation
@@ -2373,6 +2379,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                         slot.border.Background(painted);
                         slot.brush = std::move(painted);
                         slot.surface = std::move(target);
+                        tilesLayoutDirty = true;
                     }
                     slot.pixelW = allocW;
                     slot.pixelH = allocH;
@@ -2393,6 +2400,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (!slot.visible) {
                 slot.border.Opacity(1.0);
                 slot.visible = true;
+                tilesLayoutDirty = true;
             }
             slot.active = true;
             float nextW = static_cast<float>(slot.pixelW) / nextScale;
@@ -2412,8 +2420,11 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 slot.arrangedY = nt.originY;
                 slot.arrangedW = nextW;
                 slot.arrangedH = nextH;
-                slot.border.Measure(winrt::Windows::Foundation::Size{nextW, nextH});
-                slot.border.Arrange(winrt::Windows::Foundation::Rect{nt.originX, nt.originY, nextW, nextH});
+                tilesLayoutDirty = true;
+                if (!insideOwnerArrange) {
+                    slot.border.Measure(winrt::Windows::Foundation::Size{nextW, nextH});
+                    slot.border.Arrange(winrt::Windows::Foundation::Rect{nt.originX, nt.originY, nextW, nextH});
+                }
             }
         }
 
@@ -2637,11 +2648,17 @@ void DisplayLayer::arrange(controls::Panel const &owner, float width, float heig
         impl->lastWidth = width;
         impl->lastHeight = height;
         if (impl->viewportTiled) {
+            if (impl->dirty && impl->tileContainer) {
+                impl->paintTiled(owner, true);
+            }
             if (impl->tileContainer) {
                 float cw = (std::isfinite(width) && width > 0.0f) ? width : 0.0f;
                 float ch = (std::isfinite(height) && height > 0.0f) ? height : 0.0f;
                 impl->tileContainer.Measure(winrt::Windows::Foundation::Size{cw, ch});
                 impl->tileContainer.Arrange(winrt::Windows::Foundation::Rect{0.0f, 0.0f, cw, ch});
+                impl->lastContainerW = cw;
+                impl->lastContainerH = ch;
+                impl->tilesLayoutDirty = false;
             }
             if (impl->dirty) {
                 impl->schedulePaint(owner);
