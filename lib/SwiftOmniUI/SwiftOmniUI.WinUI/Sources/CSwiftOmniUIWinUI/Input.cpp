@@ -44,7 +44,7 @@ namespace {
         bool captured = false;
 
         winrt::event_token tapped, doubleTapped, entered, exited, movedToken, pressed, released, lost, canceled,
-            started, delta, completed, wheel;
+            started, delta, completed, wheel, contextRequested;
     };
 
     std::unordered_map<int64_t, Listening> listening;
@@ -246,6 +246,15 @@ namespace {
                 [view](IInspectable const &sender, input::ManipulationCompletedRoutedEventArgs const &args) {
                 if (listener(view, SwiftOmniUIHearingPinches)) tell(view, SwiftOmniUIHeardPinch, 2, shares(sender, args.Position()), 1);
             }));
+        entry.contextRequested = element.ContextRequested(
+            guarded("handling ContextRequested",
+                [view](IInspectable const &sender, input::ContextRequestedEventArgs const &args) {
+                if (!listener(view, SwiftOmniUIHearingContextMenu)) return;
+                winrt::Windows::Foundation::Point pos{};
+                if (!args.TryGetPosition(sender.as<xaml::UIElement>(), pos)) return;
+                args.Handled(true);
+                tell(view, SwiftOmniUIHeardContextRequested, 0, pos);
+            }));
         ++hung;
     }
 
@@ -263,6 +272,7 @@ namespace {
         element.ManipulationStarted(entry.started);
         element.ManipulationDelta(entry.delta);
         element.ManipulationCompleted(entry.completed);
+        element.ContextRequested(entry.contextRequested);
         --hung;
     }
 

@@ -47,6 +47,7 @@ typedef enum {
     SwiftOmniUIHearingDrags = 4,
     SwiftOmniUIHearingPinches = 8,
     SwiftOmniUIHearingScroll = 16,
+    SwiftOmniUIHearingContextMenu = 32,
 } SwiftOmniUIHearing;
 
 /// What a view heard: a tap, its place in a quick run of taps from 1, 0 for a press assistive technology made; the
@@ -63,6 +64,7 @@ typedef enum {
     SwiftOmniUIHeardPinch,
     SwiftOmniUIHeardPress,
     SwiftOmniUIHeardScroll,
+    SwiftOmniUIHeardContextRequested,
 } SwiftOmniUIHeard;
 
 /// A question for the user: `kind` 0 an alert, 1 a confirmation, 2 a choice of actions, 3 a prompt; its title
@@ -720,6 +722,12 @@ bool swiftomniui_winui_popover_is_open(SwiftOmniUIObjectRef popover);
 void swiftomniui_winui_set_context_menu(SwiftOmniUIObjectRef element, int64_t view, int32_t const *kinds,
                                     char const *const *titles, bool const *enabled, char const *const *identifiers,
                                     uint64_t const *mounts, int32_t count);
+
+/// Opens a transient `MenuFlyout` on `host` at `(x, y)` (in host DIPs) for a zero-COM flattened descendant
+/// numbered `targetView`, routing item clicks and Opened/Closed callbacks to `targetView`.
+void swiftomniui_winui_show_context_menu_at(SwiftOmniUIObjectRef host, int64_t targetView, double x, double y,
+                                        int32_t const *kinds, char const *const *titles, bool const *enabled,
+                                        char const *const *identifiers, uint64_t const *mounts, int32_t count);
 
 /// A menu living in the view: a `Button` whose `Flyout` a press opens, its face a row - the label child before a
 /// chevron the indicator setting shows or hides.

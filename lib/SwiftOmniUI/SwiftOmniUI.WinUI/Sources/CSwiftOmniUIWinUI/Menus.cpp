@@ -271,6 +271,34 @@ extern "C" void swiftomniui_winui_set_context_menu(
     }
 }
 
+extern "C" void swiftomniui_winui_show_context_menu_at(
+    SwiftOmniUIObjectRef hostHandle, int64_t targetView, double x, double y,
+    int32_t const *kinds, char const *const *titles, bool const *enabled,
+    char const *const *identifiers, uint64_t const *mounts, int32_t count
+) {
+    try {
+        if (count <= 0) return;
+        auto host = as<xaml::FrameworkElement>(hostHandle);
+        if (!host.IsLoaded() || !host.XamlRoot()) return;
+        controls::MenuFlyout flyout;
+        flyout.Opened(guarded("handling a flattened context menu's Opened",
+            [targetView](auto const &, auto const &) { callbacks.presented(targetView, true); }));
+        flyout.Closed(guarded("handling a flattened context menu's Closed",
+            [targetView](auto const &, auto const &) { callbacks.presented(targetView, false); }));
+        Writer writer{targetView, nullptr, {flyout.Items()}};
+        for (int32_t index = 0; index < count; ++index) {
+            writer.write(kinds[index], titles[index], enabled[index], identifiers[index], mounts[index]);
+        }
+        writer.finish();
+        controls::Primitives::FlyoutShowOptions options;
+        options.Position(winrt::Windows::Foundation::Point{static_cast<float>(x), static_cast<float>(y)});
+        options.ShowMode(controls::Primitives::FlyoutShowMode::Standard);
+        flyout.ShowAt(host, options);
+    } catch (...) {
+        report("opening a flattened context menu");
+    }
+}
+
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_menu_button_make(int64_t view) {
     try {
         // Give the label a finite share of the button's content width. A
