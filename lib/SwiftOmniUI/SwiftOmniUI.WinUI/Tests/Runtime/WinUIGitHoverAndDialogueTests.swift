@@ -63,31 +63,26 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             let button = try XCTUnwrap(host.views(WinUIPlainButtonView.self).first)
             let zstack = try XCTUnwrap(capsule.placingLayout as? WinUIZStackView)
 
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
             hovered.wrappedValue = true
             host.runtime.pump.turn()
             for _ in 0..<10 { host.step() }
             XCTAssertTrue(capsule.drawsInk)
-            XCTAssertEqual(zstack.readNative("panelHasDisplayBackground"), "1",
-                           "Hovered Capsule should render on its host DisplayLayer")
-            XCTAssertEqual(button.readNative("panelHasBackground"), "1",
-                           "Outer plain button must keep its hit-test background after its DisplayLayer clears")
+            XCTAssertTrue(zstack.isLayoutOnly && !zstack.hasNativeHandle,
+                          "Hovered Capsule container should stay Zero-COM inside LazyVStack even with inner Menu")
+            XCTAssertTrue(button.isLayoutOnly && !button.hasNativeHandle,
+                          "Outer plain button must stay Zero-COM on hover")
+            XCTAssertEqual(lazy.readNative("panelHasBackground"), "1",
+                           "Host panel must hold a hit-test background for flattened interactive rows")
 
             hovered.wrappedValue = false
             host.runtime.pump.turn()
             for _ in 0..<10 { host.step() }
             XCTAssertFalse(capsule.drawsInk)
-            XCTAssertEqual(zstack.readNative("panelHasDisplayBackground"), "0",
-                           "Unhovered Capsule must clear its DisplayLayer background immediately")
-            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
-            if button.isLayoutOnly {
-                XCTAssertTrue(lazy.flattenedHitTargets.contains { $0.view === button },
-                              "Flattened unhovered button must remain hit-testable via its host panel")
-                XCTAssertEqual(lazy.readNative("panelHasBackground"), "1",
-                               "Host panel must hold a hit-test background for flattened interactive rows")
-            } else {
-                XCTAssertEqual(button.readNative("panelHasBackground"), "1",
-                               "Outer plain button must still have its hit-test background after hover exit")
-            }
+            XCTAssertTrue(lazy.flattenedHitTargets.contains { $0.view === button },
+                          "Flattened unhovered button must remain hit-testable via its host panel")
+            XCTAssertEqual(lazy.readNative("panelHasBackground"), "1",
+                           "Host panel must hold a hit-test background for flattened interactive rows")
         }
     }
 
@@ -372,7 +367,7 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             XCTAssertGreaterThan(lazy.mounted.count, 5)
             var unexpectedComViews: [String] = []
             @MainActor func walk(_ view: WinUIView) {
-                if (!view.isLayoutOnly || view.hasNativeHandle), !(view is WinUIPlainButtonView) {
+                if !view.isLayoutOnly || view.hasNativeHandle {
                     unexpectedComViews.append("\(type(of: view)) isLayoutOnly=\(view.isLayoutOnly) hasNative=\(view.hasNativeHandle) type=\(String(describing: view.sourceElement?.type))")
                 }
                 if let layout = view as? WinUILayoutView {
@@ -380,24 +375,35 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                 }
             }
             for item in lazy.mounted.values { walk(item.view) }
-            XCTAssertTrue(unexpectedComViews.isEmpty, "Non-button AgentDialogueView views (Text, Path, GeometryReader, bubbles, closed popovers) must be ZERO COM:\n" + unexpectedComViews.joined(separator: "\n"))
+            XCTAssertTrue(unexpectedComViews.isEmpty, "ALL AgentDialogueView views (including plain Buttons, Text, Path, GeometryReader, bubbles, closed popovers) must be 100% ZERO COM:\n" + unexpectedComViews.joined(separator: "\n"))
+            XCTAssertGreaterThanOrEqual(lazy.flattenedHitTargets.count, 5, "Host LazyVStack must register flattened hit targets for Zero-COM plain buttons")
 
-            // Verify native pooled plain buttons click, hover, and open popovers reliably
-            let buttons = host.views(WinUIPlainButtonView.self).sorted { $0.origin.y < $1.origin.y }
+            // Verify host-routed Zero-COM plain buttons click, hover, and open popovers reliably
+            let buttons = host.views(WinUIPlainButtonView.self).sorted { $0.flattenedOriginInHost.y < $1.flattenedOriginInHost.y }
             let copyButton = try XCTUnwrap(buttons.first)
-            copyButton.heard(.pointer(.pointerEntered, Point(5, 5)))
-            copyButton.heard(.tap(run: 1))
-            copyButton.heard(.pointer(.pointerExited, Point(-10, -10)))
+            let copyCenter = Point(
+                copyButton.flattenedOriginInHost.x + copyButton.laidOutFrame.width * 0.5,
+                copyButton.flattenedOriginInHost.y + copyButton.laidOutFrame.height * 0.5)
+            lazy.heard(.pointer(.pointerEntered, copyCenter))
+            lazy.heard(.pointer(.pointerPressed, copyCenter))
+            lazy.heard(.pointer(.pointerReleased, copyCenter))
+            lazy.heardTap(run: 1, at: copyCenter)
+            lazy.heard(.pointer(.pointerExited, Point(-10, -10)))
             host.runtime.pump.turn()
-            XCTAssertEqual(copyClicks, 1, "Plain Button must fire action reliably")
-            XCTAssertEqual(hoverHistory, [true, false], "Plain Button onHover must deliver enter and exit")
+            XCTAssertEqual(copyClicks, 1, "Zero-COM Plain Button must fire action via host hit dispatch")
+            XCTAssertEqual(hoverHistory, [true, false], "Zero-COM Plain Button onHover must deliver enter and exit via host hit dispatch")
 
             let usageButton = try XCTUnwrap(buttons.dropFirst().first)
-            usageButton.heard(.tap(run: 1))
+            let usageCenter = Point(
+                usageButton.flattenedOriginInHost.x + usageButton.laidOutFrame.width * 0.5,
+                usageButton.flattenedOriginInHost.y + usageButton.laidOutFrame.height * 0.5)
+            lazy.heard(.pointer(.pointerPressed, usageCenter))
+            lazy.heard(.pointer(.pointerReleased, usageCenter))
+            lazy.heardTap(run: 1, at: usageCenter)
             host.runtime.pump.turn()
             host.settle { host.views(WinUIPopoverView.self).contains { $0.showsCard } }
             XCTAssertTrue(host.views(WinUIPopoverView.self).contains { $0.showsCard },
-                          "Clicking Usage Button with .popover must open its Flyout")
+                          "Clicking Zero-COM Usage Button with .popover must open its Flyout")
         }
     }
 
@@ -449,11 +455,20 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             }
             for _ in 0..<10 { host.step() }
 
-            let buttons = host.views(WinUIPlainButtonView.self).sorted { $0.origin.y < $1.origin.y }
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            let buttons = host.views(WinUIPlainButtonView.self).sorted { $0.flattenedOriginInHost.y < $1.flattenedOriginInHost.y }
             XCTAssertGreaterThanOrEqual(buttons.count, 3)
+            for button in buttons {
+                XCTAssertTrue(button.isLayoutOnly && !button.hasNativeHandle, "Plain tool popover buttons in LazyVStack must stay Zero-COM")
+            }
 
             for i in 0..<3 {
-                buttons[i].heard(.tap(run: 1))
+                let center = Point(
+                    buttons[i].flattenedOriginInHost.x + buttons[i].laidOutFrame.width * 0.5,
+                    buttons[i].flattenedOriginInHost.y + buttons[i].laidOutFrame.height * 0.5)
+                lazy.heard(.pointer(.pointerPressed, center))
+                lazy.heard(.pointer(.pointerReleased, center))
+                lazy.heardTap(run: 1, at: center)
                 host.runtime.pump.turn()
                 host.settle { host.views(WinUIPopoverView.self).contains { $0.showsCard } }
                 XCTAssertEqual(toggled.last?.0, i, "Row \(i) button must fire toggle")
@@ -534,7 +549,8 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             XCTAssertEqual(beforeHosts, midHosts, "Hovering a row with conditional .background must not reparent text labels to a different native DisplayLayer host")
             XCTAssertEqual(beforeHosts, afterHosts, "Hovering must keep text labels on the same native DisplayLayer host after layout")
             XCTAssertEqual(beforeLayoutOnly, midLayoutOnly, "Text labels must not flip isLayoutOnly on hover")
-            XCTAssertEqual(textHost.readNative("panelHasDisplayBackground"), "1", "Text host must retain its DisplayLayer background across hover")
+            XCTAssertTrue(textHost is WinUILazyView, "RecentFolder row with .contextMenu inside LazyVStack should flatten directly onto WinUILazyView")
+            XCTAssertTrue(hoverView.isLayoutOnly && !hoverView.hasNativeHandle, "RecentFolder row with .contextMenu inside LazyVStack must stay Zero-COM")
             XCTAssertEqual(paths.count, 1)
             for path in paths {
                 XCTAssertTrue(path.isLayoutOnly, "Hover background RoundedRectangle should stay GPU-flattened")
@@ -549,7 +565,7 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             let afterExitHosts = labels.map { $0.nearestNativeHost.map(ObjectIdentifier.init) }
             XCTAssertEqual(beforeHosts, exitHosts)
             XCTAssertEqual(beforeHosts, afterExitHosts)
-            XCTAssertEqual(textHost.readNative("panelHasDisplayBackground"), "1", "Text host must still render text on its DisplayLayer after hover exit")
+            XCTAssertTrue(hoverView.isLayoutOnly && !hoverView.hasNativeHandle, "RecentFolder row must remain Zero-COM after hover exit")
         }
     }
 
@@ -607,6 +623,186 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             }
             XCTAssertTrue(scroll.pixels(at: scrollSamples).contains { ($0 >> 24) != 0 },
                           "Outer ScrollView must composite non-blank tiled DisplayLayer pixels after UpdateLayout()")
+        }
+    }
+
+    func testContextMenuInsideLazyVStackStaysZeroComAndDispatchesOnRightClick() throws {
+        try onUIThread {
+            var clickedRows: [Int] = []
+            var stagedRows: [Int] = []
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(0..<6, id: \.self) { index in
+                            Button {
+                                clickedRows.append(index)
+                            } label: {
+                                HStack {
+                                    Text("ChangedFile_\(index).swift")
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Stage \(index)") {
+                                    stagedRows.append(index)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.all, 8)
+                }
+            }
+            for _ in 0..<10 { host.step() }
+
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            let buttons = host.views(WinUIPlainButtonView.self)
+            XCTAssertEqual(buttons.count, 6)
+            for button in buttons {
+                XCTAssertTrue(button.isLayoutOnly, "LazyVStack Button with .contextMenu must stay Zero-COM")
+                XCTAssertFalse(button.hasNativeHandle, "LazyVStack Button with .contextMenu must not allocate a native COM handle")
+                XCTAssertTrue(button.hasFlattenedContextMenu, "Zero-COM row with .contextMenu must record flattenedContextMenu")
+            }
+            XCTAssertTrue(lazy.effectiveNativeContextMenuHearing, "WinUILazyView host must listen for ContextRequested when flattened rows have .contextMenu")
+
+            // Left-click row 2 via flattened tap routing
+            let targetButton = buttons[2]
+            let targetOffset = try XCTUnwrap(targetButton.layoutOffset(relativeTo: lazy))
+            let tapPoint = Point(x: targetOffset.x + 20, y: targetOffset.y + 10)
+            lazy.heardTap(run: 1, at: tapPoint)
+            host.step()
+            XCTAssertEqual(clickedRows, [2], "Left-clicking a Zero-COM row with .contextMenu must still trigger its Button action")
+
+            // Right-click row 2 via flattened ContextRequested routing and invoke menu item 0
+            lazy.heardContextRequested(at: tapPoint)
+            host.step()
+            XCTAssertTrue(targetButton.isLayoutOnly, "Opening flattened .contextMenu must keep the row Zero-COM")
+            XCTAssertFalse(targetButton.hasNativeHandle, "Opening flattened .contextMenu must not materialize a native COM handle on the row")
+            targetButton.menuChosen(0)
+            host.step()
+            XCTAssertEqual(stagedRows, [2], "Choosing an item from a Zero-COM .contextMenu must dispatch to the target row's action")
+        }
+    }
+
+    private struct GitChangeHoverMenuRow: View {
+        let title: String
+        let onOpen: () -> Void
+        let onStage: () -> Void
+        let onDiscard: () -> Void
+        let onIgnore: () -> Void
+        @State private var isHovered = false
+
+        var body: some View {
+            Button {
+                onOpen()
+            } label: {
+                HStack {
+                    Text(title)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isHovered {
+                        Button {
+                            onStage()
+                        } label: {
+                            Text("+")
+                        }
+                        .buttonStyle(.plain)
+
+                        Menu {
+                            Button("确认撤销", role: .destructive) {
+                                onDiscard()
+                            }
+                        } label: {
+                            Text("↩")
+                        }
+                        .menuIndicator(.hidden)
+                        .buttonStyle(.plain)
+                    } else {
+                        Text("M")
+                    }
+                }
+                .frame(height: 28)
+                .padding(.horizontal, 8)
+                .background {
+                    Capsule(style: .continuous)
+                        .foregroundStyle(isHovered ? Color.gray.opacity(0.1) : Color.clear)
+                }
+            }
+            .contextMenu {
+                Button("添加到 .gitignore") {
+                    onIgnore()
+                }
+            }
+            .onHover { hover in
+                isHovered = hover
+            }
+        }
+    }
+
+    func testGitChangeRowHoveringWithInnerMenuStaysZeroComAndClickable() throws {
+        try onUIThread {
+            var openedCount = 0
+            var stagedCount = 0
+            var ignoredCount = 0
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        GitChangeHoverMenuRow(
+                            title: "GitCoreService.swift",
+                            onOpen: { openedCount += 1 },
+                            onStage: { stagedCount += 1 },
+                            onDiscard: {},
+                            onIgnore: { ignoredCount += 1 }
+                        )
+                    }
+                    .padding(.all, 8)
+                }
+                .buttonStyle(.plain)
+            }
+            for _ in 0..<10 { host.step() }
+
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            let rowButton = try XCTUnwrap(host.views(WinUIPlainButtonView.self).first)
+            XCTAssertTrue(rowButton.isLayoutOnly && !rowButton.hasNativeHandle, "GitChangeRowView must start Zero-COM")
+
+            // Hover the row (mounts inner '+' Button and '↩' Menu)
+            let rowOffset = try XCTUnwrap(rowButton.layoutOffset(relativeTo: lazy))
+            let rowClickPoint = Point(x: rowOffset.x + 40, y: rowOffset.y + 14)
+            lazy.heard(.pointer(.pointerMoved, rowClickPoint))
+            for _ in 0..<6 { host.step() }
+
+            XCTAssertEqual(host.views(WinUIMenuButtonView.self).count, 1, "Hovering GitChangeRowView must mount the discard Menu")
+            XCTAssertTrue(rowButton.isLayoutOnly && !rowButton.hasNativeHandle, "Mounting inner Menu on hover must NOT flip GitChangeRowView out of Zero-COM")
+
+            // Move 2px inside the row and press/tap: must stay hovered and open comparison
+            lazy.heard(.pointer(.pointerMoved, Point(x: rowClickPoint.x + 2, y: rowClickPoint.y)))
+            host.step()
+            XCTAssertEqual(host.views(WinUIMenuButtonView.self).count, 1, "Moving inside hovered row must not emit a bogus pointerExited")
+            lazy.heard(.pointer(.pointerPressed, rowClickPoint))
+            lazy.heard(.pointer(.pointerReleased, rowClickPoint))
+            lazy.heardTap(run: 1, at: rowClickPoint)
+            host.step()
+            XCTAssertEqual(openedCount, 1, "Clicking hovered GitChangeRowView must trigger row openComparison")
+            XCTAssertEqual(stagedCount, 0)
+
+            // Click the inner '+' button: must trigger stage and NOT bubble to row openComparison
+            let stageButton = try XCTUnwrap(host.views(WinUIPlainButtonView.self).first { $0 !== rowButton })
+            let stageOffset = try XCTUnwrap(stageButton.layoutOffset(relativeTo: lazy))
+            let stagePoint = Point(x: stageOffset.x + 4, y: stageOffset.y + 6)
+            lazy.heardTap(run: 1, at: stagePoint)
+            host.step()
+            XCTAssertEqual(stagedCount, 1, "Clicking inner '+' button must trigger stage")
+            XCTAssertEqual(openedCount, 1, "Clicking inner '+' button must not also trigger row click")
+
+            // Right-click the hovered row: must still dispatch flattened .contextMenu
+            lazy.heardContextRequested(at: rowClickPoint)
+            host.step()
+            rowButton.menuChosen(0)
+            host.step()
+            XCTAssertEqual(ignoredCount, 1)
+            XCTAssertTrue(rowButton.isLayoutOnly && !rowButton.hasNativeHandle)
         }
     }
 }
