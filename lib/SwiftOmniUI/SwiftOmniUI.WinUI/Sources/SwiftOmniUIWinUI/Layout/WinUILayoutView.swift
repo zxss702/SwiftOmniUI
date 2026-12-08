@@ -162,6 +162,7 @@ class WinUILayoutView: WinUIView {
         pressedFlattenedTapTarget = nil
         lastFlattenedPointerPoint = nil
         flattenedTargetsHearing = []
+        flattenedTargetsHasContextMenu = false
         if hasNativeDisplayList, !isLayoutOnly {
             hasNativeDisplayList = false
             lastDisplayList = nil
@@ -308,6 +309,7 @@ class WinUILayoutView: WinUIView {
         weak var view: WinUIView?
         let rect: Rect
         let hearing: Hearing
+        var hasContextMenu: Bool = false
 
         func contains(_ point: Point) -> Bool {
             point.x >= rect.x && point.x <= rect.x + rect.width
@@ -318,6 +320,7 @@ class WinUILayoutView: WinUIView {
     static var activeHitTargets: [FlattenedHitTarget]?
     private(set) var flattenedHitTargets: [FlattenedHitTarget] = []
     private var flattenedTargetsHearing: Hearing = []
+    private var flattenedTargetsHasContextMenu = false
     private var hoveredFlattenedTargets: [ObjectIdentifier: WinUIView] = [:]
     private weak var pressedFlattenedTarget: WinUIView?
     private weak var pressedFlattenedTapTarget: WinUIView?
@@ -325,6 +328,21 @@ class WinUILayoutView: WinUIView {
 
     override var effectiveNativeHearing: Hearing {
         hearing.union(flattenedTargetsHearing)
+    }
+
+    override var effectiveNativeContextMenuHearing: Bool {
+        flattenedTargetsHasContextMenu
+    }
+
+    override func heardContextRequested(at point: Point) {
+        for target in flattenedHitTargets.reversed() {
+            guard let view = target.view, !view.isDetached, !view.isPooled,
+                  target.hasContextMenu,
+                  target.contains(point) else { continue }
+            view.showFlattenedContextMenu(on: self, at: point)
+            return
+        }
+        super.heardContextRequested(at: point)
     }
 
     override func heardTap(run: Int, at point: Point) {
@@ -336,12 +354,15 @@ class WinUILayoutView: WinUIView {
 
     override func heard(_ heard: HeardInput) {
         if !flattenedHitTargets.isEmpty {
-            routeFlattenedInput(heard)
+            if routeFlattenedInput(heard) {
+                return
+            }
         }
         super.heard(heard)
     }
 
-    private func routeFlattenedInput(_ heard: HeardInput) {
+    @discardableResult
+    private func routeFlattenedInput(_ heard: HeardInput) -> Bool {
         switch heard {
         case .pointer(let event, let point):
             if event != .pointerExited {
@@ -351,14 +372,14 @@ class WinUILayoutView: WinUIView {
             case .pointerEntered, .pointerMoved:
                 var nowInside: [ObjectIdentifier: (WinUIView, Rect)] = [:]
                 for target in flattenedHitTargets {
-                    guard let view = target.view, !view.isDetached,
+                    guard let view = target.view, !view.isDetached, !view.isPooled,
                           target.hearing.contains(.pointer),
                           target.contains(point) else { continue }
                     nowInside[ObjectIdentifier(view)] = (view, target.rect)
                 }
                 for (id, prev) in hoveredFlattenedTargets where nowInside[id] == nil {
                     hoveredFlattenedTargets.removeValue(forKey: id)
-                    if !prev.isDetached {
+                    if !prev.isDetached, !prev.isPooled, prev.isLayoutOnly {
                         prev.heard(.pointer(.pointerExited, point))
                     }
                 }
@@ -374,7 +395,7 @@ class WinUILayoutView: WinUIView {
             case .pointerExited:
                 let prev = hoveredFlattenedTargets
                 hoveredFlattenedTargets.removeAll(keepingCapacity: true)
-                for view in prev.values where !view.isDetached {
+                for view in prev.values where !view.isDetached && !view.isPooled && view.isLayoutOnly {
                     view.heard(.pointer(.pointerExited, point))
                 }
                 pressedFlattenedTarget = nil
@@ -383,7 +404,7 @@ class WinUILayoutView: WinUIView {
                 pressedFlattenedTarget = nil
                 pressedFlattenedTapTarget = nil
                 for target in flattenedHitTargets.reversed() {
-                    guard let view = target.view, !view.isDetached,
+                    guard let view = target.view, !view.isDetached, !view.isPooled,
                           target.contains(point) else { continue }
                     if pressedFlattenedTapTarget == nil, target.hearing.contains(.taps) {
                         pressedFlattenedTapTarget = view
@@ -396,7 +417,7 @@ class WinUILayoutView: WinUIView {
                     if pressedFlattenedTarget != nil && pressedFlattenedTapTarget != nil { break }
                 }
             case .pointerReleased:
-                if let pressed = pressedFlattenedTarget, !pressed.isDetached {
+                if let pressed = pressedFlattenedTarget, !pressed.isDetached, !pressed.isPooled {
                     let rect = flattenedHitTargets.last(where: { $0.view === pressed })?.rect ?? Rect(0, 0, 0, 0)
                     let local = Point(point.x - rect.x, point.y - rect.y)
                     pressed.heard(.pointer(.pointerReleased, local))
@@ -408,21 +429,25 @@ class WinUILayoutView: WinUIView {
         case .tap(let run):
             if let point = lastFlattenedPointerPoint {
                 for target in flattenedHitTargets.reversed() {
-                    guard let view = target.view, !view.isDetached,
+                    guard let view = target.view, !view.isDetached, !view.isPooled,
                           target.hearing.contains(.taps),
                           target.contains(point) else { continue }
                     view.heard(.tap(run: run))
                     pressedFlattenedTapTarget = nil
-                    return
+                    return true
                 }
             }
-            if let tapTarget = pressedFlattenedTapTarget, !tapTarget.isDetached {
+            if let tapTarget = pressedFlattenedTapTarget, !tapTarget.isDetached, !tapTarget.isPooled {
                 tapTarget.heard(.tap(run: run))
+                pressedFlattenedTapTarget = nil
+                return true
             }
             pressedFlattenedTapTarget = nil
+            return false
         default:
             break
         }
+        return false
     }
 
     /// Marks this host panel's GPU `DisplayLayer` dirty so the next Arrange pass repaints it.
@@ -1409,7 +1434,7 @@ class WinUILayoutView: WinUIView {
             Self.activeDisplayList = canHostDisplayList ? DisplayList() : nil
             defer { Self.activeDisplayList = previousDisplayList }
             let previousHitTargets = Self.activeHitTargets
-            Self.activeHitTargets = canHostDisplayList ? [] : nil
+            Self.activeHitTargets = canHostFlattenedChildren ? [] : nil
             defer { Self.activeHitTargets = previousHitTargets }
             if let boxView {
                 boxView.layout(backgroundBounds(in: bounds))
@@ -1422,15 +1447,20 @@ class WinUILayoutView: WinUIView {
             if let targets = Self.activeHitTargets {
                 flattenedHitTargets = targets
                 var needed: Hearing = []
+                var needsContextMenu = false
                 for target in targets {
                     if target.hearing.contains(.taps) {
                         needed.formUnion([.taps, .pointer])
                     } else if target.hearing.contains(.pointer) {
                         needed.insert(.pointer)
                     }
+                    if target.hasContextMenu {
+                        needsContextMenu = true
+                    }
                 }
-                if needed != flattenedTargetsHearing {
+                if needed != flattenedTargetsHearing || needsContextMenu != flattenedTargetsHasContextMenu {
                     flattenedTargetsHearing = needed
+                    flattenedTargetsHasContextMenu = needsContextMenu
                     syncNativeHearing()
                 }
             }

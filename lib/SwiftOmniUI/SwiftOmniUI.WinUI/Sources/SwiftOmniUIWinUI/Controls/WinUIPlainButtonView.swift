@@ -26,6 +26,7 @@ final class WinUIPlainButtonView: WinUISingleChildView {
 
     override var controlStateOpacity: Double { enabled ? 1 : 0.5 }
     override var allowsHearingOnRecycle: Bool { true }
+    override var canRecycle: Bool { isLayoutOnly ? canRecycleBase : super.canRecycle }
 
     func handleInput(_ heard: HeardInput) {
         guard enabled else { return }

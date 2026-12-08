@@ -15,6 +15,11 @@ extension WinUIElement {
         guard contextMenuChanged || (hadContextMenu && menu == nil) else { return }
         contextMenuChanged = false
         hadContextMenu = menu != nil
+        let nativeHost = view.nearestNativeHost
+            ?? flatteningParentLayout.flatMap { resolvedFlatteningNativeHost(from: $0) }
+        if hadContextMenu && view.isLayoutOnly && !(nativeHost is WinUILazyView) {
+            view.setLayoutOnly(false)
+        }
         view.setContextMenu(WinUIMenu(menu))
     }
 
@@ -58,7 +63,9 @@ extension WinUIElement {
             return button
         }
         if canCreatePlainGPUButton() {
-            let button = WinUIRecyclePool.dequeuePlainButton()
+            let button = canCreateZeroComPlainButton()
+                ? WinUIRecyclePool.dequeueZeroComPlainButton()
+                : WinUIRecyclePool.dequeuePlainButton()
             button.onClicked = { [weak self] in self?.send(.clicked, []) }
             button.onPressed = { [weak self] in self?.send(.pressed, []) }
             button.onReleased = { [weak self] in self?.send(.released, []) }

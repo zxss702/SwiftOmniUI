@@ -126,11 +126,16 @@ class WinUIView {
         discardMeasurementResults()
         layoutOnlyChanged()
         if layoutOnly {
-            if hasNativeHandle && !writtenNativeHearing.isEmpty {
+            if hasNativeHandle && (!writtenNativeHearing.isEmpty || writtenNativeContextMenuHearing) {
                 writtenNativeHearing = []
+                writtenNativeContextMenuHearing = false
                 swiftomniui_winui_hear(handle, number, 0)
             }
         } else {
+            if let pendingMenu = flattenedContextMenu {
+                flattenedContextMenu = nil
+                setContextMenu(pendingMenu)
+            }
             syncNativeHearing()
         }
         previousHost?.invalidateDisplayList()
@@ -1078,13 +1083,14 @@ class WinUIView {
             }
             commitAllocationGeometry(in: place)
             if isLayoutOnly {
-                if !hearing.isEmpty, !ignoresInput, isShown {
+                if (!hearing.isEmpty || hasFlattenedContextMenu), !ignoresInput, isShown {
                     WinUILayoutView.activeHitTargets?.append(
                         WinUILayoutView.FlattenedHitTarget(
                             view: self,
                             rect: Rect(x: flattenedOriginInHost.x, y: flattenedOriginInHost.y,
                                        width: room.width, height: room.height),
-                            hearing: hearing))
+                            hearing: hearing,
+                            hasContextMenu: hasFlattenedContextMenu))
                 }
                 if let layout = self as? WinUILayoutView {
                     layout.arrangeFlattened(in: Rect(x: 0, y: 0, width: room.width, height: room.height))
@@ -1423,12 +1429,26 @@ class WinUIView {
     /// What the items of the menus the view offers do, in their order: its context menu's, or a menu bar's.
     var menuActions: [() -> Void] = []
     private var hasNativeContextMenu = false
+    private(set) var flattenedContextMenu: WinUIMenu?
+    var hasFlattenedContextMenu: Bool { flattenedContextMenu != nil }
 
     /// Gives the view `menu` as its context menu; an empty one takes it away.
     /// Design: docs/design/platforms/winui/pages.md#menus
     func setContextMenu(_ menu: WinUIMenu) {
         menuActions = menu.actions
         let empty = menu.kinds.isEmpty
+        if isLayoutOnly {
+            let next: WinUIMenu? = empty ? nil : menu
+            let changed = (flattenedContextMenu != nil) != (next != nil)
+            flattenedContextMenu = next
+            if hasNativeContextMenu, hasNativeHandle {
+                hasNativeContextMenu = false
+                swiftomniui_winui_set_context_menu(handle, number, nil, nil, nil, nil, nil, 0)
+            }
+            if changed { nearestNativeHost?.invalidateArrange() }
+            return
+        }
+        flattenedContextMenu = nil
         if empty && !hasNativeContextMenu { return }
         hasNativeContextMenu = !empty
         WinUIStrings.withCStrings(menu.titles) { titles in
@@ -1437,6 +1457,25 @@ class WinUIView {
                     menu.enabled.withUnsafeBufferPointer { enabled in
                         swiftomniui_winui_set_context_menu(
                             handle, number, kinds.baseAddress, titles, enabled.baseAddress, identifiers,
+                            menu.mounts, Int32(kinds.count))
+                    }
+                }
+            }
+        }
+    }
+
+    func showFlattenedContextMenu(on host: WinUILayoutView, at point: Point) {
+        if let renderer = WinUIRenderer.shared, let source = sourceElement {
+            source.requestMenuContent(mount: nil, in: renderer.runtime)
+        }
+        guard let menu = flattenedContextMenu, !menu.kinds.isEmpty else { return }
+        WinUIStrings.withCStrings(menu.titles) { titles in
+            WinUIStrings.withCStrings(menu.identifiers) { identifiers in
+                menu.kinds.withUnsafeBufferPointer { kinds in
+                    menu.enabled.withUnsafeBufferPointer { enabled in
+                        swiftomniui_winui_show_context_menu_at(
+                            host.handle, number, point.x, point.y,
+                            kinds.baseAddress, titles, enabled.baseAddress, identifiers,
                             menu.mounts, Int32(kinds.count))
                     }
                 }
@@ -1482,20 +1521,27 @@ class WinUIView {
     }()
 
     private var writtenNativeHearing: Hearing = []
+    private var writtenNativeContextMenuHearing = false
 
     /// The hearing bits that must be registered on this view's native WinUI handle.
     /// Host panels (`WinUILayoutView`) union in the pointer/tap bits needed by
     /// flattened (`isLayoutOnly`) interactive descendants.
     var effectiveNativeHearing: Hearing { hearing }
+    var effectiveNativeContextMenuHearing: Bool { false }
 
     /// Synchronizes `effectiveNativeHearing` to the native WinUI handle if materialized.
     func syncNativeHearing() {
         guard !isLayoutOnly || hasNativeHandle else { return }
         let target = isLayoutOnly ? Hearing([]) : effectiveNativeHearing
-        guard target != writtenNativeHearing else { return }
+        let targetContext = isLayoutOnly ? false : effectiveNativeContextMenuHearing
+        guard target != writtenNativeHearing || targetContext != writtenNativeContextMenuHearing else { return }
         writtenNativeHearing = target
-        swiftomniui_winui_hear(handle, number, target.rawValue)
+        writtenNativeContextMenuHearing = targetContext
+        let bits = target.rawValue | (targetContext ? UInt32(SwiftOmniUIHearingContextMenu.rawValue) : 0)
+        swiftomniui_winui_hear(handle, number, bits)
     }
+
+    func heardContextRequested(at point: Point) {}
 
     /// Listens for what `hearing` names, `heard` hearing it; the relay is told only a change, in its bits, which
     /// are `Hearing`'s.
@@ -1592,6 +1638,7 @@ class WinUIView {
             hasNativeContextMenu = false
             swiftomniui_winui_set_context_menu(handle, number, nil, nil, nil, nil, nil, 0)
         }
+        flattenedContextMenu = nil
         if !hearing.isEmpty { hear([]) { _ in } }
         setFocusChanged(nil)
         menuActions = []
@@ -1604,7 +1651,7 @@ class WinUIView {
         !isDetached && !isPooled && isShown && hasIdentityDrawing && !multiplyBlend
             && writtenOpacity == 1 && writtenZIndex == 0 && !writtenRightToLeft && writtenTip == nil
             && (hearing.isEmpty || allowsHearingOnRecycle) && nativeContentOwner == nil && nativeLayoutOwner == nil
-            && nativeSafeBarOwner == nil && paintsBySize.isEmpty && menuActions.isEmpty && !hasNativeContextMenu
+            && nativeSafeBarOwner == nil && paintsBySize.isEmpty && (menuActions.isEmpty || isLayoutOnly) && !hasNativeContextMenu
             && selectionInput == nil && enabled && !ignoresInput && nativeAllocation == nil
             && !watchingNativeHeight && !isToolbarControl && blurPresenter == nil
     }
@@ -1615,9 +1662,12 @@ class WinUIView {
 
     func prepareForRecycle() {
         isPooled = true
-        if let host = nearestNativeHost, !host.isPooled {
+        if let parent = placingLayout, !parent.isPooled {
+            parent.noteRecycledChildDetached()
+        }
+        if let host = nearestNativeHost, !host.isPooled, host !== placingLayout {
             host.noteRecycledChildDetached()
-        } else {
+        } else if placingLayout == nil {
             var ancestor = sourceElement?.parent
             while let current = ancestor {
                 if let layout = (current.native as? WinUIElement)?.view as? WinUILayoutView,
@@ -1642,6 +1692,8 @@ class WinUIView {
         flattenedOriginInHost = Point(x: 0, y: 0)
         cachedInsideScroller = nil
         nativeMeasurePending = false
+        flattenedContextMenu = nil
+        menuActions = []
         setFocusChanged(nil)
         discardMeasurementResults()
     }
@@ -1668,10 +1720,11 @@ final class WinUIRecyclePool {
     private var flatVStacks: [WinUIStackView] = []
     private var flatHStacks: [WinUIStackView] = []
     private var flatGrids: [WinUIGridView] = []
+    private var flatPlainButtons: [WinUIPlainButtonView] = []
 
     var count: Int {
         gpuLabels.count + gpuImages.count + gpuPaths.count
-            + flatVStacks.count + flatHStacks.count + flatGrids.count
+            + flatVStacks.count + flatHStacks.count + flatGrids.count + flatPlainButtons.count
     }
 
     static func dequeueDivider() -> WinUIDividerView { WinUIDividerView() }
@@ -1735,6 +1788,15 @@ final class WinUIRecyclePool {
         return WinUIGridView(flattened: true)
     }
 
+    static func dequeueZeroComPlainButton() -> WinUIPlainButtonView {
+        if let pool = current, let reused = pool.flatPlainButtons.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIPlainButtonView(flattened: true)
+    }
+
     func recycle(_ view: WinUIView) -> Bool {
         guard !view.hasNativeHandle, view.isLayoutOnly, view.canRecycle else { return false }
         if type(of: view) == WinUILabelView.self, let label = view as? WinUILabelView {
@@ -1778,6 +1840,13 @@ final class WinUIRecyclePool {
             Self.totalCount += 1
             return true
         }
+        if type(of: view) == WinUIPlainButtonView.self, let button = view as? WinUIPlainButtonView {
+            guard flatPlainButtons.count < Self.bucketLimit else { return false }
+            button.prepareForRecycle()
+            flatPlainButtons.append(button)
+            Self.totalCount += 1
+            return true
+        }
         return false
     }
 
@@ -1790,6 +1859,7 @@ final class WinUIRecyclePool {
         flatVStacks.removeAll()
         flatHStacks.removeAll()
         flatGrids.removeAll()
+        flatPlainButtons.removeAll()
         Self.totalCount = max(0, Self.totalCount - removed)
     }
 }

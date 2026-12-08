@@ -303,11 +303,12 @@ final class WinUIElement: NativeElement {
             label.setLayoutOnly(!hasCustomTextBoundary
                                 && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
         } else if let layout = view as? WinUILayoutView,
-                  layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView {
-            // Pure arithmetic containers with no own drawing, clipping, group
-            // visual effects, or interactive input stay detached from XAML; their
-            // real native descendants attach directly to the nearest native host
-            // panel at accumulated coordinates.
+                  layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
+                  || layout is WinUIPlainButtonView {
+            // Pure arithmetic containers and plain GPU buttons with no own
+            // drawing, clipping, group visual effects, or unroutable input stay
+            // detached from XAML; their display items and pointer/tap hit rects
+            // are hosted by the nearest native host panel.
             let followsScroll = element.value(GridContract.scrollHeader.token) != nil
                 || element.value(GridContract.scrollRuler.token) != nil
                 || element.value(GridContract.scrollBootstrap.token) != nil
@@ -426,8 +427,8 @@ final class WinUIElement: NativeElement {
 
     private var selfBlocksFlattening: Bool {
         switch type {
-        case .textEditor, .textField, .menuButton,
-             .contextMenu, .scrollView, .list, .lazyVStack, .lazyHStack, .lazyVGrid, .lazyHGrid:
+        case .textEditor, .textField,
+             .scrollView, .list, .lazyVStack, .lazyHStack, .lazyVGrid, .lazyHGrid:
             return true
         default:
             return element.isDeparting || element.handler(.isFocusedChanged) != nil
@@ -437,7 +438,7 @@ final class WinUIElement: NativeElement {
     private func updateSubtreeBlocksFlattening() {
         var blocks = selfBlocksFlattening
         if !blocks {
-            for child in element.children where child.type != .popover {
+            for child in element.children where child.type != .popover && child.type != .contextMenu {
                 if child.winUI.subtreeBlocksFlattening {
                     blocks = true
                     break
@@ -447,10 +448,21 @@ final class WinUIElement: NativeElement {
         subtreeBlocksFlattening = blocks
     }
 
+    func resolvedFlatteningNativeHost(from parentLayout: WinUILayoutView) -> WinUILayoutView? {
+        var host: WinUILayoutView? = parentLayout
+        while let current = host, current.isLayoutOnly {
+            host = current.placingLayout ?? current.sourceElement?.winUI.flatteningParentLayout
+        }
+        return host
+    }
+
     private func canFlattenLayout(_ layout: WinUILayoutView) -> Bool {
         guard let parentLayout = layout.placingLayout ?? flatteningParentLayout,
               parentLayout.canHostFlattenedChildren,
               parentLayout.canHostDisplayList,
+              let nativeHost = resolvedFlatteningNativeHost(from: parentLayout),
+              nativeHost.canHostFlattenedChildren,
+              nativeHost.canHostDisplayList,
               layout.nativeContentOwner == nil,
               layout.nativeLayoutOwner == nil,
               layout.nativeSafeBarOwner == nil,
@@ -464,10 +476,11 @@ final class WinUIElement: NativeElement {
         }
         if let zstack = layout as? WinUIZStackView, zstack.placement != nil { return false }
         if let button = layout as? WinUIPlainButtonView, !button.enabled { return false }
-        guard !hasNativeEvents,
+        let hostSupportsFlattenedContextMenu = nativeHost is WinUILazyView
+        guard !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
-              !hadContextMenu, !contextMenuChanged,
-              !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
+              hostSupportsFlattenedContextMenu || (!hadContextMenu && !contextMenuChanged),
+              hostSupportsFlattenedContextMenu || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               !subtreeBlocksFlattening,
               !element.isDeparting,
               element.driven[.frame] == nil,
@@ -488,7 +501,10 @@ final class WinUIElement: NativeElement {
     func canCreateZeroComPlainButton() -> Bool {
         guard let parentLayout = flatteningParentLayout,
               parentLayout.canHostFlattenedChildren,
-              parentLayout.canHostDisplayList else { return false }
+              parentLayout.canHostDisplayList,
+              let nativeHost = resolvedFlatteningNativeHost(from: parentLayout),
+              nativeHost.canHostFlattenedChildren,
+              nativeHost.canHostDisplayList else { return false }
         if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
         guard element.value(.isEnabled)?.bool != false,
               element.value(.clipsContent)?.bool != true,
@@ -503,7 +519,9 @@ final class WinUIElement: NativeElement {
               element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
               element.value(.matchedGeometry) == nil,
               !element.isDeparting,
-              !hasNativeEvents,
+              !hasUnroutableNativeEvents,
+              (nativeHost is WinUILazyView) || !element.children.contains(where: { $0.type == .contextMenu }),
+              (nativeHost is WinUILazyView) || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               element.handler(.isFocusedChanged) == nil,
               element.driven[.frame] == nil,
               !element.isSafeAreaBoundary,
@@ -525,7 +543,10 @@ final class WinUIElement: NativeElement {
         guard type == .vStack || type == .hStack || type == .zStack || type == .grid else { return false }
         guard let parentLayout = flatteningParentLayout,
               parentLayout.canHostFlattenedChildren,
-              parentLayout.canHostDisplayList else { return false }
+              parentLayout.canHostDisplayList,
+              let nativeHost = resolvedFlatteningNativeHost(from: parentLayout),
+              nativeHost.canHostFlattenedChildren,
+              nativeHost.canHostDisplayList else { return false }
         if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
         guard element.value(.clipsContent)?.bool != true,
               element.value(.isVisible)?.bool != false,
@@ -539,7 +560,9 @@ final class WinUIElement: NativeElement {
               element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
               element.value(.matchedGeometry) == nil,
               !element.isDeparting,
-              !hasNativeEvents,
+              !hasUnroutableNativeEvents,
+              (nativeHost is WinUILazyView) || !element.children.contains(where: { $0.type == .contextMenu }),
+              (nativeHost is WinUILazyView) || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               element.handler(.isFocusedChanged) == nil,
               element.driven[.frame] == nil,
               !element.isSafeAreaBoundary,
@@ -565,8 +588,24 @@ final class WinUIElement: NativeElement {
         .textLayoutChanged,
     ]
 
-    private var hasNativeEvents: Bool {
-        element.events.keys.contains { !Self.passiveGeometryEvents.contains($0) }
+    /// Simple pointer and tap events that can be hit-tested and routed by the
+    /// enclosing native host panel (`WinUILayoutView`) without allocating a COM control.
+    private static let hostRoutableInputEvents: Set<Event> = [
+        .pointerEntered,
+        .pointerExited,
+        .pointerMoved,
+        .pointerPressed,
+        .pointerReleased,
+        .tapGesture,
+        .clicked,
+        .pressed,
+        .released,
+    ]
+
+    private var hasUnroutableNativeEvents: Bool {
+        element.events.keys.contains {
+            !Self.passiveGeometryEvents.contains($0) && !Self.hostRoutableInputEvents.contains($0)
+        }
     }
 
     private var hasLayoutChildren: Bool {
@@ -604,7 +643,7 @@ final class WinUIElement: NativeElement {
         guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
         guard !element.isDeparting,
               element.value(.matchedGeometry) == nil,
-              !hasNativeEvents,
+              !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               !hasLayoutChildren,
               element.value(.hint) == nil,
@@ -660,9 +699,9 @@ final class WinUIElement: NativeElement {
               view.hasDisplayListCompatibleEffects,
               !element.isDeparting,
               element.value(.matchedGeometry) == nil,
-              !hasNativeEvents,
+              !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
-              !hadContextMenu, !contextMenuChanged,
+              (nativeHost is WinUILazyView) || (!hadContextMenu && !contextMenuChanged),
               !hasLayoutChildren,
               element.value(.hint) == nil,
               element.value(.pointerStyle) == nil,
