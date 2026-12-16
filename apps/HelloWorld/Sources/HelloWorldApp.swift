@@ -1,3 +1,11 @@
+//
+//  HelloWorldApp.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/16.
+//
+
 @_spi(Host) import SwiftOmniUI
 
 /// The application: one window, one page.

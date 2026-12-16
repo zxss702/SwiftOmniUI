@@ -1,3 +1,11 @@
+//
+//  MainPage.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/10/7.
+//
+
 import SwiftOmniUI
 
 /// The opening page: a text entry and counter shared by every host.

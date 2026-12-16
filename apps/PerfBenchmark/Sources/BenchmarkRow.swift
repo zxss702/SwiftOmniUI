@@ -1,3 +1,10 @@
+//
+//  BenchmarkRow.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/12/4.
+//
+
 @_spi(Host) import SwiftOmniUI
 
 /// One dense, mixed-style row: the reusable unit every scenario lays out 100+ of.

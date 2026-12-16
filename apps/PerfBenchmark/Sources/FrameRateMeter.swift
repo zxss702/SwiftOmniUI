@@ -1,3 +1,10 @@
+//
+//  FrameRateMeter.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/12/4.
+//
+
 @_spi(Host) import SwiftOmniUI
 
 /// An effective-frame-rate readout.
