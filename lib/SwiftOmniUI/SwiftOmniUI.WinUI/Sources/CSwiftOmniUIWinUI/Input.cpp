@@ -52,6 +52,7 @@ namespace {
     /// How many sets of handlers hang on elements: each listening view's, and a view's that stopped listening, until
     /// they come off.
     int32_t hung = 0;
+    int32_t passiveHoverCount = 0;
 
     Listening *listener(int64_t view, uint32_t what) {
         auto found = listening.find(view);
@@ -137,10 +138,24 @@ namespace {
             }));
         entry.entered = element.PointerEntered(guarded("handling PointerEntered",
             [view](IInspectable const &sender, input::PointerRoutedEventArgs const &args) {
+            if (listener(view, SwiftOmniUIHearingPassivePointer)) return;
             pointer(view, SwiftOmniUIHeardPointerEntered, sender, args);
         }));
         entry.exited = element.PointerExited(guarded("handling PointerExited",
             [view](IInspectable const &sender, input::PointerRoutedEventArgs const &args) {
+            if (listener(view, SwiftOmniUIHearingPassivePointer)) return;
+            if (!listener(view, SwiftOmniUIHearingPointer)) return;
+            // WinUI raises a spurious PointerExited when a child under the cursor
+            // is detached, reparented, or toggles zero-COM flattening. If the live
+            // cursor still hits this element in the visual tree, ignore the exit.
+            if (auto el = sender.try_as<xaml::UIElement>()) {
+                auto ref = reinterpret_cast<SwiftOmniUIObjectRef>(winrt::get_abi(el));
+                double place[2] = {};
+                if (swiftomniui_winui_pointer_place(ref, place)
+                    && swiftomniui_winui_content_reaches(ref, place[0], place[1])) {
+                    return;
+                }
+            }
             pointer(view, SwiftOmniUIHeardPointerExited, sender, args);
         }));
         entry.pressed = element.PointerPressed(guarded("handling PointerPressed",
@@ -307,10 +322,16 @@ namespace swiftomniui {
     void holdHitArea(xaml::UIElement const &element, int64_t view) {
         auto panel = element.try_as<controls::Panel>();
         if (!panel) return;
-        bool wanted = listening.count(view) || hasContextMenu(view);
+        auto found = listening.find(view);
+        bool wanted = hasContextMenu(view)
+            || (found != listening.end() && !(found->second.hearing & SwiftOmniUIHearingPassivePointer));
         auto background = panel.Background();
         if (wanted && !background) panel.Background(clear());
         else if (!wanted && background == clear()) panel.Background(nullptr);
+    }
+
+    bool hasPassiveHoverViews() {
+        return passiveHoverCount > 0;
     }
 }
 
@@ -320,6 +341,7 @@ extern "C" void swiftomniui_winui_hear(SwiftOmniUIObjectRef handle, int64_t view
         auto found = listening.find(view);
         if (!hearing) {
             if (found == listening.end()) return;
+            if (found->second.hearing & SwiftOmniUIHearingPassivePointer) --passiveHoverCount;
             unhookLater(element, found->second);
             listening.erase(found);
             holdHitArea(element, view);
@@ -330,6 +352,9 @@ extern "C" void swiftomniui_winui_hear(SwiftOmniUIObjectRef handle, int64_t view
             listen(element, view, found->second);
         }
         auto &entry = found->second;
+        bool wasPassive = (entry.hearing & SwiftOmniUIHearingPassivePointer) != 0;
+        bool nowPassive = (hearing & SwiftOmniUIHearingPassivePointer) != 0;
+        if (wasPassive != nowPassive) passiveHoverCount += nowPassive ? 1 : -1;
         entry.hearing = hearing;
         element.ManipulationMode(
             hearing & SwiftOmniUIHearingPinches ? input::ManipulationModes::Scale : input::ManipulationModes::System);
@@ -401,11 +426,15 @@ extern "C" bool swiftomniui_winui_hits(SwiftOmniUIObjectRef handle, double x, do
 
 extern "C" bool swiftomniui_winui_reaches(SwiftOmniUIObjectRef handle, double x, double y) {
     try {
+        if (!handle) return false;
         auto element = as<xaml::UIElement>(handle);
+        auto root = element.XamlRoot();
+        auto content = root ? root.Content() : nullptr;
+        if (!content) return false;
         auto point = element.TransformToVisual(nullptr).TransformPoint(
             Point(static_cast<float>(x), static_cast<float>(y)));
         // What the window holds at the point, the top first: the click is the top one's, or an element's it stands in.
-        for (auto const &hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(point, element.XamlRoot().Content())) {
+        for (auto const &hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(point, content)) {
             for (xaml::DependencyObject at = hit; at; at = xaml::Media::VisualTreeHelper::GetParent(at))
                 if (at == element) return true;
             return false;
@@ -419,11 +448,15 @@ extern "C" bool swiftomniui_winui_reaches(SwiftOmniUIObjectRef handle, double x,
 
 extern "C" bool swiftomniui_winui_content_reaches(SwiftOmniUIObjectRef handle, double x, double y) {
     try {
+        if (!handle) return false;
         auto element = as<xaml::UIElement>(handle);
+        auto root = element.XamlRoot();
+        auto content = root ? root.Content() : nullptr;
+        if (!content) return false;
         // The loop `reaches` runs, at a place already in the window's content: the pointer's own place is a place
         // of the content, not of the view it is being asked of.
         for (auto const &hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(
-                 Point(static_cast<float>(x), static_cast<float>(y)), element.XamlRoot().Content())) {
+                 Point(static_cast<float>(x), static_cast<float>(y)), content)) {
             for (xaml::DependencyObject at = hit; at; at = xaml::Media::VisualTreeHelper::GetParent(at))
                 if (at == element) return true;
             return false;
@@ -437,11 +470,16 @@ extern "C" bool swiftomniui_winui_content_reaches(SwiftOmniUIObjectRef handle, d
 
 extern "C" bool swiftomniui_winui_pointer_place(SwiftOmniUIObjectRef handle, double *place) {
     try {
-        if (!place) return false;
-        auto root = as<xaml::FrameworkElement>(handle).XamlRoot();
+        if (!handle || !place) return false;
+        auto element = as<xaml::UIElement>(handle).try_as<xaml::FrameworkElement>();
+        if (!element) return false;
+        auto root = element.XamlRoot();
         if (!root) return false;
-        auto window = winrt::Microsoft::UI::Windowing::AppWindow::GetFromWindowId(
-            root.ContentIslandEnvironment().AppWindowId());
+        auto env = root.ContentIslandEnvironment();
+        if (!env) return false;
+        auto wid = env.AppWindowId();
+        if (wid.Value == 0) return false;
+        auto window = winrt::Microsoft::UI::Windowing::AppWindow::GetFromWindowId(wid);
         if (!window) return false;
         auto scale = root.RasterizationScale();
         if (!(scale > 0)) return false;

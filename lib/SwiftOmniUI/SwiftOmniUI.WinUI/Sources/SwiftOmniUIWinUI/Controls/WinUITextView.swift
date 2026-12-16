@@ -224,19 +224,6 @@ class WinUITextView: WinUIView {
     static var hasPendingTextLayouts: Bool { !pendingTextLayouts.isEmpty || !deferredScrollTextLayouts.isEmpty }
     static var deferredFrameCommit = false
 
-    private var isInsideMovingScroller: Bool {
-        var cursor: WinUILayoutView? = placingLayout
-        while let current = cursor {
-            if let doc = current as? WinUIScrollDocument,
-               let scroll = doc.scrollView,
-               (scroll.held || scroll.wantsFrames) {
-                return true
-            }
-            cursor = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
-        }
-        return false
-    }
-
     static func flushDeferredScrollTextLayouts(force: Bool = false) {
         guard !deferredScrollTextLayouts.isEmpty || (force && !pendingTextLayouts.isEmpty) else { return }
         if !deferredScrollTextLayouts.isEmpty {
@@ -415,6 +402,7 @@ class WinUITextView: WinUIView {
     /// The words shown.
     private(set) var writtenSelectable = false
     private(set) var writtenLines = (wraps: true, maxLines: Int32(0), trims: true)
+    private(set) var writtenTruncation: Int32 = 0
     private(set) var writtenHorizontalAlignment = TextAlignment.start
     private(set) var writtenDecorations = (underline: false, strikethrough: false)
 
@@ -434,7 +422,7 @@ class WinUITextView: WinUIView {
         if isLayoutOnly && !hasNativeHandle {
             discardMeasurementResults()
             invalidateTextLayout()
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_text_set_text(handle, text)
@@ -469,7 +457,7 @@ class WinUITextView: WinUIView {
             look.design = font.design
             discardMeasurementResults()
             invalidateTextLayout()
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         let acceptedSize = setFont(size: font.size, attributes: font.attributes, family: font.winUIFontFamily,
@@ -492,12 +480,22 @@ class WinUITextView: WinUIView {
         let trims = breaking.truncates || (breaking.wraps && !explicitlyUnlimited)
         wrapsWithoutLineLimit = breaking.wraps && explicitlyUnlimited && !trims
         let maxLines = Int32(lines ?? 0)
-        guard breaking.wraps != writtenLines.wraps || maxLines != writtenLines.maxLines || trims != writtenLines.trims else { return }
+        let truncation: Int32
+        switch breaking {
+        case .headTruncation: truncation = 1
+        case .middleTruncation: truncation = 2
+        case .tailTruncation: truncation = 0
+        case .noWrap: truncation = trims ? 0 : 3
+        case .wordWrap, .characterWrap: truncation = 0
+        }
+        guard breaking.wraps != writtenLines.wraps || maxLines != writtenLines.maxLines
+                || trims != writtenLines.trims || truncation != writtenTruncation else { return }
         writtenLines = (breaking.wraps, maxLines, trims)
+        writtenTruncation = truncation
         discardMeasurementResults()
         if isLayoutOnly && !hasNativeHandle {
             invalidateTextLayout()
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_text_set_lines(handle, breaking.wraps, maxLines, trims)
@@ -510,7 +508,7 @@ class WinUITextView: WinUIView {
         writtenHorizontalAlignment = horizontal
         if isLayoutOnly && !hasNativeHandle {
             invalidateTextLayout()
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_text_set_alignment(handle, horizontal.rawValue)
@@ -524,7 +522,7 @@ class WinUITextView: WinUIView {
         if isLayoutOnly && !hasNativeHandle {
             discardMeasurementResults()
             invalidateTextLayout()
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         writeSpacing()
@@ -538,7 +536,7 @@ class WinUITextView: WinUIView {
         if isLayoutOnly && !hasNativeHandle {
             discardMeasurementResults()
             invalidateTextLayout()
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         writeSpacing()
@@ -550,7 +548,7 @@ class WinUITextView: WinUIView {
         if isLayoutOnly && !hasNativeHandle {
             discardMeasurementResults()
             invalidateTextLayout()
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         writeSpacing()
@@ -563,7 +561,7 @@ class WinUITextView: WinUIView {
         guard underline != writtenDecorations.underline || strikethrough != writtenDecorations.strikethrough else { return }
         writtenDecorations = (underline, strikethrough)
         if isLayoutOnly && !hasNativeHandle {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_text_set_decorations(handle, underline, strikethrough)

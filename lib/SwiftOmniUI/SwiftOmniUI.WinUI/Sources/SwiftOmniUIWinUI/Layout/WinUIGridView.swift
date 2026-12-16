@@ -138,7 +138,27 @@ final class WinUIGridView: WinUITravellingLayout {
         beginArrangement(in: bounds, dependentHeightOf: presentedHeightChild)
         if items.count == 1, let item = items.first {
             for proposal in preparedLayoutPlan(in: bounds) where proposal.view === item.view {
-                place(item, at: proposal.place)
+                var targetPlace = proposal.place
+                var immediate: AnimationLanes = []
+                if followsBottomPlacement, item.matchedGeometry == nil,
+                   item.values.vertical != AxisAlignment.start.rawValue {
+                    let extraBottom = sourceElement?.safeAreaPadding?.bottom ?? 0
+                    let bottomInset = padding.bottom + extraBottom + item.values.margin.bottom
+                    let roomBottom = bounds.height - bottomInset
+                    if item.values.vertical == AxisAlignment.end.rawValue
+                        || (targetPlace.y + targetPlace.height) >= roomBottom - 0.5 {
+                        let top = padding.top + (sourceElement?.safeAreaPadding?.top ?? 0) + item.values.margin.top
+                        let bottom = max(top, allocatedBounds.height - bottomInset)
+                        item.view.placementBottom = bottom
+                        targetPlace.y = bottom - targetPlace.height
+                        immediate.insert(.y)
+                    } else {
+                        item.view.placementBottom = nil
+                    }
+                } else {
+                    item.view.placementBottom = nil
+                }
+                place(item, at: targetPlace, immediateLanes: immediate)
             }
             return
         }

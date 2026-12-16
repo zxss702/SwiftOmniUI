@@ -99,6 +99,19 @@ class WinUILayoutView: WinUIView {
         let dependencies: [Dependency]
     }
     private var layoutPlans: [LayoutPlan] = []
+    private struct FlattenedRowSnapshot {
+        let origin: Point
+        let width: Double
+        let height: Double
+        let revision: Int
+        let hierarchy: Int
+        let paintGen: UInt64
+        let items: [DisplayItem]
+        let hits: [FlattenedHitTarget]
+    }
+    private var cachedFlattenedSnapshot: FlattenedRowSnapshot?
+    private(set) var localPaintGeneration: UInt64 = 0
+    static var flattenedSawNativeDescendant = false
     private var activeLayoutPlan: LayoutPlan?
     private var proposedSizes: [(proposal: ProposedViewSize, size: LayoutSize)] = []
 
@@ -163,6 +176,7 @@ class WinUILayoutView: WinUIView {
         lastFlattenedPointerPoint = nil
         flattenedTargetsHearing = []
         flattenedTargetsHasContextMenu = false
+        cachedFlattenedSnapshot = nil
         if hasNativeDisplayList, !isLayoutOnly {
             hasNativeDisplayList = false
             lastDisplayList = nil
@@ -207,6 +221,7 @@ class WinUILayoutView: WinUIView {
         measurements.invalidate()
         layoutPlans.removeAll(keepingCapacity: true)
         activeLayoutPlan = nil
+        cachedFlattenedSnapshot = nil
         proposedSizes.removeAll(keepingCapacity: true)
         lastSizingWidth = nil
         lastSizingHeight = nil
@@ -216,6 +231,7 @@ class WinUILayoutView: WinUIView {
         preparingBounds = nil
         measurementHeight = nil
         pendingChildren = nil
+        hasNativeChildInSubtree = false
         nativeArrangePending = false
         hasDetachedRecycledChild = false
         direction = .leftToRight
@@ -262,14 +278,26 @@ class WinUILayoutView: WinUIView {
     isolated deinit { if let pathClip { swiftomniui_winui_release(pathClip) } }
 
     func setPathClip(_ commands: [Double]?, evenOdd: Bool) {
-        if commands != nil, isLayoutOnly { setLayoutOnly(false) }
         guard commands != clipCommands || evenOdd != clipEvenOdd else { return }
         clipCommands = commands
         clipEvenOdd = evenOdd
-        if let commands {
+        if isLayoutOnly {
+            if commands != nil && hasNativeChildInSubtree
+                && WinUIView.arranging == 0 && WinUIView.measuring == 0 {
+                setLayoutOnly(false)
+            } else {
+                invalidateDisplayList()
+            }
+            return
+        }
+        syncNativePathClip()
+    }
+
+    private func syncNativePathClip() {
+        if let commands = clipCommands {
             if pathClip == nil { pathClip = swiftomniui_winui_path_clip_make(handle) }
             if let pathClip {
-                swiftomniui_winui_path_clip_update(pathClip, commands, Int32(commands.count), evenOdd)
+                swiftomniui_winui_path_clip_update(pathClip, commands, Int32(commands.count), clipEvenOdd)
                 swiftomniui_winui_path_clip_attach(handle, pathClip)
             }
         } else {
@@ -332,6 +360,22 @@ class WinUILayoutView: WinUIView {
 
     override var effectiveNativeContextMenuHearing: Bool {
         flattenedTargetsHasContextMenu
+    }
+
+    /// A layout container listening ONLY for `.pointer` (e.g. `.onHover`) without
+    /// explicit `.contentShape`, painted box, GPU display list, or flattened hit targets
+    /// stays hit-test-transparent over empty space (matching SwiftUI's mental model),
+    /// letting clicks and scroll-wheel events pass through to views underneath while
+    /// `PointerEntered`/`PointerExited` still bubble from hit-testable descendants.
+    override var isPassivePointerHost: Bool {
+        !(self is WinUILazyView)
+            && effectiveNativeHearing == .pointer
+            && !effectiveNativeContextMenuHearing
+            && flattenedHitTargets.isEmpty
+            && !hasNativeDisplayList
+            && !boxHasInk
+            && boxView == nil
+            && sourceElement?.value(LayoutContract.hitShape.token) == nil
     }
 
     override func heardContextRequested(at point: Point) {
@@ -451,9 +495,16 @@ class WinUILayoutView: WinUIView {
     }
 
     /// Marks this host panel's GPU `DisplayLayer` dirty so the next Arrange pass repaints it.
+    /// Increments `localPaintGeneration` along the flattened ancestor chain so only the
+    /// affected row invalidates its `cachedFlattenedSnapshot` rather than every sibling row.
     func invalidateDisplayList() {
+        localPaintGeneration &+= 1
         if isLayoutOnly {
-            nearestNativeHost?.invalidateDisplayList()
+            if let parent = placingLayout {
+                parent.invalidateDisplayList()
+            } else {
+                nearestNativeHost?.invalidateDisplayList()
+            }
             return
         }
         lastDisplayList = nil
@@ -469,13 +520,22 @@ class WinUILayoutView: WinUIView {
             lastDisplayList = nil
             lastDisplayViewport = nil
             swiftomniui_winui_panel_clear_display_list(handle)
+            syncNativeHearing()
             return
         }
         guard list != lastDisplayList else { return }
+        let wasNative = hasNativeDisplayList
         lastDisplayList = list
         lastDisplayViewport = nil
         hasNativeDisplayList = true
+        if !wasNative { syncNativeHearing() }
+        let observe = WinUIElement.workObserver
+        let encodeStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
         let encoded = list.encode()
+        if let observe, let sourceElement {
+            observe("displaylist-encode", sourceElement.type, WinUIFrameClock.monotonic() - encodeStart)
+        }
+        let commitStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
         WinUIStrings.withCStrings(encoded.strings) { strings in
             encoded.ints.withUnsafeBufferPointer { ints in
                 encoded.doubles.withUnsafeBufferPointer { doubles in
@@ -486,6 +546,9 @@ class WinUILayoutView: WinUIView {
                         strings, Int32(encoded.strings.count))
                 }
             }
+        }
+        if let observe, let sourceElement {
+            observe("displaylist-commit", sourceElement.type, WinUIFrameClock.monotonic() - commitStart)
         }
     }
 
@@ -498,6 +561,7 @@ class WinUILayoutView: WinUIView {
             lastDisplayList = nil
             lastDisplayViewport = nil
             swiftomniui_winui_panel_clear_display_list(handle)
+            syncNativeHearing()
             return
         }
         if hasNativeDisplayList, list == lastDisplayList {
@@ -508,9 +572,11 @@ class WinUILayoutView: WinUIView {
             }
             return
         }
+        let wasNative = hasNativeDisplayList
         lastDisplayList = list
         lastDisplayViewport = viewport
         hasNativeDisplayList = true
+        if !wasNative { syncNativeHearing() }
         let observe = WinUIElement.workObserver
         let encodeStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
         let encoded = list.encode()
@@ -626,7 +692,13 @@ class WinUILayoutView: WinUIView {
             item.view.placingLayout = self
         }
         if isLayoutOnly, items.contains(where: \.departing) { setLayoutOnly(false) }
-        if !sameArrangement { holdChildren() }
+        if !sameArrangement {
+            let hadNative = hasNativeChildInSubtree
+            refreshHasNativeChildInSubtree()
+            if !isLayoutOnly || hadNative || hasNativeChildInSubtree {
+                holdChildren()
+            }
+        }
         itemMeasurementRevisions = items.map { $0.view.parentMeasurementRevision }
         invalidateMeasurements()
         return true
@@ -674,6 +746,36 @@ class WinUILayoutView: WinUIView {
             }
         } else {
             holdChildren()
+            if clipCommands != nil {
+                syncNativePathClip()
+            } else if box.clips {
+                cut = nil
+                if allocatedBounds.width > 0 || allocatedBounds.height > 0 {
+                    writeCut(width: allocatedBounds.width, height: allocatedBounds.height)
+                }
+            }
+        }
+    }
+
+    private(set) var hasNativeChildInSubtree = false
+
+    func refreshHasNativeChildInSubtree() {
+        let next = items.contains { item in
+            let v = item.view
+            guard !v.isDetached, !v.isPooled else { return false }
+            if !v.isLayoutOnly { return true }
+            return (v as? WinUILayoutView)?.hasNativeChildInSubtree == true
+        }
+        if next != hasNativeChildInSubtree {
+            hasNativeChildInSubtree = next
+            placingLayout?.refreshHasNativeChildInSubtree()
+        }
+        // A GPU DisplayLayer sits behind native XAML children, so a clipped
+        // container that holds native descendants must materialize natively
+        // so Windows Composition clips those descendants as well.
+        if next, isLayoutOnly, (box.clips || hasPathClip),
+           WinUIView.arranging == 0, WinUIView.measuring == 0 {
+            setLayoutOnly(false)
         }
     }
 
@@ -684,7 +786,27 @@ class WinUILayoutView: WinUIView {
             guard !view.isDetached, !view.isPooled else { continue }
             guard allowsNativeSafeBars || view.nativeSafeBarOwner == nil else { continue }
             if !view.isLayoutOnly {
-                if let host = view.nearestNativeHost, host !== owner, !host.isDetached, !host.isPooled {
+                if !(owner.allowsNativeSafeBars && view.nativeSafeBarOwner === owner),
+                   let host = view.nearestNativeHost, host !== owner, !host.isDetached, !host.isPooled {
+                    continue
+                }
+                result.append(view)
+            } else if let layout = view as? WinUILayoutView {
+                layout.collectNativeViews(from: layout.heldViews(), owner: owner, into: &result)
+            }
+        }
+    }
+
+    /// Allocation-free walk over `items` for flattened layouts (avoids allocating
+    /// a temporary `[WinUIView]` via `heldViews()` on every nested HStack/VStack/Grid).
+    func collectNativeViewsFromItems(owner: WinUILayoutView, into result: inout [WinUIView]) {
+        for item in items {
+            let view = item.view
+            guard !view.isDetached, !view.isPooled else { continue }
+            guard allowsNativeSafeBars || view.nativeSafeBarOwner == nil else { continue }
+            if !view.isLayoutOnly {
+                if !(owner.allowsNativeSafeBars && view.nativeSafeBarOwner === owner),
+                   let host = view.nearestNativeHost, host !== owner, !host.isDetached, !host.isPooled {
                     continue
                 }
                 result.append(view)
@@ -875,12 +997,18 @@ class WinUILayoutView: WinUIView {
             if boxView?.isEllipse != ellipse { boxView = WinUIShapeView(ellipse: ellipse) }
             boxView?.paint(radius: outline.relay.radius, fill: fill, stroke: stroke, width: width)
         }
-        if (boxView != nil || box.clips), isLayoutOnly { setLayoutOnly(false) }
+        if (boxView != nil || (box.clips && hasNativeChildInSubtree)), isLayoutOnly,
+           WinUIView.arranging == 0, WinUIView.measuring == 0 {
+            setLayoutOnly(false)
+        }
         if !isLayoutOnly, (boxView !== previousBoxView || wasLayoutOnly) {
             setChildren(pendingChildren ?? attachedChildren)
         }
         if boxView == nil {
             invalidateDisplayList()
+        }
+        if !isLayoutOnly && !hearing.isEmpty {
+            syncNativeHearing()
         }
     }
 
@@ -1478,6 +1606,23 @@ class WinUILayoutView: WinUIView {
     /// nearest native host's Arrange pass, without any XAML ArrangeOverride.
     func arrangeFlattened(in bounds: Rect) {
         let bounds = Self.nativeRect(bounds)
+        let origin = flattenedOriginInHost
+        let canUseRowSnapshot = placingLayout is WinUILazyView && Self.activeDisplayList != nil
+        if canUseRowSnapshot, let snap = cachedFlattenedSnapshot,
+           snap.origin == origin, snap.width == bounds.width, snap.height == bounds.height,
+           snap.revision == measurementRevision, snap.hierarchy == hierarchyRevision,
+           snap.paintGen == localPaintGeneration {
+            allocatedBounds = bounds
+            Self.activeDisplayList!.items.append(contentsOf: snap.items)
+            if !snap.hits.isEmpty {
+                Self.activeHitTargets?.append(contentsOf: snap.hits)
+            }
+            return
+        }
+        let itemStart = canUseRowSnapshot ? Self.activeDisplayList!.items.count : 0
+        let hitStart = canUseRowSnapshot ? (Self.activeHitTargets?.count ?? 0) : 0
+        let previousSawNative = Self.flattenedSawNativeDescendant
+        if canUseRowSnapshot { Self.flattenedSawNativeDescendant = false }
         withNativeArrange {
             allocatedBounds = bounds
             let room = activeArrangementRoom(in: bounds)
@@ -1495,13 +1640,37 @@ class WinUILayoutView: WinUIView {
                 lastSizingHeight = room.height
                 hasSizing = true
             }
+            let hostBounds = Rect(x: origin.x, y: origin.y, width: bounds.width, height: bounds.height)
+            // Emit the container's own box BEFORE pushing its clip: the box itself is
+            // already drawn with its own rounded-rect outline, so it must not trigger
+            // a redundant D2D PushLayer on its own corners.
             if boxHasInk, Self.activeDisplayList != nil {
-                let origin = flattenedOriginInHost
-                emitBoxIntoDisplayList(&Self.activeDisplayList!,
-                                       bounds: Rect(x: origin.x, y: origin.y, width: bounds.width, height: bounds.height))
+                emitBoxIntoDisplayList(&Self.activeDisplayList!, bounds: hostBounds)
+            }
+            let clipShape = Self.activeDisplayList != nil ? displayClipShape(in: hostBounds) : nil
+            if let clipShape {
+                Self.activeDisplayList!.append(.pushClip(clipShape))
             }
             arrange(in: room)
             holdDeparting()
+            if clipShape != nil {
+                Self.activeDisplayList!.append(.popClip)
+            }
+        }
+        if canUseRowSnapshot {
+            let sawNative = Self.flattenedSawNativeDescendant
+            Self.flattenedSawNativeDescendant = previousSawNative || sawNative
+            if !sawNative {
+                let items = Array(Self.activeDisplayList!.items[itemStart...])
+                let hits = Self.activeHitTargets.map { Array($0[hitStart...]) } ?? []
+                cachedFlattenedSnapshot = FlattenedRowSnapshot(
+                    origin: origin, width: bounds.width, height: bounds.height,
+                    revision: measurementRevision, hierarchy: hierarchyRevision,
+                    paintGen: localPaintGeneration,
+                    items: items, hits: hits)
+            } else {
+                cachedFlattenedSnapshot = nil
+            }
         }
     }
 
@@ -1527,7 +1696,7 @@ class WinUILayoutView: WinUIView {
     var keepsDestinationWidth: Bool { false }
     var shouldArrangeInDestinationRoom: Bool { false }
 
-    private var followsBottomPlacement: Bool {
+    var followsBottomPlacement: Bool {
         var view: WinUIView? = self
         while let current = view {
             if current.placementBottom != nil { return true }
@@ -1583,9 +1752,46 @@ class WinUILayoutView: WinUIView {
         swiftomniui_winui_panel_hide_children(handle, words.presence == .hiddenWithChildren)
     }
 
+    /// Builds the GPU `DisplayClipShape` for this flattened container in host
+    /// coordinates, supporting rectangles, rounded rectangles (uniform or uneven),
+    /// capsules, circles, ellipses, and custom `Path` clips.
+    private func displayClipShape(in hostBounds: Rect) -> DisplayClipShape? {
+        if let commands = clipCommands {
+            return .path(rect: hostBounds, commands: commands, evenOdd: clipEvenOdd)
+        }
+        guard box.clips else { return nil }
+        switch BoxArithmetic.outline(box.shape) {
+        case .rectangle:
+            return .rect(hostBounds)
+        case .roundedRectangle(let r):
+            let fitted = BoxArithmetic.fitted(r, width: hostBounds.width, height: hostBounds.height).width
+            return fitted > 0
+                ? .roundedRect(rect: hostBounds, topLeft: fitted, topRight: fitted, bottomRight: fitted, bottomLeft: fitted)
+                : .rect(hostBounds)
+        case .capsule:
+            let r = min(hostBounds.width, hostBounds.height) * 0.5
+            return r > 0
+                ? .roundedRect(rect: hostBounds, topLeft: r, topRight: r, bottomRight: r, bottomLeft: r)
+                : .rect(hostBounds)
+        case .unevenRoundedRectangle(let corners):
+            let radii = BoxArithmetic.clockwise(corners)
+            if radii.allSatisfy({ $0 <= 0 }) {
+                return .rect(hostBounds)
+            }
+            return .roundedRect(rect: hostBounds, topLeft: radii[0], topRight: radii[1], bottomRight: radii[2], bottomLeft: radii[3])
+        case .ellipse:
+            return .ellipse(hostBounds)
+        case .circle:
+            let diameter = min(hostBounds.width, hostBounds.height)
+            let cx = hostBounds.x + (hostBounds.width - diameter) * 0.5
+            let cy = hostBounds.y + (hostBounds.height - diameter) * 0.5
+            return .ellipse(Rect(x: cx, y: cy, width: diameter, height: diameter))
+        }
+    }
+
     /// Cuts what the layout shows to its outline at its size, written only where it differs.
     private func writeCut(width: Double, height: Double) {
-        guard clipCommands == nil else { return }
+        guard clipCommands == nil, !isLayoutOnly else { return }
         let outline = BoxArithmetic.outline(box.shape)
         let wanted = box.clips ? (outline, width, height) : nil
         guard wanted?.0 != cut?.outline || wanted?.1 != cut?.width || wanted?.2 != cut?.height else { return }
@@ -1656,11 +1862,11 @@ class WinUILayoutView: WinUIView {
         if !usesSafeAreaForLayout, hasNativeArrangement,
            allocatedBounds.width > 0 || allocatedBounds.height > 0 {
             // Intrinsic sizes and stack/grid child plans do not depend on safe
-            // area insets. When receiving context synchronously during an active
-            // Arrange pass, the enclosing parent is already arranging us now;
-            // otherwise request Arrange to propagate the new context without
-            // wiping measurement caches during bar/window resize.
-            if !(isReceivingLayoutContext && WinUIView.arranging > 0) {
+            // area insets, but XAML caches Arrange by rectangle and will skip
+            // ArrangeOverride when the parent reuses the same bounds. Mark this
+            // panel arrange-dirty so the updated safeAreaContext propagates to
+            // descendants (e.g. ScrollView) without wiping measurement caches.
+            if !isNativeArranging {
                 invalidateArrange()
             }
             return

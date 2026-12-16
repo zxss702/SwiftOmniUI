@@ -63,7 +63,12 @@ class WinUITravellingLayout: WinUILayoutView {
     /// Keeps the motion a patch named. A patch that names none leaves the last one standing:
     /// the arrangement that will place the change is the one that spends it.
     func keepArrivalMotion(_ motion: HostLayoutMotion?) {
-        if let motion { arrivalMotion = motion }
+        guard let motion else { return }
+        if let existing = arrivalMotion, !existing.lanes.isEmpty, existing.animation != .none,
+           motion.animation == .inherited, motion.lanes.isEmpty {
+            return
+        }
+        arrivalMotion = motion
     }
 
     /// Takes the kept motion, whether or not the caller takes it up: the arrangement now under
@@ -127,6 +132,7 @@ class WinUITravellingLayout: WinUILayoutView {
         placingPresentedChild = (item.view, arrangingLanes.union(arrangingItems[item.mount] ?? []))
         defer { placingPresentedChild = previous }
         places.place(item.view, mount: item.mount, at: place, values: item.values,
-                     fadeIn: item.fadeIn, arrivedFrom: resolvedOrigin, immediateLanes: immediate)
+                     fadeIn: item.fadeIn, arrivedFrom: resolvedOrigin, immediateLanes: immediate,
+                     childFramesRead: item.element?.framesRead)
     }
 }

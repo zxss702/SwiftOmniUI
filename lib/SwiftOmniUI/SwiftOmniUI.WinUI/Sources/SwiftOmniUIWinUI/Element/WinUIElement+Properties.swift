@@ -73,7 +73,9 @@ extension WinUIElement {
         }
         if type == .menuButton, standsInToolbar { return WinUIMenuButtonView(toolbar: true) }
         if element.isLayoutDivider {
-            return WinUIRecyclePool.dequeueDivider()
+            return canCreateZeroComGPULeaf()
+                ? WinUIRecyclePool.dequeueZeroComDivider()
+                : WinUIRecyclePool.dequeueDivider()
         }
         if canCreateZeroComGPULeaf() {
             switch type {
@@ -87,7 +89,7 @@ extension WinUIElement {
             switch type {
             case .vStack: return WinUIRecyclePool.dequeueZeroComStack(axis: .vertical)
             case .hStack: return WinUIRecyclePool.dequeueZeroComStack(axis: .horizontal)
-            case .zStack: return WinUIZStackView(flattened: true)
+            case .zStack: return WinUIRecyclePool.dequeueZeroComZStack()
             case .grid: return WinUIRecyclePool.dequeueZeroComGrid()
             default: break
             }
@@ -142,7 +144,7 @@ extension WinUIElement {
     /// Puts the changed properties on the element - a patch's or a frame's, the program's write either way: its
     /// registration's first, then what every element takes.
     /// Design: docs/design/host/patches.md#program-write
-    func applyProperties(changed: Set<Prop>, followingPresentation: Bool = false) {
+    func applyProperties(changed: Set<Prop>, followingPresentation: Bool = false, wasDescribed: Bool = true) {
         guard let view else {
             if !changed.isDisjoint(with: MountedElement.arrangedProperties) { parent?.invalidateMeasurements() }
             return

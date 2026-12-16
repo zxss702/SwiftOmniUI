@@ -211,7 +211,7 @@ final class WinUIImageView: WinUIView {
                 picturePlace = nil
                 hasPreparedCurrentSymbol = false
                 discardMeasurementResults()
-                nearestNativeHost?.invalidateDisplayList()
+                invalidateHostDisplayList()
                 placingLayout?.invalidateMeasurements()
                 return
             } else if let name = source?.symbol {
@@ -225,7 +225,7 @@ final class WinUIImageView: WinUIView {
                 picturePlace = nil
                 hasPreparedCurrentSymbol = false
                 discardMeasurementResults()
-                nearestNativeHost?.invalidateDisplayList()
+                invalidateHostDisplayList()
                 placingLayout?.invalidateMeasurements()
                 return
             } else {
@@ -250,7 +250,7 @@ final class WinUIImageView: WinUIView {
                 picturePlace = nil
                 hasPreparedCurrentSymbol = false
                 discardMeasurementResults()
-                nearestNativeHost?.invalidateDisplayList()
+                invalidateHostDisplayList()
                 placingLayout?.invalidateMeasurements()
                 return
             }
@@ -278,7 +278,7 @@ final class WinUIImageView: WinUIView {
         hasPreparedCurrentSymbol = false
         discardMeasurementResults()
         if isLayoutOnly {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
         } else if let committedFrame {
             draw(in: committedFrame)
         }
@@ -289,7 +289,7 @@ final class WinUIImageView: WinUIView {
         let changed = currentTint != tint
         currentTint = tint
         if isLayoutOnly {
-            if changed { nearestNativeHost?.invalidateDisplayList() }
+            if changed { invalidateHostDisplayList() }
             return
         }
         guard symbol, found, tint != writtenTint else { return }

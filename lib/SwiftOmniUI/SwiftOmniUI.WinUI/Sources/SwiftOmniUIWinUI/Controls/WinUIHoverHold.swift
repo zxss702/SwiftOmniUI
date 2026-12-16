@@ -129,6 +129,14 @@ enum WinUIHoverHold {
                 view.deliver(held.exit)
                 continue
             }
+            if view.isPassivePointerHost {
+                if let place = pointerPlace(view), WinUIPassiveHover.contains(place, in: view) {
+                    continue
+                }
+                WinUIPassiveHover.clearHovered(for: view)
+                view.deliver(held.exit)
+                continue
+            }
             if let place = pointerPlace(view),
                swiftomniui_winui_content_reaches(view.handle, place.x, place.y) {
                 continue  // the pointer is still on the view: its hover never left.
@@ -156,5 +164,105 @@ enum WinUIHoverHold {
     /// The view left the tree: it is owed nothing, and the rule keeps no hold on it.
     static func letGo(of view: WinUIView) {
         withheld.removeAll { $0.view === view || $0.view == nil }
+    }
+}
+
+/// Passive `.onHover` tracking for transparent layout containers (`isPassivePointerHost == true`),
+/// matching AppKit/SwiftUI `NSTrackingArea` semantics: tracks the view's laid-out bounds from
+/// window-root pointer events without painting a hit-test-blocking `Background(clear())`, so
+/// clicks and scroll-wheel events pass straight through to views underneath and child transitions
+/// never trigger spurious `PointerExited` oscillation.
+@MainActor
+enum WinUIPassiveHover {
+    private final class Entry {
+        weak var view: WinUIView?
+        var hovered = false
+        init(_ view: WinUIView) { self.view = view }
+    }
+
+    private static var entries: [ObjectIdentifier: Entry] = [:]
+
+    static func setTracked(_ tracked: Bool, for view: WinUIView) {
+        let id = ObjectIdentifier(view)
+        if tracked {
+            if entries[id] == nil {
+                entries[id] = Entry(view)
+            }
+        } else {
+            entries.removeValue(forKey: id)
+        }
+    }
+
+    static func clearHovered(for view: WinUIView) {
+        entries[ObjectIdentifier(view)]?.hovered = false
+    }
+
+    static func contains(_ point: Point, in view: WinUIView) -> Bool {
+        let frame = view.laidOutFrame
+        guard view.isAttached && view.isShown && frame.width > 0 && frame.height > 0 else { return false }
+        let origin = view.origin
+        let localX = point.x - origin.x
+        let localY = point.y - origin.y
+        return localX >= 0 && localX <= frame.width && localY >= 0 && localY <= frame.height
+    }
+
+    static func pointerMoved(to point: Point, inWindow windowNumber: Int64) {
+        guard !entries.isEmpty else { return }
+        var dead: [ObjectIdentifier] = []
+        for (id, entry) in entries {
+            guard let view = entry.view, !view.isDetached, !view.isPooled else {
+                dead.append(id)
+                continue
+            }
+            if let owner = view.sourceElement?.winUI.owningWindow, owner.number != windowNumber {
+                continue
+            }
+            let frame = view.laidOutFrame
+            let inside: Bool
+            let local: Point
+            if view.isAttached && view.isShown && frame.width > 0 && frame.height > 0 {
+                let origin = view.origin
+                local = Point(x: point.x - origin.x, y: point.y - origin.y)
+                inside = local.x >= 0 && local.x <= frame.width && local.y >= 0 && local.y <= frame.height
+            } else {
+                local = .zero
+                inside = false
+            }
+            if inside && !entry.hovered {
+                entry.hovered = true
+                WinUIHoverHold.resumed(view)
+                view.deliver(.pointer(.pointerEntered, local))
+            } else if !inside && entry.hovered {
+                if WinUIHoverHold.standsOver(view) {
+                    WinUIHoverHold.withhold(.pointer(.pointerExited, local), for: view)
+                } else {
+                    entry.hovered = false
+                    view.deliver(.pointer(.pointerExited, local))
+                }
+            }
+        }
+        for id in dead { entries.removeValue(forKey: id) }
+    }
+
+    static func pointerExited(window windowNumber: Int64) {
+        guard !entries.isEmpty else { return }
+        var dead: [ObjectIdentifier] = []
+        for (id, entry) in entries {
+            guard let view = entry.view, !view.isDetached, !view.isPooled else {
+                dead.append(id)
+                continue
+            }
+            if let owner = view.sourceElement?.winUI.owningWindow, owner.number != windowNumber {
+                continue
+            }
+            guard entry.hovered else { continue }
+            if WinUIHoverHold.standsOver(view) {
+                WinUIHoverHold.withhold(.pointer(.pointerExited, .zero), for: view)
+            } else {
+                entry.hovered = false
+                view.deliver(.pointer(.pointerExited, .zero))
+            }
+        }
+        for id in dead { entries.removeValue(forKey: id) }
     }
 }

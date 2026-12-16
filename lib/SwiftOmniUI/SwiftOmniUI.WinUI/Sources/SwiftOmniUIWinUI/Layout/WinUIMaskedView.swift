@@ -11,6 +11,8 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/drawing.md#a-mask
 @MainActor
 final class WinUIMaskedView: WinUIZStackView {
+    override var canHostFlattenedChildren: Bool { false }
+    override var canHostDisplayList: Bool { false }
     private var maskView: WinUIView?
 
     override init() {

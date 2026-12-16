@@ -48,6 +48,7 @@ typedef enum {
     SwiftOmniUIHearingPinches = 8,
     SwiftOmniUIHearingScroll = 16,
     SwiftOmniUIHearingContextMenu = 32,
+    SwiftOmniUIHearingPassivePointer = 64,
 } SwiftOmniUIHearing;
 
 /// What a view heard: a tap, its place in a quick run of taps from 1, 0 for a press assistive technology made; the

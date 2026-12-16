@@ -46,7 +46,7 @@ final class WinUIElement: NativeElement {
         return value
     }
 
-    private var owningWindow: WinUIWindow? {
+    var owningWindow: WinUIWindow? {
         if let cached = cachedWindow { return cached }
         let found = parent?.owningWindow ?? host?.controller(of: element)?.window
         cachedWindow = found
@@ -64,7 +64,7 @@ final class WinUIElement: NativeElement {
     var layoutItemsDirty = true
     private(set) var layoutItemCollections = 0
     private var cachedLayoutValues: LayoutValues?
-    private var hasAppliedProperties = false
+    var hasAppliedProperties = false
     private var hasLeftTree = false
     private(set) var layoutInputResolutions = 0
 
@@ -268,7 +268,7 @@ final class WinUIElement: NativeElement {
             observe("derive", type, WinUIFrameClock.monotonic() - started)
             started = WinUIFrameClock.monotonic()
         }
-        applyProperties(changed: changed)
+        applyProperties(changed: changed, wasDescribed: wasDescribed)
         if let observe = Self.workObserver {
             observe("properties", type, WinUIFrameClock.monotonic() - started)
             started = WinUIFrameClock.monotonic()
@@ -295,6 +295,8 @@ final class WinUIElement: NativeElement {
                 && path.nativeContentOwner == nil && path.nativeLayoutOwner == nil && path.nativeSafeBarOwner == nil
             let gpuDrawn = path.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(path)
             path.setLayoutOnly(emptySpace || gpuDrawn)
+        } else if let divider = view as? WinUIDividerView {
+            divider.setLayoutOnly(canDrawLeafIntoHostDisplayList(divider))
         } else if let image = view as? WinUIImageView {
             image.setLayoutOnly(image.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(image))
         } else if let label = view as? WinUILabelView {
@@ -303,8 +305,9 @@ final class WinUIElement: NativeElement {
             label.setLayoutOnly(!hasCustomTextBoundary
                                 && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
         } else if let layout = view as? WinUILayoutView,
-                  layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
-                  || layout is WinUIPlainButtonView {
+                  !(layout is WinUIMaskedView),
+                  (layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
+                  || layout is WinUIPlainButtonView) {
             // Pure arithmetic containers and plain GPU buttons with no own
             // drawing, clipping, group visual effects, or unroutable input stay
             // detached from XAML; their display items and pointer/tap hit rects
@@ -327,9 +330,11 @@ final class WinUIElement: NativeElement {
                 label.onTextLayout = nil
             }
         }
-        view?.setFocusChanged(element.handler(.isFocusedChanged) == nil ? nil : { [weak self] focused in
-            self?.send(.isFocusedChanged, [.bool(focused)])
-        })
+        if wasDescribed || element.handler(.isFocusedChanged) != nil {
+            view?.setFocusChanged(element.handler(.isFocusedChanged) == nil ? nil : { [weak self] focused in
+                self?.send(.isFocusedChanged, [.bool(focused)])
+            })
+        }
         configureLayoutMotion()
         let plainLayout = view is WinUIStackView || view is WinUIZStackView || view is WinUIGridView
             || view is WinUILazyView || view is WinUIScrollView || view is WinUISingleChildView
@@ -456,8 +461,24 @@ final class WinUIElement: NativeElement {
         return host
     }
 
+    private func allowsManualIdFlattening(in parentLayout: WinUILayoutView) -> Bool {
+        if parentLayout is WinUILazyView { return true }
+        var cursor: WinUILayoutView? = parentLayout
+        while let current = cursor {
+            if current.placingLayout is WinUIScrollDocument { return true }
+            if let parentEl = current.sourceElement?.parent,
+               parentEl.type == .scrollView || parentEl.winUI.view is WinUIScrollDocument {
+                return true
+            }
+            if !current.isLayoutOnly { return false }
+            cursor = current.placingLayout ?? current.sourceElement?.winUI.flatteningParentLayout
+        }
+        return false
+    }
+
     private func canFlattenLayout(_ layout: WinUILayoutView) -> Bool {
-        guard let parentLayout = layout.placingLayout ?? flatteningParentLayout,
+        guard !(layout is WinUIMaskedView),
+              let parentLayout = layout.placingLayout ?? flatteningParentLayout,
               parentLayout.canHostFlattenedChildren,
               parentLayout.canHostDisplayList,
               let nativeHost = resolvedFlatteningNativeHost(from: parentLayout),
@@ -467,7 +488,8 @@ final class WinUIElement: NativeElement {
               layout.nativeLayoutOwner == nil,
               layout.nativeSafeBarOwner == nil,
               layout.rootSafeAreaContext == nil else { return false }
-        guard layout.boxView == nil, !layout.box.clips, !layout.hasPathClip,
+        guard layout.boxView == nil,
+              !((layout.box.clips || layout.hasPathClip) && layout.hasNativeChildInSubtree),
               layout.isShown, layout.hasIdentityDrawing else { return false }
         if let zstack = parentLayout as? WinUIZStackView,
            let index = zstack.items.firstIndex(where: { $0.view === layout }), index > 0,
@@ -480,19 +502,80 @@ final class WinUIElement: NativeElement {
         guard !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               hostSupportsFlattenedContextMenu || (!hadContextMenu && !contextMenuChanged),
-              hostSupportsFlattenedContextMenu || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
+              hostSupportsFlatteningParentContextMenu(hostSupportsFlattenedContextMenu),
               !subtreeBlocksFlattening,
               !element.isDeparting,
-              element.driven[.frame] == nil,
               !element.isSafeAreaBoundary,
               element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
-              element.value(.hint) == nil, element.value(.pointerStyle) == nil, element.value(.shadow) == nil,
-              element.value(.matchedGeometry) == nil,
-              element.driven[.opacity] == nil, element.driven[.blur] == nil,
-              !layout.items.contains(where: \.departing),
-              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else { return false }
-        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
+              !hasLayoutFlatteningDisqualifyingProperties(rejectDisabled: layout is WinUIPlainButtonView),
+              element.driven.isEmpty || (element.driven[.frame] == nil && element.driven[.opacity] == nil && element.driven[.blur] == nil),
+              !layout.items.contains(where: \.departing) else { return false }
+        if case .manual = element.id, !allowsManualIdFlattening(in: parentLayout) { return false }
         return true
+    }
+
+    private func hostSupportsFlatteningParentContextMenu(_ hostSupports: Bool) -> Bool {
+        hostSupports || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true)
+    }
+
+    private static let layoutFlatteningDisqualifiers: Set<Prop> = {
+        var set: Set<Prop> = [
+            .opacity, .blur, .shadow,
+            .hint, .pointerStyle, .matchedGeometry
+        ]
+        set.formUnion(MountedElement.transformProperties)
+        set.formUnion(MountedElement.accessibilityProperties)
+        return set
+    }()
+
+    private static let leafFlatteningDisqualifiers: Set<Prop> = {
+        var set: Set<Prop> = [
+            .blur, .shadow, .hint, .pointerStyle, .matchedGeometry
+        ]
+        set.formUnion(MountedElement.transformProperties)
+        set.formUnion(MountedElement.accessibilityProperties)
+        return set
+    }()
+
+    /// O(|element.properties| + |element.drivenValues|) disqualifier check (~2-4 entries) instead of ~37 dictionary probes.
+    private func hasLayoutFlatteningDisqualifyingProperties(rejectDisabled: Bool) -> Bool {
+        func disqualifies(_ prop: Prop, _ val: HostValue) -> Bool {
+            if Self.layoutFlatteningDisqualifiers.contains(prop) { return true }
+            switch prop {
+            case .isVisible where val.bool == false: return true
+            case .isEnabled where rejectDisabled && val.bool == false: return true
+            case .allowDrop where val.bool == true: return true
+            case .selectionActive where val.bool == true: return true
+            case .blendMode where val.enumeration == BlendMode.multiply.rawValue: return true
+            default: return false
+            }
+        }
+        for (prop, val) in element.properties where disqualifies(prop, val) { return true }
+        if !element.driven.isEmpty {
+            for prop in element.driven.keys {
+                if let val = element.value(prop), disqualifies(prop, val) { return true }
+            }
+        }
+        return false
+    }
+
+    private func hasLeafFlatteningDisqualifyingProperties() -> Bool {
+        func disqualifies(_ prop: Prop, _ val: HostValue) -> Bool {
+            if Self.leafFlatteningDisqualifiers.contains(prop) { return true }
+            switch prop {
+            case .allowDrop where val.bool == true: return true
+            case .selectionActive where val.bool == true: return true
+            case .blendMode where val.enumeration == BlendMode.multiply.rawValue: return true
+            default: return false
+            }
+        }
+        for (prop, val) in element.properties where disqualifies(prop, val) { return true }
+        if !element.driven.isEmpty {
+            for prop in element.driven.keys {
+                if let val = element.value(prop), disqualifies(prop, val) { return true }
+            }
+        }
+        return false
     }
 
     /// Whether a plain/borderless GPU button can be created directly in zero-COM
@@ -505,31 +588,16 @@ final class WinUIElement: NativeElement {
               let nativeHost = resolvedFlatteningNativeHost(from: parentLayout),
               nativeHost.canHostFlattenedChildren,
               nativeHost.canHostDisplayList else { return false }
-        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
-        guard element.value(.isEnabled)?.bool != false,
-              element.value(.clipsContent)?.bool != true,
-              element.value(.isVisible)?.bool != false,
-              element.value(.opacity) == nil,
-              element.value(.blur) == nil,
-              element.value(.shadow) == nil,
-              element.value(.hint) == nil,
-              element.value(.pointerStyle) == nil,
-              element.value(.allowDrop)?.bool != true,
-              element.value(.selectionActive)?.bool != true,
-              element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
-              element.value(.matchedGeometry) == nil,
-              !element.isDeparting,
+        if case .manual = element.id, !allowsManualIdFlattening(in: parentLayout) { return false }
+        guard !element.isDeparting,
+              !hasLayoutFlatteningDisqualifyingProperties(rejectDisabled: true),
               !hasUnroutableNativeEvents,
               (nativeHost is WinUILazyView) || !element.children.contains(where: { $0.type == .contextMenu }),
               (nativeHost is WinUILazyView) || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               element.handler(.isFocusedChanged) == nil,
-              element.driven[.frame] == nil,
               !element.isSafeAreaBoundary,
               element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
-              element.driven[.opacity] == nil,
-              element.driven[.blur] == nil,
-              MountedElement.transformProperties.allSatisfy({ element.value($0) == nil }),
-              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
+              element.driven.isEmpty || (element.driven[.frame] == nil && element.driven[.opacity] == nil && element.driven[.blur] == nil) else {
             return false
         }
         return true
@@ -547,30 +615,16 @@ final class WinUIElement: NativeElement {
               let nativeHost = resolvedFlatteningNativeHost(from: parentLayout),
               nativeHost.canHostFlattenedChildren,
               nativeHost.canHostDisplayList else { return false }
-        if case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
-        guard element.value(.clipsContent)?.bool != true,
-              element.value(.isVisible)?.bool != false,
-              element.value(.opacity) == nil,
-              element.value(.blur) == nil,
-              element.value(.shadow) == nil,
-              element.value(.hint) == nil,
-              element.value(.pointerStyle) == nil,
-              element.value(.allowDrop)?.bool != true,
-              element.value(.selectionActive)?.bool != true,
-              element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
-              element.value(.matchedGeometry) == nil,
-              !element.isDeparting,
+        if case .manual = element.id, !allowsManualIdFlattening(in: parentLayout) { return false }
+        guard !element.isDeparting,
+              !hasLayoutFlatteningDisqualifyingProperties(rejectDisabled: false),
               !hasUnroutableNativeEvents,
               (nativeHost is WinUILazyView) || !element.children.contains(where: { $0.type == .contextMenu }),
               (nativeHost is WinUILazyView) || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               element.handler(.isFocusedChanged) == nil,
-              element.driven[.frame] == nil,
               !element.isSafeAreaBoundary,
               element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
-              element.driven[.opacity] == nil,
-              element.driven[.blur] == nil,
-              MountedElement.transformProperties.allSatisfy({ element.value($0) == nil }),
-              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
+              element.driven.isEmpty || (element.driven[.frame] == nil && element.driven[.opacity] == nil && element.driven[.blur] == nil) else {
             return false
         }
         return true
@@ -623,7 +677,7 @@ final class WinUIElement: NativeElement {
         case .text:
             guard element.value(TextContract.textRenderer.token) == nil,
                   element.value(TextContract.selectable.token)?.bool != true else { return false }
-        case .image:
+        case .image, .divider:
             break
         case .rectangle, .ellipse, .line, .path, .polygon, .polyline:
             guard element.value(ShapeContract.renderTransform.token) == nil,
@@ -636,29 +690,24 @@ final class WinUIElement: NativeElement {
         guard parentLayout is WinUIStackView || parentLayout is WinUIGridView
                 || parentLayout is WinUIZStackView || parentLayout is WinUISingleChildView
                 || parentLayout is WinUILazyView else { return false }
-        var host: WinUILayoutView? = parentLayout
-        while let current = host, current.isLayoutOnly {
-            host = current.placingLayout ?? current.sourceElement?.winUI.flatteningParentLayout
+        if !parentLayout.isLayoutOnly {
+            guard parentLayout.canHostDisplayList, parentLayout.boxView == nil else { return false }
+        } else {
+            var host: WinUILayoutView? = parentLayout
+            while let current = host, current.isLayoutOnly {
+                host = current.placingLayout ?? current.sourceElement?.winUI.flatteningParentLayout
+            }
+            guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
         }
-        guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
         guard !element.isDeparting,
-              element.value(.matchedGeometry) == nil,
+              !hasLeafFlatteningDisqualifyingProperties(),
               !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               !hasLayoutChildren,
-              element.value(.hint) == nil,
-              element.value(.pointerStyle) == nil,
-              element.value(.shadow) == nil,
-              element.value(.blur) == nil,
-              element.value(.allowDrop)?.bool != true,
-              element.value(.selectionActive)?.bool != true,
-              element.value(.blendMode)?.enumeration != BlendMode.multiply.rawValue,
-              element.driven[.opacity] == nil,
-              element.driven[.blur] == nil,
-              MountedElement.transformProperties.allSatisfy({ element.value($0) == nil }),
-              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
+              element.driven.isEmpty || (element.driven[.opacity] == nil && element.driven[.blur] == nil) else {
             return false
         }
+        if view is WinUIPathView, case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
         return true
     }
 
@@ -674,11 +723,18 @@ final class WinUIElement: NativeElement {
                 || parentLayout is WinUILazyView else { return false }
         // Walk up flattened containers to the actual non-flattened native host panel
         // and reject giant virtualized/scroll document hosts (`canHostDisplayList == false`).
-        var host: WinUILayoutView? = parentLayout
-        while let current = host, current.isLayoutOnly {
-            host = current.placingLayout ?? current.sourceElement?.winUI.flatteningParentLayout
+        let nativeHost: WinUILayoutView
+        if !parentLayout.isLayoutOnly {
+            guard parentLayout.canHostDisplayList, parentLayout.boxView == nil else { return false }
+            nativeHost = parentLayout
+        } else {
+            var host: WinUILayoutView? = parentLayout
+            while let current = host, current.isLayoutOnly {
+                host = current.placingLayout ?? current.sourceElement?.winUI.flatteningParentLayout
+            }
+            guard let resolved = host, resolved.canHostDisplayList, resolved.boxView == nil else { return false }
+            nativeHost = resolved
         }
-        guard let nativeHost = host, nativeHost.canHostDisplayList, nativeHost.boxView == nil else { return false }
         var branch: WinUIView = view
         var cursor: WinUILayoutView? = parentLayout
         while let current = cursor {
@@ -698,19 +754,12 @@ final class WinUIElement: NativeElement {
               view.isShown,
               view.hasDisplayListCompatibleEffects,
               !element.isDeparting,
-              element.value(.matchedGeometry) == nil,
+              !hasLeafFlatteningDisqualifyingProperties(),
               !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               (nativeHost is WinUILazyView) || (!hadContextMenu && !contextMenuChanged),
               !hasLayoutChildren,
-              element.value(.hint) == nil,
-              element.value(.pointerStyle) == nil,
-              element.value(.shadow) == nil,
-              element.value(.allowDrop)?.bool != true,
-              element.value(.selectionActive)?.bool != true,
-              element.driven[.opacity] == nil,
-              element.driven[.blur] == nil,
-              MountedElement.accessibilityProperties.allSatisfy({ element.value($0) == nil }) else {
+              element.driven.isEmpty || (element.driven[.opacity] == nil && element.driven[.blur] == nil) else {
             return false
         }
         if view is WinUIPathView, case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
@@ -727,6 +776,9 @@ final class WinUIElement: NativeElement {
         navigation.cancelDeparture(of: view)
     }
 
+    private static let customChromeProps: Set<Prop> = MountedElement.accessibilityProperties
+        .union([.hint, .pointerStyle, .allowDrop])
+
     func leave() {
         // MountedElement leaves parents before descendants. Only the root of
         // a removed subtree can change the surviving layout; descendants still
@@ -740,10 +792,18 @@ final class WinUIElement: NativeElement {
                 isFollowingFrame = false
                 host?.runtime.frames.follow(self, order: view.number, reads: false)
             }
-            let hasCustomChrome = element.value(.hint) != nil
-                || element.value(.pointerStyle) != nil
-                || element.value(.allowDrop)?.bool == true
-                || !MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
+            let hasCustomChrome: Bool
+            if element.driven.isEmpty {
+                hasCustomChrome = element.properties.contains { prop, val in
+                    if prop == .allowDrop { return val.bool == true }
+                    return Self.customChromeProps.contains(prop)
+                }
+            } else {
+                hasCustomChrome = element.value(.hint) != nil
+                    || element.value(.pointerStyle) != nil
+                    || element.value(.allowDrop)?.bool == true
+                    || !MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
+            }
             if !element.isDeparting, !hasCustomChrome,
                !(parent?.view is WinUILazyView),
                let pool = activeRecyclePool() {

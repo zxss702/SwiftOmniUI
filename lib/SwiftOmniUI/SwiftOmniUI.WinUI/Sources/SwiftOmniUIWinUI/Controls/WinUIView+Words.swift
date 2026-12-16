@@ -25,7 +25,7 @@ extension WinUIView {
         guard argb != writtenForegroundArgb || (!isLayoutOnly && hasNativeHandle) else { return }
         writtenForegroundArgb = argb
         if isLayoutOnly {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_set_foreground(handle, argb != nil, argb ?? 0)
@@ -38,7 +38,7 @@ extension WinUIView {
         if cachesIntrinsicMeasurements { discardMeasurementResults() }
         writtenPaddingInsets = room
         if isLayoutOnly {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_set_padding(handle, room.left, room.top, room.right, room.bottom)

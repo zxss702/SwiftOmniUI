@@ -11,6 +11,20 @@ import CSwiftOmniUIWinUI
 class WinUIZStackView: WinUITravellingLayout {
     override var canHostFlattenedChildren: Bool { isLayoutOnly }
 
+    override var canRecycle: Bool {
+        canRecycleFlattenedLayout && places.layoutMotion == nil && safeAreaBackground == nil && placement == nil
+    }
+
+    override func prepareForRecycle() {
+        padding = EdgeInsets(0)
+        placement = nil
+        insetContext = nil
+        insetBase = nil
+        hasCustomZIndex = false
+        onConsumeTransition = nil
+        super.prepareForRecycle()
+    }
+
     override func layoutOnlyChanged() {
         super.layoutOnlyChanged()
         if !canHostFlattenedChildren {
@@ -219,7 +233,17 @@ class WinUIZStackView: WinUITravellingLayout {
             || bounds.height != allocatedBounds.height
         let insetEdge = sourceElement?.safeAreaInsetEdge
         var bottomBarChange: (origin: Double, height: Double)?
-        for proposal in preparedLayoutPlan(in: bounds) {
+        var proposals = preparedLayoutPlan(in: bounds)
+        // When a local safeAreaInset bar is animating, place the bar before the base
+        // so the base (e.g. ScrollView) receives the bar's presented safe-area extent
+        // on every frame rather than snapping to the destination extent on frame 0.
+        if insetEdge != nil, let base = insetBase,
+           let baseIndex = proposals.firstIndex(where: { $0.view === base }),
+           let barIndex = proposals.firstIndex(where: { $0.view !== base && $0.view !== safeAreaBackground }),
+           baseIndex < barIndex {
+            proposals.swapAt(baseIndex, barIndex)
+        }
+        for proposal in proposals {
             if let background = safeAreaBackground, proposal.view === background {
                 background.setPlacedDrawing(nil, opacity: 1)
                 var frame = proposal.place
@@ -255,6 +279,20 @@ class WinUIZStackView: WinUITravellingLayout {
                     view.placementBottom = bottom
                     targetPlace.y = bottom - targetPlace.height
                     immediate.insert(.y)
+                } else if insetEdge == nil, followsBottomPlacement, !isAllocatedDecoration,
+                          item.matchedGeometry == nil,
+                          item.values.vertical != AxisAlignment.start.rawValue {
+                    let roomBottom = bounds.height - padding.bottom - item.values.margin.bottom
+                    if item.values.vertical == AxisAlignment.end.rawValue
+                        || (place.y + place.height) >= roomBottom - 0.5 {
+                        let top = padding.top + item.values.margin.top
+                        let bottom = max(top, allocatedBounds.height - padding.bottom - item.values.margin.bottom)
+                        view.placementBottom = bottom
+                        targetPlace.y = bottom - targetPlace.height
+                        immediate.insert(.y)
+                    } else {
+                        view.placementBottom = nil
+                    }
                 } else {
                     view.placementBottom = nil
                     if isAllocatedDecoration {
@@ -262,9 +300,18 @@ class WinUIZStackView: WinUITravellingLayout {
                     }
                 }
                 self.place(item, at: targetPlace, immediateLanes: immediate)
-                if pinsBottom, safeAreaBackground != nil {
+                if let edge = insetEdge, insetBase != nil, view !== insetBase, item.isShown {
                     let presented = view.placedFrame
-                    bottomBarChange = (presented.y - proposal.place.y, presented.height - proposal.place.height)
+                    let context = layoutSafeArea(in: bounds)
+                    let physicalEdge = SafeAreaArithmetic.physicalEdge(edge, direction: direction)
+                    let extent = edge == .top || edge == .bottom
+                        ? presented.height + item.values.margin.top + item.values.margin.bottom
+                        : presented.width + item.values.margin.left + item.values.margin.right
+                    insetContext = context.inset(
+                        edge: physicalEdge, extent: extent, spacing: sourceElement?.number(.spacing) ?? 0)
+                    if pinsBottom, safeAreaBackground != nil {
+                        bottomBarChange = (presented.y - proposal.place.y, presented.height - proposal.place.height)
+                    }
                 }
             }
         }
@@ -284,13 +331,27 @@ class WinUIZStackView: WinUITravellingLayout {
         let context = layoutSafeArea(in: bounds)
         let physicalEdge = SafeAreaArithmetic.physicalEdge(edge, direction: direction)
         let barPlace = proposals.first(where: { $0.view === bar.view })?.place ?? Rect(0, 0, 0, 0)
-        let extent = edge == .top || edge == .bottom
-            ? barPlace.height + bar.values.margin.top + bar.values.margin.bottom
-            : barPlace.width + bar.values.margin.left + bar.values.margin.right
+        let extent = insetBarExtent(for: bar, edge: edge, destination: barPlace)
         insetBase = base.view
         insetContext = bar.isShown
             ? context.inset(edge: physicalEdge, extent: extent, spacing: sourceElement?.number(.spacing) ?? 0)
             : context
+    }
+
+    /// Uses the bar's currently presented extent while its placement is
+    /// travelling so `prepareLayoutPlan` and `arrange(in:)` feed the exact
+    /// same safe-area insets to `insetBase` instead of alternating between
+    /// destination and presented values and triggering a XAML layout cycle.
+    private func insetBarExtent(for bar: WinUILayoutItem, edge: Edge, destination: Rect) -> Double {
+        let frame: Rect
+        if bar.mount != 0, places.layoutMotion?.isTravelling(mount: bar.mount) == true {
+            frame = bar.view.placedFrame
+        } else {
+            frame = destination
+        }
+        return edge == .top || edge == .bottom
+            ? frame.height + bar.values.margin.top + bar.values.margin.bottom
+            : frame.width + bar.values.margin.left + bar.values.margin.right
     }
 
     private func childPlaces(in bounds: Rect) -> [Rect?] {
@@ -321,9 +382,7 @@ class WinUIZStackView: WinUITravellingLayout {
         let barPlace = bar.isShown
             ? SafeAreaArithmetic.bar(of: bar, edge: physicalEdge, in: context, direction: direction)
             : Rect(0, 0, 0, 0)
-        let extent = edge == .top || edge == .bottom
-            ? barPlace.height + bar.values.margin.top + bar.values.margin.bottom
-            : barPlace.width + bar.values.margin.left + bar.values.margin.right
+        let extent = insetBarExtent(for: bar, edge: edge, destination: barPlace)
         let next = bar.isShown
             ? context.inset(edge: physicalEdge, extent: extent, spacing: sourceElement?.number(.spacing) ?? 0)
             : context

@@ -69,8 +69,11 @@ namespace {
         auto root = bar.XamlRoot();
         auto grid = first<controls::Grid>(bar);
         if (!root || !grid) return found;
-        auto window = winrt::Microsoft::UI::Windowing::AppWindow::GetFromWindowId(
-            root.ContentIslandEnvironment().AppWindowId());
+        auto env = root.ContentIslandEnvironment();
+        if (!env) return found;
+        auto wid = env.AppWindowId();
+        if (wid.Value == 0) return found;
+        auto window = winrt::Microsoft::UI::Windowing::AppWindow::GetFromWindowId(wid);
         if (!window) return found;
         auto column = [&](wchar_t const *name) {
             auto named = grid.FindName(name);

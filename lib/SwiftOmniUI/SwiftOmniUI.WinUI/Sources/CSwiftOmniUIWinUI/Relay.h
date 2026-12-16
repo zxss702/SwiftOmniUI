@@ -133,6 +133,7 @@ namespace swiftomniui {
     /// bounds and not only where its children stand; takes that away once neither holds. An author's background
     /// stays.
     void holdHitArea(xaml::UIElement const &element, int64_t view);
+    bool hasPassiveHoverViews();
 
     /// WinUI's input scope the relay numbers `scope` (`WinUIInputScope`): the on-screen keyboard a field brings up.
     xaml::Input::InputScope inputScope(int32_t scope);

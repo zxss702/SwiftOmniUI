@@ -12,25 +12,36 @@ extension WinUIElement: FrameReporter {
         view != nil && element.readsOwnFrame
     }
 
+    /// Whether this reporter only feeds passive document-space geometry (such as
+    /// `.anchorPreference` or `Text` origin) rather than live viewport/reader metrics.
+    private var isPassiveDocumentReporter: Bool {
+        !element.isGeometryReader
+            && element.driven[.frame] == nil
+            && element.events[.frameChanged] == nil
+            && element.events[.namedFramesChanged] == nil
+            && element.events[.safeAreaInsetsChanged] == nil
+            && element.events[.scrollGeometryChanged] == nil
+    }
+
     /// Passive document-space reporters (`.anchorPreference` and `Text` origin reports inside a
     /// `WinUIScrollDocument`, whose 14-number `FrameReport` already carries document coordinates)
     /// do not change document coordinates during pure scrolling (`layoutGeneration` unchanged).
     var reportsOnScroll: Bool {
         guard let host, lastReportedLayoutGen == host.runtime.frames.layoutGeneration else { return true }
-        guard !element.isGeometryReader,
-              element.driven[.frame] == nil,
-              element.events[.frameChanged] == nil,
-              element.events[.namedFramesChanged] == nil,
-              element.events[.safeAreaInsetsChanged] == nil,
-              element.events[.scrollGeometryChanged] == nil else {
-            return true
-        }
+        guard isPassiveDocumentReporter else { return true }
         return !element.hasReportedDocumentFrame
     }
 
     /// Says where the element stands, where that changed (`MountedElement.reportFrame`).
     func reportFrame() {
         guard let host, let view else { return }
+        // Defer passive document-space reporters (`.anchorPreference` / selection anchors)
+        // while their enclosing scroller is actively moving; `WinUIScrollView` triggers a
+        // single coalesced `laidOut()` flush when scrolling rests, avoiding per-frame
+        // preference re-reductions across hundreds of lazy rows during fast scroll.
+        if isPassiveDocumentReporter, view.isInsideMovingScroller {
+            return
+        }
         let layoutGeneration = host.runtime.frames.layoutGeneration
         guard view.isAttached(forLayoutGeneration: layoutGeneration) else { return }
         lastReportedLayoutGen = layoutGeneration

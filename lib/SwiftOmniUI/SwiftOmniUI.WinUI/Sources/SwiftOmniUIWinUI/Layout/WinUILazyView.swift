@@ -373,11 +373,22 @@ class WinUILazyView: WinUITravellingLayout {
     /// good - a viewport re-ask, and a window re-tell, on every pass until the animation ends,
     /// and for ever where none ends.
     var travellingIdentities: Set<String> {
-        let moving = cells.animatesChanges
-            ? Set(mounted.keys)
-            : Set(mounted.compactMap { identity, item in
-                places.layoutMotion?.isTravelling(mount: item.mount) == true ? identity : nil
+        if !cells.animatesChanges, places.layoutMotion == nil, jumpRetained.isEmpty, jumpViewport == nil {
+            if let anchor = viewportAnchor, cells.position(of: anchor) != nil {
+                return [anchor]
+            }
+            return []
+        }
+        let moving: Set<String>
+        if cells.animatesChanges {
+            moving = Set(mounted.keys)
+        } else if let motion = places.layoutMotion {
+            moving = Set(mounted.compactMap { identity, item in
+                motion.isTravelling(mount: item.mount) ? identity : nil
             })
+        } else {
+            moving = []
+        }
         var kept = jumpRetained
         if let viewportAnchor { kept.insert(viewportAnchor) }
         if let destination = jumpViewport.flatMap({ windowSpan(in: $0) }) {
@@ -566,9 +577,12 @@ class WinUILazyView: WinUITravellingLayout {
         recordStage("rows-attach")
         // Recycling and row patches only change this panel's arrangement.
         // The document is invalidated when measured content extent actually
-        // changes, never for a paint-only update or an overscan row swap.
+        // changes, never for a paint-only update or a zero-COM overscan row swap.
         forgetMeasurements()
-        invalidateMeasure()
+        let hasNativeRows = rowViews.contains { !$0.isLayoutOnly }
+        if !placedFirstWindow || sourceChanged || hasNativeRows || cells.total != measuredExtent {
+            invalidateMeasure()
+        }
         invalidateArrange()
         if sourceChanged, cells.total != measuredExtent { commitChangedContentExtent() }
     }
@@ -785,9 +799,11 @@ class WinUILazyView: WinUITravellingLayout {
         cells.physicalPrefetchDirection = motionDirection
         let viewportLength = axis == .vertical ? target.height : target.width
         if motionDirection != nil {
-            // Build faster than 1:1 scroll speed so the leading buffer stays
-            // ahead of DirectComposition rather than trailing behind it.
-            cells.prefetchStepDistance = max(abs(scrollVelocity) * displayInterval * 3.0, viewportLength)
+            let frameSpan = max(displayInterval, min(preparationDuration, 48.0))
+            let desiredStep = max(abs(scrollVelocity) * frameSpan * 2.0, 220.0)
+            cells.prefetchStepDistance = min(desiredStep, max(min(viewportLength * 0.75, 560.0), 220.0))
+        } else if placedFirstWindow, initialStackEdge == nil, viewportLength > 0 {
+            cells.prefetchStepDistance = min(viewportLength * 0.35, 280.0)
         } else {
             cells.prefetchStepDistance = 0
         }
@@ -797,7 +813,7 @@ class WinUILazyView: WinUITravellingLayout {
         let directItem: WinUILayoutItem? = scroll?.document.items.first.flatMap { $0.view === self ? $0 : nil }
         let allocation = directItem == nil ? nil : scroll?.scroller.laidOutFrame
         let documentWidth = directItem == nil ? nil : scroll?.document.laidOutFrame.width
-        let fromEnd = edge == .bottom
+        let fromEnd = edge == .bottom || (edge == nil && motionDirection == .minus)
         // Measure the initial edge against the current document estimate, even
         // while the native presenter still has the previous scroll range.
         let grid = self is WinUILazyGridView
@@ -937,28 +953,44 @@ class WinUILazyView: WinUITravellingLayout {
             let built = cells.built
             let before = grid ? cells.runs.revision : cells.extents.revision
             if (neighbours || edge != nil), let fillTarget = demand ?? incoming,
-               cells.requestedItemsAreCurrent, !needsRowMeasurements,
-               !built.isEmpty {
+               cells.requestedItemsAreCurrent, !needsRowMeasurements {
                 let perRun = cells.window?.perRun ?? 1
                 let count = cells.runs.count(items: cells.orderedIdentities.count, perRun: perRun)
-                let first = grid ? cells.runs.location(of: built.lowerBound).run : built.lowerBound
-                let last = grid ? cells.runs.location(of: built.upperBound - 1).run : built.upperBound - 1
-                var hasKnown = false
-                for run in first...last {
-                    let measured = grid ? cells.runs.hasMeasurement(for: run)
-                        : cells.extents.hasMeasurement(for: cells.orderedIdentities[run])
-                    if measured { hasKnown = true; break }
-                }
-                let head = grid ? cells.runs.offset(of: first, count: count) : cells.offset(of: first)
-                let tail = grid ? cells.runs.offset(of: last + 1, count: count) : cells.offset(of: last + 1)
                 let targetExtent = fillTarget.upperBound - fillTarget.lowerBound
-                let missingBefore = min(targetExtent, max(0, head - fillTarget.lowerBound))
-                let missingAfter = min(targetExtent, max(0, fillTarget.upperBound - tail))
-                let remaining = min(targetExtent, missingBefore + missingAfter)
-                let observed = cells.measuredRunExtent(perRun: perRun, grid: grid,
-                                                       forward: missingAfter >= missingBefore)
-                let needed = Int((remaining / observed).rounded(.up))
-                expansionRuns = hasKnown ? max(1, needed) : 1
+                if !built.isEmpty {
+                    let first = grid ? cells.runs.location(of: built.lowerBound).run : built.lowerBound
+                    let last = grid ? cells.runs.location(of: built.upperBound - 1).run : built.upperBound - 1
+                    var hasKnown = false
+                    for run in first...last {
+                        let measured = grid ? cells.runs.hasMeasurement(for: run)
+                            : cells.extents.hasMeasurement(for: cells.orderedIdentities[run])
+                        if measured { hasKnown = true; break }
+                    }
+                    let head = grid ? cells.runs.offset(of: first, count: count) : cells.offset(of: first)
+                    let tail = grid ? cells.runs.offset(of: last + 1, count: count) : cells.offset(of: last + 1)
+                    let missingBefore = min(targetExtent, max(0, head - fillTarget.lowerBound))
+                    let missingAfter = min(targetExtent, max(0, fillTarget.upperBound - tail))
+                    let remaining = min(targetExtent, missingBefore + missingAfter)
+                    if hasKnown {
+                        let observed = cells.measuredRunExtent(perRun: perRun, grid: grid,
+                                                               forward: missingAfter >= missingBefore)
+                        let needed = Int((remaining / observed).rounded(.up))
+                        expansionRuns = max(1, needed)
+                    } else if let avg = (grid ? cells.runs.measuredAverage : cells.extents.measuredAverage), avg > 0 {
+                        let needed = Int((remaining / avg).rounded(.up))
+                        expansionRuns = min(64, max(1, needed))
+                    } else {
+                        expansionRuns = 1
+                    }
+                } else if let avg = (grid ? cells.runs.measuredAverage : cells.extents.measuredAverage), avg > 0 {
+                    let needed = Int((targetExtent / avg).rounded(.up))
+                    expansionRuns = min(64, max(1, needed))
+                } else if !grid, let est = (self as? WinUILazyStackView)?.estimatedItemHeight, est > 0 {
+                    let needed = Int((targetExtent / est).rounded(.up))
+                    expansionRuns = min(64, max(1, needed))
+                } else {
+                    expansionRuns = 1
+                }
             }
             let requestStarted = WinUIElement.workObserver == nil ? 0 : WinUIFrameClock.monotonic()
             tellWindow(span ?? 0..<0, realize: realize ?? 0..<0, demand: demand,
@@ -1000,13 +1032,14 @@ class WinUILazyView: WinUITravellingLayout {
                 demand = incoming
             }
             let windowChanged = cells.window?.span != (span ?? 0..<0)
-            guard cells.needsMeasurement || needsRowMeasurements || cells.window?.revision != after
-                || windowChanged else {
+            let visibleReady = hasBuiltVisibleWindow(in: incoming ?? 0..<0)
+            let needsMoreVisible = cells.needsMeasurement || needsRowMeasurements || windowChanged
+                || (cells.window?.revision != after && !visibleReady)
+            guard needsMoreVisible else {
                 // Filling demand cancels the old optional job. Resume the new
                 // buffered window now, before this frame drains prefetch;
                 // waiting for another Arrange lets a fling outrun every batch.
-                if cells.window?.realize != (realize ?? 0..<0),
-                   hasMountedWindow(in: incoming ?? 0..<0) {
+                if cells.window?.realize != (realize ?? 0..<0), hasMountedWindow(in: incoming ?? 0..<0) {
                     tellWindow(span ?? 0..<0, realize: realize ?? 0..<0, demand: incoming,
                                includesNeighbours: neighbours, measureFromEnd: fromEnd)
                 }
@@ -1051,17 +1084,22 @@ class WinUILazyView: WinUITravellingLayout {
         guard scrollVelocity != 0 else { return 0 }
         let leadInterval = displayInterval
         let readiness = preparationDuration > 0 ? preparationDuration : (watching?.preparationTime(on: axis) ?? 0)
+        // Cap readiness so one slow frame cannot trigger a runaway multi-screen
+        // synchronous burst that stalls the UI thread while DirectComposition scrolls ahead.
+        let boundedReadiness = min(readiness, 64.0)
         // currentNativeViewport() already applies the live compositor lead, so
         // observationLead is 0 here to avoid double-counting.
         return WinUILazyPrefetch.distance(
             velocity: scrollVelocity, interval: leadInterval,
-            readiness: readiness + displayInterval, neighbour: 0,
+            readiness: boundedReadiness + displayInterval, neighbour: 0,
             observationLead: 0, acceleration: scrollAcceleration)
     }
 
     /// Single definition of the immediate span that must be discovered and
-    /// measured in this frame before Arrange paints: the live visible viewport,
-    /// plus at least half a viewport or the predicted travel distance while moving.
+    /// measured synchronously before Arrange paints: the live visible viewport
+    /// plus only 1.5 frames of travel (capped at 0.25 * viewport) so continuous
+    /// scrolling stays on the smooth, frame-paced incremental `lazyPrefetch` path
+    /// instead of stalling the UI thread with multi-dozen-row synchronous bursts.
     private func immediateDemandSpan(in rect: Rect, incoming: Range<Double>? = nil,
                                      realize: Range<Double>? = nil) -> Range<Double>? {
         let visible = incoming ?? windowSpan(in: rect)
@@ -1069,7 +1107,9 @@ class WinUILazyView: WinUITravellingLayout {
         guard scrollVelocity != 0, let direction = motionDirection,
               let targetRealize = realize ?? realizationSpan(in: rect) else { return visible }
         let room = axis == .vertical ? rect.height : rect.width
-        let step = max(abs(predictedTravel), room * 0.5)
+        let frameSpan = max(displayInterval, min(preparationDuration, 48.0))
+        let immediateLead = abs(scrollVelocity) * (frameSpan * 1.25)
+        let step = min(max(immediateLead, min(room * 0.2, 140.0)), min(room * 0.5, 360.0))
         guard step > 0 else { return visible }
         if direction == .plus {
             return visible.lowerBound..<min(targetRealize.upperBound, visible.upperBound + step)
@@ -1077,16 +1117,39 @@ class WinUILazyView: WinUITravellingLayout {
         return max(targetRealize.lowerBound, visible.lowerBound - step)..<visible.upperBound
     }
 
-    /// While moving, combine a half-viewport base buffer on both edges with
+    /// Resting overscan kept pre-built and pre-painted above and below the
+    /// visible viewport on WinUI so DirectComposition's compositor-thread scroll
+    /// never lands in blank space on the first frame of a wheel/trackpad gesture
+    /// or after brief pauses between wheel notches.
+    private func restingOverscan(for room: Double) -> Double {
+        self is WinUILazyGridView ? min(room * 0.3, 240.0) : min(room * 0.85, 800.0)
+    }
+
+    /// While moving, combine a generous base buffer on both edges with
     /// velocity/latency-aware leading lookahead and monotonic leading-edge
-    /// hysteresis. At rest, return only the visible span.
+    /// hysteresis. At rest (after the initial visible window is placed), keep a
+    /// bounded resting overscan buffer filled asynchronously via prefetch so
+    /// scroll starts never expose unpainted white space.
     func realizationSpan(in rect: Rect) -> Range<Double>? {
         let room = axis == .vertical ? rect.height : rect.width
-        guard room > 0, let direction = motionDirection else { return windowSpan(in: rect) }
-        let baseBuffer = room * 0.5
-        let travel = abs(predictedTravel)
+        guard room > 0 else { return windowSpan(in: rect) }
+        guard let direction = motionDirection else {
+            guard placedFirstWindow, initialStackEdge == nil else { return windowSpan(in: rect) }
+            let rest = restingOverscan(for: room)
+            var expanded = rect
+            if axis == .vertical {
+                expanded.y -= rest
+                expanded.height += rest * 2.0
+            } else {
+                expanded.x -= rest
+                expanded.width += rest * 2.0
+            }
+            return windowSpan(in: expanded)
+        }
+        let baseBuffer = max(room * 0.75, 480.0)
+        let travel = min(abs(predictedTravel), room * 3.0)
         let leadingExtra = max(baseBuffer, travel)
-        let trailingExtra = baseBuffer
+        let trailingExtra = max(room * 0.5, 360.0)
         var expanded = rect
         if axis == .vertical {
             if direction == .plus {
@@ -1375,7 +1438,7 @@ class WinUILazyView: WinUITravellingLayout {
     /// Asks the tree for the children the window wants; each kind answers
     /// which places a span holds. No scroller to narrow by means all of them.
     /// One retell a pass, once the layout under way is over.
-    private func runRetell() {
+    private func runRetell(knownViewport: Rect? = nil) {
         guard !isDetached else { return }
         retellQueued = false
         watchClip()
@@ -1397,7 +1460,7 @@ class WinUILazyView: WinUITravellingLayout {
         }
         // Layout and native anchoring may move the viewport after the notification.
         // Reconcile against its current position, not the queued notification's origin.
-        guard let rect = currentNativeViewport() else { return }
+        guard let rect = knownViewport ?? currentNativeViewport() else { return }
         announcedRect = rect
         let revision = self is WinUILazyGridView ? cells.runs.revision : cells.extents.revision
         let jumpFinished = jumpViewport != nil
@@ -1422,7 +1485,8 @@ class WinUILazyView: WinUITravellingLayout {
         guard !retellQueued, !isDetached else { return }
         retellQueued = true
         let work: @MainActor () -> Void = { [weak self] in
-            self?.runRetell()
+            guard let self, self.retellQueued else { return }
+            self.runRetell()
         }
         if self is WinUILazyStackView, !placedFirstWindow {
             WinUIDoorbell.afterInitialLayout(work)
@@ -1551,9 +1615,13 @@ class WinUILazyView: WinUITravellingLayout {
             }
         }
         // Replenish physical travel for optional trailing/extra prefetch.
+        let viewportLength = axis == .vertical ? rect.height : rect.width
         if motionDirection != nil {
-            let viewportLength = axis == .vertical ? rect.height : rect.width
-            cells.prefetchStepDistance = max(abs(scrollVelocity) * displayInterval * 3.0, viewportLength)
+            let frameSpan = max(displayInterval, min(preparationDuration, 48.0))
+            let desiredStep = max(abs(scrollVelocity) * frameSpan * 2.0, 220.0)
+            cells.prefetchStepDistance = min(desiredStep, max(min(viewportLength * 0.75, 560.0), 220.0))
+        } else if placedFirstWindow, initialStackEdge == nil, viewportLength > 0 {
+            cells.prefetchStepDistance = min(viewportLength * 0.35, 280.0)
         } else {
             cells.prefetchStepDistance = 0
         }
@@ -1569,7 +1637,7 @@ class WinUILazyView: WinUITravellingLayout {
         // outside XAML layout, realize incoming rows synchronously for this frame
         // instead of deferring another frame through the dispatcher queue.
         if (onFrame || !placedFirstWindow), WinUIView.arranging == 0, WinUIView.measuring == 0, !inViewportChange {
-            runRetell()
+            runRetell(knownViewport: rect)
         } else {
             retell()
         }
@@ -1809,7 +1877,9 @@ class WinUILazyView: WinUITravellingLayout {
             retell()
             return
         }
+        let wasPlacedFirstWindow = placedFirstWindow
         if let firstSpan, !firstSpan.isEmpty { placedFirstWindow = true }
+        if !wasPlacedFirstWindow && placedFirstWindow { retell() }
         onConsumeTransition?()
         let motion = takeArrivalMotion()
         if cells.animatesChanges, let motion { places.animation = motion }
@@ -1973,7 +2043,10 @@ class WinUILazyView: WinUITravellingLayout {
             swiftomniui_winui_scroller_anchor(item.view.presentationHandle, true)
         }
         readyAnchors.removeAll(keepingCapacity: true)
-        retell()
+        if watching == nil || !placedFirstWindow || cells.window == nil
+            || cells.needsWindowUpdate || needsRowMeasurements || geometryChanged {
+            retell()
+        }
         return super.measure(width: width, height: height)
     }
 
@@ -2161,6 +2234,7 @@ final class WinUILazyStackView: WinUILazyView {
             ? bounds.width - padding.left - padding.right
             : bounds.height - padding.top - padding.bottom)
         var proposals: [NativeProposal] = []
+        proposals.reserveCapacity(mounted.count)
         for (identity, item) in mounted {
             guard !item.departing, let place = cells.position(of: identity) else { continue }
             let margin = item.values.margin
@@ -2391,6 +2465,7 @@ final class WinUILazyGridView: WinUILazyView {
         let widths = columns
         guard !widths.isEmpty else { return [] }
         var proposals: [NativeProposal] = []
+        proposals.reserveCapacity(mounted.count)
         var trackOrigins: [Double] = []
         let extent = widths.reduce(0, +) + Double(max(widths.count - 1, 0)) * trackSpacing
         var start = Extent.start(option: trackAlignment.rawValue, extent: extent,

@@ -15,6 +15,8 @@ final class WinUILabelView: WinUITextView {
     private var ownText = ""
     private var runs: [TextRun]?
     private var runsLook: TextLook?
+    private var runsAffectMetrics = false
+    private var cachedRunsPlainText: String?
     private var hasEverUsedRichText = false
     private var hasStaleNativeText = false
     private var inlineBitmapIDs: [Int64] = []
@@ -124,17 +126,22 @@ final class WinUILabelView: WinUITextView {
         if let cached = lastWrappedMeasure, cached.width == innerW, cached.height == innerH {
             return cached.size
         }
-        let plain = text
+        let hasRuns = runs.map { !$0.isEmpty } ?? false
+        let useEncodedRuns = hasRuns && runsAffectMetrics
+        let measurePlainText = hasRuns ? (cachedRunsPlainText ?? text) : ownText
+        let hasNewline = useEncodedRuns
+            ? runs!.contains { $0.image == nil && $0.text.contains("\n") }
+            : measurePlainText.contains("\n")
         let family = look.winUIFontFamily ?? ""
         let fontSize = look.size ?? Self.platformFontSize
         let weight = Int32(look.weight ?? (look.attributes.contains(.bold) ? 700 : 400))
         let italic = look.attributes.contains(.italic)
         let resolvedLineHeight = look.lineHeight.map { fontSize * Self.lineHeightOfFont * $0 } ?? 0
-        let queryW = (singleLine && !plain.contains("\n")) ? Double.infinity : innerW
+        let queryW = (singleLine && !hasNewline) ? Double.infinity : innerW
         let observe = WinUIElement.workObserver
         let measureStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
         var size = [0.0, 0.0]
-        if let runs, !runs.isEmpty {
+        if useEncodedRuns {
             let encoded = makeEncodedTextDisplayItem(
                 rect: Rect(
                     x: 0, y: 0,
@@ -155,7 +162,7 @@ final class WinUILabelView: WinUITextView {
                 }
             }
         } else {
-            plain.withCString { utf8 in
+            measurePlainText.withCString { utf8 in
                 family.withCString { fam in
                     swiftomniui_winui_dwrite_measure(
                         utf8, fam, fontSize, weight, italic,
@@ -167,7 +174,7 @@ final class WinUILabelView: WinUITextView {
         if let observe {
             observe("dwrite-measure", .text, WinUIFrameClock.monotonic() - measureStart)
         }
-        if !plain.contains("\n"),
+        if !hasNewline,
            queryW == .infinity || (writtenLines.wraps && writtenLines.maxLines == 0 && size[0] < innerW - 1.0) {
             unwrappedFit = (size[0], size[1])
         }
@@ -289,7 +296,7 @@ final class WinUILabelView: WinUITextView {
         return .text(
             rect: rect,
             runs: displayRuns,
-            alignment: writtenHorizontalAlignment.rawValue | (writtenVerticalAlignment.rawValue << 4),
+            alignment: writtenHorizontalAlignment.rawValue | (writtenVerticalAlignment.rawValue << 4) | (writtenTruncation << 8),
             lineLimit: lineLimit,
             lineSpacing: look.lineSpacing,
             lineHeight: resolvedLineHeight,
@@ -310,7 +317,7 @@ final class WinUILabelView: WinUITextView {
     override func fillZeroComSelectionRectangles(
         text: String, innerWidth: Double, innerHeight: Double, count: Int, into rectangles: inout [Double]
     ) -> Int32 {
-        if let runs, !runs.isEmpty {
+        if let runs, !runs.isEmpty, runsAffectMetrics {
             let rect = Rect(
                 x: 0, y: 0,
                 width: innerWidth.isFinite ? max(1, innerWidth) : 1_000_000,
@@ -364,6 +371,8 @@ final class WinUILabelView: WinUITextView {
         ownText = ""
         runs = nil
         runsLook = nil
+        runsAffectMetrics = false
+        cachedRunsPlainText = nil
         if !hasNativeHandle { setLayoutOnly(true) } else { resetLayoutOnlyForPool() }
         super.prepareForRecycle()
     }
@@ -390,7 +399,8 @@ final class WinUILabelView: WinUITextView {
     }
 
     override var text: String {
-        runs.map { $0.map { $0.image == nil ? $0.text : "\u{FFFC}" }.joined() } ?? ownText
+        if let cachedRunsPlainText { return cachedRunsPlainText }
+        return runs.map { $0.map { $0.image == nil ? $0.text : "\u{FFFC}" }.joined() } ?? ownText
     }
 
     private var writtenBackground: HostValue?
@@ -402,7 +412,7 @@ final class WinUILabelView: WinUITextView {
         writtenBackground = value
         if isLayoutOnly {
             if canDrawInDisplayList {
-                nearestNativeHost?.invalidateDisplayList()
+                invalidateHostDisplayList()
                 return
             }
             setLayoutOnly(false)
@@ -419,7 +429,7 @@ final class WinUILabelView: WinUITextView {
         guard alignment != writtenVerticalAlignment else { return }
         writtenVerticalAlignment = alignment
         if isLayoutOnly && !hasNativeHandle {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_text_set_vertical(handle, alignment.rawValue)
@@ -437,13 +447,39 @@ final class WinUILabelView: WinUITextView {
         releaseInlineBitmaps()
         let paintOnly = !lookChanged && Self.onlyRunPaintChanged(from: self.runs, to: runs)
         self.runs = runs
+        if let runs, !runs.isEmpty {
+            var affects = false
+            var plain = ""
+            plain.reserveCapacity(runs.reduce(0) { $0 + $1.text.utf8.count })
+            for run in runs {
+                if run.image != nil {
+                    affects = true
+                    plain.append("\u{FFFC}")
+                } else {
+                    plain.append(run.text)
+                    if !affects {
+                        let rl = run.look
+                        if rl.size != nil || rl.weight != nil || !rl.attributes.isEmpty
+                            || rl.family != nil || rl.textStyle != nil || rl.design != nil
+                            || rl.letterSpacing != 0 || (rl.baselineOffset ?? 0) != 0 {
+                            affects = true
+                        }
+                    }
+                }
+            }
+            runsAffectMetrics = affects
+            cachedRunsPlainText = plain
+        } else {
+            runsAffectMetrics = false
+            cachedRunsPlainText = nil
+        }
         invalidateTextLayout()
         runsLook = look
         hasStaleNativeText = false
         if isLayoutOnly, canDrawInDisplayList {
             discardMeasurementResults()
             invalidateMeasure()
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         if isLayoutOnly { setLayoutOnly(false) }

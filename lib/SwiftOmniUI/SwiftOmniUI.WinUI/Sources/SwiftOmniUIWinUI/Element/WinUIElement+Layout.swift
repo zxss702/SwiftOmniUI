@@ -44,6 +44,19 @@ extension WinUIElement {
         if let label = view as? WinUILabelView {
             return arrangeRuns(of: label)
         }
+        if let layout = view as? WinUILayoutView,
+           layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
+               || layout is WinUIScrollView {
+            layout.direction = element.layoutDirection
+            let source = element.arrangedChildren
+            var items: [WinUILayoutItem] = []
+            items.reserveCapacity(source.count)
+            for child in source {
+                if let item = child.winUI.layoutItem { items.append(item) }
+            }
+            layout.setItems(items)
+            return
+        }
         let arranged = (type == .navigationStack ? element.stackedChildren : element.arrangedChildren).map(\.winUI)
 
         if let button = view as? WinUIButtonView {

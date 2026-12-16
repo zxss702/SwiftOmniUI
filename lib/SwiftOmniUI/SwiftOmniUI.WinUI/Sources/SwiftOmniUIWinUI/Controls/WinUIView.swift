@@ -106,6 +106,20 @@ class WinUIView {
         return nil
     }
 
+    /// Whether this view sits inside a `WinUIScrollView` that is currently actively scrolling.
+    var isInsideMovingScroller: Bool {
+        var cursor: WinUILayoutView? = placingLayout
+        while let current = cursor {
+            if let doc = current as? WinUIScrollDocument,
+               let scroll = doc.scrollView,
+               (scroll.held || scroll.wantsFrames) {
+                return true
+            }
+            cursor = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
+        }
+        return false
+    }
+
     var writtenForegroundArgb: UInt32?
     var writtenPaddingInsets = EdgeInsets(0)
 
@@ -118,6 +132,16 @@ class WinUIView {
 
     func layoutOnlyChanged() {}
 
+    /// Invalidates GPU display-list painting along the flattened ancestor chain so
+    /// only the enclosing row invalidates its snapshot (instead of every row in the host).
+    func invalidateHostDisplayList() {
+        if let parent = placingLayout {
+            parent.invalidateDisplayList()
+        } else {
+            nearestNativeHost?.invalidateDisplayList()
+        }
+    }
+
     func setLayoutOnly(_ layoutOnly: Bool) {
         guard isLayoutOnly != layoutOnly else { return }
         let previousHost = nearestNativeHost
@@ -126,9 +150,11 @@ class WinUIView {
         discardMeasurementResults()
         layoutOnlyChanged()
         if layoutOnly {
-            if hasNativeHandle && (!writtenNativeHearing.isEmpty || writtenNativeContextMenuHearing) {
+            WinUIPassiveHover.setTracked(false, for: self)
+            if hasNativeHandle && (!writtenNativeHearing.isEmpty || writtenNativeContextMenuHearing || writtenNativePassivePointer) {
                 writtenNativeHearing = []
                 writtenNativeContextMenuHearing = false
+                writtenNativePassivePointer = false
                 swiftomniui_winui_hear(handle, number, 0)
             }
         } else {
@@ -139,7 +165,8 @@ class WinUIView {
             syncNativeHearing()
         }
         previousHost?.invalidateDisplayList()
-        nearestNativeHost?.invalidateDisplayList()
+        invalidateHostDisplayList()
+        placingLayout?.refreshHasNativeChildInSubtree()
         placingLayout?.holdChildren()
     }
 
@@ -567,7 +594,7 @@ class WinUIView {
         if !shown, isLayoutOnly, self is WinUILayoutView { setLayoutOnly(false) }
         isShown = shown
         if isLayoutOnly {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_set_shown(presentationHandle, shown)
@@ -583,7 +610,7 @@ class WinUIView {
         guard drawn != writtenOpacity else { return }
         writtenOpacity = drawn
         if isLayoutOnly {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         swiftomniui_winui_set_opacity(presentationHandle, drawn)
@@ -1101,7 +1128,8 @@ class WinUIView {
                 }
                 return
             }
-            withNativeArrange {
+            WinUILayoutView.flattenedSawNativeDescendant = true
+           withNativeArrange {
                 swiftomniui_winui_arrange(presentationHandle,
                                           place.x + hostOffset.x, place.y + hostOffset.y,
                                           room.width, room.height)
@@ -1347,7 +1375,13 @@ class WinUIView {
     }
 
     var laidOutFrame: Rect {
-        if isLayoutOnly { return committedFrame ?? placed ?? Rect(0, 0, 0, 0) }
+        if isLayoutOnly {
+            let base = committedFrame ?? placed ?? Rect(0, 0, 0, 0)
+            if let room = wordsRoom {
+                return Rect(x: base.x, y: base.y, width: room.width, height: room.height)
+            }
+            return base
+        }
         var frame = [0.0, 0.0, 0.0, 0.0]
         swiftomniui_winui_frame(presentationHandle, &frame)
         let hostOffset = (placingLayout?.isLayoutOnly == true)
@@ -1530,14 +1564,23 @@ class WinUIView {
     var effectiveNativeContextMenuHearing: Bool { false }
 
     /// Synchronizes `effectiveNativeHearing` to the native WinUI handle if materialized.
+    var isPassivePointerHost: Bool { false }
+    private var writtenNativePassivePointer = false
+
     func syncNativeHearing() {
         guard !isLayoutOnly || hasNativeHandle else { return }
         let target = isLayoutOnly ? Hearing([]) : effectiveNativeHearing
         let targetContext = isLayoutOnly ? false : effectiveNativeContextMenuHearing
-        guard target != writtenNativeHearing || targetContext != writtenNativeContextMenuHearing else { return }
+        let targetPassive = isLayoutOnly ? false : isPassivePointerHost
+        guard target != writtenNativeHearing || targetContext != writtenNativeContextMenuHearing
+            || targetPassive != writtenNativePassivePointer else { return }
         writtenNativeHearing = target
         writtenNativeContextMenuHearing = targetContext
-        let bits = target.rawValue | (targetContext ? UInt32(SwiftOmniUIHearingContextMenu.rawValue) : 0)
+        writtenNativePassivePointer = targetPassive
+        WinUIPassiveHover.setTracked(targetPassive, for: self)
+        let bits = target.rawValue
+            | (targetContext ? UInt32(SwiftOmniUIHearingContextMenu.rawValue) : 0)
+            | (targetPassive ? UInt32(SwiftOmniUIHearingPassivePointer.rawValue) : 0)
         swiftomniui_winui_hear(handle, number, bits)
     }
 
@@ -1625,12 +1668,13 @@ class WinUIView {
     /// The element left the tree: the view lets go of everything that would call back into it. A view that
     /// overrides this lets go of what every view holds first, then of its own.
     func detach() {
-        if isLayoutOnly { nearestNativeHost?.invalidateDisplayList() }
+        if isLayoutOnly { invalidateHostDisplayList() }
         setFileDrop(false)
         swiftomniui_winui_selection_interaction_clear(number)
         selectionInput = nil
         isDetached = true
         WinUIHoverHold.letGo(of: self)
+        WinUIPassiveHover.setTracked(false, for: self)
         // The popups it presented stood with it, and their going settles what they held.
         WinUIHoverHold.ended(self)
         if let blurPresenter { swiftomniui_winui_blur_clear(blurPresenter) }
@@ -1679,6 +1723,8 @@ class WinUIView {
             }
         }
         WinUILayoutUpdates.forget(self)
+        WinUIPassiveHover.setTracked(false, for: self)
+        writtenNativePassivePointer = false
         if hasNativeHandle {
             swiftomniui_winui_detach_from_parent(presentationHandle)
         }
@@ -1717,14 +1763,16 @@ final class WinUIRecyclePool {
     private var gpuLabels: [WinUILabelView] = []
     private var gpuImages: [WinUIImageView] = []
     private var gpuPaths: [WinUIPathView] = []
+    private var gpuDividers: [WinUIDividerView] = []
     private var flatVStacks: [WinUIStackView] = []
     private var flatHStacks: [WinUIStackView] = []
+    private var flatZStacks: [WinUIZStackView] = []
     private var flatGrids: [WinUIGridView] = []
     private var flatPlainButtons: [WinUIPlainButtonView] = []
 
     var count: Int {
-        gpuLabels.count + gpuImages.count + gpuPaths.count
-            + flatVStacks.count + flatHStacks.count + flatGrids.count + flatPlainButtons.count
+        gpuLabels.count + gpuImages.count + gpuPaths.count + gpuDividers.count
+            + flatVStacks.count + flatHStacks.count + flatZStacks.count + flatGrids.count + flatPlainButtons.count
     }
 
     static func dequeueDivider() -> WinUIDividerView { WinUIDividerView() }
@@ -1765,6 +1813,24 @@ final class WinUIRecyclePool {
             return reused
         }
         return WinUIPathView(gpuOnly: true)
+    }
+
+    static func dequeueZeroComDivider() -> WinUIDividerView {
+        if let pool = current, let reused = pool.gpuDividers.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIDividerView(gpuOnly: true)
+    }
+
+    static func dequeueZeroComZStack() -> WinUIZStackView {
+        if let pool = current, let reused = pool.flatZStacks.popLast() {
+            totalCount -= 1
+            reused.reclaimFromPool()
+            return reused
+        }
+        return WinUIZStackView(flattened: true)
     }
 
     static func dequeueZeroComStack(axis: StackArithmetic.Axis) -> WinUIStackView {
@@ -1817,6 +1883,20 @@ final class WinUIRecyclePool {
             guard gpuPaths.count < Self.bucketLimit else { return false }
             path.prepareForRecycle()
             gpuPaths.append(path)
+            Self.totalCount += 1
+            return true
+        }
+        if type(of: view) == WinUIDividerView.self, let divider = view as? WinUIDividerView {
+            guard gpuDividers.count < Self.bucketLimit else { return false }
+            divider.prepareForRecycle()
+            gpuDividers.append(divider)
+            Self.totalCount += 1
+            return true
+        }
+        if type(of: view) == WinUIZStackView.self, let zstack = view as? WinUIZStackView {
+            guard flatZStacks.count < Self.bucketLimit else { return false }
+            zstack.prepareForRecycle()
+            flatZStacks.append(zstack)
             Self.totalCount += 1
             return true
         }

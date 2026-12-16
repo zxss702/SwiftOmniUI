@@ -35,6 +35,7 @@ final class WinUIScrollView: WinUILayoutView {
     private var lazyAcceleration = Point(0, 0)
     private var lazyInterval = Point(0, 0)
     private var lazyObservationLead = Point(0, 0)
+    private var inFrameTick = false
     private var lazyPreparation = Point(0, 0)
     private var precedingLazyPreparation = Point(0, 0)
 
@@ -502,6 +503,19 @@ final class WinUIScrollView: WinUILayoutView {
         movement.userMoved(from: previous, to: standing)
     }
 
+    private var deferredScrollFlushQueued = false
+    private func scheduleDeferredScrollFlush() {
+        guard !deferredScrollFlushQueued else { return }
+        deferredScrollFlushQueued = true
+        WinUIDoorbell.afterPass { [weak self] in
+            guard let self else { return }
+            self.deferredScrollFlushQueued = false
+            guard !self.detached, !self.held, !self.wantsFrames else { return }
+            WinUITextView.flushDeferredScrollTextLayouts()
+            WinUIRenderer.shared?.runtime.frames.laidOut()
+        }
+    }
+
     /// The user took hold of the scroller, or let go of it and left it to throw on.
     private func scrollerHeld(_ holding: Bool) {
         horizontalSamples = .init()
@@ -521,7 +535,7 @@ final class WinUIScrollView: WinUILayoutView {
             lazyMotionStart = nil
             movement.holdEnded(rests: false)
             if !movement.wantsFrames {
-                WinUITextView.flushDeferredScrollTextLayouts()
+                scheduleDeferredScrollFlush()
             }
         }
         for ear in scroller.ears { ear.moved() }
@@ -571,7 +585,12 @@ final class WinUIScrollView: WinUILayoutView {
     /// 1-2 frames during active scrolling. Read that live lead in document
     /// coordinates so lazy viewports never lag behind the compositor.
     func liveObservationLead() -> Point {
-        guard held, case .ready(let docRect) = scroller.viewport(of: document) else { return Point(0, 0) }
+        guard held else { return Point(0, 0) }
+        if inFrameTick {
+            return Point(abs(lazyObservationLead.x) > 0.5 ? lazyObservationLead.x : 0,
+                         abs(lazyObservationLead.y) > 0.5 ? lazyObservationLead.y : 0)
+        }
+        guard case .ready(let docRect) = scroller.viewport(of: document) else { return Point(0, 0) }
         let standing = scroller.standing.offset
         let dx = standing.x - docRect.x
         let dy = standing.y - docRect.y
@@ -599,6 +618,8 @@ final class WinUIScrollView: WinUILayoutView {
         // Keep the visible window current through inertia, independently of
         // how many native ViewChanged notifications arrived between frames.
         scroller.ears.removeAll { $0.owner == nil }
+        inFrameTick = true
+        defer { inFrameTick = false }
         for ear in scroller.ears {
             if let frame = ear.frame { frame() }
             else { ear.moved() }
@@ -611,7 +632,7 @@ final class WinUIScrollView: WinUILayoutView {
             case .moved(let from, let to): onOffsetChanged?(from, to)
             case .rested:
                 onScrollStopped?()
-                WinUITextView.flushDeferredScrollTextLayouts()
+                scheduleDeferredScrollFlush()
             }
         }
     }

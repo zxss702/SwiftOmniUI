@@ -223,6 +223,12 @@ enum WinUICallbacks {
                 if what == SwiftOmniUIHeardContextRequested {
                     return MainActor.assumeIsolated { WinUIView.find(view)?.heardContextRequested(at: Point(x: x, y: y)) }
                 }
+                if phase == 1 && what == SwiftOmniUIHeardPointerMoved {
+                    return MainActor.assumeIsolated { WinUIPassiveHover.pointerMoved(to: Point(x: x, y: y), inWindow: view) }
+                }
+                if phase == 1 && what == SwiftOmniUIHeardPointerExited {
+                    return MainActor.assumeIsolated { WinUIPassiveHover.pointerExited(window: view) }
+                }
                 guard let heard = HeardInput(what, phase: phase, x: x, y: y, scale: scale) else { return }
                 MainActor.assumeIsolated { WinUIView.find(view)?.heard(heard) }
             },

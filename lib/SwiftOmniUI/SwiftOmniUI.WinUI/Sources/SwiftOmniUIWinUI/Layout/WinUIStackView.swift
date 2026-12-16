@@ -130,6 +130,7 @@ final class WinUIStackView: WinUITravellingLayout {
             guard index < items.endIndex else { break }
             let item = items[index]
             var place = proposal.place
+            var immediate: AnimationLanes = []
             if axis == .horizontal, item.values.vertical == AxisAlignment.end.rawValue,
                item.values.verticalGuide == nil, item.matchedGeometry == nil {
                 let top = padding.top + item.values.margin.top
@@ -140,10 +141,18 @@ final class WinUIStackView: WinUITravellingLayout {
                 // from following the old destination slot, while the anchor
                 // keeps the layout room growing upward.
                 view.placementBottom = bottom
+                immediate.insert(.y)
+            } else if axis == .vertical, followsBottomPlacement, item.matchedGeometry == nil,
+                      abs((place.y + place.height) - (bounds.height - padding.bottom - item.values.margin.bottom)) <= 0.5 {
+                let top = padding.top + item.values.margin.top
+                let bottom = max(top, allocatedBounds.height - padding.bottom - item.values.margin.bottom)
+                place.y = bottom - place.height
+                view.placementBottom = bottom
+                immediate.insert(.y)
             } else {
                 view.placementBottom = nil
             }
-            self.place(item, at: place)
+            self.place(item, at: place, immediateLanes: immediate)
             index += 1
         }
     }

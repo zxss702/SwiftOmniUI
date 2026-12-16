@@ -52,6 +52,23 @@ namespace {
                     args.Handled(true);
                 }))),
             true);
+        grid.AddHandler(
+            xaml::UIElement::PointerMovedEvent(),
+            winrt::box_value(xaml::Input::PointerEventHandler(guarded("handling root PointerMoved",
+                [chrome](IInspectable const &sender, xaml::Input::PointerRoutedEventArgs const &args) {
+                    if (!hasPassiveHoverViews()) return;
+                    auto pt = args.GetCurrentPoint(sender.as<xaml::UIElement>()).Position();
+                    callbacks.heard(chrome, SwiftOmniUIHeardPointerMoved, 1, pt.X, pt.Y, 0);
+                }))),
+            true);
+        grid.AddHandler(
+            xaml::UIElement::PointerExitedEvent(),
+            winrt::box_value(xaml::Input::PointerEventHandler(guarded("handling root PointerExited",
+                [chrome](IInspectable const &, xaml::Input::PointerRoutedEventArgs const &) {
+                    if (!hasPassiveHoverViews()) return;
+                    callbacks.heard(chrome, SwiftOmniUIHeardPointerExited, 1, 0, 0, 0);
+                }))),
+            true);
         // Hidden keeps the accelerators' tooltip from showing on hover - an accelerator added to a container
         // shows it over whatever child the pointer rests on (microsoft-ui-xaml#8), and over an airspace island
         // like a WebView the pointer never reaches XAML to close it again.

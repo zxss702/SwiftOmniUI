@@ -1024,6 +1024,15 @@ extern "C" void swiftomniui_winui_panel_enable_viewport_tiles(SwiftOmniUIObjectR
     }
 }
 
+static std::wstring utf8ToWstringPanel(char const *utf8) {
+    if (!utf8 || !*utf8) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+    if (len <= 1) return {};
+    std::wstring out(static_cast<size_t>(len - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, out.data(), len - 1);
+    return out;
+}
+
 extern "C" void swiftomniui_winui_panel_set_display_list(
     SwiftOmniUIObjectRef handle,
     int32_t const *ints, int32_t intCount,
@@ -1051,7 +1060,7 @@ extern "C" void swiftomniui_winui_panel_set_display_list(
         if (stringCount > 0 && strings) {
             cmds.strings.reserve(stringCount);
             for (int32_t i = 0; i < stringCount; ++i) {
-                cmds.strings.push_back(strings[i] ? std::wstring(winrt::to_hstring(strings[i])) : std::wstring());
+                cmds.strings.push_back(utf8ToWstringPanel(strings[i]));
             }
         }
         if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
@@ -1089,7 +1098,7 @@ extern "C" void swiftomniui_winui_panel_set_viewport_display_list(
         if (stringCount > 0 && strings) {
             cmds.strings.reserve(stringCount);
             for (int32_t i = 0; i < stringCount; ++i) {
-                cmds.strings.push_back(strings[i] ? std::wstring(winrt::to_hstring(strings[i])) : std::wstring());
+                cmds.strings.push_back(utf8ToWstringPanel(strings[i]));
             }
         }
         if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();

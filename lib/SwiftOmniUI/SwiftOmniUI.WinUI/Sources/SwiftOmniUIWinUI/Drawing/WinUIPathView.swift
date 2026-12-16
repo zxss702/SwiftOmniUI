@@ -143,7 +143,7 @@ final class WinUIPathView: WinUIView {
         drawsInk = fill.drawsInk || (strokeWidth > 0 && stroke.drawsInk)
         if drawsInk != wasDrawing { drawn = nil }
         if isLayoutOnly {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         if drawsInk || wasDrawing { sendPainting() }
@@ -174,11 +174,15 @@ final class WinUIPathView: WinUIView {
     func draw(_ geometry: Geometry) {
         self.geometry = geometry
         if isLayoutOnly {
-            nearestNativeHost?.invalidateDisplayList()
+            invalidateHostDisplayList()
             return
         }
         if let committedFrame { draw(in: committedFrame) }
     }
+
+    /// A shape's geometry and paint never change its intrinsic size (which is always zero);
+    /// only arranged/placement properties (`frame`, `aspectRatio`, etc.) affect layout.
+    override var registeredPropertiesAffectSize: Bool { false }
 
     /// A shape has no size of its own: it takes the room its layout gives it, and asks WinUI for none.
     override func measure(width: Double?, height: Double?) -> LayoutSize {

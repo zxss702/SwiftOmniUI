@@ -56,8 +56,8 @@ namespace swiftomniui {
                 tint.Offset({rect.X, rect.Y, 0});
                 tint.Size({rect.Width, rect.Height});
                 if (tint.Clip()) tint.Clip(nullptr);
-                // Keep D2D path clip for the 0.5-physical-pixel hairline so
-                // DirectComposition applies exact D2D sub-pixel coverage.
+                // Keep a 1-physical-pixel hairline so both top and bottom edges
+                // reliably span a pixel center under DirectComposition's top-left rule.
                 line.BorderMode(composition::CompositionBorderMode::Inherit);
                 line.RelativeSizeAdjustment({1, 1});
                 line.Offset({0, 0, 0});
@@ -276,14 +276,14 @@ namespace swiftomniui {
             output.Children().InsertAtTop(lines);
         }
         if (createLayers || dark != isDark) tints.Opacity((isDark ? 16 : 64) / 255.0f);
-        auto lineHeight = static_cast<float>(0.5 / scale);
+        auto lineHeight = static_cast<float>(1.0 / scale);
         upper.update(tints, lines, acrylicMaterialRegions(top), true, under.first, lineHeight, scaleChanged);
         lower.update(tints, lines, acrylicMaterialRegions(bottomBands), false, under.second, lineHeight, scaleChanged);
         const uint8_t ink = isDark ? 255 : 0;
         for (auto *edge : {&upper, &lower}) {
             if (edge->line) {
                 auto brush = edge->line.Brush().as<composition::CompositionColorBrush>();
-                winrt::Windows::UI::Color color{55, ink, ink, ink};
+                winrt::Windows::UI::Color color{28, ink, ink, ink};
                 if (brush.Color() != color) brush.Color(color);
             }
         }
