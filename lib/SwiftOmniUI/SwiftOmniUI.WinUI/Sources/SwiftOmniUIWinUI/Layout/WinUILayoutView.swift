@@ -984,10 +984,11 @@ class WinUILayoutView: WinUIView {
         let hasInk = fill.drawsInk || (stroke.drawsInk && width > 0)
         // Shaped, stroked, clipped, or non-bleeding inner boxes draw directly on
         // this panel's GPU DisplayLayer with zero WinUIShapeView COM controls.
+        let safeArea = layoutSafeArea(in: safeAreaContext?.layout ?? allocatedBounds)
         let isRootOrSafeAreaPage = sourceElement?.parent == nil
             || nativeLayoutOwner != nil
             || rootSafeAreaContext != nil
-            || safeAreaContext?.bounds != safeAreaContext?.layout
+            || safeArea.bounds != safeArea.layout
         let canBleedSafeArea = !canHostDisplayList
             || (!box.clips && clipCommands == nil && box.shape == nil && box.stroke == nil && isRootOrSafeAreaPage)
         if !hasInk || !canBleedSafeArea {
@@ -1001,8 +1002,27 @@ class WinUILayoutView: WinUIView {
            WinUIView.arranging == 0, WinUIView.measuring == 0 {
             setLayoutOnly(false)
         }
+        if boxView != nil, previousBoxView == nil, WinUIView.arranging == 0, WinUIView.measuring == 0 {
+            if hasNativeDisplayList, hasNativeHandle {
+                hasNativeDisplayList = false
+                lastDisplayList = nil
+                lastDisplayViewport = nil
+                swiftomniui_winui_panel_clear_display_list(handle)
+            }
+            for item in items where item.view.isLayoutOnly {
+                item.view.setLayoutOnly(false)
+            }
+        }
         if !isLayoutOnly, (boxView !== previousBoxView || wasLayoutOnly) {
-            setChildren(pendingChildren ?? attachedChildren)
+            if wasLayoutOnly {
+                holdChildren()
+                placingLayout?.holdChildren()
+                placingLayout?.invalidateArrange()
+            } else if boxView != nil, previousBoxView == nil {
+                holdChildren()
+            } else {
+                setChildren(pendingChildren ?? attachedChildren)
+            }
         }
         if boxView == nil {
             invalidateDisplayList()
@@ -1859,6 +1879,22 @@ class WinUILayoutView: WinUIView {
         // External assignment must still request the first native layout;
         // nonzero insets and root-provided contexts keep normal invalidation.
         if initialUnrestrictedProposal { return }
+        if boxView == nil, boxHasInk, !box.clips, clipCommands == nil, box.shape == nil, box.stroke == nil,
+           context.bounds != context.layout {
+            if WinUIView.arranging == 0, WinUIView.measuring == 0 {
+                paintBox()
+            } else {
+                WinUIDoorbell.afterPass { [weak self] in
+                    guard let self, self.boxView == nil, self.boxHasInk,
+                          !self.box.clips, self.clipCommands == nil,
+                          self.box.shape == nil, self.box.stroke == nil else { return }
+                    let current = self.layoutSafeArea(in: self.safeAreaContext?.layout ?? self.allocatedBounds)
+                    guard current.bounds != current.layout else { return }
+                    self.paintBox()
+                    self.invalidateArrange()
+                }
+            }
+        }
         if !usesSafeAreaForLayout, hasNativeArrangement,
            allocatedBounds.width > 0 || allocatedBounds.height > 0 {
             // Intrinsic sizes and stack/grid child plans do not depend on safe

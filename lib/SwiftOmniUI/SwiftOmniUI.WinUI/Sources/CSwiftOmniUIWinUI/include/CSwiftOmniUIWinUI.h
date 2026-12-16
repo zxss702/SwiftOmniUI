@@ -850,7 +850,6 @@ SwiftOmniUIObjectRef swiftomniui_winui_progress_ring_bar(SwiftOmniUIObjectRef ri
 /// own - each telling its turn through `toggled`.
 SwiftOmniUIObjectRef swiftomniui_winui_switch_make(int64_t view);
 SwiftOmniUIObjectRef swiftomniui_winui_check_box_make(int64_t view);
-SwiftOmniUIObjectRef swiftomniui_winui_radio_make(int64_t view);
 void swiftomniui_winui_toggle_set_on(SwiftOmniUIObjectRef toggle, bool on);
 
 /// What a switch, a check box or a radio button is drawn over, in every state it can be in; none for WinUI's own.

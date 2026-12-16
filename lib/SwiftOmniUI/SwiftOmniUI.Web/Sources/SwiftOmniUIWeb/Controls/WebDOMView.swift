@@ -192,7 +192,7 @@ class WebDOMView {
 
     /// The view's drawing: moved where its place travels, then as its transform says, for its size as drawn.
     func writeTransform(size drawn: LayoutSize? = nil) {
-        let transform = ownDrawing.under(placedDrawing)
+        let transform = ownDrawing
         let moved = travelOffset.map { "translate(\(WebCSS.signedPixels($0.x)), \(WebCSS.signedPixels($0.y)))" }
         guard !transform.isIdentity else {
             style("transform", moved)

@@ -18,7 +18,7 @@ struct LayeredBoxes: View {
             nativeBox(width: 40, height: 40) {
                 Color("#FF0000").frame(width: 10).zIndex(blueInFront ? 0 : 1)
                 Color("#0000FF").frame(width: 20).zIndex(blueInFront ? 1 : 0)
-                Color("#008000").frame(width: 30).revised { $0.drive(VisualElementContract.zIndex.token, on: $green, mode: .out, kind: .property) }
+                Color("#008000").frame(width: 30).zIndex(green)
             }
             .horizontalAlignment(.start)
 
@@ -42,48 +42,6 @@ private let green: UInt32 = 0xFF00_8000
 private let blue: UInt32 = 0xFF00_00FF
 
 final class WinUIZStackViewTests: XCTestCase {
-    /// An engine's run: each view's holder at its rectangle, as opaque as it says, the higher rank drawn over the
-    /// lower.
-    func testAPlacementRunStandsAndDrawsEachChildAsItSays() throws {
-        try onUIThread {
-            let clock = TestClock()
-            let run = State(wrappedValue: PlacedRun())
-            let host = WinUIRenderer.running(clock: clock) {
-                VStack {
-                    PlacedLayout(["back", "front"], id: \.self) { name in
-                        name == "back" ? Color("#FF0000") : Color("#0000FF")
-                    }
-                    .placement(run.projectedValue)
-                    .frame(height: 200)
-
-                    Button("Place").onClicked {
-                        run.wrappedValue = PlacedRun([
-                            Placement(Rect(10, 20, 30, 40), zIndex: 1),
-                            Placement(Rect(0, 0, 50, 50), opacity: 0.5),
-                        ])
-                    }
-                }
-            }
-            let layout = try XCTUnwrap(host.views(WinUIZStackView.self).first)
-            let holders = layout.items.map(\.view)
-            XCTAssertEqual(holders.count, 2)
-            guard holders.count == 2 else { return }
-
-            try XCTUnwrap(host.views(WinUIButtonView.self).first).invoke()
-            clock.now = 16
-            host.frame()
-
-            XCTAssertTrue(holders[0].frame == (10, 20, 30, 40), "\(holders[0].frame)")
-            XCTAssertTrue(holders[1].frame == (0, 0, 50, 50), "\(holders[1].frame)")
-            XCTAssertEqual(holders[1].drawnOpacity, 0.5, accuracy: 0.001)
-            let drawn = layout.pixels(at: [(20, 30), (45, 10)])
-            XCTAssertEqual(drawn[0], red, "the higher rank drawn over the lower one")
-            XCTAssertTrue(
-                [0x7F00_007F, 0x8000_0080].contains(drawn[1]),
-                "the lower one half opaque - a GPU rounds the half down, WARP up: \(String(drawn[1], radix: 16))")
-        }
-    }
-
     /// The drawing order is by `zIndex`, ties as written - restacked by a described `zIndex`, and by a bound one in
     /// the frame: the middle of the three shows the one in front.
     func testAZStackDrawsItsChildrenInTheirOrder() throws {

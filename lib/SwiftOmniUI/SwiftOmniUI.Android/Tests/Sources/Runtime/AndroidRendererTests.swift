@@ -20,17 +20,13 @@ struct CounterPage: View {
     }
 }
 
-/// What the host reported of the device's locale, battery and network, one label each.
+/// What the host reported of the user's locale.
 struct EnvironmentPage: View {
     @Environment var locale: LocaleInfo
-    @Environment var battery: Battery
-    @Environment var connectivity: Connectivity
 
     var body: some View {
         VStack {
             Text("locale \(locale.name) \(locale.timeZone)")
-            Text("battery \(battery.state)")
-            Text("network \(connectivity.networkAccess)")
         }
     }
 }
@@ -44,7 +40,7 @@ final class AndroidRendererTests: XCTestCase {
             ("testASecondActivityShowsTheSceneTheFirstShowed", testASecondActivityShowsTheSceneTheFirstShowed),
             ("testAStartedHostSaysWhatItRealizes", testAStartedHostSaysWhatItRealizes),
             ("testTheWindowsTitleNamesTheActivity", testTheWindowsTitleNamesTheActivity),
-            ("testTheHostReportsTheLocaleTheBatteryAndTheNetwork", testTheHostReportsTheLocaleTheBatteryAndTheNetwork),
+            ("testTheHostReportsTheLocale", testTheHostReportsTheLocale),
         ]
     }
 
@@ -73,9 +69,9 @@ final class AndroidRendererTests: XCTestCase {
 
     func testAControlNoRegistrationAnswersShowsItsName() {
         onMainActor {
-            let host = AndroidRenderer.running { VStack { PositionIndicator() } }
+            let host = AndroidRenderer.running { VStack { Map() } }
 
-            XCTAssertEqual(host.views(AndroidUnsupportedView.self).map(\.text), ["Android: unsupported PositionIndicator"])
+            XCTAssertEqual(host.views(AndroidUnsupportedView.self).map(\.text), ["Android: unsupported Map"])
         }
     }
 
@@ -109,16 +105,14 @@ final class AndroidRendererTests: XCTestCase {
         }
     }
 
-    /// Before the first render the host tells the core the device's locale, its battery and its network.
-    func testTheHostReportsTheLocaleTheBatteryAndTheNetwork() {
+    /// Before the first render the host tells the core the user's locale.
+    func testTheHostReportsTheLocale() {
         onMainActor {
             let host = AndroidRenderer.running { EnvironmentPage() }
             let texts = host.views(AndroidLabelView.self).map(\.text)
 
-            XCTAssertEqual(texts.count, 3)
+            XCTAssertEqual(texts.count, 1)
             XCTAssertFalse(texts.first?.hasPrefix("locale  ") ?? true, "\(texts)")
-            XCTAssertFalse(texts.contains("battery unknown"), "\(texts)")
-            XCTAssertFalse(texts.contains("network unknown"), "\(texts)")
         }
     }
 }

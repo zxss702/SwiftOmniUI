@@ -19,7 +19,6 @@ enum GTKTransitionSurface {
     static let atRest: [NodeType: Set<Prop>] = [
         .text: [.contentPadding, .background],
         .button: [.contentPadding, .background, .stroke, .strokeWidth, .shape],
-        .radioButton: [.contentPadding],
         .textField: [.fontSize, .foregroundStyle, .placeholderColor],
         .searchField: [.fontSize, .foregroundStyle, .placeholderColor],
         .textEditor: [.fontSize, .foregroundStyle, .placeholderColor],

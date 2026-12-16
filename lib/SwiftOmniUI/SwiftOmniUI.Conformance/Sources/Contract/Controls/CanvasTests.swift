@@ -17,12 +17,12 @@
             ]) { s in
                 s.start {
                     VStack {
-                        Canvas {
-                            Draw.fillColor(.red)
-                            Draw.fillRectangle(x: 0, y: 0, width: 80, height: 40)
-                            Draw.fillColor(.blue)
-                            Draw.fillRectangle(x: 50, y: 0, width: 20, height: 40)
-                        }
+                        Canvas(commands: [
+                            Draw.fillColor(.red),
+                            Draw.fillRectangle(x: 0, y: 0, width: 80, height: 40),
+                            Draw.fillColor(.blue),
+                            Draw.fillRectangle(x: 50, y: 0, width: 20, height: 40),
+                        ])
                         .frame(width: 100).frame(height: 40).id("canvas")
                     }
                     .horizontalAlignment(.start)
@@ -38,13 +38,13 @@
             ConformanceCase("aWholeTurnFillsTheWholeOval", proves: [Covered(CanvasContract.drawable)]) { s in
                 s.start {
                     VStack {
-                        Canvas {
-                            Draw.fillColor(.red)
+                        Canvas(commands: [
+                            Draw.fillColor(.red),
                             Draw.fillArc(
-                                x: 0, y: 0, width: 40, height: 40, startAngle: 0, endAngle: 360, clockwise: false)
+                                x: 0, y: 0, width: 40, height: 40, startAngle: 0, endAngle: 360, clockwise: false),
                             Draw.fillArc(
-                                x: 50, y: 0, width: 40, height: 40, startAngle: 90, endAngle: -270, clockwise: true)
-                        }
+                                x: 50, y: 0, width: 40, height: 40, startAngle: 90, endAngle: -270, clockwise: true),
+                        ])
                         .frame(width: 90).frame(height: 40).id("canvas")
                     }
                     .horizontalAlignment(.start)
@@ -64,10 +64,10 @@
                 let blue = State(wrappedValue: false)
                 s.start {
                     VStack {
-                        Canvas {
-                            Draw.fillColor(blue.wrappedValue ? .blue : .red)
-                            Draw.fillRectangle(x: 0, y: 0, width: 40, height: 40)
-                        }
+                        Canvas(commands: [
+                            Draw.fillColor(blue.wrappedValue ? .blue : .red),
+                            Draw.fillRectangle(x: 0, y: 0, width: 40, height: 40),
+                        ])
                         .frame(width: 40).frame(height: 40).id("canvas")
                         Button("Blue").onClicked { blue.wrappedValue = true }.id("change")
                     }
@@ -88,7 +88,7 @@
                 let measured = Received<Size>()
                 s.start {
                     VStack {
-                        Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 40, height: 40) }
+                        Canvas(commands: [Draw.fillColor(.red), Draw.fillRectangle(x: 0, y: 0, width: 40, height: 40)])
                             .aim(canvas).frame(width: 40).frame(height: 40).id("canvas")
                         Button("Measure").onClicked {
                             let wide = try await canvas.measureText(
@@ -117,7 +117,7 @@
                 let heard = Received<String>()
                 s.start {
                     VStack {
-                        Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
+                        Canvas(commands: [Draw.fillColor(.red), Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40)])
                             .onEvent(CanvasContract.pressed) { heard.values.append("pressed \(Int($0.x)),\(Int($0.y))") }
                             .onEvent(CanvasContract.dragged) { heard.values.append("dragged \(Int($0.x)),\(Int($0.y))") }
                             .onEvent(CanvasContract.released) { heard.values.append("released \(Int($0.x)),\(Int($0.y))") }

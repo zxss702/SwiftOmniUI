@@ -22,6 +22,7 @@
     public private(set) weak var element: MountedElement?
 
     private var reportedLeadingItems: [String]?
+    private var reportedVisibleItems: [String]?
     private weak var runtime: HostRuntime?
 
     /// Compatibility for hosts that need a flat table. Lazy layouts use the
@@ -277,7 +278,7 @@
                      measureBeforeExpanding: Bool = false, keeping: Set<String> = [],
                      prefetch: Bool = false, demand: Range<Double>? = nil, unknownRuns: Int = 1,
                      retaining: Range<Double>? = nil, includesNeighbours: Bool = true,
-                     measureFromEnd: Bool = false) {
+                     measureFromEnd: Bool = false, visibleSpan: Range<Double>? = nil) {
         let identities = orderedIdentities
         let perRun = max(1, perRun)
         let prefetch = prefetch && includesNeighbours
@@ -286,21 +287,36 @@
         let revision = grid ? runs.revision : extents.revision
         let realize = realize ?? span
         let keeping = keeping.filter { position(of: $0) != nil }
+        let reportSpan = visibleSpan ?? span
+        if !grid, let element, let runtime {
+            if element.handler(LazyVStackContract.leadingItemChanged.token) != nil {
+                let place = extents.leadingPlace(at: reportSpan.lowerBound, in: identities)
+                let identity = place.map { identities[$0] }
+                let publicID = identity.map { source?.scrollID(forIdentity: $0) ?? $0 }
+                let items = publicID.map { [$0] } ?? []
+                if reportedLeadingItems != items {
+                    reportedLeadingItems = items
+                    element.send(LazyVStackContract.leadingItemChanged.token, [.strings(items)], in: runtime)
+                }
+            }
+            if element.handler(LazyVStackContract.visibleItemsChanged.token) != nil {
+                let visiblePlaces = extents.places(in: reportSpan, overscan: 0, in: identities)
+                var items: [String] = []
+                items.reserveCapacity(visiblePlaces.count)
+                for place in visiblePlaces {
+                    let identity = identities[place]
+                    items.append(source?.scrollID(forIdentity: identity) ?? identity)
+                }
+                if reportedVisibleItems != items {
+                    reportedVisibleItems = items
+                    element.send(LazyVStackContract.visibleItemsChanged.token, [.strings(items)], in: runtime)
+                }
+            }
+        }
         guard window?.span != span || window?.revision != revision || window?.perRun != perRun
             || window?.realize != realize || needsMeasurement || retained != keeping
             || windowIncludesNeighbours != includesNeighbours
             || prefetch && prefetchInvalidated else { return }
-        if !grid, let element, let runtime,
-           element.handler(LazyVStackContract.leadingItemChanged.token) != nil {
-            let place = extents.leadingPlace(at: span.lowerBound, in: identities)
-            let identity = place.map { identities[$0] }
-            let publicID = identity.map { source?.scrollID(forIdentity: $0) ?? $0 }
-            let items = publicID.map { [$0] } ?? []
-            if reportedLeadingItems != items {
-                reportedLeadingItems = items
-                element.send(LazyVStackContract.leadingItemChanged.token, [.strings(items)], in: runtime)
-            }
-        }
         let moved = window?.revision == revision && window?.span != span
         prefetchInvalidated = false
         window = (span, revision, perRun, realize)

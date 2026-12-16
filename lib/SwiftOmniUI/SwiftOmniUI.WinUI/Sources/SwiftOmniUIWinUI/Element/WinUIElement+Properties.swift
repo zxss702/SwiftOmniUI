@@ -81,7 +81,7 @@ extension WinUIElement {
             switch type {
             case .text: return WinUIRecyclePool.dequeueZeroComLabel()
             case .image: return WinUIRecyclePool.dequeueZeroComImage()
-            case .rectangle, .ellipse, .line, .path, .polygon, .polyline: return WinUIRecyclePool.dequeueZeroComPath()
+            case .rectangle, .ellipse, .path: return WinUIRecyclePool.dequeueZeroComPath()
             default: break
             }
         }
@@ -152,15 +152,13 @@ extension WinUIElement {
 
         let taken = WinUIRegistrations.registry.apply(
             changed, to: view, of: type,
-            reading: { [element] in element.value($0) },
-            carriedIn: { [element] in element.driven[$0]?.mode == .in })
+            reading: { [element] in element.value($0) })
 
         var transformChanged = false
         var accessibilityChanged = false
         var registeredLayoutChanged = false
         var ownPlacementChanged = false
         var needsMeasureInvalidation = false
-        let ownPlacementRun = element.ownPlacementRun
         let registeredPropsAffectSize = view.registeredPropertiesAffectSize
         let registeredLayoutProps = view.registeredLayoutProperties
 
@@ -174,7 +172,6 @@ extension WinUIElement {
             }
             let isTaken = taken.contains(property)
             if !needsMeasureInvalidation,
-               !ownPlacementRun.contains(property),
                (registeredPropsAffectSize || !isTaken || isArranged),
                !MountedElement.unmeasuredProperties.contains(property) {
                 needsMeasureInvalidation = true
@@ -217,7 +214,7 @@ extension WinUIElement {
         if accessibilityChanged {
             view.setAccessibility(element.accessibilityWords)
         }
-        if let layers = view as? WinUIZStackView { layers.placement = element.placement }
+        if let layers = view as? WinUIZStackView { _ = layers }
 
         if registeredLayoutChanged || needsMeasureInvalidation {
             invalidateMeasurements(ownPlacementChanged: ownPlacementChanged,

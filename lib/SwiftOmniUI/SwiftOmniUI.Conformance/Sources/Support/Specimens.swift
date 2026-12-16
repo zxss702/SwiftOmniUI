@@ -53,7 +53,6 @@
             }
             return dressing.dress(LazyVGrid(columns: [GridItem()]) { Text("One"); Text("Two") }.frame(width: 240).frame(height: 160))
         case "Text": return dressing.dress(Text())
-        case "Line": return dressing.dress(Line())
         case "Map": return dressing.dress(Map())
         case "Masked": return dressing.dress(Text("Masked").mask { Rectangle() })
         case "MenuButton":
@@ -69,11 +68,7 @@
             return menu
         case "Path": return dressing.dress(Path())
         case "Picker": return dressing.dress(Picker())
-        case "Polygon": return dressing.dress(Polygon())
-        case "Polyline": return dressing.dress(Polyline())
-        case "PositionIndicator": return dressing.dress(PositionIndicator())
         case "ProgressBar": return dressing.dress(ProgressBar())
-        case "RadioButton": return dressing.dress(RadioButton())
         case "Rectangle": return dressing.dress(Rectangle())
         case "ScrollView": return dressing.dress(ScrollView())
         case "SearchField": return dressing.dress(SearchField())

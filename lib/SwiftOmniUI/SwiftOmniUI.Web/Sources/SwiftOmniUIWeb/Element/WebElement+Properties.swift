@@ -49,8 +49,7 @@ extension WebElement {
 
         let taken = WebRegistrations.registry.apply(
             changed, to: view, of: type,
-            reading: { [element] in element.value($0) },
-            carriedIn: { [element] in element.driven[$0]?.mode == .in })
+            reading: { [element] in element.value($0) })
 
         let own = changed.subtracting(taken)
         for property in own {
@@ -65,7 +64,6 @@ extension WebElement {
         }
         if !own.isDisjoint(with: MountedElement.transformProperties) { view.setTransform(element.drawingTransform) }
         if !own.isDisjoint(with: MountedElement.accessibilityProperties) { view.setAccessibility(element.accessibilityWords) }
-        if let layers = view as? WebLayoutView, layers.arrangement == .layers { layers.setPlacement(element.placement) }
     }
 
     /// Hears the scroller's movement on the display's frames: where it went, and that it came to rest.

@@ -58,21 +58,6 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_check_box_make(int64_t view) {
     }
 }
 
-extern "C" SwiftOmniUIObjectRef swiftomniui_winui_radio_make(int64_t view) {
-    try {
-        controls::RadioButton radio;
-        // The stock 120-DIP minimum exceeds a direct SOUI cell or area allocation.
-        // The native template still measures and draws its selector and caption.
-        radio.MinWidth(0);
-        radio.GroupName(L"SwiftOmniUI " + std::to_wstring(view));
-        hear(radio, view);
-        return detach(radio);
-    } catch (...) {
-        report("making a radio button");
-        return nullptr;
-    }
-}
-
 extern "C" void swiftomniui_winui_toggle_set_on(SwiftOmniUIObjectRef handle, bool on) {
     try {
         auto control = as<IInspectable>(handle);
@@ -103,10 +88,7 @@ extern "C" bool swiftomniui_winui_toggle_is_on(SwiftOmniUIObjectRef handle) {
 extern "C" void swiftomniui_winui_toggle_press(SwiftOmniUIObjectRef handle) {
     try {
         auto control = as<xaml::UIElement>(handle);
-        if (control.try_as<controls::RadioButton>())
-            pattern<provider::ISelectionItemProvider>(control, PatternInterface::SelectionItem).Select();
-        else
-            pattern<provider::IToggleProvider>(control, PatternInterface::Toggle).Toggle();
+        pattern<provider::IToggleProvider>(control, PatternInterface::Toggle).Toggle();
     } catch (...) {
         report("turning a control as the user");
     }
@@ -117,8 +99,7 @@ extern "C" void swiftomniui_winui_toggle_set_background(SwiftOmniUIObjectRef han
         auto control = as<controls::Control>(handle);
         // The template paints its own backgrounds in each state, transparent until a control is given one.
         std::vector<std::wstring> named;
-        if (control.try_as<controls::RadioButton>()) named = {L"RadioButtonBackground"};
-        else if (control.try_as<controls::CheckBox>())
+        if (control.try_as<controls::CheckBox>())
             named = {L"CheckBoxBackgroundUnchecked", L"CheckBoxBackgroundChecked", L"CheckBoxBackgroundIndeterminate"};
         else if (control.try_as<controls::ToggleSwitch>()) named = {L"ToggleSwitchContainerBackground"};
 

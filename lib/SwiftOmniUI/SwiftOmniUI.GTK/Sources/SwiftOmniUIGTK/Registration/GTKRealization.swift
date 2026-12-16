@@ -11,7 +11,7 @@ enum GTKRealization {
     /// The entries this host realizes none of: those it shows as unsupported, and the parts of one.
     static let unrealized: Set<String> = [
         "Content", "GridRow", "LeadingContent", "Map",
-        "Pin", "PositionIndicator", "TrailingContent",
+        "Pin", "TrailingContent",
     ]
 
     /// The entries a backend realizes on this host - a package of its own, for a library GTK does not ship - which
@@ -126,7 +126,6 @@ enum GTKRealization {
         .complete("Page", "navigatedFrom"),
         .complete("Page", "navigatedTo"),
         .complete("Page", "navigatingFrom"),
-        .complete("RadioButton", "groupName"),
         .notPlanned("Slider", "dragCompleted", reason: "GTK's scale tells no one it is held: its range claims the "
             + "press, and GTK denies every other gesture on it."),
         .notPlanned("Slider", "dragStarted", reason: "GTK's scale tells no one it is held: its range claims the "

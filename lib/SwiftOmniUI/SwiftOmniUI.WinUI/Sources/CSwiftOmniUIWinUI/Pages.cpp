@@ -374,7 +374,12 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_title_bar_make(int64_t view) {
         leadingActions.VerticalAlignment(xaml::VerticalAlignment::Center);
         left.Children().Append(leadingActions);
         bar.LeftHeader(left);
-        bar.Content(controls::ContentControl());
+        controls::ContentControl center;
+        center.HorizontalAlignment(xaml::HorizontalAlignment::Center);
+        center.VerticalAlignment(xaml::VerticalAlignment::Center);
+        center.HorizontalContentAlignment(xaml::HorizontalAlignment::Center);
+        center.VerticalContentAlignment(xaml::VerticalAlignment::Center);
+        bar.Content(center);
         bar.Loaded(guarded("handling Loaded", [](IInspectable const &sender, xaml::RoutedEventArgs const &) {
             auto titleBar = sender.as<controls::TitleBar>();
             unaccelerate(titleBar, VirtualKey::Left, VirtualKeyModifiers::Menu);

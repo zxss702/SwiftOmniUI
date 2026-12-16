@@ -12,12 +12,11 @@ class WinUIZStackView: WinUITravellingLayout {
     override var canHostFlattenedChildren: Bool { isLayoutOnly }
 
     override var canRecycle: Bool {
-        canRecycleFlattenedLayout && places.layoutMotion == nil && safeAreaBackground == nil && placement == nil
+        canRecycleFlattenedLayout && places.layoutMotion == nil && safeAreaBackground == nil
     }
 
     override func prepareForRecycle() {
         padding = EdgeInsets(0)
-        placement = nil
         insetContext = nil
         insetBase = nil
         hasCustomZIndex = false
@@ -82,22 +81,6 @@ class WinUIZStackView: WinUITravellingLayout {
         }.min()
     }
 
-    /// The placement a state drives, one per child; nil while each child stands in its own area.
-    var placement: HostPlacementRun? {
-        didSet {
-            guard placement != oldValue else { return }
-            holdInDrawingOrder()
-
-            // A run moving on asks only for an arrangement: its places need no room, so nothing around is measured.
-            if let placements = placement?.placements, !placements.isEmpty, oldValue?.placements.isEmpty == false {
-                forgetLayoutPlans()
-                apply(placements, in: allocatedBounds)
-            } else {
-                invalidateMeasurements()
-            }
-        }
-    }
-
     /// Computed during arrangement; shared by placement and child reports.
     private var insetContext: SafeAreaContext?
     private weak var insetBase: WinUIView?
@@ -148,7 +131,7 @@ class WinUIZStackView: WinUITravellingLayout {
     override var keepsDestinationWidth: Bool {
         // Fixed text may wrap for the final width throughout the placement.
         // A live native editor owns selection and input in its current room.
-        sourceElement?.type == .zStack && sourceElement?.safeAreaInsetEdge == nil && placement == nil
+        sourceElement?.type == .zStack && sourceElement?.safeAreaInsetEdge == nil
             && !items.contains { !$0.departing && $0.view is WinUITextEditorView }
     }
 
@@ -167,16 +150,6 @@ class WinUIZStackView: WinUITravellingLayout {
         }
     }
     override func nativeProposals(width: Double?, size: LayoutSize) -> [NativeProposal] {
-        if let placements = placement?.placements, !placements.isEmpty {
-            insetContext = nil
-            insetBase = nil
-            _ = resolveInset(in: Rect(0, 0, width ?? size.width, size.height), items: items.filter { !$0.departing })
-            var proposals = zip(items, placements).map { item, placement in
-                NativeProposal(view: item.view, place: placement.place)
-            }
-            appendSafeAreaBackground(to: &proposals, in: Rect(0, 0, width ?? size.width, size.height))
-            return proposals
-        }
         let places = childPlaces(in: Rect(0, 0, width ?? size.width, size.height))
         var proposals = zip(items, places).compactMap { item, place in
             place.map { NativeProposal(view: item.view, place: $0) }
@@ -220,10 +193,6 @@ class WinUIZStackView: WinUITravellingLayout {
     }
 
     override func arrange(in bounds: Rect) {
-        if let placements = placement?.placements, !placements.isEmpty {
-            return apply(placements, in: bounds)
-        }
-
         beginArrangement(in: bounds)
         for item in items where item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
         let byView = Dictionary(uniqueKeysWithValues: items.map { ($0.view.number, $0) })
@@ -416,8 +385,7 @@ class WinUIZStackView: WinUITravellingLayout {
             safeAreaBackground?.setZIndex(top)
             return
         }
-        let placements = placement?.placements ?? []
-        if placements.isEmpty, !hasCustomZIndex {
+        if !hasCustomZIndex {
             // Native `heldViews()` keeps surviving children ahead of newly inserted
             // ones (e.g. a `.background` pill inserted before an existing icon).
             // Skip `Canvas::SetZIndex` only when native child order already matches
@@ -432,9 +400,8 @@ class WinUIZStackView: WinUITravellingLayout {
             }
         }
         hasCustomZIndex = true
-        let ordered = ZStackArithmetic.drawingOrder(of: items.count, placedBy: placements)
-        for (rank, index) in ordered.enumerated() {
-            let view = items[index].view
+        for (rank, item) in items.enumerated() {
+            let view = item.view
             if !view.isLayoutOnly {
                 view.setZIndex(Int32(rank + 1))
             } else if let layout = view as? WinUILayoutView {
@@ -480,43 +447,6 @@ class WinUIZStackView: WinUITravellingLayout {
         proposals.append(NativeProposal(view: background, place: frame))
     }
 
-    /// Stands each child where the run says, drawn as it says: at once inside a pass, and between passes in the
-    /// arrangement each place asks for.
-    private func apply(_ placements: [HostPlacement], in bounds: Rect) {
-        if !isNativeArranging {
-            insetContext = nil
-            insetBase = nil
-            Self.querySize { _ = resolveInset(in: bounds, items: items.filter { !$0.departing }) }
-        }
-        let count = min(items.count, placements.count)
-        if let background = safeAreaBackground, sourceElement?.safeAreaInsetEdge != nil {
-            var proposals = zip(items.prefix(count), placements.prefix(count)).map { item, placement in
-                NativeProposal(view: item.view, place: placement.place)
-            }
-            appendSafeAreaBackground(to: &proposals, in: bounds)
-            if let proposal = proposals.last, proposal.view === background {
-                background.layout(proposal.place)
-                if let index = items.firstIndex(where: { $0.view !== insetBase && !$0.departing }), index < count {
-                    background.setPlacedDrawing(placements[index].drawing, opacity: placements[index].drawnOpacity)
-                }
-            }
-        }
-        for index in 0..<count {
-            let placement = placements[index]
-            let view = items[index].view
-            view.placementBottom = nil
-            if view.nativeSafeBarOwner != nil, view !== insetBase,
-               sourceElement?.safeAreaInsetEdge != nil {
-                let place = placement.place
-                view.recordSafeBarPlace(place, context: SafeAreaContext(bounds: Rect(0, 0, place.width, place.height)))
-            } else {
-                view.layout(placement.place)
-            }
-            view.setPlacedDrawing(placement.drawing, opacity: placement.drawnOpacity)
-            (view as? WinUIGridView)?.setShadeOpacity(placement.drawnShade)
-        }
-        for item in items[count...] { item.view.setPlacedDrawing(nil, opacity: 1) }
-    }
     override func context(for child: WinUIView, at place: Rect) -> SafeAreaContext {
         if let edge = sourceElement?.safeAreaInsetEdge {
             if insetBase === child, let insetContext {

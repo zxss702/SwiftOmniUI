@@ -222,18 +222,17 @@ private final class TurnRuntime: TurnPresenter, FrameClock {
     init() {
         stateUIUseApp(CountingApplication())
         let animator = Animator()
-        let stateChannels = StateChannels(animator: animator)
         let describedMotion = DescribedMotion(animator: animator)
         let layoutMotion = LayoutMotion(animator: animator, now: now, reducesMotion: { false })
         displayCycle = DisplayCycle(
-            core: core, clock: self, animator: animator, stateChannels: stateChannels,
+            clock: self, animator: animator,
             describedMotion: describedMotion, layoutMotion: layoutMotion, reducesMotion: { false })
         tree = MountedTree(
-            core: core, intake: intake, stateChannels: stateChannels, describedMotion: describedMotion,
+            core: core, intake: intake, describedMotion: describedMotion,
             layoutMotion: layoutMotion, now: now, reducesMotion: { false },
             makeNative: { [unowned self] in HeldNative($0, runtime: self) })
         pump = Pump(
-            core: core, intake: intake, tree: tree, displayCycle: displayCycle, now: now,
+            core: core, intake: intake, tree: tree,
             log: { [unowned self] line in
                 if !self.expectsDrift { XCTFail("a drift: \(line)") }
                 self.drifts.append(line)

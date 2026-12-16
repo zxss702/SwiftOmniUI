@@ -27,7 +27,7 @@ final class WinUIButtonViewTests: XCTestCase {
             let direction = State(wrappedValue: LayoutDirection.leftToRight)
             let title = State(wrappedValue: "Pictures")
             let host = WinUIRenderer.running(reducesMotion: true) {
-                Button().setValue(TextElementContract.text, on: title.projectedValue, mode: .out, kind: .text).modified {
+                Button(title.wrappedValue).modified {
                     if let picture = source.wrappedValue { $0.write(ButtonContract.icon, picture) }
                     $0.write(ButtonContract.iconPosition, position.wrappedValue)
                     $0.write(ButtonContract.iconSpacing, spacing.wrappedValue)
@@ -98,7 +98,7 @@ final class WinUIButtonViewTests: XCTestCase {
             let spacing = State(wrappedValue: 4.0)
             let host = WinUIRenderer.running(reducesMotion: true) {
                 Button(icon: ImageSource("test_wide.png"))
-                    .revised { $0.drive(ButtonContract.iconSpacing.token, on: spacing.projectedValue, mode: .out, kind: .property) }
+                    .revised { $0.write(ButtonContract.iconSpacing, spacing.wrappedValue) }
                     .accessibilityLabel("Wide")
             }
             let button = try XCTUnwrap(host.views(WinUIButtonView.self).first)
@@ -184,7 +184,7 @@ final class WinUIButtonViewTests: XCTestCase {
             let style = State(wrappedValue: ButtonStyleKind.plain)
             let host = WinUIRenderer.running {
                 Button("Bound")
-                    .revised { $0.drive(ButtonContract.buttonStyle.token, on: style.projectedValue, mode: .out, kind: .property) }
+                    .revised { $0.write(ButtonContract.buttonStyle, style.wrappedValue) }
                     .modified {
                         $0.write(VisualElementContract.width, 120)
                         $0.write(VisualElementContract.height, 40)
@@ -230,7 +230,7 @@ final class WinUIButtonViewTests: XCTestCase {
             let style = State(wrappedValue: ButtonStyleKind.plain)
             let host = WinUIRenderer.running {
                 VStack {
-                    Button("Bound").revised { $0.drive(ButtonContract.buttonStyle.token, on: style.projectedValue, mode: .out, kind: .property) }.id("restored")
+                    Button("Bound").revised { $0.write(ButtonContract.buttonStyle, style.wrappedValue) }.id("restored")
                     Button("Reference").id("platform-reference")
                 }
             }
@@ -263,7 +263,7 @@ final class WinUIButtonViewTests: XCTestCase {
             let style = State(wrappedValue: ButtonStyleKind.automatic)
             let host = WinUIRenderer.running {
                 Button("Custom")
-                    .revised { $0.drive(ButtonContract.buttonStyle.token, on: style.projectedValue, mode: .out, kind: .property) }
+                    .revised { $0.write(ButtonContract.buttonStyle, style.wrappedValue) }
                     .background(Color("#512BD4"))
                     .modified {
                         $0.write(VisualElementContract.width, 120)

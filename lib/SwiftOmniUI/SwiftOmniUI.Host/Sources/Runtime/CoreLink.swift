@@ -40,53 +40,10 @@
             nodes: tally.nodes, made: tally.made)
     }
 
-    // MARK: - The display cycle
-
-    /// Whether any state or engine waits for a display cycle.
-    public var cyclesPending: Bool { HostBoundary.cyclesPending }
-
-    /// The last display cycle as one line.
-    public var cycleTrace: String { HostBoundary.cycleTrace }
+    // MARK: - Tally and code objects
 
     /// What this process's renders came to, available to an inspector or a test.
     public var tally: HostTally { HostBoundary.tally }
-
-    /// Runs the display's cycle at `now` and returns what it published.
-    public func cycle(now: Double, reducesMotion: Bool) -> HostCycle {
-        HostBoundary.cycle(.display, now: now, reducesMotion: reducesMotion)
-    }
-
-    /// The complete image of an attached state.
-    public func value(for binding: HostStateBinding) -> HostStateValue? {
-        HostBoundary.value(for: binding)
-    }
-
-    /// Reports a complete text, plain value or feed a user changed.
-    @discardableResult
-    public func report(_ value: HostStateValue, through binding: HostStateBinding) -> Bool {
-        HostBoundary.report(value, through: binding)
-    }
-
-    /// Reports where a host-walked journey stands.
-    @discardableResult
-    public func report(
-        _ journey: HostJourney,
-        updating update: HostJourneyUpdate,
-        through binding: HostStateBinding
-    ) -> Bool {
-        HostBoundary.report(journey, updating: update, through: binding)
-    }
-
-    /// Answers the caller awaiting a journey's end.
-    @discardableResult
-    public func complete(_ completion: Int, succeeded: Bool) -> Bool {
-        HostBoundary.complete(completion, succeeded: succeeded)
-    }
-
-    /// Where a one-lane state named by a native gesture stands.
-    public func gestureValue(state: Int32) -> Double? {
-        HostBoundary.gestureValue(state: state)
-    }
 
     /// The layout object a `CustomLayout` element arranges its children by, or nil where it has none.
     @MainActor public func customLayout(for element: ElementId) -> LayoutBox? {
@@ -106,12 +63,6 @@
 
     @MainActor public func shapePath(for element: ElementId, size: Size) -> [Double]? {
         HostBoundary.shapePath(for: element, size: size)
-    }
-
-    /// Moves a one-lane state named by a native gesture.
-    @discardableResult
-    public func moveGestureValue(_ value: Double, state: Int32) -> Bool {
-        HostBoundary.moveGestureValue(value, state: state)
     }
 
     // MARK: - Events, jobs and acts
@@ -170,23 +121,9 @@
     /// Reports the appearance themed values resolve against.
     public func setColorScheme(_ scheme: ColorScheme) { HostBoundary.setColorScheme(scheme) }
 
-    /// Reports the device the application runs on.
-    public func setDeviceInfo(_ info: HostDeviceInfo) { HostBoundary.setDeviceInfo(info) }
-
-    /// Reports the main display.
-    public func setDisplayInfo(_ info: HostDisplayInfo) { HostBoundary.setDisplayInfo(info) }
-
     /// Reports the application's manifest.
     public func setApplicationInfo(_ info: HostApplicationInfo) {
         HostBoundary.setApplicationInfo(info)
-    }
-
-    /// Reports the battery.
-    public func setBatteryInfo(_ info: HostBatteryInfo) { HostBoundary.setBatteryInfo(info) }
-
-    /// Reports the network.
-    public func setConnectivityInfo(_ info: HostConnectivityInfo) {
-        HostBoundary.setConnectivityInfo(info)
     }
 
     /// Reports the user's locale.

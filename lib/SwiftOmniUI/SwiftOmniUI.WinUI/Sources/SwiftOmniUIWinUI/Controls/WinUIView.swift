@@ -792,10 +792,9 @@ class WinUIView {
         }
     }
 
-    /// How the view is drawn over its place: its own transform with a placing layout's over it
-    /// (`HostDrawingTransform.under`).
+    /// How the view is drawn over its place.
     var drawing: HostDrawingTransform {
-        transform.under(placedDrawing)
+        transform
     }
 
     /// Writes how the view is drawn about its pivot in the size it was last placed at: moved, turned and scaled flat

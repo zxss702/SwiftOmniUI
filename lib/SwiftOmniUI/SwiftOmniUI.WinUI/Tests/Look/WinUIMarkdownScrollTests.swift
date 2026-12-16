@@ -219,8 +219,8 @@ private struct SelectionInput: Equatable {
         WinUIDoorbell.commitPending()
         WinUIScrollWork.record("pending", since: pending)
     }
-    func present(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>]) {
-        host.present(states: states, properties: properties)
+    func present(properties: [UInt64: Set<Prop>]) {
+        host.present(properties: properties)
     }
     func renderIfNeeded() {
         let start = WinUIFrameClock.monotonic()

@@ -93,7 +93,7 @@ class GTKView {
                 moved.m42 = y
                 totalX += x
                 totalY += y
-                matrix = matrix * moved * view.transform.under(view.placedDrawing).matrix(width: frame.width, height: frame.height)
+                matrix = matrix * moved * view.transform.matrix(width: frame.width, height: frame.height)
                 opacity *= view.opacity * view.placedOpacity
                 blurVariance += view.blur * view.blur
                 x = frame.x

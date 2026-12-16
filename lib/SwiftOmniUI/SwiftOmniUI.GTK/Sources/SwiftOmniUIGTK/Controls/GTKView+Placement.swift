@@ -65,7 +65,7 @@ extension GTKView {
     private func allocation(at place: Rect, width: Double, height: Double) -> OpaquePointer? {
         var corner = graphene_point_t(x: Float(place.x), y: Float(place.y))
         let moved = gsk_transform_translate(nil, &corner)
-        let drawn = transform.under(placedDrawing)
+        let drawn = transform
         guard !drawn.isIdentity || safeBarDrawing != nil else { return moved }
         var matrix = Self.graphene(drawn.matrix(width: width, height: height) * (safeBarDrawing ?? .identity))
         return gsk_transform_matrix(moved, &matrix)

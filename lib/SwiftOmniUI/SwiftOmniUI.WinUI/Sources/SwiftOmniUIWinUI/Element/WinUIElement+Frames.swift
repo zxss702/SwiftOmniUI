@@ -16,7 +16,6 @@ extension WinUIElement: FrameReporter {
     /// `.anchorPreference` or `Text` origin) rather than live viewport/reader metrics.
     private var isPassiveDocumentReporter: Bool {
         !element.isGeometryReader
-            && element.driven[.frame] == nil
             && element.events[.frameChanged] == nil
             && element.events[.namedFramesChanged] == nil
             && element.events[.safeAreaInsetsChanged] == nil

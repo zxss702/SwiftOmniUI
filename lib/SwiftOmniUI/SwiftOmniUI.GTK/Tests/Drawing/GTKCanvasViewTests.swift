@@ -68,13 +68,13 @@ final class GTKCanvasViewTests: XCTestCase {
     /// the pen set for it - its style, cap and join - draws where it runs.
     func testACanvasDrawsItsRecordsAsWritten() throws {
         let colours = try drawn(at: [(30, 30), (90, 30), (50, 55), (5, 5)]) {
-            Canvas {
-                Draw.fillColor(Color("#FF0000"))
-                Draw.fillRectangle(x: 10, y: 10, width: 60, height: 40)
-                Draw.strokeColor(Color("#0000FF"))
-                Draw.strokeStyle(width: 4, cap: .round, join: .round)
-                Draw.drawLine(x1: 0, y1: 55, x2: 100, y2: 55)
-            }
+            Canvas(commands: [
+                Draw.fillColor(Color("#FF0000")),
+                Draw.fillRectangle(x: 10, y: 10, width: 60, height: 40),
+                Draw.strokeColor(Color("#0000FF")),
+                Draw.strokeStyle(width: 4, cap: .round, join: .round),
+                Draw.drawLine(x1: 0, y1: 55, x2: 100, y2: 55),
+            ])
             .frame(width: 100, height: 60)
         }
         XCTAssertEqual(colours, [Self.red, 0, Self.blue, 0])
@@ -83,13 +83,13 @@ final class GTKCanvasViewTests: XCTestCase {
     /// Text clipping must finish before a later diagram shape is recorded.
     func testTextClipDoesNotConsumeFollowingDiagramShapes() throws {
         let colours = try drawn(at: [(80, 45)]) {
-            Canvas {
-                Draw.foregroundStyle(Color("#0000FF"))
-                Draw.fontSize(14)
-                Draw.drawText("label", x: 0, y: 0, width: 30, height: 20)
-                Draw.fillColor(Color("#FF0000"))
-                Draw.fillRectangle(x: 70, y: 35, width: 20, height: 20)
-            }.frame(width: 100, height: 60)
+            Canvas(commands: [
+                Draw.foregroundStyle(Color("#0000FF")),
+                Draw.fontSize(14),
+                Draw.drawText("label", x: 0, y: 0, width: 30, height: 20),
+                Draw.fillColor(Color("#FF0000")),
+                Draw.fillRectangle(x: 70, y: 35, width: 20, height: 20),
+            ]).frame(width: 100, height: 60)
         }
         XCTAssertEqual(colours, [Self.red])
     }
@@ -98,14 +98,14 @@ final class GTKCanvasViewTests: XCTestCase {
     /// would have put back what it held.
     func testATransformTurnsWhatFollowsIt() throws {
         let colours = try drawn(at: [(30, 10), (60, 30), (70, 30)]) {
-            Canvas {
-                Draw.fillColor(Color("#FF0000"))
-                Draw.fillRectangle(x: 20, y: 0, width: 20, height: 20)
-                Draw.translate(dx: 50, dy: 30)
-                Draw.rotate(45)
-                Draw.fillColor(Color("#0000FF"))
-                Draw.fillRectangle(x: -10, y: -10, width: 20, height: 20)
-            }
+            Canvas(commands: [
+                Draw.fillColor(Color("#FF0000")),
+                Draw.fillRectangle(x: 20, y: 0, width: 20, height: 20),
+                Draw.translate(dx: 50, dy: 30),
+                Draw.rotate(45),
+                Draw.fillColor(Color("#0000FF")),
+                Draw.fillRectangle(x: -10, y: -10, width: 20, height: 20),
+            ])
             .frame(width: 100, height: 60)
         }
         XCTAssertEqual(colours, [Self.red, Self.blue, 0],

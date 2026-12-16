@@ -22,21 +22,6 @@ final class GTKCheckViewTests: XCTestCase {
             XCTAssertGreaterThan(box.measure(width: nil, height: nil).width, 0)
         }
     }
-
-    /// A radio button is drawn as a radio - GTK draws a check button so only in a group - and a check box as a box.
-    func testARadioButtonIsDrawnAsARadio() {
-        onUIThread {
-            let host = GTKRenderer.running {
-                VStack {
-                    CheckBox(State(wrappedValue: true).projectedValue)
-                    RadioButton("Only").isOn(true)
-                }
-            }
-            let views = host.views(GTKCheckView.self)
-
-            XCTAssertEqual(views.map(\.indicator), ["check", "radio"])
-        }
-    }
 }
 
 private extension GTKCheckView {

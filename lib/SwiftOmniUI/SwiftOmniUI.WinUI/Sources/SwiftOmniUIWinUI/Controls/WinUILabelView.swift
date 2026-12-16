@@ -459,8 +459,14 @@ final class WinUILabelView: WinUITextView {
                     plain.append(run.text)
                     if !affects {
                         let rl = run.look
-                        if rl.size != nil || rl.weight != nil || !rl.attributes.isEmpty
-                            || rl.family != nil || rl.textStyle != nil || rl.design != nil
+                        let isMonospaced = look.design == .monospaced
+                        let sameSize = rl.size == nil || rl.size == look.size
+                        let sameDesign = rl.design == nil || rl.design == look.design
+                        let attrsAffect = isMonospaced
+                            ? !rl.attributes.isSubset(of: [.bold, .italic])
+                            : !rl.attributes.isEmpty
+                        if !sameSize || (!isMonospaced && rl.weight != nil) || attrsAffect
+                            || rl.family != nil || rl.textStyle != nil || !sameDesign
                             || rl.letterSpacing != 0 || (rl.baselineOffset ?? 0) != 0 {
                             affects = true
                         }

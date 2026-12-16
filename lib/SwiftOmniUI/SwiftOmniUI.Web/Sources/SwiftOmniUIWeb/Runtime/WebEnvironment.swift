@@ -10,11 +10,6 @@
 @MainActor
 enum WebEnvironment {
     static func report(to core: CoreLink, applicationName: String) {
-        let touch = WebRelay.touchScreen
-        // A touch screen's smallest width says a phone from a tablet, the way the vocabulary's cases split it.
-        core.setDeviceInfo(HostDeviceInfo(
-            formFactor: touch > 0 ? (touch < 600 ? .phone : .tablet) : .desktop, platform: "Web", model: "",
-            manufacturer: "", name: "", versionString: "", deviceType: .physical))
         core.setApplicationInfo(HostApplicationInfo(
             name: applicationName, packageName: applicationName, versionString: "", buildString: ""))
         reportChanging(to: core)

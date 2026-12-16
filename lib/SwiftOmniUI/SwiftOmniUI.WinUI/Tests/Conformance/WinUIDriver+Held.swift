@@ -202,7 +202,6 @@ extension WinUIDriver {
             case let text as WinUITextView: return .string(text.text)
             case let field as WinUIInputView: return .string(field.text)
             case let button as WinUIButtonView: return .string(button.text)
-            case let radio as WinUIRadioButtonView: return .string(radio.text)
             default: return nil
             }
         case "foregroundStyle":

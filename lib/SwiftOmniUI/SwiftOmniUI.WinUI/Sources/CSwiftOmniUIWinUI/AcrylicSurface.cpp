@@ -283,7 +283,7 @@ namespace swiftomniui {
         for (auto *edge : {&upper, &lower}) {
             if (edge->line) {
                 auto brush = edge->line.Brush().as<composition::CompositionColorBrush>();
-                winrt::Windows::UI::Color color{28, ink, ink, ink};
+                winrt::Windows::UI::Color color{15, ink, ink, ink};
                 if (brush.Color() != color) brush.Color(color);
             }
         }

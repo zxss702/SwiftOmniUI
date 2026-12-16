@@ -16,7 +16,7 @@ final class GTKMotionTests: XCTestCase {
             XCTAssertTrue(GTKTransitionSurface.presents(.spacing, on: .vStack))
             XCTAssertFalse(GTKTransitionSurface.presents(.value, on: .text))
             XCTAssertTrue(GTKTransitionSurface.presents(.opacity, on: .switch), "every registered view")
-            XCTAssertFalse(GTKTransitionSurface.presents(.opacity, on: .positionIndicator))
+            XCTAssertFalse(GTKTransitionSurface.presents(.opacity, on: .menu))
             XCTAssertFalse(GTKTransitionSurface.presents(Prop("custom"), on: .text))
         }
     }
@@ -65,40 +65,6 @@ final class GTKMotionTests: XCTestCase {
         }
     }
 
-    /// One state, one channel: both sliders stand at the same value on every frame, and the waiter hears the arrival.
-    func testAJourneyMovesEveryBoundControlOnTheSameFrames() throws {
-        try onUIThread {
-            let clock = TestClock()
-            let level = State(wrappedValue: 0.0)
-            let arrived = State(wrappedValue: false)
-            let host = GTKRenderer.running(clock: clock) {
-                VStack {
-                    Text(arrived.wrappedValue ? "arrived" : "away")
-                    Slider(level.projectedValue)
-                    Slider(level.projectedValue)
-                    Button("Go").onClicked {
-                        try await level.projectedValue.journey.move(to: 1, .eased(200, .linear))
-                        arrived.wrappedValue = true
-                    }
-                }
-            }
-            let sliders = host.views(GTKSliderView.self)
-            XCTAssertEqual(sliders.count, 2)
-
-            try XCTUnwrap(host.views(GTKButtonView.self).first).click()
-            clock.now = 100
-            host.frame()
-            XCTAssertEqual(sliders.map(\.value), [0.5, 0.5])
-
-            clock.now = 200
-            host.frame()
-            XCTAssertEqual(sliders.map(\.value), [1, 1])
-
-            host.settle { arrived.wrappedValue }
-            XCTAssertEqual(host.views(GTKLabelView.self).map(\.text), ["arrived"])
-        }
-    }
-
     /// The transform stands on the element where its layout put it, turning and scaling about its pivot: GTK draws
     /// the pivot moved by the translation alone, a step along the width three times longer and turned 30 degrees,
     /// and a step down the height twice as long.
@@ -130,32 +96,6 @@ final class GTKMotionTests: XCTestCase {
             XCTAssertEqual(along.y - pivot.y, 3 * 0.5, accuracy: 0.01)
             XCTAssertEqual(down.x - pivot.x, -2 * 0.5, accuracy: 0.01)
             XCTAssertEqual(down.y - pivot.y, 2 * 0.866_025, accuracy: 0.01)
-        }
-    }
-
-    func testAMoveCarriedByAJourneyTravelsOnTheDisplaysFrames() throws {
-        try onUIThread {
-            let clock = TestClock()
-            let offset = State(wrappedValue: 0.0)
-            let host = GTKRenderer.running(clock: clock) {
-                VStack {
-                    Text("moving").offset(x: offset.projectedValue)
-                    Button("Go").onClicked {
-                        try await offset.projectedValue.journey.move(to: 100, .eased(200, .linear))
-                    }
-                }
-            }
-            let label = try XCTUnwrap(host.views(GTKLabelView.self).first)
-
-            try XCTUnwrap(host.views(GTKButtonView.self).first).click()
-            let place = try XCTUnwrap(label.placed)
-            clock.now = 100
-            host.frame()
-            XCTAssertEqual(label.drawn((0, 0)).x - place.x, 50, accuracy: 0.01)
-
-            clock.now = 200
-            host.frame()
-            XCTAssertEqual(label.drawn((0, 0)).x - place.x, 100, accuracy: 0.01)
         }
     }
 }

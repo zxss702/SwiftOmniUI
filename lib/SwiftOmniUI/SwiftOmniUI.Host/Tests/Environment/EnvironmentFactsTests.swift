@@ -20,60 +20,6 @@ final class EnvironmentFactsTests: XCTestCase {
         XCTAssertNil(HostLocaleInfo(words: ["en", "US"]))
     }
 
-    /// A device is five words on its platform: its model, its maker, its name, its system's version, and whether
-    /// it is a virtual machine.
-    func testADeviceIsFiveWords() throws {
-        let device = try XCTUnwrap(HostDeviceInfo(
-            words: ["Surface", "Microsoft", "desk", "10.0", "1"], formFactor: .desktop, platform: "Windows"))
-        XCTAssertEqual(device.manufacturer, "Microsoft")
-        XCTAssertEqual(device.deviceType, .virtual)
-        XCTAssertNil(HostDeviceInfo(words: [], formFactor: .desktop, platform: "Windows"))
-    }
-
-    /// The network is its access by number and one bit a connection in use.
-    func testTheNetworkIsItsAccessAndABitAConnection() {
-        let network = HostConnectivityInfo(access: NetworkAccess.internet.rawValue, connections: 4 | 8)
-        XCTAssertEqual(network.networkAccess, .internet)
-        XCTAssertEqual(network.connectionProfiles, [.ethernet, .wiFi])
-        XCTAssertEqual(HostConnectivityInfo(access: 99, connections: 0).networkAccess, .unknown)
-    }
-
-    /// A desktop's power: no battery is mains and full; one charging charges, one off mains discharges, one on
-    /// mains is full or waits.
-    func testADesktopsPowerIsItsBatterysState() {
-        func state(charging: Bool, onMains: Bool, full: Bool) -> BatteryState {
-            HostBatteryInfo(present: true, level: 0.5, charging: charging, onMains: onMains, full: full, saving: false)
-                .state
-        }
-        let none = HostBatteryInfo(present: false, level: 0.2, charging: false, onMains: false, full: false, saving: true)
-        XCTAssertEqual(none.state, .notPresent)
-        XCTAssertEqual(none.powerSource, .ac)
-        XCTAssertEqual(none.chargeLevel, 1)
-        XCTAssertEqual(none.energySaverStatus, .on)
-        XCTAssertEqual(state(charging: true, onMains: true, full: false), .charging)
-        XCTAssertEqual(state(charging: false, onMains: false, full: false), .discharging)
-        XCTAssertEqual(state(charging: false, onMains: true, full: true), .full)
-        XCTAssertEqual(state(charging: false, onMains: true, full: false), .notCharging)
-        XCTAssertEqual(
-            HostBatteryInfo(present: true, level: 1.4, charging: false, onMains: true, full: true, saving: false)
-                .chargeLevel, 1)
-    }
-
-    /// A screen at least as wide as it is tall is landscape.
-    func testAScreenAsWideAsItIsTallIsLandscape() {
-        XCTAssertEqual(HostDisplayInfo(width: 100, height: 100, density: 2, refreshRate: 60).orientation, .landscape)
-        XCTAssertEqual(HostDisplayInfo(width: 90, height: 100, density: 2, refreshRate: 60).orientation, .portrait)
-    }
-
-    /// A screen turned by quarters from its natural orientation says each turn, whichever way it stands.
-    func testAScreenSaysHowFarItIsTurned() {
-        let turned = (0...5).map { HostDisplayInfo(width: 200, height: 100, density: 2, quarterTurns: $0, refreshRate: 60) }
-        XCTAssertEqual(turned.map(\.rotation), [.rotation0, .rotation90, .rotation180, .rotation270, .rotation0, .rotation90])
-        XCTAssertEqual(turned[1].orientation, .landscape, "the way it stands, not the way it turned")
-        XCTAssertEqual(HostDisplayInfo(width: 100, height: 200, density: 2, quarterTurns: -1, refreshRate: 60).rotation,
-                       .rotation270, "a turn back is three forward")
-    }
-
     /// A change of the environment tells the core what stands now, turns the tree to the language's direction, and
     /// renders.
     @MainActor

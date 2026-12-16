@@ -8,17 +8,21 @@
 @MainActor enum Opened {
     /// `view`, its frame landing in `room`.
     static func framed<V: View>(_ view: V, into room: Binding<Rect>) -> Element {
-        view.revised { $0.drive(VisualElementContract.frame.token, on: room, mode: .in, kind: .feed) }
+        view.onGeometryChange(for: Rect.self) { $0.frame(in: .parent) } action: { room.wrappedValue = $0 }
     }
 
     /// `view`, a pan across it carrying `x`.
     static func pannedAcross<V: View>(_ view: V, carrying x: Binding<Double>) -> Element {
-        view.revised { $0.driveNumber(ViewContract.panXChannel.token, by: x) }
+        view.onPanUpdated { update in
+            if update.phase == .running { x.wrappedValue = update.totalX }
+        }
     }
 
     /// `view`, a pan down it carrying `y`.
     static func pannedDown<V: View>(_ view: V, carrying y: Binding<Double>) -> Element {
-        view.revised { $0.driveNumber(ViewContract.panYChannel.token, by: y) }
+        view.onPanUpdated { update in
+            if update.phase == .running { y.wrappedValue = update.totalY }
+        }
     }
 
     /// `view`, aimed at by `focus`.

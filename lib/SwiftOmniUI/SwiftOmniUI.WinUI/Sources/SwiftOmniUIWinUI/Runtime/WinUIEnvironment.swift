@@ -12,9 +12,6 @@ import CSwiftOmniUIWinUI
 enum WinUIEnvironment {
     /// Tells `core` what the host stands on: what never changes, then what may.
     static func report(to core: CoreLink) {
-        if let device = HostDeviceInfo(words: facts(SwiftOmniUIFactsDevice), formFactor: .desktop, platform: "Windows") {
-            core.setDeviceInfo(device)
-        }
         let application = facts(SwiftOmniUIFactsApplication)
         if application.count == 4 {
             core.setApplicationInfo(HostApplicationInfo(
@@ -24,39 +21,21 @@ enum WinUIEnvironment {
         reportChanging(to: core)
     }
 
-    /// Tells `core` the color scheme, the user's locale, the battery and the network, as they stand now.
+    /// Tells `core` the color scheme and the user's locale, as they stand now.
     static func reportChanging(to core: CoreLink) {
         let colorScheme = facts(SwiftOmniUIFactsTheme)
         core.setColorScheme(colorScheme.first == "1" ? .dark : .light)
 
         if let locale = HostLocaleInfo(words: facts(SwiftOmniUIFactsLocale)) { core.setLocaleInfo(locale) }
-
-        let battery = facts(SwiftOmniUIFactsBattery)
-        if battery.count == 5 {
-            let level = Double(battery[1]) ?? 1
-            core.setBatteryInfo(HostBatteryInfo(
-                present: battery[0] == "1", level: level, charging: battery[2] == "1", onMains: battery[3] == "1",
-                full: level >= 1, saving: battery[4] == "1"))
-        }
-
-        let network = facts(SwiftOmniUIFactsConnectivity)
-        if network.count == 2 {
-            core.setConnectivityInfo(HostConnectivityInfo(
-                access: Int32(Double(network[0]) ?? 0), connections: Int32(Double(network[1]) ?? 0)))
-        }
     }
 
-    /// Tells `core` the screen `window` stands on, as it is turned now.
+    /// Updates the frame clock from the screen `window` stands on.
     static func reportDisplay(to core: CoreLink, window: WinUIWindow) {
         let display = facts(SwiftOmniUIFactsDisplay, window: window.handle)
         guard display.count == 5 else { return }
         if let frequency = Double(display[3]), frequency > 1 {
             WinUIFrameClock.current?.refreshInterval = 1_000 / frequency
         }
-
-        core.setDisplayInfo(HostDisplayInfo(
-            width: Double(display[0]) ?? 0, height: Double(display[1]) ?? 0, density: Double(display[2]) ?? 1,
-            quarterTurns: Int(Double(display[4]) ?? 0), refreshRate: Double(display[3]) ?? 60))
     }
 
     /// One group of facts, as the relay reads them.

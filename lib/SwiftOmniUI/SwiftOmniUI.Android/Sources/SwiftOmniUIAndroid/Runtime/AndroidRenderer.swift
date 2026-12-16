@@ -302,8 +302,8 @@ extension AndroidRenderer: FramePresenter {
         refreshBack()
     }
 
-    func present(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>]) {
-        if runtime.tree.present(states: states, properties: properties).windowChrome { showChrome() }
+    func present(properties: [UInt64: Set<Prop>]) {
+        if runtime.tree.present(properties: properties).windowChrome { showChrome() }
     }
 
     func renderIfNeeded() {

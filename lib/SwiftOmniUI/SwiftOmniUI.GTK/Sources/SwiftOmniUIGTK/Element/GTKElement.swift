@@ -88,10 +88,7 @@ final class GTKElement: NativeElement {
         if !wasDescribed || element.childOrderChanged || !changed.isDisjoint(with: Self.layoutInputs) {
             var presented: Set<Prop> = []
             for property in changed where Self.layoutInputs.contains(property) {
-                let driven = element.driven[property].map { binding in
-                    binding.mode != .in && (host?.runtime.stateChannels.isActive(state: binding.state) ?? false)
-                } ?? false
-                guard driven || host?.runtime.animator.animation(
+                guard host?.runtime.animator.animation(
                     for: .described(DescribedKey(mount: element.mount, property: property))) != nil else { continue }
                 presented.insert(property)
             }

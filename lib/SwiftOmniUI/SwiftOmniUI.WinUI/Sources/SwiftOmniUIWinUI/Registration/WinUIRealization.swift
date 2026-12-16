@@ -10,7 +10,7 @@
 enum WinUIRealization {
     /// The entries this host realizes none of: those it shows as unsupported, and the parts of one.
     static let unrealized: Set<String> = [
-        "Content", "GridRow", "LeadingContent", "Map", "Pin", "PositionIndicator", "TitleBar", "TrailingContent",
+        "Content", "GridRow", "LeadingContent", "Map", "Pin", "TitleBar", "TrailingContent",
     ]
 
     /// The entries a backend realizes on this host - a package of its own, for a library WinUI does not ship - which
@@ -90,7 +90,6 @@ enum WinUIRealization {
         .partial("Image", "renderingMode",
             missing: "WinUI shows the picture as loaded; `template` does not retint it against the theme."),
         .unrealized("Image", "ignoresInput", why: hitOnlyWherePainted),
-        .unrealized("Line", "ignoresInput", why: hitOnlyWherePainted),
         .complete("NavigationStack", "popped"),
         .complete("Page", "appearing"),
         .complete("Page", "background"),
@@ -101,9 +100,6 @@ enum WinUIRealization {
         .complete("Page", "navigatingFrom"),
         .complete("Page", "contentPadding"),
         .unrealized("Path", "ignoresInput", why: hitOnlyWherePainted),
-        .unrealized("Polygon", "ignoresInput", why: hitOnlyWherePainted),
-        .unrealized("Polyline", "ignoresInput", why: hitOnlyWherePainted),
-        .complete("RadioButton", "groupName"),
         .unrealized("Rectangle", "ignoresInput", why: hitOnlyWherePainted),
         .complete("Scene", "activated"),
         .complete("Scene", "deactivated"),

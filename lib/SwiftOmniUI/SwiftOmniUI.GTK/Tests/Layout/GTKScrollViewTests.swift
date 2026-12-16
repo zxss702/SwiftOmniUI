@@ -109,7 +109,7 @@ final class GTKScrollViewTests: XCTestCase {
             clock.now = 16
             host.frame()
             XCTAssertEqual(heard.values, [200])
-            XCTAssertEqual(offset.projectedValue.journey.value, Point(0, 200))
+            XCTAssertEqual(offset.wrappedValue, Point(0, 200))
 
             clock.now = 100
             host.frame()

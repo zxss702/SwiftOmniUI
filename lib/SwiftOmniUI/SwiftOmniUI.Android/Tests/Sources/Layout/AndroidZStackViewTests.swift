@@ -18,7 +18,7 @@ struct LayeredBoxes: View {
             ZStack {
                 ColorPicker(Color("#FF0000")).frame(width: 10).zIndex(blueInFront ? 0 : 1)
                 ColorPicker(Color("#0000FF")).frame(width: 20).zIndex(blueInFront ? 1 : 0)
-                ColorPicker(Color("#008000")).frame(width: 30).zIndex($green)
+                ColorPicker(Color("#008000")).frame(width: 30).zIndex(green)
             }
             .frame(height: 40)
 
@@ -32,7 +32,6 @@ final class AndroidZStackViewTests: XCTestCase {
     static var allTests: [(String, (AndroidZStackViewTests) -> () throws -> Void)] {
         [
             ("testAZStackStandsEachChildInItsArea", testAZStackStandsEachChildInItsArea),
-            ("testAPlacementRunStandsAndDrawsEachChildAsItSays", testAPlacementRunStandsAndDrawsEachChildAsItSays),
             ("testAZStackHoldsItsChildrenInTheDrawingOrder", testAZStackHoldsItsChildrenInTheDrawingOrder),
             ("testAZStacksPaddingNarrowsItsRoom", testAZStacksPaddingNarrowsItsRoom),
             ("testALayoutPaintsItsBoxAndCutsWhatItHoldsWhereItClips", testALayoutPaintsItsBoxAndCutsWhatItHoldsWhereItClips),
@@ -56,49 +55,6 @@ final class AndroidZStackViewTests: XCTestCase {
             XCTAssertEqual(boxes.count, 2)
             XCTAssertTrue(boxes[0].frame == (20, 40, 60, 80), "\(boxes[0].frame)")
             XCTAssertTrue(boxes[1].frame == (540, 960, 540, 960), "\(boxes[1].frame)")
-        }
-    }
-
-    /// An engine's run: each view's holder at its rectangle, as opaque as it says, the higher rank drawn over the lower.
-    func testAPlacementRunStandsAndDrawsEachChildAsItSays() throws {
-        try onMainActor {
-            let clock = TestClock()
-            let run = State(wrappedValue: PlacedRun())
-            let host = AndroidRenderer.running(clock: clock) {
-                VStack {
-                    PlacedLayout(["back", "front"], id: \.self) { name in
-                        ColorPicker(name == "back" ? Color("#FF0000") : Color("#0000FF"))
-                    }
-                    .placement(run.projectedValue)
-                    .frame(height: 200)
-
-                    Button("Place").onClicked {
-                        run.wrappedValue = PlacedRun([
-                            Placement(Rect(10, 20, 30, 40), zIndex: 1),
-                            Placement(Rect(0, 0, 50, 50), opacity: 0.5),
-                        ])
-                    }
-                }
-            }
-            host.layOut()
-            let layout = try XCTUnwrap(host.views(AndroidZStackView.self).first)
-            let holders = host.views(AndroidGridView.self)
-            XCTAssertEqual(holders.count, 2)
-
-            try XCTUnwrap(host.views(AndroidButtonView.self).first).click()
-            clock.now = 16
-            host.frame()
-            host.layOut()
-
-            XCTAssertTrue(holders[0].frame == (20, 40, 60, 80), "\(holders[0].frame)")
-            XCTAssertTrue(holders[1].frame == (0, 0, 100, 100), "\(holders[1].frame)")
-            XCTAssertEqual(Java.callFloat(holders[1].reference, JavaAPI.getAlpha), 0.5, accuracy: 0.001)
-            XCTAssertEqual(layout.drawingOrder, [1, 0], "the higher rank drawn last")
-            XCTAssertTrue(layout.holds(inOrder: [holders[0], holders[1]]), "and nothing moved in the group")
-
-            let boxes = host.views(AndroidColorBoxView.self)
-            XCTAssertTrue(boxes[0].frame == (0, 0, 60, 80), "\(boxes[0].frame)")
-            XCTAssertTrue(boxes[1].frame == (0, 0, 100, 100), "\(boxes[1].frame)")
         }
     }
 

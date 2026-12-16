@@ -46,9 +46,6 @@ class WebLayoutView: WebDOMView {
     /// The room inside the layout's edge, which a ZStack's areas stand in.
     private var padding = EdgeInsets(0)
 
-    /// A ZStack's placing run; nil while each child stands in its own area.
-    private var placement: HostPlacementRun?
-
     /// The ways the layout scrolls its child, which there is no larger than its room.
     var scrolls = (across: false, down: false) {
         didSet { if scrolls != oldValue { placeAll() } }
@@ -111,13 +108,6 @@ class WebLayoutView: WebDOMView {
         setBox(box)
     }
 
-    /// Where a ZStack's placing run puts its children; nil to stand each in its own area.
-    func setPlacement(_ run: HostPlacementRun?) {
-        guard run != placement else { return }
-        placement = run
-        placeAll()
-    }
-
     /// Puts `items` in the element in their order, where it holds them otherwise, and writes each one's place; a
     /// child this layout no longer holds leaves the element.
     /// Design: docs/design/platforms/web/layout.md#children-in-order
@@ -146,8 +136,7 @@ class WebLayoutView: WebDOMView {
     /// Whether the children travel to their places: a stack's, a grid's, a ZStack's in their areas.
     var travels: Bool {
         switch arrangement {
-        case .stack, .grid: true
-        case .layers: placement == nil
+        case .stack, .grid, .layers: true
         case .single: false
         }
     }
@@ -160,16 +149,9 @@ class WebLayoutView: WebDOMView {
 
     private func placeAll() {
         if travels { placing?.arrange(self) }
-        let run = arrangement == .layers ? placement?.placements ?? [] : []
-        let order = ZStackArithmetic.drawingOrder(of: children.count, placedBy: run)
         for (index, view) in children.enumerated() {
-            if index < run.count {
-                placeByRun(view, run[index])
-            } else {
-                place(view, values[index])
-            }
-            // A ZStack draws every child in its order, the placed and the unplaced alike, back to front.
-            if arrangement == .layers { view.style("z-index", String(order.firstIndex(of: index) ?? index)) }
+            place(view, values[index])
+            if arrangement == .layers { view.style("z-index", String(index)) }
         }
     }
 
@@ -245,20 +227,6 @@ class WebLayoutView: WebDOMView {
             view.style("width", "calc(\(room) * \(WebCSS.number(width)))")
             view.style("height", "calc(\(tall) * \(WebCSS.number(height)))")
         }
-    }
-
-    /// A child where the run puts it, drawn as it says, over the children placed before it in the run's order.
-    /// Design: docs/design/platforms/web/layout.md#a-placing-run
-    private func placeByRun(_ view: WebDOMView, _ placement: HostPlacement) {
-        let place = placement.place
-        view.style("position", "absolute")
-        view.style("grid-area", nil)
-        view.style("left", WebCSS.signedPixels(place.x))
-        view.style("top", WebCSS.signedPixels(place.y))
-        view.style("width", WebCSS.pixels(place.width))
-        view.style("height", WebCSS.pixels(place.height))
-        view.style("opacity", placement.drawnOpacity >= 1 ? nil : WebCSS.number(placement.drawnOpacity))
-        view.drawInRun(placement.drawing, size: LayoutSize(width: place.width, height: place.height))
     }
 
     /// The grid's tracks: those it defines, then one share for each further one its children reach.

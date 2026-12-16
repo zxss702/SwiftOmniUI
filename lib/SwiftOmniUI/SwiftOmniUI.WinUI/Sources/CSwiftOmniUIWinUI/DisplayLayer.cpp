@@ -662,7 +662,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     bool isSingleLine = (key.lineLimit == 1 || isSymbol);
     bool customHeadOrMiddle = (key.lineLimit == 1 && !isSymbol && (key.truncation == 1 || key.truncation == 2) && maxW < 999999.0f);
 
-    if (!isSymbol && !customHeadOrMiddle && key.lineSpacingBits == 0) {
+    if (!isSymbol && !customHeadOrMiddle && key.vAlign == 0 && key.lineSpacingBits == 0) {
         TextLayoutKey contentKey = key;
         contentKey.maxWBits = 0;
         contentKey.maxHBits = 0;
@@ -1279,7 +1279,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         return entry;
     }
 
-    if (!isSymbol && !customHeadOrMiddle && key.lineSpacingBits == 0 && entry->inlineDraws.empty() && entry->bgRects.empty()) {
+    if (!isSymbol && !customHeadOrMiddle && key.vAlign == 0 && key.lineSpacingBits == 0 && entry->inlineDraws.empty() && entry->bgRects.empty()) {
         if (store.shapedLayouts.size() >= 2048) {
             store.shapedLayouts.clear();
         }
@@ -2896,8 +2896,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 if (bestAny < 0) bestAny = static_cast<int32_t>(s);
                 auto const &slot = tileSlots[s];
                 if (slot.surface && slot.deviceGen == dev.generation
-                    && nt.cellPxW <= slot.pixelW && nt.cellPxH <= slot.pixelH
-                    && nt.cellPxW * 2 >= slot.pixelW && nt.cellPxH * 2 >= slot.pixelH) {
+                    && nt.cellPxW <= slot.pixelW && nt.cellPxH == slot.pixelH
+                    && nt.cellPxW * 2 >= slot.pixelW) {
                     bestCompat = static_cast<int32_t>(s);
                     break;
                 }
@@ -2940,15 +2940,14 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (nt.assignedSlot < 0) continue;
             auto &slot = tileSlots[static_cast<size_t>(nt.assignedSlot)];
             const int32_t bucket = 256;
+            int32_t exactH = std::clamp(nt.cellPxH, 1, 4096);
             bool reuseSurface = slot.surface && slot.deviceGen == dev.generation
-                && nt.cellPxW <= slot.pixelW && nt.cellPxH <= slot.pixelH
-                && nt.cellPxW * 2 >= slot.pixelW && nt.cellPxH * 2 >= slot.pixelH;
+                && nt.cellPxW <= slot.pixelW && exactH == slot.pixelH
+                && nt.cellPxW * 2 >= slot.pixelW;
             int32_t allocW = reuseSurface
                 ? slot.pixelW
                 : std::clamp((nt.cellPxW + bucket - 1) / bucket * bucket, bucket, 4096);
-            int32_t allocH = reuseSurface
-                ? slot.pixelH
-                : std::clamp((nt.cellPxH + bucket - 1) / bucket * bucket, bucket, 4096);
+            int32_t allocH = exactH;
 
             bool clean = slot.surface && slot.brush && slot.border.Background() == slot.brush
                 && slot.deviceGen == dev.generation

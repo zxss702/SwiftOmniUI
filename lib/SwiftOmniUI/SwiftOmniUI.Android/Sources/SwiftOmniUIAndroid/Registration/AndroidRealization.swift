@@ -10,7 +10,7 @@
 enum AndroidRealization {
     /// The entries this host realizes none of: those it shows as unsupported, and the parts of one.
     static let unrealized: Set<String> = [
-        "Content", "LeadingContent", "Map", "MenuBar", "Pin", "PositionIndicator", "TitleBar",
+        "Content", "LeadingContent", "Map", "MenuBar", "Pin", "TitleBar",
         "ToolbarSpacer", "TrailingContent",
     ]
 
@@ -61,7 +61,6 @@ enum AndroidRealization {
         .complete("Page", "navigatingFrom"),
         .complete("Page", "padding"),
         .partial("Picker", "isOpen", missing: "Android closes the list only when the user does: `false` does not close it."),
-        .complete("RadioButton", "groupName"),
         .complete("Scene", "activated"),
         .complete("Scene", "deactivated"),
         .complete("Scene", "destroying"),

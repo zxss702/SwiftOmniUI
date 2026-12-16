@@ -12,35 +12,22 @@ import CSwiftOmniUIGTK
 enum GTKEnvironment {
     /// Tells `core` what the host stands on: what never changes, then what may.
     static func report(to core: CoreLink, applicationID: String) {
-        let model = system("/sys/devices/virtual/dmi/id/product_name")
-        let maker = system("/sys/devices/virtual/dmi/id/sys_vendor")
-        let virtual = ["Virtual", "VMware", "QEMU", "KVM", "Parallels", "VirtualBox"].contains {
-            model.contains($0) || maker.contains($0)
-        }
-        core.setDeviceInfo(HostDeviceInfo(
-            formFactor: .desktop, platform: "Linux", model: model, manufacturer: maker,
-            name: g_get_host_name().map { String(cString: $0) } ?? "",
-            versionString: osInfo("VERSION_ID"), deviceType: virtual ? .virtual : .physical))
         core.setApplicationInfo(HostApplicationInfo(
             name: g_get_application_name().map { String(cString: $0) } ?? "", packageName: applicationID,
             versionString: "", buildString: ""))
         reportChanging(to: core)
     }
 
-    /// Tells `core` what may change as it stands now: the desktop's style, dark or light, the locale, the power and
-    /// the network.
+    /// Tells `core` what may change as it stands now: the desktop's style, dark or light, and the locale.
     static func reportChanging(to core: CoreLink) {
         let style = adw_style_manager_get_default()
         core.setColorScheme(adw_style_manager_get_dark(style) != 0 ? .dark : .light)
         core.setLocaleInfo(locale)
-        core.setBatteryInfo(battery)
-        core.setConnectivityInfo(connectivity)
     }
 
-    /// Calls `changed` whenever the desktop's style turns dark or light, or the power or the network change.
+    /// Calls `changed` whenever the desktop's style turns dark or light.
     static func watch(_ changed: @escaping @MainActor () -> Void) {
         onChange = changed
-        watchMachine(changed)
         guard !watching else { return }
         watching = true
         let style = adw_style_manager_get_default()!
@@ -52,21 +39,8 @@ enum GTKEnvironment {
     private static var watching = false
     private static var onChange: (@MainActor () -> Void)?
 
-    /// Tells `core` the screen `window` stands on: its size in pixels, its scale, its refresh rate.
-    static func reportDisplay(to core: CoreLink, window: GTKWidget) {
-        guard let surface = gtk_native_get_surface(window.opaque), let display = gdk_surface_get_display(surface),
-              let monitor = gdk_display_get_monitor_at_surface(display, surface)
-        else { return }
-
-        var area = GdkRectangle()
-        gdk_monitor_get_geometry(monitor, &area)
-        let scale = gdk_monitor_get_scale(monitor)
-        let width = Double(area.width) * scale
-        let height = Double(area.height) * scale
-        core.setDisplayInfo(HostDisplayInfo(
-            width: width, height: height, density: scale,
-            refreshRate: Double(gdk_monitor_get_refresh_rate(monitor)) / 1_000))
-    }
+    /// No-op: display info is no longer reported to Core.
+    static func reportDisplay(to core: CoreLink, window: GTKWidget) {}
 
     /// Whether the user asked for less animation: the desktop's animations turned off.
     /// Design: docs/design/platforms/gtk/animation.md#less-animation
@@ -78,22 +52,5 @@ enum GTKEnvironment {
         defer { g_value_unset(&value) }
         g_object_get_property(UnsafeMutablePointer<GObject>(settings), "gtk-enable-animations", &value)
         return g_value_get_boolean(&value) == 0
-    }
-
-    /// A line of the system's own, read from a file of the kernel's; empty where it has none.
-    private static func system(_ path: String) -> String {
-        var contents: UnsafeMutablePointer<gchar>?
-        guard g_file_get_contents(path, &contents, nil, nil) != 0, let contents else { return "" }
-        defer { g_free(contents) }
-        var line = String(cString: contents)
-        while line.last?.isNewline == true { line.removeLast() }
-        return line
-    }
-
-    /// A field of the operating system's own description.
-    private static func osInfo(_ key: String) -> String {
-        guard let value = g_get_os_info(key) else { return "" }
-        defer { g_free(value) }
-        return String(cString: value)
     }
 }

@@ -24,13 +24,13 @@ final class AndroidCanvasViewTests: XCTestCase {
     func testTheInstructionsDrawInPointsAndInOrder() throws {
         try onMainActor {
             let host = AndroidRenderer.running {
-                Canvas {
-                    Draw.fillColor(Color("#FF0000"))
-                    Draw.fillRectangle(x: 0, y: 0, width: 15, height: 10)
-                    Draw.translate(dx: 10, dy: 0)
-                    Draw.fillColor(Color("#0000FF"))
-                    Draw.fillRectangle(x: 0, y: 0, width: 10, height: 10)
-                }
+                Canvas(commands: [
+                    Draw.fillColor(Color("#FF0000")),
+                    Draw.fillRectangle(x: 0, y: 0, width: 15, height: 10),
+                    Draw.translate(dx: 10, dy: 0),
+                    Draw.fillColor(Color("#0000FF")),
+                    Draw.fillRectangle(x: 0, y: 0, width: 10, height: 10),
+                ])
                 .frame(width: 20).frame(height: 10).horizontalAlignment(.start)
             }
             host.layOut()
@@ -45,10 +45,10 @@ final class AndroidCanvasViewTests: XCTestCase {
     func testAFilledArcIsAWedge() throws {
         try onMainActor {
             let host = AndroidRenderer.running {
-                Canvas {
-                    Draw.fillColor(Color("#FF0000"))
-                    Draw.fillArc(x: 0, y: 0, width: 20, height: 20, startAngle: 0, endAngle: 90, clockwise: true)
-                }
+                Canvas(commands: [
+                    Draw.fillColor(Color("#FF0000")),
+                    Draw.fillArc(x: 0, y: 0, width: 20, height: 20, startAngle: 0, endAngle: 90, clockwise: true),
+                ])
                 .frame(width: 20).frame(height: 20).horizontalAlignment(.start)
             }
             host.layOut()
@@ -62,7 +62,7 @@ final class AndroidCanvasViewTests: XCTestCase {
         try onMainActor {
             let heard = Received<String>()
             let host = AndroidRenderer.running {
-                Canvas {}
+                Canvas(commands: [])
                     .onPressed { heard.values.append("pressed \(Int($0.x)),\(Int($0.y))") }
                     .onDragged { heard.values.append("dragged \(Int($0.x)),\(Int($0.y))") }
                     .onReleased { heard.values.append("released \(Int($0.x)),\(Int($0.y))") }

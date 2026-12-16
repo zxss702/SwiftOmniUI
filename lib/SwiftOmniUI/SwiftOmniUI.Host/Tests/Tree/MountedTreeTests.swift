@@ -131,30 +131,21 @@ final class MountedTreeTests: XCTestCase {
         XCTAssertEqual(tree.intake.baseline, 3)
     }
 
-    /// An element that leaves takes everything under it along, native halves and worn states included.
+    /// An element that leaves takes everything under it along, native halves included.
     @MainActor
     func testALeavingElementDetachesItsSubtree() {
         let (tree, log) = Self.tree()
         var row = HostPatch(id: .manual("row"), type: .hStack)
-        var bound = HostPatch(id: .manual("bound"), type: .slider)
-        bound.driven = .replace([.value: HostStateBinding(state: 700, mode: .inOut, kind: .property)])
+        let bound = HostPatch(id: .manual("bound"), type: .slider)
         row.children = .arranged([bound])
         var stack = HostPatch(id: .manual("stack"), type: .vStack)
         stack.children = .arranged([row])
         tree.apply(stack, complete: true)
-        let standing = HostJourney(value: [0], destination: [0], velocity: [0], animation: .none, completion: nil, stopped: 0)
-        _ = tree.stateChannels.presentedValue(
-            for: HostStateBinding(state: 700, mode: .inOut, kind: .property),
-            from: HostBoundary.value(of: standing),
-            now: 0,
-            reducesMotion: false)
-        XCTAssertEqual(tree.stateChannels.count, 1)
 
         stack.children = .arranged([])
         tree.apply(stack, complete: false)
 
         XCTAssertEqual(Set(log.left), ["row", "bound"])
-        XCTAssertEqual(tree.stateChannels.count, 0, "the last wearer took the channel along")
     }
 
     /// A row arriving after another of its kind left is mounted anew: the tree keeps nothing an arrangement dropped.
@@ -304,7 +295,7 @@ final class MountedTreeTests: XCTestCase {
         log.arranged.removeAll()
 
         let childMount = tree.root!.children[0].children[0].mount
-        tree.present(states: [:], properties: [childMount: [.width]])
+        tree.present(properties: [childMount: [.width]])
 
         XCTAssertEqual(log.arranged, ["child", "slot", "stack"], "the slot has no view; its parent places the child too")
     }
@@ -371,15 +362,15 @@ final class MountedTreeTests: XCTestCase {
         let (labelMount, barsMount) = (tree.root!.children[0].mount, tree.root!.children[1].mount)
 
         log.arranged.removeAll()
-        let colour = tree.present(states: [:], properties: [labelMount: [.foregroundStyle]])
+        let colour = tree.present(properties: [labelMount: [.foregroundStyle]])
         XCTAssertEqual(log.arranged, ["label"], "a colour moves the label alone")
         XCTAssertFalse(colour.windowChrome)
 
         log.arranged.removeAll()
-        tree.present(states: [:], properties: [labelMount: [.width]])
+        tree.present(properties: [labelMount: [.width]])
         XCTAssertEqual(log.arranged, ["label", "stack"], "a width moves the label's place too")
 
-        let bar = tree.present(states: [:], properties: [barsMount: [.barBackgroundColor]])
+        let bar = tree.present(properties: [barsMount: [.barBackgroundColor]])
         XCTAssertTrue(bar.windowChrome, "a bar's colour is the window's chrome")
     }
 
@@ -397,12 +388,12 @@ final class MountedTreeTests: XCTestCase {
         let branch = try XCTUnwrap(mountedRow.parent)
         let rootMount = try XCTUnwrap(tree.root?.mount)
         let changes: [UInt64: Set<Prop>] = [mountedRow.mount: [.opacity, .translationY]]
-        XCTAssertEqual(tree.frameMounts(states: [:], properties: changes), [mountedRow.mount, branch.mount, rootMount])
+        XCTAssertEqual(tree.frameMounts(properties: changes), [mountedRow.mount, branch.mount, rootMount])
         log.arranged.removeAll()
         log.presented.removeAll()
 
         for _ in 0..<60 {
-            let impact = tree.present(states: [:], properties: changes)
+            let impact = tree.present(properties: changes)
             XCTAssertTrue(impact.content)
             XCTAssertFalse(impact.arrangement)
         }
@@ -418,87 +409,8 @@ final class MountedTreeTests: XCTestCase {
         tree.apply(label, complete: true)
         let run = try XCTUnwrap(tree.root?.children.first)
         log.arranged.removeAll()
-        tree.present(states: [:], properties: [run.mount: [.opacity]])
+        tree.present(properties: [run.mount: [.opacity]])
         XCTAssertEqual(log.arranged, ["run", "label"], "a run has no native drawing of its own")
-    }
-
-    @MainActor
-    func testFrameIndexFollowsBindingReplacementAndRemoval() throws {
-        let (tree, log) = Self.tree()
-        var child = HostPatch(id: .manual("child"), type: .text)
-        child.driven = .replace([
-            .width: HostStateBinding(state: 700, mode: .out, kind: .plain),
-            .height: HostStateBinding(state: 700, mode: .out, kind: .plain),
-        ])
-        var root = HostPatch(id: .manual("root"), type: .vStack)
-        root.children = .arranged([child])
-        tree.apply(root, complete: true)
-        let mounted = try XCTUnwrap(tree.root?.children.first)
-        let rootMount = try XCTUnwrap(tree.root?.mount)
-        let expected: Set<UInt64> = [rootMount, mounted.mount]
-        XCTAssertEqual(tree.frameMounts(states: [700: .lanes([20])], properties: [:]), expected)
-
-        // Removing one property must not detach another property wearing the same state.
-        child.driven = .replace([
-            .width: HostStateBinding(state: 701, mode: .out, kind: .plain),
-            .height: HostStateBinding(state: 700, mode: .out, kind: .plain),
-        ])
-        root.children = .changed([child])
-        tree.apply(root, complete: false)
-        XCTAssertEqual(tree.frameMounts(states: [700: .lanes([30])], properties: [:]), expected)
-        XCTAssertEqual(tree.frameMounts(states: [701: .lanes([40])], properties: [:]), expected)
-        tree.present(states: [700: .lanes([30]), 701: .lanes([40])], properties: [:])
-        XCTAssertEqual(mounted.number(.height), 30)
-        XCTAssertEqual(mounted.number(.width), 40)
-
-        child.driven = .replace([.width: HostStateBinding(state: 701, mode: .in, kind: .plain)])
-        root.children = .changed([child])
-        tree.apply(root, complete: false)
-        XCTAssertTrue(tree.frameMounts(states: [700: .lanes([1]), 701: .lanes([2])], properties: [:]).isEmpty)
-
-        root.children = .arranged([])
-        tree.apply(root, complete: false)
-        log.presented.removeAll()
-        tree.present(states: [:], properties: [mounted.mount: [.opacity]])
-        XCTAssertEqual(log.presented, [], "an old mount held by a client has left the presentation index")
-
-        child.driven = .replace([.width: HostStateBinding(state: 700, mode: .out, kind: .plain)])
-        root.children = .arranged([child])
-        tree.apply(root, complete: false)
-        let replacement = try XCTUnwrap(tree.root?.children.first)
-        XCTAssertNotEqual(replacement.mount, mounted.mount)
-        XCTAssertEqual(tree.frameMounts(states: [700: .lanes([50])], properties: [:]), [rootMount, replacement.mount])
-        tree.present(states: [700: .lanes([50])], properties: [:])
-        XCTAssertEqual(log.presented, ["child"])
-        XCTAssertEqual(replacement.number(.width), 50)
-    }
-
-    @MainActor
-    func testAFramePresentsEveryWearerOfAStateOnceInTreeOrder() throws {
-        let (tree, log) = Self.tree()
-        var first = HostPatch(id: .manual("first"), type: .text)
-        first.driven = .replace([
-            .width: HostStateBinding(state: 700, mode: .out, kind: .plain),
-            .height: HostStateBinding(state: 700, mode: .out, kind: .plain),
-        ])
-        var last = HostPatch(id: .manual("last"), type: .text)
-        last.driven = .replace([.width: HostStateBinding(state: 700, mode: .out, kind: .plain)])
-        var stack = HostPatch(id: .manual("stack"), type: .vStack)
-        stack.children = .arranged([first, last])
-        tree.apply(stack, complete: true)
-        log.presented.removeAll()
-        log.arranged.removeAll()
-        tree.present(states: [700: .lanes([20])], properties: [:])
-        XCTAssertEqual(log.presented, ["first", "last"])
-        XCTAssertEqual(log.arranged, ["first", "last", "stack"])
-
-        // One subscriber leaving must not detach the state's remaining subscriber.
-        stack.children = .arranged([last])
-        tree.apply(stack, complete: false)
-        log.presented.removeAll()
-        tree.present(states: [700: .lanes([30])], properties: [:])
-        XCTAssertEqual(log.presented, ["last"])
-        XCTAssertEqual(try XCTUnwrap(tree.root?.children.first).number(.width), 30)
     }
 
     /// A grid's and a ZStack's children stand in the order they are drawn: by `zIndex`, ties in the order
@@ -541,27 +453,6 @@ final class MountedTreeTests: XCTestCase {
 
         XCTAssertEqual(tree.root?.children.first?.layoutValues.area, .proportional(0.5, 0, 0.5, 1))
         XCTAssertNil(tree.root?.children.last?.layoutValues.area)
-    }
-
-    /// A bound `zIndex` restacks its grid in the frame that moved it, and arranges it once; a frame that
-    /// moves nothing leaves the order and the grid alone.
-    @MainActor
-    func testABoundZIndexRestacksItsLayoutInAFrame() {
-        let (tree, log) = Self.tree()
-        var raised = HostPatch(id: .manual("raised"), type: .text)
-        raised.driven = .replace([.zIndex: HostStateBinding(state: 700, mode: .out, kind: .plain)])
-        var grid = HostPatch(id: .manual("grid"), type: .grid)
-        grid.children = .arranged([raised, Self.layer("still", 1)])
-        tree.apply(grid, complete: true)
-        log.arranged.removeAll()
-
-        tree.present(states: [700: .lanes([5])], properties: [:])
-        XCTAssertEqual(Self.names(tree.root?.children), ["still", "raised"])
-        XCTAssertEqual(log.arranged, ["raised", "grid"])
-
-        log.arranged.removeAll()
-        tree.present(states: [700: .lanes([5])], properties: [:])
-        XCTAssertEqual(log.arranged, ["raised"], "the order did not move")
     }
 
     /// Each element's `created` handler is taken once, in tree order; a window raises its own.
@@ -629,32 +520,6 @@ final class MountedTreeTests: XCTestCase {
         tree.apply(row, complete: false)
         XCTAssertFalse(tree.describedMotion.isActive)
         XCTAssertEqual(tree.root?.value(.opacity)?.number, 0.75)
-    }
-
-    /// A radio button's peers are its group's in the whole tree, or every radio button beside it where it
-    /// names none.
-    @MainActor
-    func testARadioButtonsPeersAreItsGroupOrItsSiblings() {
-        let (tree, _) = Self.tree()
-        func radio(_ id: String, group: String?) -> HostPatch {
-            var radio = HostPatch(id: .manual(id), type: .radioButton)
-            if let group { radio.properties = [.groupName: .name(group)] }
-            return radio
-        }
-        var left = HostPatch(id: .manual("left"), type: .vStack)
-        left.children = .arranged([radio("s", group: "size"), radio("x", group: nil), radio("y", group: nil)])
-        var right = HostPatch(id: .manual("right"), type: .vStack)
-        right.children = .arranged([radio("m", group: "size"), radio("red", group: "colour")])
-        var root = HostPatch(id: .manual("root"), type: .hStack)
-        root.children = .arranged([left, right])
-        tree.apply(root, complete: true)
-
-        func peers(_ id: String) -> [String] {
-            (tree.root?.first(id: .manual(id))?.radioPeers ?? []).map { "\($0.id)" }
-        }
-        XCTAssertEqual(peers("s"), ["\(ElementId.manual("m"))"])
-        XCTAssertEqual(peers("x"), ["\(ElementId.manual("s"))", "\(ElementId.manual("y"))"], "every radio beside it")
-        XCTAssertEqual(peers("red"), [])
     }
 
     /// What assistive technology meets of an element is its words and its presence: left out with its children
@@ -810,7 +675,7 @@ final class MountedTreeTests: XCTestCase {
         tree.apply(Self.stack("stack", ["a"]), complete: true)
         let mount = try XCTUnwrap(tree.root?.children.first?.mount)
 
-        tree.present(states: [:], properties: [mount: [.opacity]])
+        tree.present(properties: [mount: [.opacity]])
 
         XCTAssertEqual(log.presentedWriting, [true])
     }
@@ -827,7 +692,6 @@ final class MountedTreeTests: XCTestCase {
         let tree = MountedTree(
             core: CoreLink(),
             intake: PatchIntake(),
-            stateChannels: StateChannels(animator: animator),
             describedMotion: DescribedMotion(animator: animator),
             layoutMotion: LayoutMotion(animator: animator, now: { 0 }, reducesMotion: { false }),
             now: now,

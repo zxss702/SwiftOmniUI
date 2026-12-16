@@ -40,7 +40,7 @@ final class AndroidShapeViewTests: XCTestCase {
     func testDrawnGeometryFitsItsRoom() throws {
         try onMainActor {
             let host = AndroidRenderer.running {
-                Polygon([Point(0, 10), Point(5, 0), Point(10, 10)]).fill(Color("#FF0000"))
+                Path("M 0 10 L 5 0 L 10 10 Z").fill(Color("#FF0000"))
                     .frame(width: 40).frame(height: 20).horizontalAlignment(.start)
             }
             host.layOut()

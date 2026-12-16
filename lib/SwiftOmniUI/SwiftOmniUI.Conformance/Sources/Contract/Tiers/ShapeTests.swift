@@ -138,10 +138,6 @@
     /// A figure in small numbers of its own - ten across - which its aspect places in a larger room.
     static func small(_ element: String) -> [any Worn] {
         switch element {
-        case "Line":
-            [Write(LineContract.x1, 0), Write(LineContract.y1, 0), Write(LineContract.x2, 10), Write(LineContract.y2, 10)]
-        case "Polygon": [Write(PolygonContract.points, [Point(0, 0), Point(10, 0), Point(10, 10)])]
-        case "Polyline": [Write(PolylineContract.points, [Point(0, 0), Point(10, 10)])]
         case "Path": [Write(PathContract.data, "M 0 0 L 10 0 L 10 10 Z")]
         default: []
         }
@@ -150,12 +146,6 @@
     /// What `element`'s specimen needs to be a figure at all: a line's ends, a polygon's points, a path's data.
     static func figure(_ element: String) -> [any Worn] {
         switch element {
-        case "Line":
-            [Write(LineContract.x1, 0), Write(LineContract.y1, 20), Write(LineContract.x2, 40), Write(LineContract.y2, 20)]
-        case "Polygon":
-            [Write(PolygonContract.points, [Point(0, 0), Point(40, 0), Point(40, 40), Point(0, 40)])]
-        case "Polyline":
-            [Write(PolylineContract.points, [Point(0, 0), Point(40, 0), Point(40, 40), Point(0, 40), Point(0, 0)])]
         case "Path":
             [Write(PathContract.data, "M 0 0 L 40 0 L 40 40 L 0 40 Z"), Write(ShapeContract.aspect, ContentMode.stretch)]
         default:

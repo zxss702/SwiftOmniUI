@@ -74,9 +74,6 @@ import CRT
     /// The properties the patches described.
     public private(set) var properties: [Prop: HostValue] = [:]
 
-    /// The properties bound to states, by property.
-    public private(set) var driven: [Prop: HostStateBinding] = [:]
-
     /// The handlers of the events the tree listens to, by event.
     public private(set) var events: [Event: Int32] = [:]
 
@@ -143,8 +140,6 @@ import CRT
     private(set) weak var tree: MountedTree?
     private let insideLazyRun: Bool
     private var cachedLayoutDirection: LayoutDirection = .leftToRight
-    private var wornStates: [Int32] = []
-    private var drivenValues: [Prop: HostStateValue] = [:]
     private var created = false
     private var pendingCreation = false
     private var described = false
@@ -216,10 +211,6 @@ import CRT
             changed.formUnion(patch.clearedProperties)
             changed.formUnion(patch.properties.keys)
         }
-        if case .replace(let replacement) = patch.driven {
-            changed.formUnion(driven.keys)
-            changed.formUnion(replacement.keys)
-        }
 
         let standing: [Prop: HostValue] = if patch.transitions.isEmpty {
             [:]
@@ -257,21 +248,6 @@ import CRT
 
         if case .replace(let events) = patch.events {
             self.events = events
-        }
-
-        if case .replace(let driven) = patch.driven {
-            tree.replaceBindings(on: self, with: driven)
-            self.driven = driven
-            if !drivenValues.isEmpty {
-                drivenValues = drivenValues.filter { driven[$0.key] != nil }
-            }
-        }
-        if !driven.isEmpty || !wornStates.isEmpty {
-            wear(driven)
-        }
-
-        for (property, binding) in driven where binding.mode != .in {
-            drivenValues[property] = tree.core.value(for: binding)
         }
 
         if let animation = patch.animation {
@@ -374,7 +350,7 @@ import CRT
                 // updates do not change its parent's measurement or placement.
                 let ownValues = !childPatch.properties.isEmpty || !childPatch.clearedProperties.isEmpty
                 childrenNeedArranging = childrenNeedArranging || childPatch.replace
-                    || childPatch.driven != nil || childPatch.animation != nil
+                    || childPatch.animation != nil
                     || childPatch.layoutTransition != nil || childPatch.customLayoutChanged
                     || childPatch.lazyContentChanged || childPatch.lazyRows != nil
                     || NodeType.pageTypes.contains(childPatch.type) && ownValues
@@ -393,7 +369,6 @@ import CRT
         let motionProperties = patch.transitions.isEmpty && !tree.hasPropertyMotions(on: mount)
             ? [] : changed.sorted()
         for property in motionProperties {
-            let hasDrivenPresentation = driven[property].map { $0.mode != .in } ?? false
             let defersToLayout = layoutAnimatedAbove && Self.layoutTransitionInputs.contains(property)
             let expandsTransitioningReader = (property == .width || property == .height)
                 && wrapsTransitioningGeometryReader
@@ -403,7 +378,7 @@ import CRT
                 property: property,
                 standing: standing[property],
                 target: resolvedValue(property),
-                animation: hasDrivenPresentation || defersToLayout || expandsTransitioningReader || !native.animates(property)
+                animation: defersToLayout || expandsTransitioningReader || !native.animates(property)
                     ? nil
                     : patch.transitions[property]?.animation)
         }
@@ -417,7 +392,7 @@ import CRT
                 native.directionChanged()
             }
         }
-        framesRead = driven[.frame] != nil || events[.frameChanged] != nil
+        framesRead = events[.frameChanged] != nil
             || children.contains { $0.framesRead }
         native.applied(changed: changed, wasDescribed: described)
         described = true
@@ -599,26 +574,14 @@ import CRT
         }
     }
 
-    /// Ties this element to the channels of the states its properties wear.
-    private func wear(_ driven: [Prop: HostStateBinding]) {
-        let worn = driven.values.filter { $0.kind == .property }.map(\.state).sorted()
-        guard worn != wornStates, let tree else { return }
-
-        for state in wornStates { tree.stateChannels.detach(state) }
-        for state in worn { tree.stateChannels.attach(state) }
-        wornStates = worn
-    }
-
     /// Detaches this element and everything under it from the runtime as it leaves the tree.
     /// Design: docs/design/host/tree.md#leaving
     public func leave() {
         departureArrangementPending = false
         if let tree {
-            for state in wornStates { tree.stateChannels.detach(state) }
             tree.forget(self)
             tree.removeMotions(mount: mount)
         }
-        wornStates = []
         activeTransitionPivot = nil
         isLeaving = false
         native.leave()
@@ -708,37 +671,29 @@ import CRT
         for child in children { child.forgetForTesting(where: matches) }
     }
 
-    /// Presents one frame's affected branches: bound states and moved properties, each parent arranged once.
+    /// Presents one frame's affected branches: moved properties, each parent arranged once.
     /// Design: docs/design/host/runtime.md#one-frame
     @discardableResult
     public func applyFrame(
-        states valuesByState: [Int32: HostStateValue],
         properties propertiesByMount: [UInt64: Set<Prop>]
     ) -> FrameImpact {
-        let affected = tree?.frameMounts(states: valuesByState, properties: propertiesByMount) ?? []
-        return applyFrame(states: valuesByState, properties: propertiesByMount, affected: affected).impact
+        let affected = tree?.frameMounts(properties: propertiesByMount) ?? []
+        return applyFrame(properties: propertiesByMount, affected: affected).impact
     }
 
     private func applyFrame(
-        states valuesByState: [Int32: HostStateValue],
         properties propertiesByMount: [UInt64: Set<Prop>],
         affected: Set<UInt64>
     ) -> (impact: FrameImpact, zIndexChanged: Bool) {
         guard affected.contains(mount) else { return (.none, false) }
-        var changed = propertiesByMount[mount] ?? []
-
-        for (property, binding) in driven where binding.mode != .in {
-            guard let value = valuesByState[binding.state] else { continue }
-            drivenValues[property] = value
-            changed.insert(property)
-        }
+        let changed = propertiesByMount[mount] ?? []
 
         let own = changed.isEmpty ? FrameImpact.none : presentFrame(changed)
         var descendants = FrameImpact.none
         var childZIndexChanged = false
 
         for child in children where affected.contains(child.mount) {
-            let result = child.applyFrame(states: valuesByState, properties: propertiesByMount, affected: affected)
+            let result = child.applyFrame(properties: propertiesByMount, affected: affected)
             descendants = descendants.union(result.impact)
             childZIndexChanged = childZIndexChanged || result.zIndexChanged
         }
@@ -768,18 +723,14 @@ import CRT
             content: true,
             arrangement: !native.presentsView
                 || (!changed.isSubset(of: Self.drawingFrameProperties)
-                    && !changed.subtracting(ownPlacementRun).isDisjoint(with: Self.arrangedProperties)),
+                    && !changed.isDisjoint(with: Self.arrangedProperties)),
             windowChrome: WindowChrome.follows(type, changing: changed))
     }
 
-    /// The value `property` presents: a running animation's, else the described or bound one -
+    /// The value `property` presents: a running animation's, else the described one -
     /// and where the element carries the property's lookup key, what the host's tables answer it.
     public func value(_ property: Prop) -> HostValue? {
-        let presented = if !driven.isEmpty, driven[property].map({ $0.mode != .in }) == true {
-            resolvedValue(property)
-        } else {
-            tree?.presentedPropertyValue(mount: mount, property: property) ?? resolvedValue(property)
-        }
+        let presented = tree?.presentedPropertyValue(mount: mount, property: property) ?? properties[property]
         if Self.keyProperties[property] != nil,
            let key = lookupKey(for: property),
            let resolved = tree?.localization(key) {
@@ -813,9 +764,6 @@ import CRT
 
     /// The number value of `property`.
     public func number(_ property: Prop) -> Double? {
-        if !driven.isEmpty, let binding = driven[property], binding.mode != .in {
-            return resolvedValue(property)?.number
-        }
         if let presented = tree?.presentedPropertyNumber(mount: mount, property: property) {
             return presented
         }
@@ -824,9 +772,6 @@ import CRT
 
     /// The Boolean value of `property`.
     public func bool(_ property: Prop) -> Bool? {
-        if !driven.isEmpty, let binding = driven[property], binding.mode != .in {
-            return resolvedValue(property)?.bool
-        }
         if let presented = tree?.presentedPropertyValue(mount: mount, property: property) {
             return presented.bool
         }
@@ -876,7 +821,7 @@ import CRT
     /// Hosts with dependency-tracked layout inputs can reuse each child's
     /// resolved values instead of recursively describing the subtree again.
     public func layoutValues(readingChildren readChild: (MountedElement) -> LayoutValues) -> LayoutValues {
-        let direct = driven.isEmpty && (tree?.hasPropertyMotions(on: mount) ?? false) == false
+        let direct = (tree?.hasPropertyMotions(on: mount) ?? false) == false
         @inline(__always) func raw(_ property: Prop) -> PropValue? {
             direct ? properties[property] : value(property)
         }
@@ -1083,39 +1028,9 @@ import CRT
         return Int(number.rounded())
     }
 
-    /// The bound state's value for `property`, as the last frame carried it or the core holds it.
-    public func carriedValue(_ property: Prop) -> HostStateValue? {
-        guard let binding = driven[property] else { return nil }
-        return drivenValues[property] ?? tree?.core.value(for: binding)
-    }
-
-    /// The value `property` settles at: the bound state's, else the described one.
+    /// The value `property` settles at: the described one.
     public func resolvedValue(_ property: Prop) -> HostValue? {
-        guard let binding = driven[property], binding.mode != .in else {
-            return properties[property]
-        }
-
-        guard let state = drivenValues[property] ?? tree?.core.value(for: binding) else {
-            return properties[property]
-        }
-
-        switch (binding.kind, state) {
-        case (.text, .text(let text)):
-            return .string(text)
-
-        case (.plain, .lanes(let lanes)):
-            return value(property, lanes: lanes)
-
-        case (.property, let carried):
-            let presented = tree?.presentedValue(for: binding, from: carried) ?? carried
-            guard let journey = HostBoundary.journey(from: presented) else {
-                return properties[property]
-            }
-            return value(property, lanes: journey.value)
-
-        default:
-            return properties[property]
-        }
+        properties[property]
     }
 
     /// Where `property` stands before a change animates it.
@@ -1135,7 +1050,7 @@ import CRT
             return .number(0)
         case .strokeWidth:
             return .number(1)
-        case .strokeDashOffset, .x1, .y1, .x2, .y2:
+        case .strokeDashOffset:
             return .number(0)
         case .strokeMiterLimit:
             return .number(10)
@@ -1192,7 +1107,7 @@ import CRT
 
     private static let colorProperties: Set<Prop> = [
         .background, .barBackgroundColor, .barForegroundColor, .color,
-        .indicatorColor, .placeholderColor, .selectedIndicatorColor, .foregroundStyle, .tint,
+        .placeholderColor, .foregroundStyle, .tint,
     ]
 
     private static let booleanProperties: Set<Prop> = [

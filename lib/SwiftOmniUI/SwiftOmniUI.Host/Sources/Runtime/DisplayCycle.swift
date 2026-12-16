@@ -11,8 +11,8 @@
     /// Commits what the user did on the scrollers since the last frame, as one batch.
     func commitUserReports(now: Double)
 
-    /// Presents one frame's batch in one walk: bound states' values and moved properties.
-    func present(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>])
+    /// Presents one frame's moved properties in one walk.
+    func present(properties: [UInt64: Set<Prop>])
 
     /// Renders when the core has changed since the last render.
     func renderIfNeeded()
@@ -25,79 +25,45 @@
     public weak var presenter: (any FramePresenter)?
     public var lazyPrefetch: LazyPrefetchQueue?
 
-    private let core: CoreLink
     private let clock: any FrameClock
     private let animator: Animator
-    private let stateChannels: StateChannels
     private let describedMotion: DescribedMotion
     private let layoutMotion: LayoutMotion
     private let reducesMotion: () -> Bool
-
-    /// Whether the core's last cycle said it has more to do.
-    private var continues = false
 
     /// Display timestamps and intervening turns share one nondecreasing time.
     private var time = -Double.infinity
     var layingOut = false
 
-    /// The frame's batch: bound states' values, and moved properties per mounted element.
-    private var states: [Int32: HostStateValue] = [:]
+    /// The frame's batch: moved properties per mounted element.
     private var properties: [UInt64: Set<Prop>] = [:]
 
     /// A cycle over the runtime's elements, on `clock`.
     public init(
-        core: CoreLink,
         clock: any FrameClock,
         animator: Animator,
-        stateChannels: StateChannels,
         describedMotion: DescribedMotion,
         layoutMotion: LayoutMotion,
         reducesMotion: @escaping () -> Bool
     ) {
-        self.core = core
         self.clock = clock
         self.animator = animator
-        self.stateChannels = stateChannels
         self.describedMotion = describedMotion
         self.layoutMotion = layoutMotion
         self.reducesMotion = reducesMotion
     }
 
-    /// One frame: the user's reports, the animations, the core's cycle, one walk, a render, the hold.
+    /// One frame: the user's reports, the animations, one walk, a render, the hold.
     public func frame(now: Double) {
         if !layingOut || time == -.infinity { time = max(time, now) }
         let now = time
         animator.anchorPending(to: now)
         presenter?.commitUserReports(now: now)
-        drain(now: now)
+        advanceAnimations(now: now, reducesMotion: reducesMotion())
         presenter?.renderIfNeeded()
         lazyPrefetch?.drain {
             self.presenter?.renderIfNeeded()
         }
-        hold()
-    }
-
-    /// Advances the animations, runs the core's cycle, presents what moved and holds the clock.
-    /// `reported` holds states the user changed, worn by every other bound control in the same walk.
-    public func drain(now: Double, reported: [Int32: HostStateValue] = [:]) {
-        if !layingOut || time == -.infinity { time = max(time, now) }
-        let now = time
-        states.merge(reported) { _, reported in reported }
-
-        let reducesMotion = reducesMotion()
-        follow(animator.advance(to: now, reducesMotion: reducesMotion))
-
-        let cycle = core.cycle(now: now, reducesMotion: reducesMotion)
-
-        for change in cycle.changes {
-            states[change.state] = change.value
-            stateChannels.receive(change, now: now, reducesMotion: reducesMotion)
-        }
-
-        collectStateChannels()
-        present()
-
-        continues = cycle.continues
         hold()
     }
 
@@ -110,51 +76,28 @@
         hold()
     }
 
-    /// Presents the state channels on their own, after a render attached new ones.
-    public func presentStateChannels() {
-        collectStateChannels()
-        present()
-        hold()
-    }
-
-    /// Holds the frame clock while an animation, the core's cycle or a scroller still moves.
+    /// Holds the frame clock while an animation, a scroller or lazy prefetch still wants frames.
     public func hold() {
-        clock.held = continues
-            || animator.isMoving
-            || core.cyclesPending
+        clock.held = animator.isMoving
             || presenter?.wantsFrames == true
             || lazyPrefetch?.isPending == true
     }
 
     private func follow(_ steps: [AnimationStep]) {
-        stateChannels.follow(steps)
         describedMotion.follow(steps, deferringLandings: true)
         layoutMotion.follow(steps)
-        collectStateChannels()
 
         for output in describedMotion.takeOutputs() {
             properties[output.key.mount, default: []].insert(output.key.property)
         }
     }
 
-    /// Takes the channels' values into the batch, and their reports to the core at once.
-    private func collectStateChannels() {
-        for output in stateChannels.takeOutputs() {
-            states[output.state] = HostBoundary.value(of: output.journey)
-
-            if let report = output.report {
-                _ = core.report(output.journey, updating: report, through: output.binding)
-            }
-        }
-    }
-
-    /// Presents the batch in one walk, then answers every finished animation's waiter.
+    /// Presents the batch in one walk, then finishes any deferred removal landings.
     private func present() {
-        if !states.isEmpty || !properties.isEmpty {
-            presenter?.present(states: states, properties: properties)
+        if !properties.isEmpty {
+            presenter?.present(properties: properties)
         }
 
-        states.removeAll(keepingCapacity: true)
         properties.removeAll(keepingCapacity: true)
 
         let landings = describedMotion.takeLandings()
@@ -165,11 +108,7 @@
             // A removal can consume its own final property outputs. Its
             // parent's changed child list and native bars still need the
             // same frame's structural presentation, even with no values left.
-            presenter?.present(states: [:], properties: [:])
-        }
-
-        for completion in stateChannels.takeCompletions() {
-            _ = core.complete(completion.id, succeeded: completion.succeeded)
+            presenter?.present(properties: [:])
         }
     }
 }

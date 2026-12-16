@@ -21,15 +21,6 @@ extension WinUIRegistrations {
                 view.draw(.ellipse(transform: moved(values)))
             }
         }
-        registry.add(LineContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
-            shape.applies(shapeMembers + [LineContract.x1, LineContract.y1, LineContract.x2, LineContract.y2]) {
-                view, values in
-                paint(view, values)
-                let from = [values[LineContract.x1] ?? 0, values[LineContract.y1] ?? 0]
-                let to = [values[LineContract.x2] ?? 0, values[LineContract.y2] ?? 0]
-                view.draw(authored([0] + from + [1] + to, evenOdd: false, values))
-            }
-        }
         registry.add(PathContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
             shape.applies(shapeMembers + [PathContract.data, PathContract.commands]) { view, values in
                 paint(view, values)
@@ -38,22 +29,6 @@ extension WinUIRegistrations {
                 else { geometry = values[PathContract.commands].flatMap { HostPath(numbers: $0) } }
                 let curves = geometry?.arcsAsCubics ?? []
                 view.draw(authored(curves.flatMap(\.numbers), evenOdd: (values[ShapeContract.fillRule] ?? .nonzero) == .evenOdd, values, local: true))
-            }
-        }
-        registry.add(PolygonContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
-            shape.applies(shapeMembers + [PolygonContract.points]) { view, values in
-                paint(view, values)
-                view.draw(authored(
-                    ShapeArithmetic.curves(through: values[PolygonContract.points] ?? [], closed: true).flatMap(\.numbers),
-                    evenOdd: (values[PolygonContract.fillRule] ?? .evenOdd) == .evenOdd, values))
-            }
-        }
-        registry.add(PolylineContract.self, create: { _ in WinUIRecyclePool.dequeuePath() }) { shape in
-            shape.applies(shapeMembers + [PolylineContract.points]) { view, values in
-                paint(view, values)
-                view.draw(authored(
-                    ShapeArithmetic.curves(through: values[PolylineContract.points] ?? [], closed: false).flatMap(\.numbers),
-                    evenOdd: (values[PolylineContract.fillRule] ?? .evenOdd) == .evenOdd, values))
             }
         }
     }

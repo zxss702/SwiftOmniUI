@@ -208,7 +208,7 @@ final class WinUIElement: NativeElement {
                 ancestor = current.parent
             }
         }
-        if element.value(.blur) != nil || element.driven[.blur] != nil
+        if element.value(.blur) != nil
             || (hasTransitionBlur && !inLazyContainer) {
             view?.prepareBlur()
         }
@@ -247,12 +247,9 @@ final class WinUIElement: NativeElement {
             // sibling's animation. Width may also reflow height; other layout
             // inputs can affect both axes.
             var presented: Set<Prop> = []
-            if !element.driven.isEmpty || host?.runtime.animator.isMoving == true {
+            if host?.runtime.animator.isMoving == true {
                 for property in changed where Self.layoutInputs.contains(property) {
-                    let driven = element.driven[property].map { binding in
-                        binding.mode != .in && (host?.runtime.stateChannels.isActive(state: binding.state) ?? false)
-                    } ?? false
-                    guard driven || host?.runtime.animator.animation(
+                    guard host?.runtime.animator.animation(
                         for: .described(DescribedKey(mount: element.mount, property: property))) != nil else { continue }
                     presented.insert(property)
                 }
@@ -496,7 +493,6 @@ final class WinUIElement: NativeElement {
            zstack.items[..<index].contains(where: { !$0.view.isLayoutOnly }) {
             return false
         }
-        if let zstack = layout as? WinUIZStackView, zstack.placement != nil { return false }
         if let button = layout as? WinUIPlainButtonView, !button.enabled { return false }
         let hostSupportsFlattenedContextMenu = nativeHost is WinUILazyView
         guard !hasUnroutableNativeEvents,
@@ -508,7 +504,6 @@ final class WinUIElement: NativeElement {
               !element.isSafeAreaBoundary,
               element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
               !hasLayoutFlatteningDisqualifyingProperties(rejectDisabled: layout is WinUIPlainButtonView),
-              element.driven.isEmpty || (element.driven[.frame] == nil && element.driven[.opacity] == nil && element.driven[.blur] == nil),
               !layout.items.contains(where: \.departing) else { return false }
         if case .manual = element.id, !allowsManualIdFlattening(in: parentLayout) { return false }
         return true
@@ -551,11 +546,6 @@ final class WinUIElement: NativeElement {
             }
         }
         for (prop, val) in element.properties where disqualifies(prop, val) { return true }
-        if !element.driven.isEmpty {
-            for prop in element.driven.keys {
-                if let val = element.value(prop), disqualifies(prop, val) { return true }
-            }
-        }
         return false
     }
 
@@ -570,11 +560,6 @@ final class WinUIElement: NativeElement {
             }
         }
         for (prop, val) in element.properties where disqualifies(prop, val) { return true }
-        if !element.driven.isEmpty {
-            for prop in element.driven.keys {
-                if let val = element.value(prop), disqualifies(prop, val) { return true }
-            }
-        }
         return false
     }
 
@@ -596,8 +581,7 @@ final class WinUIElement: NativeElement {
               (nativeHost is WinUILazyView) || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               element.handler(.isFocusedChanged) == nil,
               !element.isSafeAreaBoundary,
-              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
-              element.driven.isEmpty || (element.driven[.frame] == nil && element.driven[.opacity] == nil && element.driven[.blur] == nil) else {
+              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil else {
             return false
         }
         return true
@@ -623,8 +607,7 @@ final class WinUIElement: NativeElement {
               (nativeHost is WinUILazyView) || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               element.handler(.isFocusedChanged) == nil,
               !element.isSafeAreaBoundary,
-              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
-              element.driven.isEmpty || (element.driven[.frame] == nil && element.driven[.opacity] == nil && element.driven[.blur] == nil) else {
+              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil else {
             return false
         }
         return true
@@ -679,7 +662,7 @@ final class WinUIElement: NativeElement {
                   element.value(TextContract.selectable.token)?.bool != true else { return false }
         case .image, .divider:
             break
-        case .rectangle, .ellipse, .line, .path, .polygon, .polyline:
+        case .rectangle, .ellipse, .path:
             guard element.value(ShapeContract.renderTransform.token) == nil,
                   element.value(ShapeContract.aspect.token) == nil else { return false }
             if case .manual = element.id, !(parent?.nearestView is WinUILazyView) { return false }
@@ -703,8 +686,7 @@ final class WinUIElement: NativeElement {
               !hasLeafFlatteningDisqualifyingProperties(),
               !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
-              !hasLayoutChildren,
-              element.driven.isEmpty || (element.driven[.opacity] == nil && element.driven[.blur] == nil) else {
+              !hasLayoutChildren else {
             return false
         }
         if view is WinUIPathView, case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
@@ -758,8 +740,7 @@ final class WinUIElement: NativeElement {
               !hasUnroutableNativeEvents,
               element.handler(.isFocusedChanged) == nil,
               (nativeHost is WinUILazyView) || (!hadContextMenu && !contextMenuChanged),
-              !hasLayoutChildren,
-              element.driven.isEmpty || (element.driven[.opacity] == nil && element.driven[.blur] == nil) else {
+              !hasLayoutChildren else {
             return false
         }
         if view is WinUIPathView, case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
@@ -792,17 +773,9 @@ final class WinUIElement: NativeElement {
                 isFollowingFrame = false
                 host?.runtime.frames.follow(self, order: view.number, reads: false)
             }
-            let hasCustomChrome: Bool
-            if element.driven.isEmpty {
-                hasCustomChrome = element.properties.contains { prop, val in
-                    if prop == .allowDrop { return val.bool == true }
-                    return Self.customChromeProps.contains(prop)
-                }
-            } else {
-                hasCustomChrome = element.value(.hint) != nil
-                    || element.value(.pointerStyle) != nil
-                    || element.value(.allowDrop)?.bool == true
-                    || !MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
+            let hasCustomChrome = element.properties.contains { prop, val in
+                if prop == .allowDrop { return val.bool == true }
+                return Self.customChromeProps.contains(prop)
             }
             if !element.isDeparting, !hasCustomChrome,
                !(parent?.view is WinUILazyView),

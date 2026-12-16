@@ -14,7 +14,6 @@ extension MountedElement {
         if handler(.tapGesture) != nil { hearing.insert(.taps) }
         if Self.pointerEvents.contains(where: { handler($0) != nil }) { hearing.insert(.pointer) }
         let drags = handler(.panUpdated) != nil || handler(.swiped) != nil
-            || channel(.panXChannel) != nil || channel(.panYChannel) != nil
         if drags, (number(.panTouchCount) ?? 1) == 1 { hearing.insert(.drags) }
         if handler(.pinchUpdated) != nil { hearing.insert(.pinches) }
         if handler(.scrollDelta) != nil { hearing.insert(.scroll) }
@@ -22,8 +21,8 @@ extension MountedElement {
     }
 
     /// The user's input the view heard, as the element's events: a tap each time a run reaches the count asked
-    /// for - at once for a press assistive technology made; the pointer where it is; a press dragged moving the
-    /// states it carries, a swipe as it ends far enough; a pinch's step.
+    /// for - at once for a press assistive technology made; the pointer where it is; a press dragged, a swipe as it
+    /// ends far enough; a pinch's step.
     public func hear(_ input: HeardInput, in runtime: HostRuntime) {
         if case .pointer(.pointerExited, _) = input {
             // Clear a hover that began before the scope became disabled.
@@ -48,26 +47,9 @@ extension MountedElement {
         .pointerEntered, .pointerExited, .pointerMoved, .pointerPressed, .pointerReleased,
     ]
 
-    /// The state a press dragged carries along an axis, where one does.
-    private func channel(_ property: Prop) -> Int32? {
-        number(property).flatMap { $0 == 0 ? nil : Int32($0) }
-    }
-
-    /// A press dragged moves the states it carries by how far it has come, from where they stood as it began, and
-    /// says so, in one of the user's transactions; ended, it is a swipe where it went far enough.
+    /// A press dragged says so in one of the user's transactions; ended, it is a swipe where it went far enough.
     private func dragged(_ phase: GesturePhase, x: Double, y: Double, at: Point, from: Point, in runtime: HostRuntime) {
-        let across = channel(.panXChannel)
-        let down = channel(.panYChannel)
-        if phase == .started {
-            dragStart = Point(
-                x: across.flatMap(runtime.standingGestureValue(state:)) ?? 0,
-                y: down.flatMap(runtime.standingGestureValue(state:)) ?? 0)
-        }
         runtime.performUserTransaction {
-            if phase == .running {
-                if let across { runtime.takeGestureValue(dragStart.x + x, state: across) }
-                if let down { runtime.takeGestureValue(dragStart.y + y, state: down) }
-            }
             send(
                 .panUpdated,
                 [

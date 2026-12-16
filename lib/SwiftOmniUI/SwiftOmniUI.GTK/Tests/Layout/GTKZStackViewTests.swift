@@ -57,45 +57,6 @@ final class GTKZStackViewTests: XCTestCase {
         }
     }
 
-    /// An engine's run: each view's holder at its rectangle, as opaque as it says, the higher rank drawn over the
-    /// lower.
-    func testAPlacementRunStandsAndDrawsEachChildAsItSays() throws {
-        try onUIThread {
-            let clock = TestClock()
-            let run = State(wrappedValue: PlacedRun())
-            let host = GTKRenderer.running(clock: clock) {
-                VStack {
-                    PlacedLayout(["back", "front"], id: \.self) { name in
-                        ColorPicker(name == "back" ? Color("#FF0000") : Color("#0000FF"))
-                    }
-                    .placement(run.projectedValue)
-                    .frame(height: 200)
-
-                    Button("Place").onClicked {
-                        run.wrappedValue = PlacedRun([
-                            Placement(Rect(10, 20, 30, 40), zIndex: 1),
-                            Placement(Rect(0, 0, 50, 50), opacity: 0.5),
-                        ])
-                    }
-                }
-            }
-            let layout = try XCTUnwrap(host.views(GTKZStackView.self).first)
-            let holders = host.views(GTKGridView.self)
-            XCTAssertEqual(holders.count, 2)
-
-            try XCTUnwrap(host.views(GTKButtonView.self).first).click()
-            clock.now = 16
-            host.frame()
-
-            XCTAssertTrue(holders[0].frame == (10, 20, 30, 40), "\(holders[0].frame)")
-            XCTAssertTrue(holders[1].frame == (0, 0, 50, 50), "\(holders[1].frame)")
-            XCTAssertEqual(holders[1].drawnOpacity, 0.5, accuracy: GTKView.opacityStep)
-            let drawn = layout.pixels(at: [(20, 30), (45, 10)])
-            XCTAssertEqual(drawn[0], red, "the higher rank drawn over the lower one")
-            XCTAssertTrue(near(drawn[1], 0x7F00_007F), "the lower one half opaque: \(String(drawn[1], radix: 16))")
-        }
-    }
-
     /// The drawing order is by `zIndex`, ties as written - restacked by a described `zIndex`, and by a bound one in
     /// the frame: the middle of the three shows the one in front.
     func testAZStackDrawsItsChildrenInTheirOrder() throws {

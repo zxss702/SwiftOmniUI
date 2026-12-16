@@ -87,7 +87,7 @@
         }
         if let page { (leadingActions, primaryActions, overflowActions) = page.chromeActions }
         leading = titleBar?.slotContent(.leadingContent)
-        center = titleBar?.slotContent(.content) ?? page?.slotContent(.titleView)
+        center = titleBar?.slotContent(.content) ?? page?.slotContent(.titleView) ?? page?.chromePrincipal
         trailing = titleBar?.slotContent(.trailingContent)
         (background, foreground) = (page ?? window).barColors
         menuBar = page?.children.first { $0.type == .menuBar }

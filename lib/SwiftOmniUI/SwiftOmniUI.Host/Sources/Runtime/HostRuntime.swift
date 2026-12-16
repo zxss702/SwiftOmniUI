@@ -18,9 +18,6 @@
     /// What runs every animation the host carries.
     public let animator = Animator()
 
-    /// Each state's one animation channel, shared by every control bound to it.
-    public let stateChannels: StateChannels
-
     /// The animations the tree describes: a property's transition.
     public let describedMotion: DescribedMotion
 
@@ -70,18 +67,17 @@
         self.clock = clock
         self.reducesMotion = reducesMotion
         animator.anchorsNewAnimationsToFirstFrame = clock.isLive
-        stateChannels = StateChannels(animator: animator)
         describedMotion = DescribedMotion(animator: animator)
         layoutMotion = LayoutMotion(animator: animator, now: clock.now, reducesMotion: reducesMotion)
         displayCycle = DisplayCycle(
-            core: core, clock: clock, animator: animator, stateChannels: stateChannels,
+            clock: clock, animator: animator,
             describedMotion: describedMotion, layoutMotion: layoutMotion, reducesMotion: reducesMotion)
         tree = MountedTree(
-            core: core, intake: intake, stateChannels: stateChannels, describedMotion: describedMotion,
+            core: core, intake: intake, describedMotion: describedMotion,
             layoutMotion: layoutMotion, now: clock.now, reducesMotion: reducesMotion,
             makeNative: makeNative)
         tree.localization = localization
-        pump = Pump(core: core, intake: intake, tree: tree, displayCycle: displayCycle, now: clock.now, log: log)
+        pump = Pump(core: core, intake: intake, tree: tree, log: log)
 
         tree.tellPhase = { [weak pump] handler in pump?.handlers.enqueuePhase(handler) }
         clock.onFrame = { [weak self] now in self?.displayCycle.frame(now: now) }
@@ -105,35 +101,6 @@
     /// turn then renders everything it changed.
     public func performUserTransaction(_ body: () -> Void) {
         pump.performUserTransaction(body)
-    }
-
-    /// Reports a value the user set through a bound state, and draws what it moves; whether the state took it.
-    @discardableResult
-    public func report(_ value: HostStateValue, through binding: HostStateBinding) -> Bool {
-        guard core.report(value, through: binding) else { return false }
-        displayCycle.drain(now: clock.now(), reported: [binding.state: value])
-        return true
-    }
-
-    /// Takes a journey the host carries at the position the user set; whether it took it.
-    @discardableResult
-    public func take(_ value: [Double], through binding: HostStateBinding) -> Bool {
-        guard stateChannels.take(value, through: binding) else { return false }
-        displayCycle.drain(now: clock.now())
-        return true
-    }
-
-    /// The number a gesture channel's state stands at; nil for no such state.
-    public func standingGestureValue(state: Int32) -> Double? {
-        core.gestureValue(state: state)
-    }
-
-    /// Moves a gesture channel's state to `value`, and draws what that moves; whether it moved.
-    @discardableResult
-    public func takeGestureValue(_ value: Double, state: Int32) -> Bool {
-        guard core.moveGestureValue(value, state: state) else { return false }
-        displayCycle.drain(now: clock.now())
-        return true
     }
 
     /// What the application stands on changed - the color scheme, the locale, the power, the network: `report` tells the

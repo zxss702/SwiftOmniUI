@@ -59,9 +59,6 @@
         case .textField, .textEditor, .searchField:
             return fieldProperties.contains(property)
 
-        case .radioButton:
-            return radioProperties.contains(property)
-
         case .picker:
             return pickerProperties.contains(property)
 
@@ -92,9 +89,6 @@
         case .rectangle:
             return property == .cornerRadius
 
-        case .line:
-            return lineProperties.contains(property)
-
         case .canvas:
             return property == .drawable
 
@@ -109,14 +103,14 @@
     private static let nativeViewTypes: Set<NodeType> = [
         .activityIndicator, .colorPicker, .button,
         .checkBox, .datePicker, .textEditor, .ellipse, .textField, .canvas,
-        .grid, .hStack, .image, .list, .text, .line,
-        .path, .picker, .polygon, .polyline, .progressBar, .radioButton,
+        .grid, .hStack, .image, .list, .text,
+        .path, .picker, .progressBar,
         .rectangle, .scrollView, .searchField, .slider,
         .stepper, .switch, .timePicker, .vStack, .zStack,
     ]
 
     private static let shapeTypes: Set<NodeType> = [
-        .ellipse, .line, .path, .polygon, .polyline, .rectangle,
+        .ellipse, .path, .rectangle,
     ]
 
     private static let sharedViewProperties: Set<Prop> = [
@@ -166,8 +160,6 @@
         .fontSize, .foregroundStyle, .placeholderColor,
     ]
 
-    private static let radioProperties: Set<Prop> = [.contentPadding, .fontSize, .foregroundStyle]
-
     private static let pickerProperties: Set<Prop> = [.fontSize, .foregroundStyle, .tint]
 
     private static let boxProperties: Set<Prop> = [.color, .cornerRadius]
@@ -186,8 +178,6 @@
         .fill, .stroke, .strokeWidth, .strokeDashOffset, .strokeMiterLimit,
         .renderTransform,
     ]
-
-    private static let lineProperties: Set<Prop> = [.x1, .y1, .x2, .y2]
 
     private static let windowProperties: Set<Prop> = [.x, .y, .width, .height]
 }

@@ -27,7 +27,7 @@ final class DisplayCycleTests: XCTestCase {
         runtime.tree.receiveProperty(mount: 1, property: .opacity,
             standing: .number(0), target: .number(1), animation: .eased(200, .linear))
         runtime.displayCycle.frame(now: 100)
-        runtime.displayCycle.drain(now: 130)
+        runtime.displayCycle.advanceAnimations(now: 130, reducesMotion: false)
         runtime.displayCycle.frame(now: 116)
         XCTAssertEqual(try XCTUnwrap(runtime.describedMotion.presentedValue(for: key)?.number), 0.65, accuracy: 1e-9)
         runtime.displayCycle.advanceAnimations(now: 120, reducesMotion: false)
@@ -44,7 +44,7 @@ final class DisplayCycleTests: XCTestCase {
             standing: .number(0), target: .number(1), animation: .eased(200, .linear))
         runtime.displayCycle.frame(now: 100)
         let reporter = CountingPresenter()
-        reporter.report = { runtime.displayCycle.drain(now: 150) }
+        reporter.report = { runtime.displayCycle.advanceAnimations(now: 150, reducesMotion: false) }
         runtime.frames.follow(reporter, order: 1, reads: true)
         runtime.frames.commitLayout()
         XCTAssertEqual(try XCTUnwrap(runtime.describedMotion.presentedValue(for: key)?.number), 0.5, accuracy: 1e-9)
@@ -72,30 +72,20 @@ final class DisplayCycleTests: XCTestCase {
         XCTAssertEqual(notifications, 2, "cancelling the last animation must release its clock hold")
     }
 
-    /// A state channel, a described property and the core's changes are presented in one walk.
+    /// Described properties are presented in one walk per frame.
     @MainActor
     func testAFramePresentsEverythingItMovedInOneWalk() {
         let animator = Animator()
-        let channels = StateChannels(animator: animator)
         let described = DescribedMotion(animator: animator)
         let cycle = DisplayCycle(
-            core: CoreLink(),
             clock: HandClock(),
             animator: animator,
-            stateChannels: channels,
             describedMotion: described,
             layoutMotion: LayoutMotion(animator: animator, now: { 0 }, reducesMotion: { false }),
             reducesMotion: { false })
         let presenter = CountingPresenter()
         cycle.presenter = presenter
 
-        let travelling = HostJourney(
-            value: [0], destination: [100], velocity: [0], animation: .eased(400), completion: nil, stopped: 0)
-        _ = channels.presentedValue(
-            for: HostStateBinding(state: 9, mode: .out, kind: .property),
-            from: HostBoundary.value(of: travelling),
-            now: 0,
-            reducesMotion: false)
         described.receive(
             key: DescribedKey(mount: 1, property: .opacity),
             standing: .number(0),
@@ -103,7 +93,6 @@ final class DisplayCycleTests: XCTestCase {
             animation: .eased(400),
             now: 0,
             reducesMotion: false)
-        _ = channels.takeOutputs()
 
         cycle.frame(now: 100)
 
@@ -172,7 +161,7 @@ private final class CountingPresenter: FramePresenter, FrameReporter {
 
     func commitUserReports(now: Double) {}
 
-    func present(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>]) {
+    func present(properties: [UInt64: Set<Prop>]) {
         walks += 1
     }
 

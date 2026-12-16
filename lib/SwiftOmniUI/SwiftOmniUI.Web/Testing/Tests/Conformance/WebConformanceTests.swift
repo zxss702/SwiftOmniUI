@@ -27,16 +27,11 @@ final class WebConformanceTests: XCTestCase {
     func testHStack() { conform(HStackTests.self) }
     func testImage() { conform(ImageTests.self) }
     func testText() { conform(TextTests.self) }
-    func testLine() { conform(LineTests.self) }
     func testMap() { conform(MapTests.self) }
     func testMenuButton() { conform(MenuButtonTests.self) }
     func testPath() { conform(PathTests.self) }
     func testPicker() { conform(PickerTests.self) }
-    func testPolygon() { conform(PolygonTests.self) }
-    func testPolyline() { conform(PolylineTests.self) }
-    func testPositionIndicator() { conform(PositionIndicatorTests.self) }
     func testProgressBar() { conform(ProgressBarTests.self) }
-    func testRadioButton() { conform(RadioButtonTests.self) }
     func testRectangle() { conform(RectangleTests.self) }
     func testScrollView() { conform(ScrollViewTests.self) }
     func testLazyHGrid() { conform(LazyHGridTests.self) }

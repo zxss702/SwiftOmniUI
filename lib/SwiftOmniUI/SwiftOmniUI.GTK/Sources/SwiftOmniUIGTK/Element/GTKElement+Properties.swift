@@ -97,8 +97,7 @@ extension GTKElement {
 
         let taken = GTKRegistrations.registry.apply(
             changed, to: view, of: type,
-            reading: { [element] in element.value($0) },
-            carriedIn: { [element] in element.driven[$0]?.mode == .in })
+            reading: { [element] in element.value($0) })
 
         let own = changed.subtracting(taken)
         for property in own {
@@ -149,10 +148,9 @@ extension GTKElement {
         if !own.isDisjoint(with: MountedElement.accessibilityProperties) {
             view.setAccessibility(element.accessibilityWords)
         }
-        if let layers = view as? GTKZStackView { layers.placement = element.placement }
         if own.contains(.allowDrop) || view.drop != nil { configureDropTarget(for: view) }
 
-        if !changed.subtracting(element.ownPlacementRun).isSubset(of: MountedElement.unmeasuredProperties) {
+        if !changed.isSubset(of: MountedElement.unmeasuredProperties) {
             invalidateMeasurements(followingPresentation: followingPresentation)
         }
     }

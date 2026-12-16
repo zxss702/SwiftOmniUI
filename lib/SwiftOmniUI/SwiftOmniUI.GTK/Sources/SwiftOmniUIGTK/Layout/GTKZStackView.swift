@@ -19,21 +19,6 @@ class GTKZStackView: GTKTravellingLayout {
         }.min()
     }
 
-    /// The placement a state drives, one per child; nil while each child stands in its own area.
-    var placement: HostPlacementRun? {
-        didSet {
-            guard placement != oldValue else { return }
-            setChildren(heldViews())
-
-            // A run moving on asks only for an allocation: its places need no room, so nothing around is measured.
-            if let placements = placement?.placements, !placements.isEmpty, oldValue?.placements.isEmpty == false {
-                apply(placements)
-            } else {
-                invalidateMeasurements()
-            }
-        }
-    }
-
     /// Computed during arrangement; shared by placement and child reports.
     private var insetContext: SafeAreaContext?
     private weak var insetBase: GTKView?
@@ -43,10 +28,9 @@ class GTKZStackView: GTKTravellingLayout {
         didSet { if padding != oldValue { invalidateMeasurements() } }
     }
 
-    /// The children back to front as the run ranks them, or in their order without one: GTK draws a panel's
-    /// children in that order and a click reaches the last first.
+    /// The children in their order: GTK draws a panel's children in that order and a click reaches the last first.
     override func heldViews() -> [GTKView] {
-        ZStackArithmetic.drawingOrder(of: items.count, placedBy: placement?.placements ?? []).map { items[$0].view }
+        items.map(\.view)
     }
 
     override func contentSize(width: Double?) -> LayoutSize {
@@ -59,10 +43,6 @@ class GTKZStackView: GTKTravellingLayout {
     }
 
     override func arrange(in bounds: Rect) {
-        if let placements = placement?.placements, !placements.isEmpty {
-            return apply(placements)
-        }
-
         beginArrangement(in: bounds)
         for item in items where item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
         insetContext = nil
@@ -113,20 +93,6 @@ class GTKZStackView: GTKTravellingLayout {
         }
     }
 
-    /// Stands each child where the run says, drawn as it says: at once inside an allocation, and between them in
-    /// the allocation each place asks for.
-    private func apply(_ placements: [HostPlacement]) {
-        let count = min(items.count, placements.count)
-        for index in 0..<count {
-            let placement = placements[index]
-            let view = items[index].view
-            view.placementBottom = nil
-            view.setPlacedDrawing(placement.drawing, opacity: placement.drawnOpacity)
-            view.layout(placement.place)
-            (view as? GTKGridView)?.setShadeOpacity(placement.drawnShade)
-        }
-        for item in items[count...] { item.view.setPlacedDrawing(nil, opacity: 1) }
-    }
     override func context(for child: GTKView, at place: Rect) -> SafeAreaContext {
         if sourceElement?.safeAreaInsetEdge != nil {
             if insetBase === child, let insetContext {

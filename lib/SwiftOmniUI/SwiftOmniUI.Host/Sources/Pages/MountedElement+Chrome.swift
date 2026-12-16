@@ -32,10 +32,13 @@ extension MountedElement {
         var primary: [MountedElement] = []
         var search: [MountedElement] = []
         var overflow: [MountedElement] = []
+        var hasPrincipal = false
         for item in ordered {
             switch ToolbarItemPlacement(rawValue: item.value(.placement)?.enumeration ?? 0) ?? .automatic {
             case .navigation, .cancellationAction:
                 leading.append(item)
+            case .principal where !hasPrincipal && item.toolbarItemContent != nil:
+                hasPrincipal = true
             case .overflow:
                 overflow.append(item)
             case .search:
@@ -45,6 +48,29 @@ extension MountedElement {
             }
         }
         return (leading, primary + search, overflow)
+    }
+
+    /// The first `.principal` toolbar item's content view, placed in the chrome's center slot.
+    public var chromePrincipal: MountedElement? {
+        guard pageValue(.hasNavigationBar)?.bool != false else { return nil }
+
+        var items: [MountedElement] = []
+        gatherToolbarItems(under: self, into: &items)
+        guard !items.isEmpty else { return nil }
+
+        let ordered = items.enumerated().sorted {
+            let left = $0.element.value(.priority)?.number ?? 0
+            let right = $1.element.value(.priority)?.number ?? 0
+            return left == right ? $0.offset < $1.offset : left < right
+        }.map(\.element)
+
+        for item in ordered {
+            if ToolbarItemPlacement(rawValue: item.value(.placement)?.enumeration ?? 0) == .principal,
+               let content = item.toolbarItemContent {
+                return content
+            }
+        }
+        return nil
     }
 
     /// A view-backed item stays mounted to observe state even when its body

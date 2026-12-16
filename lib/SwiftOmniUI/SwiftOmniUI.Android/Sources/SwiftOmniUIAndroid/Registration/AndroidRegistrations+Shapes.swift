@@ -16,14 +16,6 @@ extension AndroidRegistrations {
         registry.add(EllipseContract.self, create: { _ in AndroidShapeView() }) { shape in
             shape.applies(shapeMembers) { view, values in draw(view, values, .ellipse) }
         }
-        registry.add(LineContract.self, create: { _ in AndroidShapeView() }) { shape in
-            shape.applies(shapeMembers + [LineContract.x1, LineContract.y1, LineContract.x2, LineContract.y2]) {
-                view, values in
-                draw(view, values, .line(
-                    Point(values[LineContract.x1] ?? 0, values[LineContract.y1] ?? 0),
-                    Point(values[LineContract.x2] ?? 0, values[LineContract.y2] ?? 0)))
-            }
-        }
         registry.add(PathContract.self, create: { _ in AndroidShapeView() }) { shape in
             shape.applies(shapeMembers + [PathContract.data, PathContract.commands]) { view, values in
                 let geometry: HostPath?
@@ -31,20 +23,6 @@ extension AndroidRegistrations {
                 else { geometry = values[PathContract.commands].flatMap { HostPath(numbers: $0) } }
                 draw(view, values, .path((geometry?.arcsAsCubics ?? []).flatMap(\.numbers),
                     evenOdd: (values[ShapeContract.fillRule] ?? .nonzero) == .evenOdd), local: true)
-            }
-        }
-        registry.add(PolygonContract.self, create: { _ in AndroidShapeView() }) { shape in
-            shape.applies(shapeMembers + [PolygonContract.points]) { view, values in
-                draw(view, values, .points(
-                    values[PolygonContract.points] ?? [], closed: true,
-                    evenOdd: (values[PolygonContract.fillRule] ?? .evenOdd) == .evenOdd))
-            }
-        }
-        registry.add(PolylineContract.self, create: { _ in AndroidShapeView() }) { shape in
-            shape.applies(shapeMembers + [PolylineContract.points]) { view, values in
-                draw(view, values, .points(
-                    values[PolylineContract.points] ?? [], closed: false,
-                    evenOdd: (values[PolylineContract.fillRule] ?? .evenOdd) == .evenOdd))
             }
         }
     }

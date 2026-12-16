@@ -51,7 +51,7 @@ extension MountedElement {
     /// Whether this element receives its position, including internal layout
     /// and text reports. Only external frame feeds set `framesRead`.
     public var readsOwnFrame: Bool {
-        driven[.frame] != nil || events[.frameChanged] != nil || events[.layoutFrameChanged] != nil
+        events[.frameChanged] != nil || events[.layoutFrameChanged] != nil
             || events[.namedFramesChanged] != nil || events[.safeAreaInsetsChanged] != nil
             || events[.scrollGeometryChanged] != nil
             || events[.textFrameChanged] != nil || events[.drawingSizeChanged] != nil
@@ -59,7 +59,7 @@ extension MountedElement {
 
     /// Canvas and Shape need local allocation sizes, not window coordinates or named spaces.
     public var readsOnlyDrawingSize: Bool {
-        events[.drawingSizeChanged] != nil && driven[.frame] == nil
+        events[.drawingSizeChanged] != nil
             && events[.frameChanged] == nil && events[.layoutFrameChanged] == nil
             && events[.namedFramesChanged] == nil
             && events[.safeAreaInsetsChanged] == nil && events[.scrollGeometryChanged] == nil
@@ -117,9 +117,6 @@ extension MountedElement {
         if numbers.count >= 4 { reportDrawingSize(Size(numbers[2], numbers[3]), in: runtime) }
         guard numbers != reportedFrame || insetsChanged else { return }
         reportedFrame = numbers
-        if let binding = driven[.frame] {
-            runtime.report(.lanes(Array(numbers.prefix(4))), through: binding)
-        }
         if let handler = handler(.layoutFrameChanged) {
             runtime.dispatch(handler, payload: [.numbers(numbers)])
         }

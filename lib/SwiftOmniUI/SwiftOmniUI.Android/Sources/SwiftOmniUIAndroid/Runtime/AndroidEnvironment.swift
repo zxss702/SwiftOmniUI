@@ -23,23 +23,11 @@ enum AndroidEnvironment {
         }
 
         Java.frame {
-            let device = Java.texts(Java.callStaticObject(JavaAPI.environment, JavaAPI.deviceFacts))
             let display = floats(Java.callStaticObject(JavaAPI.environment, JavaAPI.displayFacts, .object(activity)))
             let application = Java.texts(
                 Java.callStaticObject(JavaAPI.environment, JavaAPI.applicationFacts, .object(activity)))
-            guard device.count == 5, display.count == 7, application.count == 4 else { return }
+            guard display.count == 7, application.count == 4 else { return }
 
-            core.setDeviceInfo(HostDeviceInfo(
-                formFactor: display[5] >= tabletWidth ? .tablet : .phone,
-                platform: "Android",
-                model: device[0],
-                manufacturer: device[1],
-                name: device[2],
-                versionString: device[3],
-                deviceType: device[4] == "1" ? .virtual : .physical))
-            core.setDisplayInfo(HostDisplayInfo(
-                width: Double(display[0]), height: Double(display[1]), density: Double(display[2]),
-                quarterTurns: Int(display[3]), refreshRate: Double(display[4])))
             core.setApplicationInfo(HostApplicationInfo(
                 name: application[0], packageName: application[1],
                 versionString: application[2], buildString: application[3]))
@@ -47,7 +35,7 @@ enum AndroidEnvironment {
         }
     }
 
-    /// Tells `core` the user's locale, the battery and the network, as `context` reads them.
+    /// Tells `core` the user's locale, as `context` reads it.
     static func reportChanging(to core: CoreLink, context: jobject) {
         Java.frame {
             let locale = Java.texts(Java.callStaticObject(JavaAPI.environment, JavaAPI.localeFacts, .object(context)))
@@ -59,51 +47,7 @@ enum AndroidEnvironment {
                     isMetric: locale[6] == "1",
                     layoutDirection: locale[7] == "1" ? .rightToLeft : .leftToRight))
             }
-
-            let battery = floats(Java.callStaticObject(JavaAPI.environment, JavaAPI.batteryFacts, .object(context)))
-            if battery.count == 4 { core.setBatteryInfo(batteryInfo(battery)) }
-
-            let network = integers(
-                Java.callStaticObject(JavaAPI.environment, JavaAPI.connectivityFacts, .object(context)))
-            if network.count == 2 {
-                let access: NetworkAccess = switch network[0] {
-                case 1: .none
-                case 2: .local
-                case 3: .constrainedInternet
-                case 4: .internet
-                default: .unknown
-                }
-                let kinds: [(bit: Int32, profile: ConnectionProfile)] = [
-                    (1, .bluetooth), (2, .cellular), (4, .ethernet), (8, .wiFi),
-                ]
-                core.setConnectivityInfo(HostConnectivityInfo(
-                    networkAccess: access, connectionProfiles: kinds.filter { network[1] & $0.bit != 0 }.map(\.profile)))
-            }
         }
-    }
-
-    /// The battery as `SwiftOmniUIEnvironment.battery` reads it: a charge, `BatteryManager`'s status and plug.
-    private static func batteryInfo(_ facts: [Float]) -> HostBatteryInfo {
-        let saver: EnergySaverStatus = facts[3] == 1 ? .on : .off
-        guard facts[0] >= 0 else {
-            return HostBatteryInfo(chargeLevel: 1, state: .notPresent, powerSource: .ac, energySaverStatus: saver)
-        }
-
-        let state: BatteryState = switch Int(facts[1]) {
-        case 2: .charging
-        case 3: .discharging
-        case 4: .notCharging
-        case 5: .full
-        default: .unknown
-        }
-        let source: BatteryPowerSource = switch Int(facts[2]) {
-        case 0: .battery
-        case 2: .usb
-        case 4: .wireless
-        default: .ac
-        }
-        return HostBatteryInfo(
-            chargeLevel: Double(facts[0]), state: state, powerSource: source, energySaverStatus: saver)
     }
 
     private static func floats(_ array: jobject?) -> [Float] {
@@ -113,17 +57,6 @@ enum AndroidEnvironment {
         var values = [Float](repeating: 0, count: count)
         values.withUnsafeMutableBufferPointer {
             Java.jni.GetFloatArrayRegion(Java.env, array, 0, jsize(count), $0.baseAddress)
-        }
-        return values
-    }
-
-    private static func integers(_ array: jobject?) -> [Int32] {
-        guard let array else { return [] }
-
-        let count = Int(Java.jni.GetArrayLength(Java.env, array))
-        var values = [Int32](repeating: 0, count: count)
-        values.withUnsafeMutableBufferPointer {
-            Java.jni.GetIntArrayRegion(Java.env, array, 0, jsize(count), $0.baseAddress)
         }
         return values
     }

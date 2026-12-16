@@ -33,8 +33,6 @@
     private let core: CoreLink
     private let intake: PatchIntake
     private let tree: MountedTree
-    private let displayCycle: DisplayCycle
-    private let now: () -> Double
     private let log: (String) -> Void
 
     /// Whether a turn runs, and whether one was asked for while it ran.
@@ -46,15 +44,11 @@
         core: CoreLink,
         intake: PatchIntake,
         tree: MountedTree,
-        displayCycle: DisplayCycle,
-        now: @escaping () -> Double,
         log: @escaping (String) -> Void
     ) {
         self.core = core
         self.intake = intake
         self.tree = tree
-        self.displayCycle = displayCycle
-        self.now = now
         self.log = log
         handlers = HandlerDispatch(core: core, intake: intake)
     }
@@ -98,10 +92,6 @@
     private func step() {
         _ = core.runJobs()
 
-        if tree.root != nil, core.cyclesPending {
-            displayCycle.drain(now: now())
-        }
-
         if tree.root == nil || core.needsRender {
             render()
 
@@ -140,7 +130,6 @@
             }
         }
 
-        displayCycle.presentStateChannels()
         presenter?.presentRendered()
     }
 }

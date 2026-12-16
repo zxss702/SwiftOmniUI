@@ -91,6 +91,8 @@ final class WinUIScrollView: WinUILayoutView {
     /// arithmetic values; native margin writes are committed after layout.
     private var writtenPadding = EdgeInsets(0)
     private var barsInsets = EdgeInsets(0)
+    /// The safe-area insets applied to this ScrollView's viewport (top toolbar / bottom bars).
+    var safeViewportInsets: EdgeInsets { barsInsets }
     private var pendingInsets: EdgeInsets?
     private var commitPending = false
     private var detached = false

@@ -13,7 +13,6 @@ final class AndroidMotionTests: XCTestCase {
             ("testAPropertyTransitionBeginsWhereItStandsAndLandsExactly", testAPropertyTransitionBeginsWhereItStandsAndLandsExactly),
             ("testTheViewIsMovedTurnedAndScaledWhereItsLayoutPutIt", testTheViewIsMovedTurnedAndScaledWhereItsLayoutPutIt),
             ("testPositiveTurnsSendTheTopAndTheRightEdgeAway", testPositiveTurnsSendTheTopAndTheRightEdgeAway),
-            ("testAMoveCarriedByAJourneyTravelsOnTheDisplaysFrames", testAMoveCarriedByAJourneyTravelsOnTheDisplaysFrames),
         ]
     }
 
@@ -85,31 +84,6 @@ final class AndroidMotionTests: XCTestCase {
             XCTAssertGreaterThan(tipped[0].0, tipped[1].0, "the top edge is the shorter one")
             let turned = labels[1].drawn([(0, 0), (200, 0)])
             XCTAssertGreaterThan(turned[1].1, turned[0].1, "the right edge is the shorter one")
-        }
-    }
-
-    func testAMoveCarriedByAJourneyTravelsOnTheDisplaysFrames() throws {
-        try onMainActor {
-            let clock = TestClock()
-            let offset = State(wrappedValue: 0.0)
-            let host = AndroidRenderer.running(clock: clock) {
-                VStack {
-                    Text("moving").offset(x: offset.projectedValue)
-                    Button("Go").onClicked {
-                        try await offset.projectedValue.journey.move(to: 100, .eased(200, .linear))
-                    }
-                }
-            }
-            let label = try XCTUnwrap(host.views(AndroidLabelView.self).first)
-
-            try XCTUnwrap(host.views(AndroidButtonView.self).first).click()
-            clock.now = 100
-            host.frame()
-            XCTAssertEqual(Java.callFloat(label.reference, TestJava.getTranslationX), 100, accuracy: 0.01)
-
-            clock.now = 200
-            host.frame()
-            XCTAssertEqual(Java.callFloat(label.reference, TestJava.getTranslationX), 200, accuracy: 0.01)
         }
     }
 }

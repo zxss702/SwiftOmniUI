@@ -16,14 +16,14 @@ final class TransitionSurfaceTests: XCTestCase {
         }
         XCTAssertTrue(TransitionSurface.presents(.opacity, on: .text))
         XCTAssertTrue(TransitionSurface.presents(.contentPadding, on: .page))
-        XCTAssertTrue(TransitionSurface.presents(.renderTransform, on: .line))
+        XCTAssertTrue(TransitionSurface.presents(.renderTransform, on: .path))
         XCTAssertTrue(TransitionSurface.presents(.x, on: .windowScene))
         XCTAssertTrue(TransitionSurface.presents(.background, on: .titleBar))
         XCTAssertTrue(TransitionSurface.presents(.barForegroundColor, on: .titleBar))
 
         XCTAssertFalse(TransitionSurface.presents(.rotationX, on: .text))
         XCTAssertFalse(TransitionSurface.presents(.value, on: .stepper))
-        XCTAssertFalse(TransitionSurface.presents(.opacity, on: .positionIndicator))
+        XCTAssertFalse(TransitionSurface.presents(.opacity, on: .menu))
         XCTAssertFalse(TransitionSurface.presents(Prop("custom"), on: .text))
     }
 

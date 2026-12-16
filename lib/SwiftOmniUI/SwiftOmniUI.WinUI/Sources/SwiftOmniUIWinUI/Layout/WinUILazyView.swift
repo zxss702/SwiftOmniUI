@@ -322,6 +322,7 @@ class WinUILazyView: WinUITravellingLayout {
     /// WinUI's effective viewport is the compositor's window in this panel's coordinates.
     private var effectiveViewport: Rect?
     private var lastTargetViewport: Rect?
+    private var lastReportedVisibleSpan: Range<Double>?
     private var previousPreparationDuration = 0.0
     private var latestPreparationDuration = 0.0
     private var preparedRowCosts = WinUILazyCrossExtents()
@@ -861,6 +862,7 @@ class WinUILazyView: WinUITravellingLayout {
         // Anchor geometry follows the actual native window. Only an explicit
         // program jump selects a different window before that position changes.
         var incoming = windowSpan(in: target, extent: initial.extent)
+        var visibleReportSpan = safeVisibleSpan(in: target, extent: initial.extent) ?? incoming
         // A finite zero-area panel has not yet received a native allocation.
         // Preserve the previous window until the scroller can name real room.
         guard cells.orderedIdentities.isEmpty || allocatedExtent > 0 else { return }
@@ -891,7 +893,8 @@ class WinUILazyView: WinUITravellingLayout {
                 return
             }
         }
-        guard lastTargetViewport != target || cells.window?.span != (span ?? 0..<0)
+        guard lastTargetViewport != target || lastReportedVisibleSpan != visibleReportSpan
+            || cells.window?.span != (span ?? 0..<0)
             || cells.window?.realize != (realize ?? 0..<0)
             || cells.window?.revision != revision || cells.needsWindowUpdate
             || measuredRevision != measurementRevision || needsRowMeasurements || geometryChanged
@@ -906,6 +909,7 @@ class WinUILazyView: WinUITravellingLayout {
         preparedViewport = nil
         let previous = lastTargetViewport
         lastTargetViewport = target
+        lastReportedVisibleSpan = visibleReportSpan
         if neighbours, cells.windowIncludesNeighbours,
            !cells.needsMeasurement, !needsRowMeasurements, !geometryChanged, !cells.animatesChanges,
            measuredRevision == measurementRevision, cells.window?.revision == revision,
@@ -920,7 +924,7 @@ class WinUILazyView: WinUITravellingLayout {
             let requested = grid ? cells.runs.items(in: neighbours, count: count) : neighbours.clamped(to: 0..<count)
             if !wanted.isEmpty, requested == cells.built {
                 cells.show(span, perRun: perRun, grid: grid, realize: realize, keeping: keeping,
-                           prefetch: true, demand: demand)
+                           prefetch: true, demand: demand, visibleSpan: visibleReportSpan)
                 return
             }
         }
@@ -994,7 +998,8 @@ class WinUILazyView: WinUITravellingLayout {
             }
             let requestStarted = WinUIElement.workObserver == nil ? 0 : WinUIFrameClock.monotonic()
             tellWindow(span ?? 0..<0, realize: realize ?? 0..<0, demand: demand,
-                       includesNeighbours: neighbours, measureFromEnd: fromEnd)
+                       includesNeighbours: neighbours, measureFromEnd: fromEnd,
+                       visibleSpan: visibleReportSpan)
             if let observe = WinUIElement.workObserver, let sourceElement {
                 observe("window-request", sourceElement.type, WinUIFrameClock.monotonic() - requestStarted)
             }
@@ -1027,6 +1032,7 @@ class WinUILazyView: WinUITravellingLayout {
                 let next = initialWindow()
                 lastTargetViewport = next.rect
                 incoming = windowSpan(in: next.rect, extent: next.extent)
+                visibleReportSpan = safeVisibleSpan(in: next.rect, extent: next.extent) ?? incoming
                 span = edge != nil ? incoming : self.span ?? incoming
                 realize = neighbours ? realizationSpan(in: next.rect) : incoming
                 demand = incoming
@@ -1041,7 +1047,8 @@ class WinUILazyView: WinUITravellingLayout {
                 // waiting for another Arrange lets a fling outrun every batch.
                 if cells.window?.realize != (realize ?? 0..<0), hasMountedWindow(in: incoming ?? 0..<0) {
                     tellWindow(span ?? 0..<0, realize: realize ?? 0..<0, demand: incoming,
-                               includesNeighbours: neighbours, measureFromEnd: fromEnd)
+                               includesNeighbours: neighbours, measureFromEnd: fromEnd,
+                               visibleSpan: visibleReportSpan)
                 }
                 return
             }
@@ -1061,6 +1068,24 @@ class WinUILazyView: WinUITravellingLayout {
     private var allocatedExtent: Double {
         axis == .vertical
             ? (placed?.height ?? laidOutFrame.height) : (placed?.width ?? laidOutFrame.width)
+    }
+
+    /// The safe visible portion of `rect` inside the scroller (excluding top toolbar
+    /// and bottom safe-area bars), clipped to this run's document extent.
+    private func safeVisibleSpan(in rect: Rect, extent: Double? = nil) -> Range<Double>? {
+        let insets = watching?.safeViewportInsets ?? EdgeInsets(0)
+        guard insets != EdgeInsets(0) else { return windowSpan(in: rect, extent: extent) }
+        let safeRect: Rect
+        if axis == .vertical {
+            let h = rect.height - insets.top - insets.bottom
+            guard h > 0 else { return windowSpan(in: rect, extent: extent) }
+            safeRect = Rect(rect.x, rect.y + insets.top, rect.width, h)
+        } else {
+            let w = rect.width - insets.left - insets.right
+            guard w > 0 else { return windowSpan(in: rect, extent: extent) }
+            safeRect = Rect(rect.x + insets.left, rect.y, w, rect.height)
+        }
+        return windowSpan(in: safeRect, extent: extent)
     }
 
     /// The window `rect` shows of the run, clipped to its document extent.
@@ -1498,7 +1523,8 @@ class WinUILazyView: WinUITravellingLayout {
     /// The places standing in `span`, as the kind's runs count them; `realize`
     /// is the window a moving scroller can show before the next notice.
     func tellWindow(_ span: Range<Double>, realize: Range<Double>, demand: Range<Double>?,
-                    includesNeighbours: Bool = true, measureFromEnd: Bool = false) {}
+                    includesNeighbours: Bool = true, measureFromEnd: Bool = false,
+                    visibleSpan: Range<Double>? = nil) {}
 
     /// Update anchor bookkeeping; only native viewport reports establish the visible coordinates.
     /// Native scroll anchoring adjusts the offset after layout commits the new extent.
@@ -2281,13 +2307,14 @@ final class WinUILazyStackView: WinUILazyView {
     }
 
     override func tellWindow(_ span: Range<Double>, realize: Range<Double>, demand: Range<Double>?,
-                             includesNeighbours: Bool, measureFromEnd: Bool) {
+                             includesNeighbours: Bool, measureFromEnd: Bool,
+                             visibleSpan: Range<Double>? = nil) {
         let targetCheck = demand ?? span
         let prefetch = includesNeighbours && hasBuiltVisibleWindow(in: targetCheck) && hasMountedWindow(in: span)
         cells.show(span, realize: prefetch ? realize : targetCheck, measureBeforeExpanding: !prefetch,
                    keeping: travellingIdentities, prefetch: prefetch, demand: demand, unknownRuns: expansionRuns,
                    retaining: includesNeighbours ? realize : nil, includesNeighbours: includesNeighbours,
-                   measureFromEnd: measureFromEnd)
+                   measureFromEnd: measureFromEnd, visibleSpan: visibleSpan)
     }
 }
 
@@ -2525,12 +2552,14 @@ final class WinUILazyGridView: WinUILazyView {
     }
 
     override func tellWindow(_ span: Range<Double>, realize: Range<Double>, demand: Range<Double>?,
-                             includesNeighbours: Bool, measureFromEnd: Bool) {
+                             includesNeighbours: Bool, measureFromEnd: Bool,
+                             visibleSpan: Range<Double>? = nil) {
         let targetCheck = demand ?? span
         let prefetch = hasBuiltVisibleWindow(in: targetCheck) && hasMountedWindow(in: span)
         cells.show(span, perRun: perRun, grid: true, realize: prefetch ? realize : targetCheck,
                    measureBeforeExpanding: !prefetch, keeping: travellingIdentities,
-                   prefetch: prefetch, demand: demand, unknownRuns: expansionRuns, retaining: realize)
+                   prefetch: prefetch, demand: demand, unknownRuns: expansionRuns, retaining: realize,
+                   visibleSpan: visibleSpan)
     }
 }
 

@@ -304,8 +304,8 @@ extension WinUIRenderer: FramePresenter {
         WinUIDoorbell.commitPending()
     }
 
-    func present(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>]) {
-        let impact = runtime.tree.present(states: states, properties: properties)
+    func present(properties: [UInt64: Set<Prop>]) {
+        let impact = runtime.tree.present(properties: properties)
         if impact.windowChrome {
             showWindows(keepingSizing: true, updatingChrome: true)
         }

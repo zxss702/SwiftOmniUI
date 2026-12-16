@@ -17,10 +17,10 @@ private struct PressPage: View {
         VStack {
             Text(said)
             if shown {
-                Canvas {
-                    Draw.fillColor(Color("#FF0000"))
-                    Draw.fillRectangle(x: 0, y: 0, width: 300, height: 20)
-                }
+                Canvas(commands: [
+                    Draw.fillColor(Color("#FF0000")),
+                    Draw.fillRectangle(x: 0, y: 0, width: 300, height: 20),
+                ])
                 .frame(width: wide ? 200 : 100)
                 .frame(height: 20)
                 .horizontalAlignment(.start)
@@ -44,10 +44,10 @@ private struct ShowingPage: View {
     var body: some View {
         VStack {
             if shown {
-                Canvas {
-                    Draw.fillColor(Color("#FF0000"))
-                    Draw.fillRectangle(x: 0, y: 0, width: 300, height: 20)
-                }
+                Canvas(commands: [
+                    Draw.fillColor(Color("#FF0000")),
+                    Draw.fillRectangle(x: 0, y: 0, width: 300, height: 20),
+                ])
                 .frame(width: 100)
                 .frame(height: 20)
             }
@@ -66,17 +66,17 @@ private struct ResourcePage: View {
 
     var body: some View {
         VStack {
-            Canvas {
-                Draw.fillColor(Color("#FF0000"))
+            Canvas(commands: [
+                Draw.fillColor(Color("#FF0000")),
                 Draw.fillPath(changed
                     ? "M 30 0 L 50 0 L 50 20 L 30 20 Z"
-                    : "M 0 0 L 20 0 L 20 20 L 0 20 Z")
-                Draw.fillPath("M 70 0 L 90 0 L 90 20 L 70 20 Z")
-                Draw.fillPath("M 110 0 L 130 0 L 130 20 L 110 20 Z")
-                Draw.foregroundStyle(Color("#0000FF"))
-                Draw.fontSize(18)
-                Draw.drawText("MMMM", x: changed ? 55 : 0, y: 28, width: 45, height: 25)
-            }
+                    : "M 0 0 L 20 0 L 20 20 L 0 20 Z"),
+                Draw.fillPath("M 70 0 L 90 0 L 90 20 L 70 20 Z"),
+                Draw.fillPath("M 110 0 L 130 0 L 130 20 L 110 20 Z"),
+                Draw.foregroundStyle(Color("#0000FF")),
+                Draw.fontSize(18),
+                Draw.drawText("MMMM", x: changed ? 55 : 0, y: 28, width: 45, height: 25),
+            ])
             .frame(width: wide ? 140 : 100)
             .frame(height: 55)
             .horizontalAlignment(.start)
@@ -117,9 +117,9 @@ final class WinUICanvasViewTests: XCTestCase {
             let host = WinUIRenderer.running(reducesMotion: true) {
                 VStack {
                     ZStack {
-                        Canvas { Draw.fillColor(.blue); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
+                        Canvas(commands: [Draw.fillColor(.blue), Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40)])
                             .frame(width: 100, height: 40)
-                        Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
+                        Canvas(commands: [Draw.fillColor(.red), Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40)])
                             .onEvent(CanvasContract.pressed) { frontLog.phases.append("press \($0.x),\($0.y)") }
                             .onEvent(CanvasContract.dragged) { frontLog.phases.append("drag \($0.x),\($0.y)") }
                             .onEvent(CanvasContract.released) { frontLog.phases.append("release \($0.x),\($0.y)") }
@@ -129,7 +129,7 @@ final class WinUICanvasViewTests: XCTestCase {
                             .frame(width: 100, height: 40)
                     }
                     VStack {
-                        Canvas { Draw.fillColor(.red); Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40) }
+                        Canvas(commands: [Draw.fillColor(.red), Draw.fillRectangle(x: 0, y: 0, width: 100, height: 40)])
                             .onEvent(CanvasContract.pressed) { _ in inheritedLog.phases.append("press") }
                             .disabled(false)
                             .frame(width: 100, height: 40)
@@ -245,10 +245,10 @@ final class WinUICanvasViewTests: XCTestCase {
         try onUIThread {
             let version = State(wrappedValue: 0)
             let host = WinUIRenderer.running {
-                Canvas {
-                    Draw.fillColor(Color(version.wrappedValue == 2 ? "#0000FF" : "#FF0000"))
-                    Draw.fillRectangle(x: 0, y: 0, width: 200, height: 40)
-                }
+                Canvas(commands: [
+                    Draw.fillColor(Color(version.wrappedValue == 2 ? "#0000FF" : "#FF0000")),
+                    Draw.fillRectangle(x: 0, y: 0, width: 200, height: 40),
+                ])
                 .frame(width: 100 + Double(version.wrappedValue) * 20, height: 40)
             }
             let canvas = try XCTUnwrap(host.views(WinUICanvasView.self).first)
@@ -270,88 +270,88 @@ final class WinUICanvasViewTests: XCTestCase {
 
     /// The instructions run in order: a colour holds until the next, and a later shape paints over an earlier one.
     func testInstructionsRunInOrder() throws {
-        let colours = try drawn(width: 100, height: 40, at: [(10, 20), (60, 20), (95, 20)]) {
-            Draw.fillColor(Color("#FF0000"))
-            Draw.fillRectangle(x: 0, y: 0, width: 80, height: 40)
-            Draw.fillColor(Color("#0000FF"))
-            Draw.fillRectangle(x: 50, y: 0, width: 20, height: 40)
-        }
+        let colours = try drawn(width: 100, height: 40, at: [(10, 20), (60, 20), (95, 20)]) {[
+            Draw.fillColor(Color("#FF0000")),
+            Draw.fillRectangle(x: 0, y: 0, width: 80, height: 40),
+            Draw.fillColor(Color("#0000FF")),
+            Draw.fillRectangle(x: 50, y: 0, width: 20, height: 40),
+        ]}
         XCTAssertEqual(colours, [Self.red, Self.blue, 0])
     }
 
     /// A transform moves what is drawn after it, and restoreState puts back what saveState kept: the colour and
     /// the transform alike.
     func testRestoreStatePutsBackTheColourAndTheTransform() throws {
-        let colours = try drawn(width: 100, height: 20, at: [(5, 10), (45, 10), (85, 10), (25, 10)]) {
-            Draw.fillColor(Color("#FF0000"))
-            Draw.saveState()
-            Draw.translate(dx: 40, dy: 0)
-            Draw.fillColor(Color("#0000FF"))
-            Draw.fillRectangle(x: 0, y: 0, width: 10, height: 20)
-            Draw.restoreState()
-            Draw.fillRectangle(x: 0, y: 0, width: 10, height: 20)
-            Draw.fillRectangle(x: 80, y: 0, width: 10, height: 20)
-        }
+        let colours = try drawn(width: 100, height: 20, at: [(5, 10), (45, 10), (85, 10), (25, 10)]) {[
+            Draw.fillColor(Color("#FF0000")),
+            Draw.saveState(),
+            Draw.translate(dx: 40, dy: 0),
+            Draw.fillColor(Color("#0000FF")),
+            Draw.fillRectangle(x: 0, y: 0, width: 10, height: 20),
+            Draw.restoreState(),
+            Draw.fillRectangle(x: 0, y: 0, width: 10, height: 20),
+            Draw.fillRectangle(x: 80, y: 0, width: 10, height: 20),
+        ]}
         XCTAssertEqual(colours, [Self.red, Self.blue, Self.red, 0])
     }
 
     /// A drawing reaching past the canvas is cut at its edge: nothing beside the canvas is painted.
     func testADrawingIsCutAtTheCanvasEdge() throws {
-        let colours = try drawn(width: 40, height: 40, at: [(20, 20), (60, 20), (20, 60)]) {
-            Draw.fillColor(Color("#FF0000"))
-            Draw.fillRectangle(x: -50, y: -50, width: 200, height: 200)
-        }
+        let colours = try drawn(width: 40, height: 40, at: [(20, 20), (60, 20), (20, 60)]) {[
+            Draw.fillColor(Color("#FF0000")),
+            Draw.fillRectangle(x: -50, y: -50, width: 200, height: 200),
+        ]}
         XCTAssertEqual(colours, [Self.red, 0, 0])
     }
 
     /// A wedge is filled from the middle of its oval, from its start round to its end the way it turns.
     func testAWedgeTurnsTheWayItIsTold() throws {
-        let clockwise = try drawn(width: 100, height: 100, at: [(75, 75), (25, 25), (75, 25), (25, 75)]) {
-            Draw.fillColor(Color("#FF0000"))
-            Draw.fillArc(x: 0, y: 0, width: 100, height: 100, startAngle: 0, endAngle: 90, clockwise: true)
-        }
+        let clockwise = try drawn(width: 100, height: 100, at: [(75, 75), (25, 25), (75, 25), (25, 75)]) {[
+            Draw.fillColor(Color("#FF0000")),
+            Draw.fillArc(x: 0, y: 0, width: 100, height: 100, startAngle: 0, endAngle: 90, clockwise: true),
+        ]}
         XCTAssertEqual(clockwise, [Self.red, 0, 0, 0], "a quarter, down from the right")
 
-        let counter = try drawn(width: 100, height: 100, at: [(25, 25), (75, 75), (75, 25), (25, 75)]) {
-            Draw.fillColor(Color("#FF0000"))
-            Draw.fillArc(x: 0, y: 0, width: 100, height: 100, startAngle: 0, endAngle: 90, clockwise: false)
-        }
+        let counter = try drawn(width: 100, height: 100, at: [(25, 25), (75, 75), (75, 25), (25, 75)]) {[
+            Draw.fillColor(Color("#FF0000")),
+            Draw.fillArc(x: 0, y: 0, width: 100, height: 100, startAngle: 0, endAngle: 90, clockwise: false),
+        ]}
         XCTAssertEqual(counter, [Self.red, 0, Self.red, Self.red], "the three quarters up from the right")
     }
 
     /// A path is drawn from its own numbers, and an outline follows its edge without filling it.
     func testAPathIsFilledAndAnEllipseOutlined() throws {
-        let path = try drawn(width: 40, height: 40, at: [(5, 5), (35, 35)]) {
-            Draw.fillColor(Color("#FF0000"))
-            Draw.fillPath("M 0 0 L 40 0 L 0 40 Z")
-        }
+        let path = try drawn(width: 40, height: 40, at: [(5, 5), (35, 35)]) {[
+            Draw.fillColor(Color("#FF0000")),
+            Draw.fillPath("M 0 0 L 40 0 L 0 40 Z"),
+        ]}
         XCTAssertEqual(path, [Self.red, 0])
 
-        let outline = try drawn(width: 40, height: 40, at: [(20, 1), (20, 20)]) {
-            Draw.strokeColor(Color("#0000FF"))
-            Draw.strokeWidth(4)
-            Draw.drawEllipse(x: 0, y: 0, width: 40, height: 40)
-        }
+        let outline = try drawn(width: 40, height: 40, at: [(20, 1), (20, 20)]) {[
+            Draw.strokeColor(Color("#0000FF")),
+            Draw.strokeWidth(4),
+            Draw.drawEllipse(x: 0, y: 0, width: 40, height: 40),
+        ]}
         XCTAssertEqual(outline, [Self.blue, 0])
     }
 
     /// Text is written inside its box, set to its end; what wraps past the box is cut.
     func testTextIsWrittenInItsBox() throws {
         let row = (0..<100).map { (Double($0), 10.0) }
-        let set = try drawn(width: 100, height: 20, at: row) {
-            Draw.foregroundStyle(Color("#000000"))
-            Draw.fontSize(16)
-            Draw.drawText("WW", x: 0, y: 0, width: 100, height: 20, horizontalAlignment: .end)
-        }
+        let set = try drawn(width: 100, height: 20, at: row) {[
+            Draw.foregroundStyle(Color("#000000")),
+            Draw.fontSize(16),
+            Draw.drawText("WW", x: 0, y: 0, width: 100, height: 20, horizontalAlignment: .end),
+        ]}
         XCTAssertTrue(set[0..<50].allSatisfy { $0 == 0 }, "set to its end, the text leaves the start empty")
         XCTAssertTrue(set[50..<100].contains { $0 != 0 }, "and is written at the end")
 
         let lines = [10.0, 30.0].flatMap { y in (0..<40).map { (Double($0), y) } }
-        let wrapped = try drawn(width: 40, height: 40, at: lines) {
-            Draw.foregroundStyle(Color("#000000"))
-            Draw.fontSize(16)
-            Draw.drawText("WWW WWW WWW", x: 0, y: 0, width: 40, height: 20)
-        }
+        let wrapped = try drawn(width: 40, height: 40, at: lines) {[
+            Draw.foregroundStyle(Color("#000000")),
+            Draw.fontSize(16),
+            Draw.drawText("WWW WWW WWW", x: 0, y: 0, width: 40, height: 20),
+        ]}
         XCTAssertTrue(wrapped[0..<40].contains { $0 != 0 }, "the first line is written in its box")
         XCTAssertTrue(wrapped[40..<80].allSatisfy { $0 == 0 }, "the lines wrapped past the box are cut")
     }
@@ -431,12 +431,12 @@ final class WinUICanvasViewTests: XCTestCase {
     /// stack larger than it, once the drawing paints one of them.
     private func drawn(
         width: Double, height: Double, at points: [(Double, Double)],
-        @DrawingBuilder _ drawing: @escaping @Sendable () -> [DrawCommand]
+        _ drawing: @escaping @Sendable () -> [DrawCommand]
     ) throws -> [UInt32] {
         try onUIThread {
             let host = WinUIRenderer.running {
                 VStack {
-                    Canvas(drawing)
+                    Canvas(commands: drawing())
                         .frame(width: width)
                         .frame(height: height)
                         .horizontalAlignment(.start)

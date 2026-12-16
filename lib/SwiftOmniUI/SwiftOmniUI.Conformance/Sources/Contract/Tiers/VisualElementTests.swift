@@ -16,7 +16,7 @@
         Specimens.wearing(VisualElementContract.self).flatMap { element in
             [
                 shown(element), opacity(element), enabled(element), sized(element), bounded(element),
-                reachable(element), framed(element), focused(element), styled(element),
+                reachable(element), framed(element), focused(element),
                 Aspects.holds(VisualElementContract.accessibilityLabel, on: element, "Confirm", then: "Save"),
                 Aspects.holds(VisualElementContract.accessibilityHint, on: element, "Saves the form", then: "Saves it all"),
                 Aspects.holds(VisualElementContract.accessibilityHeadingLevel, on: element, .level2, then: .level3),
@@ -285,21 +285,6 @@
             s.settle { heard.values == [true, false] }
             s.expect(heard.values, [true, false], "and its going")
             s.expect(try s.focused(view), false)
-        }
-    }
-
-    /// A view naming a style takes the values the style gives it.
-    static func styled(_ element: String) -> ConformanceCase {
-        ConformanceCase("\(element).takesTheValuesOfTheStyleItNames", proves: [
-            Covered(VisualElementContract.style, on: element),
-        ]) { s in
-            s.start {
-                StyledPage(inner: Specimens.view(element, [Write(VisualElementContract.style, Name(Styled.key(element)))]))
-            }
-            let view = try s.element("specimen")
-
-            try s.settle { abs((try s.held(VisualElementContract.opacity, on: view) ?? 1) - 0.5) < 0.01 }
-            s.expect(try s.held(VisualElementContract.opacity, on: view), 0.5, within: 0.01, "the style's opacity")
         }
     }
 }

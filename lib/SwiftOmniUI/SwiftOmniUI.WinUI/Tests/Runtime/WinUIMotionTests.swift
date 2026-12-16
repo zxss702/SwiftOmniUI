@@ -311,69 +311,6 @@ final class WinUIMotionTests: XCTestCase {
         }
     }
 
-    /// A still page holds no frames: WinUI's frames are subscribed to only while something moves, and let go once it
-    /// stands again.
-    func testAStillPageHoldsNoFramesTillSomethingMoves() throws {
-        try onUIThread {
-            let level = State(wrappedValue: 0.0)
-            let arrived = State(wrappedValue: false)
-            let host = WinUIRenderer.running {
-                VStack {
-                    Slider(level.projectedValue)
-                    Button("Go").onClicked {
-                        try await level.projectedValue.journey.move(to: 1, .eased(100, .linear))
-                        arrived.wrappedValue = true
-                    }
-                }
-            }
-            for _ in 0..<10 { host.step() }
-            XCTAssertFalse(host.frameClock.held, "a still page")
-            XCTAssertFalse(swiftomniui_winui_holds_frames(), "no frame of WinUI's heard")
-
-            try XCTUnwrap(host.views(WinUIButtonView.self).first).invoke()
-            host.step()
-            XCTAssertTrue(swiftomniui_winui_holds_frames(), "frames while it moves")
-            host.settle(until: { arrived.wrappedValue })
-            for _ in 0..<10 { host.step() }
-            XCTAssertFalse(host.frameClock.held)
-            XCTAssertFalse(swiftomniui_winui_holds_frames(), "and none once it stands again")
-        }
-    }
-
-    /// One state, one channel: both sliders stand at the same value on every frame, and the waiter hears the arrival.
-    func testAJourneyMovesEveryBoundControlOnTheSameFrames() throws {
-        try onUIThread {
-            let clock = TestClock()
-            let level = State(wrappedValue: 0.0)
-            let arrived = State(wrappedValue: false)
-            let host = WinUIRenderer.running(clock: clock) {
-                VStack {
-                    Text(arrived.wrappedValue ? "arrived" : "away")
-                    Slider(level.projectedValue)
-                    Slider(level.projectedValue)
-                    Button("Go").onClicked {
-                        try await level.projectedValue.journey.move(to: 1, .eased(200, .linear))
-                        arrived.wrappedValue = true
-                    }
-                }
-            }
-            let sliders = host.views(WinUISliderView.self)
-            XCTAssertEqual(sliders.count, 2)
-
-            try XCTUnwrap(host.views(WinUIButtonView.self).first).invoke()
-            clock.now = 100
-            host.frame()
-            XCTAssertEqual(sliders.map(\.value), [0.5, 0.5])
-
-            clock.now = 200
-            host.frame()
-            XCTAssertEqual(sliders.map(\.value), [1, 1])
-
-            host.settle { arrived.wrappedValue }
-            XCTAssertEqual(host.views(WinUILabelView.self).map(\.text), ["arrived"])
-        }
-    }
-
     /// The transform stands on the element where its layout put it, turning and scaling about its pivot.
     func testTheViewIsMovedTurnedAndScaledWhereItsLayoutPutIt() throws {
         try onUIThread {
@@ -400,31 +337,6 @@ final class WinUIMotionTests: XCTestCase {
             XCTAssertEqual(drawn.centerX, 0, "the pivot's left edge")
             XCTAssertEqual(drawn.centerY, 20, "halfway down the 40 DIPs it was placed at")
             XCTAssertEqual(drawn.translationY, 0, "rotation and scale do not add a vertical offset")
-        }
-    }
-
-    func testAMoveCarriedByAJourneyTravelsOnTheDisplaysFrames() throws {
-        try onUIThread {
-            let clock = TestClock()
-            let offset = State(wrappedValue: 0.0)
-            let host = WinUIRenderer.running(clock: clock) {
-                VStack {
-                    Text("moving").revised { $0.drive(VisualElementContract.translationX.token, on: offset.projectedValue, mode: .out, kind: .property) }
-                    Button("Go").onClicked {
-                        try await offset.projectedValue.journey.move(to: 100, .eased(200, .linear))
-                    }
-                }
-            }
-            let label = try XCTUnwrap(host.views(WinUILabelView.self).first)
-
-            try XCTUnwrap(host.views(WinUIButtonView.self).first).invoke()
-            clock.now = 100
-            host.frame()
-            XCTAssertEqual(label.drawnTransform.translationX, 50, accuracy: 0.01)
-
-            clock.now = 200
-            host.frame()
-            XCTAssertEqual(label.drawnTransform.translationX, 100, accuracy: 0.01)
         }
     }
 

@@ -99,19 +99,6 @@ final class WinUIPathViewTests: XCTestCase {
         XCTAssertEqual(stretched, [Self.red, Self.red, 0])
     }
 
-    /// A polygon is filled inside its points, and a line outlined from end to end, in the middle of its room.
-    func testAPolygonAndALineAreDrawnFromTheirPoints() throws {
-        let polygon = try drawn(width: 20, height: 20, at: [(10, 10)]) {
-            Polygon([Point(0, 0), Point(10, 0), Point(10, 10), Point(0, 10)]).fill(Color("#0000FF")).frame(width: 20).frame(height: 20)
-        }
-        XCTAssertEqual(polygon, [Self.blue])
-
-        let line = try drawn(width: 40, height: 10, at: [(20, 5), (20, 0.5)]) {
-            Line().x1(0).y1(0).x2(40).y2(0).stroke(Color("#FF0000")).setValue(ShapeContract.strokeWidth, 4).frame(width: 40).frame(height: 10)
-        }
-        XCTAssertEqual(line, [Self.red, 0])
-    }
-
     /// A figure its transform moves past its room is drawn whole: a lean reaches beyond the room's edge, and leaves
     /// the corner it moved from.
     func testAFigureMovedPastItsRoomIsDrawnWhole() throws {
@@ -264,13 +251,13 @@ final class WinUIPathViewTests: XCTestCase {
     /// Dashes and gaps are outline widths, and an offset of half the pattern puts dashes where the gaps were.
     func testDashesAreOutlineWidths() throws {
         let plain = try drawn(width: 200, height: 8, at: [(6, 4), (16, 4), (26, 4)]) {
-            Line().x1(0).y1(4).x2(200).y2(4).stroke(Color("#FF0000")).setValue(ShapeContract.strokeWidth, 4)
+            Path("M 0,4 L 200,4").stroke(Color("#FF0000")).setValue(ShapeContract.strokeWidth, 4)
                 .setValue(ShapeContract.strokeDashPattern, [3, 2]).frame(width: 200).frame(height: 8)
         }
         XCTAssertEqual(plain, [Self.red, 0, Self.red], "a dash of 12, a gap of 8")
 
         let shifted = try drawn(width: 200, height: 8, at: [(6, 4), (16, 4)]) {
-            Line().x1(0).y1(4).x2(200).y2(4).stroke(Color("#FF0000")).setValue(ShapeContract.strokeWidth, 4)
+            Path("M 0,4 L 200,4").stroke(Color("#FF0000")).setValue(ShapeContract.strokeWidth, 4)
                 .setValue(ShapeContract.strokeDashPattern, [3, 2]).setValue(ShapeContract.strokeDashOffset, 2.5).frame(width: 200).frame(height: 8)
         }
         XCTAssertEqual(shifted, [0, Self.red], "half a pattern on")

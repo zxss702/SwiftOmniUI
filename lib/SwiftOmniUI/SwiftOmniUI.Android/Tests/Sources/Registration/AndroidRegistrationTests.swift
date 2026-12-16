@@ -22,8 +22,8 @@ final class AndroidRegistrationTests: XCTestCase {
                 realization.elements,
                 [
                     "ActivityIndicator", "Button", "Canvas", "CheckBox", "ColorPicker", "DatePicker", "Ellipse", "Grid",
-                    "HStack", "Image", "List", "Text", "Line", "Path", "Polygon", "Polyline", "Rectangle",
-                    "Picker", "ProgressBar", "RadioButton", "ScrollView", "SearchField", "Slider", "Stepper",
+                    "HStack", "Image", "List", "Text", "Path", "Rectangle",
+                    "Picker", "ProgressBar", "ScrollView", "SearchField", "Slider", "Stepper",
                     "Switch", "TextEditor", "TextField", "TimePicker", "VStack", "WebView", "ZStack",
                 ])
             for member in [

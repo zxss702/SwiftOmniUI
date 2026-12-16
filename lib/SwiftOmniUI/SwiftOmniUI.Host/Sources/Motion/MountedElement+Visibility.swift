@@ -31,7 +31,7 @@ extension MountedElement {
     /// Whether the element fades in as it joins a standing layout: it was described
     /// with a transition, or its view `presentsOpacity` and no state owns it.
     public func fadesIn(presentsOpacity: Bool) -> Bool {
-        transition != nil || (presentsOpacity && driven[.opacity] == nil)
+        transition != nil || presentsOpacity
     }
 
     /// Fades the element in on `view` as it joins a layout already standing, under `animation`; an opacity already on its
@@ -158,10 +158,9 @@ extension MountedElement {
         return false
     }
 
-    /// Whether the element carries an authored or driven pivot/rotation that a transition pivot must interpolate against.
+    /// Whether the element carries an authored pivot/rotation that a transition pivot must interpolate against.
     private var hasExplicitPivotOrRotation: Bool {
         properties[.pivotX] != nil || properties[.pivotY] != nil || properties[.rotation] != nil
-            || driven[.pivotX] != nil || driven[.pivotY] != nil || driven[.rotation] != nil
     }
 
     /// Fades the element in as it joins a layout already standing - the
@@ -300,23 +299,23 @@ extension MountedElement {
             }
         }
 
-        if let opacity = phase.opacity, driven[.opacity] == nil {
+        if let opacity = phase.opacity {
             values.append((.opacity, .number(opacity)))
         }
         if phase.offset != nil || phase.move != nil {
-            if driven[.translationX] == nil { values.append((.translationX, .number(offset.x))) }
-            if driven[.translationY] == nil { values.append((.translationY, .number(offset.y))) }
+            values.append((.translationX, .number(offset.x)))
+            values.append((.translationY, .number(offset.y)))
         }
-        if let scaleX = phase.scaleX, driven[.scaleX] == nil { values.append((.scaleX, .number(scaleX))) }
-        if let scaleY = phase.scaleY, driven[.scaleY] == nil { values.append((.scaleY, .number(scaleY))) }
-        if let rotation = phase.rotation, driven[.rotation] == nil { values.append((.rotation, .number(rotation))) }
-        if let rotationX = phase.rotationX, driven[.rotationX] == nil { values.append((.rotationX, .number(rotationX))) }
-        if let rotationY = phase.rotationY, driven[.rotationY] == nil { values.append((.rotationY, .number(rotationY))) }
+        if let scaleX = phase.scaleX { values.append((.scaleX, .number(scaleX))) }
+        if let scaleY = phase.scaleY { values.append((.scaleY, .number(scaleY))) }
+        if let rotation = phase.rotation { values.append((.rotation, .number(rotation))) }
+        if let rotationX = phase.rotationX { values.append((.rotationX, .number(rotationX))) }
+        if let rotationY = phase.rotationY { values.append((.rotationY, .number(rotationY))) }
         if includePivot, let pivot = phase.pivot {
-            if driven[.pivotX] == nil { values.append((.pivotX, .number(pivot.x))) }
-            if driven[.pivotY] == nil { values.append((.pivotY, .number(pivot.y))) }
+            values.append((.pivotX, .number(pivot.x)))
+            values.append((.pivotY, .number(pivot.y)))
         }
-        if let blur = phase.blur, driven[.blur] == nil { values.append((.blur, .number(blur))) }
+        if let blur = phase.blur { values.append((.blur, .number(blur))) }
         // A transition only waits for components the native half presents.
         // Unsupported effects must not run an invisible animation or keep a
         // departed branch alive after its visible components finished.

@@ -26,15 +26,5 @@ extension GTKRegistrations {
             box.property(VisualElementContract.isEnabled) { view, enabled in view.setEnabled(enabled ?? true) }
             box.raises(CheckBoxContract.toggled)
         })
-        registry.add(RadioButtonContract.self, create: { reports in
-            let radio = GTKCheckView(radio: true)
-            radio.onToggled = { on in reports.report(RadioButtonContract.isOn, on, as: RadioButtonContract.toggled) }
-            return radio
-        }, members: { radio in
-            radio.applies(TextMembers.members) { view, values in applyText(view, values) }
-            radio.property(RadioButtonContract.isOn) { view, on in view.setOn(on ?? false) }
-            radio.property(VisualElementContract.isEnabled) { view, enabled in view.setEnabled(enabled ?? true) }
-            radio.raises(RadioButtonContract.toggled)
-        })
     }
 }

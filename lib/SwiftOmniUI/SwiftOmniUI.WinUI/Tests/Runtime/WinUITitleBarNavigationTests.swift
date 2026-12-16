@@ -35,7 +35,9 @@ final class WinUITitleBarNavigationTests: XCTestCase {
                             .buttonStyle(.plain)
                             .padding(.leading, 16)
                         }
-                        ToolbarItem(placement: .principal) { Text("Mode") }
+                        ToolbarItem(placement: .principal) {
+                            Text("Mode").id("mode-picker")
+                        }
                     }
                 }
             }
@@ -44,10 +46,13 @@ final class WinUITitleBarNavigationTests: XCTestCase {
                 day.wrappedValue = showsSidebar
                 host.settle {
                     bar.chrome.leadingActions.count == 1
+                        && bar.chrome.center != nil
                         && (host.view(id: .manual("calendar-sidebar")) != nil) == showsSidebar
                 }
                 host.layOut()
                 XCTAssertEqual(bar.chrome.leadingActions.count, 1)
+                XCTAssertTrue(bar.chrome.actions.isEmpty, ".principal must stand in chrome.center, not trailing actions")
+                XCTAssertNotNil(bar.chrome.center)
                 for id in ids {
                     let button = try XCTUnwrap(host.view(id: .manual(id)) as? WinUIButtonView)
                     var origin = [0.0, 0.0]
@@ -68,6 +73,50 @@ final class WinUITitleBarNavigationTests: XCTestCase {
             }
             host.settle { actions.values.count == ids.count * 2 }
             XCTAssertEqual(actions.values, ids + ids)
+        }
+    }
+
+    func testDaySidebarBackgroundAndDividerExtendUnderTitleBar() throws {
+        try onUIThread {
+            let day = State(wrappedValue: false)
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                NavigationStack {
+                    HStack(spacing: 0) {
+                        if day.wrappedValue {
+                            Text("Month")
+                                .frame(width: 320)
+                                .background(Color.gray)
+                                .id("calendar-sidebar")
+                            Divider()
+                                .ignoresSafeArea(.container, edges: .top)
+                                .id("calendar-divider")
+                        }
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .background(Color.white)
+                }
+            }
+            let bar = try XCTUnwrap(host.window?.titleBar)
+            day.wrappedValue = true
+            host.settle {
+                host.view(id: .manual("calendar-sidebar")) != nil
+                    && host.view(id: .manual("calendar-divider")) != nil
+            }
+            host.layOut()
+            host.settle {
+                (host.view(id: .manual("calendar-sidebar")) as? WinUILayoutView)?.boxView != nil
+            }
+            host.layOut()
+
+            let sidebar = try XCTUnwrap(host.view(id: .manual("calendar-sidebar")) as? WinUILayoutView)
+            let sidebarBox = try XCTUnwrap(sidebar.boxView)
+            XCTAssertLessThanOrEqual(sidebarBox.placedFrame.y, -bar.layoutHeight + 1,
+                                     "sidebar background must bleed under the top titlebar")
+
+            let divider = try XCTUnwrap(host.view(id: .manual("calendar-divider")) as? WinUILayoutView)
+            let dividerChild = try XCTUnwrap(divider.items.first?.view)
+            XCTAssertLessThanOrEqual(dividerChild.placedFrame.y, -bar.layoutHeight + 1,
+                                     "Divider().ignoresSafeArea(.container, edges: .top) must extend under the titlebar")
         }
     }
 }

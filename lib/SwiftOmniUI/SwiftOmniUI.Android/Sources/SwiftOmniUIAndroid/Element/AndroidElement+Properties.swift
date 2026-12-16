@@ -65,8 +65,7 @@ extension AndroidElement {
         ProgramWrite.perform {
             let taken = AndroidRegistrations.registry.apply(
                 changed, to: view, of: type,
-                reading: { [element] in element.value($0) },
-                carriedIn: { [element] in element.driven[$0]?.mode == .in })
+                reading: { [element] in element.value($0) })
 
             let own = changed.subtracting(taken)
             for property in own {
@@ -81,10 +80,9 @@ extension AndroidElement {
             }
             if !own.isDisjoint(with: MountedElement.transformProperties) { view.setTransform(element.drawingTransform) }
             if !own.isDisjoint(with: MountedElement.accessibilityProperties) { view.setAccessibility(element.accessibilityWords) }
-            if let layers = view as? AndroidZStackView { layers.placement = element.placement }
         }
 
-        if !changed.subtracting(element.ownPlacementRun).isSubset(of: MountedElement.unmeasuredProperties) {
+        if !changed.isSubset(of: MountedElement.unmeasuredProperties) {
             invalidateMeasurements()
         }
     }

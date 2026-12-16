@@ -128,9 +128,6 @@
     /// The intake whose messages the tree applies; it hears of a drift.
     public let intake: PatchIntake
 
-    /// The channels of the bound states the elements wear.
-    public let stateChannels: StateChannels
-
     /// The animations the patches describe.
     public let describedMotion: DescribedMotion
 
@@ -160,7 +157,6 @@
         weak var element: MountedElement?
     }
     private var mounted: [UInt64: MountedReference] = [:]
-    private var stateMounts: [Int32: Set<UInt64>] = [:]
 
     /// Whether a render since the windows last composed their chrome touched anything outside lazy runs' rows: a
     /// window composes its chrome again only then. The host clears it once its windows have.
@@ -173,7 +169,6 @@
     public init(
         core: CoreLink,
         intake: PatchIntake,
-        stateChannels: StateChannels,
         describedMotion: DescribedMotion,
         layoutMotion: LayoutMotion,
         now: @escaping () -> Double,
@@ -182,7 +177,6 @@
     ) {
         self.core = core
         self.intake = intake
-        self.stateChannels = stateChannels
         self.describedMotion = describedMotion
         self.layoutMotion = layoutMotion
         self.now = now
@@ -234,8 +228,8 @@
     /// Presents one frame's affected branches, every write in it the program's.
     /// Design: docs/design/host/patches.md#program-write
     @discardableResult
-    public func present(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>]) -> FrameImpact {
-        let impact = ProgramWrite.perform { root?.applyFrame(states: states, properties: properties) ?? .none }
+    public func present(properties: [UInt64: Set<Prop>]) -> FrameImpact {
+        let impact = ProgramWrite.perform { root?.applyFrame(properties: properties) ?? .none }
         guard arrangementChanged else { return impact }
         arrangementChanged = false
         return impact.union(FrameImpact(arrangement: true, windowChrome: true))
@@ -286,10 +280,6 @@
 
     func hasPropertyMotions(on mount: UInt64) -> Bool { describedMotion.hasProperties(on: mount) }
 
-    func presentedValue(for binding: HostStateBinding, from carried: HostStateValue) -> HostStateValue {
-        stateChannels.presentedValue(for: binding, from: carried, now: now(), reducesMotion: reducesMotion())
-    }
-
     func allocateMount() -> UInt64 {
         precondition(nextMount < .max, "the mounted tree ran out of numbers")
         nextMount += 1
@@ -300,28 +290,13 @@
         mounted[element.mount] = MountedReference(element: element)
     }
 
-    func replaceBindings(on element: MountedElement, with bindings: [Prop: HostStateBinding]) {
-        let previous = Set(element.driven.values.filter { $0.mode != .in }.map(\.state))
-        let next = Set(bindings.values.filter { $0.mode != .in }.map(\.state))
-        for state in previous.subtracting(next) {
-            stateMounts[state]?.remove(element.mount)
-            if stateMounts[state]?.isEmpty == true { stateMounts[state] = nil }
-        }
-        for state in next.subtracting(previous) { stateMounts[state, default: []].insert(element.mount) }
-    }
-
     func forget(_ element: MountedElement) {
-        if !element.driven.isEmpty {
-            replaceBindings(on: element, with: [:])
-        }
         mounted[element.mount] = nil
     }
 
     /// Find the changed elements and their ancestry without inspecting unrelated subtrees.
-    /// The index includes every output binding, including plain (non-animation-channel) states.
-    func frameMounts(states: [Int32: HostStateValue], properties: [UInt64: Set<Prop>]) -> Set<UInt64> {
-        var direct = Set(properties.keys)
-        for state in states.keys { direct.formUnion(stateMounts[state] ?? []) }
+    func frameMounts(properties: [UInt64: Set<Prop>]) -> Set<UInt64> {
+        let direct = Set(properties.keys)
         var affected: Set<UInt64> = []
         for mount in direct {
             var element = mounted[mount]?.element

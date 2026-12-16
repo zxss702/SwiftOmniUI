@@ -51,8 +51,8 @@ public struct TimelineView<Content: View>: View {
     /// What each rebuild draws with its moment.
     let content: (Context) -> Content
 
-    /// The clock - kept across rebuilds, started while the view stands.
-    @State private var ticker = Ticker(every: .seconds(1))
+    /// Bumped on each tick to invalidate and rebuild the view.
+    @State private var tick: Int = 0
 
     public init(
         _ schedule: TimelineSchedule,
@@ -63,19 +63,16 @@ public struct TimelineView<Content: View>: View {
     }
 
     public var body: some View {
-        // Reading the count binds the build to the ticker's pulse.
-        _ = ticker.ticks
-
-        if let interval = schedule.minimumInterval, ticker.interval != interval {
-            ticker.interval = interval
-        }
-        if schedule.paused {
-            if ticker.isRunning { ticker.stop() }
-        } else if schedule.minimumInterval != nil, !ticker.isRunning {
-            ticker.start()
-        }
-
+        let _ = tick
         return content(Context(date: Date()))
-            .onDisappear { ticker.stop() }
+            .task(id: schedule) {
+                guard !schedule.paused, let interval = schedule.minimumInterval else { return }
+                let step = max(interval, .milliseconds(1))
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: step)
+                    guard !Task.isCancelled else { break }
+                    tick &+= 1
+                }
+            }
     }
 }

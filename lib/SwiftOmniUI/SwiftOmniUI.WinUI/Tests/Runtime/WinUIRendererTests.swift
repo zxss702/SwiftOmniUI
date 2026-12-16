@@ -125,9 +125,9 @@ final class WinUIRendererTests: XCTestCase {
 
     func testAControlNoRegistrationAnswersShowsItsName() {
         onUIThread {
-            let host = WinUIRenderer.running { VStack { PositionIndicator() } }
+            let host = WinUIRenderer.running { VStack { Map() } }
 
-            XCTAssertEqual(host.views(WinUIUnsupportedView.self).map(\.text), ["WinUI: unsupported PositionIndicator"])
+            XCTAssertEqual(host.views(WinUIUnsupportedView.self).map(\.text), ["WinUI: unsupported Map"])
         }
     }
 
@@ -265,21 +265,8 @@ final class WinUIRendererTests: XCTestCase {
         return false
     }
 
-    /// The page reads the screen its window stands on: its size, and how it is turned - not at all on this machine.
-    func testThePageReadsTheScreenItStandsOn() {
-        onUIThread {
-            let host = WinUIRenderer.running { DisplayPage() }
-            host.settle { host.views(WinUILabelView.self).first?.text != "0 unknown" }
-
-            let words = host.views(WinUILabelView.self).first?.text.split(separator: " ") ?? []
-            XCTAssertGreaterThan(Double(words.first ?? "") ?? 0, 0, "a width")
-            XCTAssertEqual(words.last, "rotation0", "a screen standing as it is made")
-        }
-    }
-
-    /// The environment is Windows' own: the page reads a desktop running Windows, and the system's color scheme as Windows
-    /// has it now.
-    func testThePageReadsWindowsAndItsTheme() {
+    /// The environment carries the system's color scheme as Windows has it now.
+    func testThePageReadsWindowsTheme() {
         onUIThread {
             let host = WinUIRenderer.running { EnvironmentPage() }
             var dark = false
@@ -287,7 +274,7 @@ final class WinUIRendererTests: XCTestCase {
                 context!.assumingMemoryBound(to: Bool.self).pointee = length > 0 && utf8?.pointee == 0x31
             }
 
-            XCTAssertEqual(host.views(WinUILabelView.self).map(\.text), ["Windows desktop", dark ? "dark" : "light"])
+            XCTAssertEqual(host.views(WinUILabelView.self).map(\.text), [dark ? "dark" : "light"])
         }
     }
 }
@@ -333,23 +320,12 @@ private struct ToolWindow: WindowScene {
     var page: any Page { Text("A tool") }
 }
 
-/// A page saying the screen's width and turn.
-private struct DisplayPage: View {
-    @Environment private var display: DeviceDisplay
-
-    var body: some View {
-        Text("\(Int(display.width)) \(display.rotation)")
-    }
-}
-
-/// A page saying what it runs on and the color scheme it runs in.
+/// A page saying the color scheme it runs in.
 private struct EnvironmentPage: View {
-    @Environment private var device: DeviceInfo
     @Environment private var app: AppInfo
 
     var body: some View {
         VStack {
-            Text("\(device.platform) \(device.formFactor)")
             Text("\(app.colorScheme)")
         }
     }

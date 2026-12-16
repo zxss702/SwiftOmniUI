@@ -152,7 +152,7 @@ class AndroidView {
 
     /// Writes the view's own transform, with a placing layout's over it (`HostDrawingTransform.under`).
     private func applyTransform() {
-        let drawn = own.under(placed)
+        let drawn = own
         pivot = (drawn.pivotX, drawn.pivotY)
 
         // A pivot off the centre is in pixels of the size the view was last placed at; at the centre, Android's own.

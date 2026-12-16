@@ -500,9 +500,6 @@ namespace {
             if (what == "stretch") return number(static_cast<int32_t>(image.Stretch()));
             if (what == "source") return narrow(winrt::unbox_value_or<winrt::hstring>(image.Tag(), L""));
         }
-        if (auto radio = object.try_as<controls::RadioButton>(); radio && what == "groupName") {
-            return narrow(radio.GroupName());
-        }
         if (auto box = object.try_as<controls::NumberBox>()) {
             if (what == "minimum") return number(box.Minimum());
             if (what == "maximum") return number(box.Maximum());

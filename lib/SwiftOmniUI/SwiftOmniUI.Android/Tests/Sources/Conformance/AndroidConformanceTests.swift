@@ -27,17 +27,12 @@ final class AndroidConformanceTests: XCTestCase {
             ("testHStack", testHStack),
             ("testImage", testImage),
             ("testText", testText),
-            ("testLine", testLine),
             ("testMap", testMap),
             ("testMenuButton", testMenuButton),
             ("testPath", testPath),
             ("testPicker", testPicker),
             ("testPopover", testPopover),
-            ("testPolygon", testPolygon),
-            ("testPolyline", testPolyline),
-            ("testPositionIndicator", testPositionIndicator),
             ("testProgressBar", testProgressBar),
-            ("testRadioButton", testRadioButton),
             ("testRectangle", testRectangle),
             ("testScrollView", testScrollView),
             ("testLazyHGrid", testLazyHGrid),
@@ -120,17 +115,12 @@ final class AndroidConformanceTests: XCTestCase {
     func testHStack() throws { try conform(HStackTests.self) }
     func testImage() throws { try conform(ImageTests.self) }
     func testText() throws { try conform(TextTests.self) }
-    func testLine() throws { try conform(LineTests.self) }
     func testMap() throws { try conform(MapTests.self) }
     func testMenuButton() throws { try conform(MenuButtonTests.self) }
     func testPath() throws { try conform(PathTests.self) }
     func testPicker() throws { try conform(PickerTests.self) }
     func testPopover() throws { try conform(PopoverTests.self) }
-    func testPolygon() throws { try conform(PolygonTests.self) }
-    func testPolyline() throws { try conform(PolylineTests.self) }
-    func testPositionIndicator() throws { try conform(PositionIndicatorTests.self) }
     func testProgressBar() throws { try conform(ProgressBarTests.self) }
-    func testRadioButton() throws { try conform(RadioButtonTests.self) }
     func testRectangle() throws { try conform(RectangleTests.self) }
     func testScrollView() throws { try conform(ScrollViewTests.self) }
     func testLazyHGrid() throws { try conform(LazyHGridTests.self) }
