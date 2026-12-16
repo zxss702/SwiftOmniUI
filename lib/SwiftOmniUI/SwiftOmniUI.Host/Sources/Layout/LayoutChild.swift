@@ -145,6 +145,7 @@
     /// A finite vertical proposal accepted by an expanding, scrolling or bounded child.
     public func acceptedHeight(_ proposal: Double?) -> Double? {
         guard height == nil, let proposal, proposal.isFinite,
+              safeBarSizingAxes != .vertical, safeBarSizingAxes != .both,
               expandingAxes == .vertical || expandingAxes == .both ||
               scrollAxes == .vertical || scrollAxes == .both || minimumHeight != nil || maximumHeight != nil
         else { return nil }

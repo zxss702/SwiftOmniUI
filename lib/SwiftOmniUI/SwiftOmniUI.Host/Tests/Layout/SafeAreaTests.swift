@@ -26,6 +26,8 @@ final class SafeAreaTests: XCTestCase {
         viewport.maximumHeight = 256
         XCTAssertEqual(viewport.sized(content, offered: 380).height, 72)
         XCTAssertEqual(viewport.sized(LayoutSize(width: 380, height: 800), offered: 380).height, 256)
+        XCTAssertNil(viewport.acceptedHeight(256))
+        XCTAssertNil(viewport.sizeWithoutMeasuring(offered: ProposedViewSize(width: 380, height: 256)))
         viewport.height = 40
         XCTAssertEqual(viewport.sized(content, offered: 380).height, 40)
 
