@@ -4,6 +4,7 @@
 import CSwiftOmniUIWinUI
 import Foundation
 import Observation
+import SwiftOmniUIConformance
 import XCTest
 @_spi(Host) @testable import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -13,6 +14,24 @@ import XCTest
 private final class WinUIBenchStream: @unchecked Sendable {
     var content: String = "Streaming response start: "
     var tick: Int = 0
+}
+
+@Observable
+private final class WinUIBenchWidthModel: @unchecked Sendable {
+    var panelWidth: Double = 220
+}
+
+@Observable
+private final class WinUIBenchPositionModel: @unchecked Sendable {
+    var offsetX: Double = 0
+    var offsetY: Double = 0
+    var expanded: Bool = false
+}
+
+@Observable
+private final class WinUIBenchStyleModel: @unchecked Sendable {
+    var activeIndex: Int = 0
+    var highlighted: Bool = false
 }
 
 private struct WinUIBenchChatRow: View {
@@ -434,6 +453,314 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
             let msWith = runCase(label: "DiffViewScroll[withPref](20 jumps / 600 rows)", withSelectionPreferences: true)
             let msPlain = runCase(label: "DiffViewScroll[noPref](20 jumps / 600 rows)", withSelectionPreferences: false)
             XCTAssertGreaterThan(msWith + msPlain, 0)
+        }
+    }
+
+    func testColdLoadDiverseViews() {
+        onUIThread {
+            struct DiverseCard: View {
+                let index: Int
+                var body: some View {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(index % 2 == 0 ? Color("#2563EB") : Color("#16A34A"))
+                                .frame(width: 10, height: 10)
+                            Text("Card Title #\(index)").font(.system(size: 13, weight: .semibold))
+                            Spacer()
+                            Text(index % 3 == 0 ? "Active" : "Idle")
+                                .font(.system(size: 11))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color("#E0E7FF"))
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                        }
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color("#E4E4E7"))
+                                .frame(height: 6)
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color("#3B82F6"))
+                                .frame(width: Double(40 + (index % 10) * 18), height: 6)
+                        }
+                        HStack(spacing: 6) {
+                            Button(action: {}) {
+                                Text("Inspect").font(.system(size: 11))
+                            }
+                            .buttonStyle(.plain)
+                            Spacer()
+                            Text("Updated \(index)m ago").font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(8)
+                    .background(Color("#FAFAFA"))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            let ms = Self.measureMs("ColdLoadDiverseViews(80 rich cards)") {
+                let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1000, height: 700)) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(0..<80, id: \.self) { i in
+                                DiverseCard(index: i)
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+                host.settle { host.views(WinUILabelView.self).count >= 240 }
+                let all = host.views(WinUIView.self)
+                let native = all.filter(\.hasNativeHandle).count
+                print("[BENCH][WinUI]   -> ColdLoadDiverseViews: views=\(all.count) native=\(native)")
+            }
+            XCTAssertGreaterThan(ms, 0)
+        }
+    }
+
+    func testWidthStateAndAnimatedUpdates() {
+        onUIThread {
+            struct WidthPage: View {
+                @Environment(WinUIBenchWidthModel.self) var model
+                var body: some View {
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Inspector").font(.system(size: 14, weight: .bold))
+                            ForEach(0..<15, id: \.self) { i in
+                                HStack {
+                                    Text("Prop \(i)").font(.system(size: 12))
+                                    Spacer()
+                                    Text("\(Int(model.panelWidth))px").font(.system(size: 11))
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .frame(width: model.panelWidth, alignment: .topLeading)
+                        .background(Color("#F4F4F5"))
+
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(0..<30, id: \.self) { i in
+                                    WinUIBenchChatRow(index: i)
+                                }
+                            }
+                            .padding(12)
+                        }
+                    }
+                }
+            }
+
+            let model = WinUIBenchWidthModel()
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, reducesMotion: false, room: LayoutSize(width: 1100, height: 700)) {
+                WidthPage().environment(model)
+            }
+            host.settle { host.views(WinUILabelView.self).count >= 100 }
+            let all = host.views(WinUIView.self)
+            let native = all.filter(\.hasNativeHandle).count
+
+            let tClock = ContinuousClock()
+            func toMs(_ d: Duration) -> Double {
+                Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
+            }
+
+            // 1. State-driven width changes (30 steps)
+            var stateTurn = 0.0, stateFrame = 0.0
+            let stateSizingsBefore = WinUILayoutView.sizings
+            let stateMs = Self.measureMs("WidthStateUpdates(30 steps / 15+30 rows)") {
+                for step in 1...30 {
+                    model.panelWidth = 220.0 + Double(step) * 6.0
+                    stateTurn += toMs(tClock.measure { host.runtime.pump.turn() })
+                    stateFrame += toMs(tClock.measure { host.frame() })
+                }
+            }
+            let stateSizings = WinUILayoutView.sizings - stateSizingsBefore
+            print("[BENCH][WinUI]   -> WidthState: turn=\((stateTurn*10).rounded()/10)ms frame=\((stateFrame*10).rounded()/10)ms sizings=\(stateSizings) (\(stateSizings/30)/step) | views=\(all.count) native=\(native)")
+
+            // 2. Live animated width transition (60 frames, reducesMotion: false)
+            let animSizingsBefore = WinUILayoutView.sizings
+            var animTurn = 0.0, animFrame = 0.0
+            let animMs = Self.measureMs("WidthAnimation(60 frames / 15+30 rows)") {
+                withAnimation(.easeInOut(duration: 1.0)) {
+                    model.panelWidth = 220.0
+                }
+                animTurn += toMs(tClock.measure { host.runtime.pump.turn() })
+                for _ in 0..<60 {
+                    clock.now += 16.67
+                    animFrame += toMs(tClock.measure { host.frame() })
+                }
+            }
+            let animSizings = WinUILayoutView.sizings - animSizingsBefore
+            print("[BENCH][WinUI]   -> WidthAnim: turn=\((animTurn*10).rounded()/10)ms frames=\((animFrame*10).rounded()/10)ms sizings=\(animSizings) (\(animSizings/60)/frame)")
+            XCTAssertGreaterThan(stateMs + animMs, 0)
+        }
+    }
+
+    func testPositionStateAndAnimatedUpdates() {
+        onUIThread {
+            struct PositionPage: View {
+                @Environment(WinUIBenchPositionModel.self) var model
+                var body: some View {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("Moving Badge")
+                                .padding(8)
+                                .background(Color("#2563EB"))
+                                .foregroundStyle(Color("#FFFFFF"))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .offset(x: model.offsetX, y: model.offsetY)
+                            Spacer()
+                        }
+                        if model.expanded {
+                            Text("Inserted Banner Row")
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color("#FEF3C7"))
+                        }
+                        ForEach(0..<25, id: \.self) { i in
+                            HStack {
+                                Text("Row \(i)").font(.system(size: 13, weight: .medium))
+                                Spacer()
+                                Text("Detail \(i)").font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
+                            .padding(6)
+                            .background(Color("#F4F4F5"))
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+
+            let model = WinUIBenchPositionModel()
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, reducesMotion: false, room: LayoutSize(width: 800, height: 700)) {
+                PositionPage().environment(model)
+            }
+            host.settle { host.views(WinUILabelView.self).count >= 50 }
+            let tClock = ContinuousClock()
+            func toMs(_ d: Duration) -> Double {
+                Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
+            }
+
+            // 1. State-driven offset updates (30 steps)
+            var offTurn = 0.0, offFrame = 0.0
+            let offSizingsBefore = WinUILayoutView.sizings
+            let offStateMs = Self.measureMs("PositionOffsetState(30 steps / 25 rows)") {
+                for step in 1...30 {
+                    model.offsetX = Double(step) * 8.0
+                    model.offsetY = Double(step % 5) * 3.0
+                    offTurn += toMs(tClock.measure { host.runtime.pump.turn() })
+                    offFrame += toMs(tClock.measure { host.frame() })
+                }
+            }
+            let offSizings = WinUILayoutView.sizings - offSizingsBefore
+            print("[BENCH][WinUI]   -> OffsetState: turn=\((offTurn*10).rounded()/10)ms frame=\((offFrame*10).rounded()/10)ms sizings=\(offSizings)")
+
+            // 2. Animated offset (60 frames)
+            var animOffFrame = 0.0
+            let animOffSizingsBefore = WinUILayoutView.sizings
+            let animOffMs = Self.measureMs("PositionOffsetAnim(60 frames / 25 rows)") {
+                withAnimation(.easeInOut(duration: 1.0)) {
+                    model.offsetX = 0
+                    model.offsetY = 0
+                }
+                host.runtime.pump.turn()
+                for _ in 0..<60 {
+                    clock.now += 16.67
+                    animOffFrame += toMs(tClock.measure { host.frame() })
+                }
+            }
+            let animOffSizings = WinUILayoutView.sizings - animOffSizingsBefore
+            print("[BENCH][WinUI]   -> OffsetAnim: frames=\((animOffFrame*10).rounded()/10)ms sizings=\(animOffSizings)")
+
+            // 3. Layout position travel via insertion (60 frames)
+            var travelFrame = 0.0
+            let travelSizingsBefore = WinUILayoutView.sizings
+            let travelMs = Self.measureMs("PositionLayoutTravel(60 frames / 25 rows)") {
+                withAnimation(.easeInOut(duration: 1.0)) {
+                    model.expanded = true
+                }
+                host.runtime.pump.turn()
+                for _ in 0..<60 {
+                    clock.now += 16.67
+                    travelFrame += toMs(tClock.measure { host.frame() })
+                }
+            }
+            let travelSizings = WinUILayoutView.sizings - travelSizingsBefore
+            print("[BENCH][WinUI]   -> LayoutTravel: frames=\((travelFrame*10).rounded()/10)ms sizings=\(travelSizings) (\(travelSizings/60)/frame)")
+            XCTAssertGreaterThan(offStateMs + animOffMs + travelMs, 0)
+        }
+    }
+
+    func testStyleStateAndAnimatedUpdates() {
+        onUIThread {
+            struct StyleGridPage: View {
+                @Environment(WinUIBenchStyleModel.self) var model
+                var body: some View {
+                    VStack(spacing: 6) {
+                        ForEach(0..<8, id: \.self) { row in
+                            HStack(spacing: 6) {
+                                ForEach(0..<4, id: \.self) { col in
+                                    let idx = row * 4 + col
+                                    let isSelected = idx == model.activeIndex
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Item \(idx)")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(isSelected ? Color("#FFFFFF") : Color("#18181B"))
+                                        Text(model.highlighted ? "Selected" : "Normal")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(isSelected ? Color("#E0E7FF") : Color("#71717A"))
+                                    }
+                                    .padding(isSelected ? 10 : 6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(isSelected ? Color("#2563EB") : Color("#F4F4F5"))
+                                    .clipShape(RoundedRectangle(cornerRadius: isSelected ? 10 : 6))
+                                    .opacity(model.highlighted && !isSelected ? 0.65 : 1.0)
+                                    .scaleEffect(isSelected ? 1.03 : 1.0)
+                                }
+                            }
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+
+            let model = WinUIBenchStyleModel()
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, reducesMotion: false, room: LayoutSize(width: 900, height: 700)) {
+                StyleGridPage().environment(model)
+            }
+            host.settle { host.views(WinUILabelView.self).count >= 64 }
+            let tClock = ContinuousClock()
+            func toMs(_ d: Duration) -> Double {
+                Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
+            }
+
+            var styleTurn = 0.0, styleFrame = 0.0
+            let styleMs = Self.measureMs("StyleStateUpdates(30 steps / 32 cards)") {
+                for step in 1...30 {
+                    model.activeIndex = step % 32
+                    model.highlighted = (step % 2 == 0)
+                    styleTurn += toMs(tClock.measure { host.runtime.pump.turn() })
+                    styleFrame += toMs(tClock.measure { host.frame() })
+                }
+            }
+            print("[BENCH][WinUI]   -> StyleState: turn=\((styleTurn*10).rounded()/10)ms frame=\((styleFrame*10).rounded()/10)ms")
+
+            var animStyleFrame = 0.0
+            let animStyleMs = Self.measureMs("StyleAnimation(60 frames / 32 cards)") {
+                withAnimation(.easeInOut(duration: 1.0)) {
+                    model.activeIndex = 15
+                    model.highlighted = true
+                }
+                host.runtime.pump.turn()
+                for _ in 0..<60 {
+                    clock.now += 16.67
+                    animStyleFrame += toMs(tClock.measure { host.frame() })
+                }
+            }
+            print("[BENCH][WinUI]   -> StyleAnim: frames=\((animStyleFrame*10).rounded()/10)ms")
+            XCTAssertGreaterThan(styleMs + animStyleMs, 0)
         }
     }
 }
