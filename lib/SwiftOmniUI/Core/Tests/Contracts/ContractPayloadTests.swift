@@ -86,7 +86,6 @@ import XCTest
         check(PopoverContract.dismissed)
         check(PinContract.pinClicked)
         check(PinContract.pinDetailsClicked)
-        check(RadioButtonContract.toggled, [.bool(false)])
         check(AppContract.urlOpened, [.string("file:///tmp/place")])
         check(SceneContract.activated)
         check(SceneContract.deactivated)

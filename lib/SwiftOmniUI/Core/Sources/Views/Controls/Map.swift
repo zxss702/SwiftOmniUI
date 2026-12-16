@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Map`'s own properties, shared by the control and its `Style<Map>`.
-public protocol MapProperties: PropertyContainer {}
-
 /// A map of the world, with pins on it.
 ///
 ///     Map()
@@ -25,7 +22,7 @@ public protocol MapProperties: PropertyContainer {}
 /// needs an API key in its manifest (`com.google.android.geo.API_KEY`) or the
 /// map stays a grey grid; a host with no map provider shows its
 /// unsupported-control marker instead.
-public struct Map: VisualElement, MapProperties{
+public struct Map: VisualElement{
     /// The node this control describes.
     public var node: Node
 
@@ -224,5 +221,4 @@ extension Aim where Target == Map {
     }
 }
 
-// A map's kind is a choice a property can be handed as `$x` - see StateChoice.
-extension MapType: StateChoice {}
+

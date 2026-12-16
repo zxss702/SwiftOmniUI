@@ -31,23 +31,46 @@ extension Node {
         if disabled { environmentValues.isEnabled = false }
     }
 
-    /// Native controls and visual-state rules consume the same answer as
-    /// `@Environment(\.isEnabled)`. Do not put a default on every normal node.
+    /// Native controls consume the same enabled answer as `@Environment(\.isEnabled)`.
+    /// Do not put a default on every normal node.
     mutating func resolveEnabled(in values: EnvironmentValues) {
         if !values.isEnabled {
             props[.isEnabled] = .bool(false)
-            driven[.isEnabled] = nil
         }
     }
 
-    /// Button styles are a branch environment, including native menu triggers.
+    /// Control styles are branch environments: `.buttonStyle`, `.textFieldStyle`,
+    /// `.pickerStyle`, and `.listStyle` propagate down to matching controls unless
+    /// the control writes its own.
     mutating func resolveControlStyle(in scope: [(key: ObjectIdentifier, object: AnyObject)]) {
-        guard type == .button || type == .menuButton,
-              props[.buttonStyle] == nil, driven[.buttonStyle] == nil,
-              let style = scope.last(where: { $0.key == ObjectIdentifier(ButtonStyle.self) })?.object as? ButtonStyle,
-              style.kind != .automatic
-        else { return }
-        props[.buttonStyle] = style.kind.propValue
+        switch type {
+        case .button, .menuButton:
+            guard props[.buttonStyle] == nil,
+                  let style = scope.last(where: { $0.key == ObjectIdentifier(ButtonStyle.self) })?.object as? ButtonStyle,
+                  style.kind != .automatic
+            else { return }
+            props[.buttonStyle] = style.kind.propValue
+        case .textField:
+            guard props[.textFieldStyle] == nil,
+                  let style = scope.last(where: { $0.key == ObjectIdentifier(TextFieldStyle.self) })?.object as? TextFieldStyle,
+                  style.kind != .automatic
+            else { return }
+            props[.textFieldStyle] = style.kind.propValue
+        case .picker:
+            guard props[.pickerStyle] == nil,
+                  let style = scope.last(where: { $0.key == ObjectIdentifier(PickerStyle.self) })?.object as? PickerStyle,
+                  style.kind != .automatic
+            else { return }
+            props[.pickerStyle] = style.kind.propValue
+        case .list:
+            guard props[.listStyle] == nil,
+                  let style = scope.last(where: { $0.key == ObjectIdentifier(ListStyle.self) })?.object as? ListStyle,
+                  style.kind != .automatic
+            else { return }
+            props[.listStyle] = style.kind.propValue
+        default:
+            return
+        }
     }
 
     var controlContent: Node { isFrameWrapper ? children[0].controlContent : self }
@@ -157,7 +180,6 @@ extension Node {
     mutating func resolveShapeFill() {
         guard Self.shapeNodeTypes.contains(type) else { return }
         if props[.fill] != nil || props[.stroke] != nil || props[.strokeBorder] != nil { return }
-        if let d = rare?.driven, d[.fill] != nil || d[.stroke] != nil || d[.strokeBorder] != nil { return }
         let resolved = inheritedMembers[.fill]?.value ?? Brush.solidColor(.primary).propValue
         if strokeBorderUsesForeground {
             props[.strokeBorder] = resolved

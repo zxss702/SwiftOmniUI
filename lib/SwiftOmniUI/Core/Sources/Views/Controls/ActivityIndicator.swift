@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `ActivityIndicator`'s own properties, shared by the control and its
-/// `Style<ActivityIndicator>`.
-public protocol ActivityIndicatorProperties: PropertyContainer {}
-
 /// The spinner shown while something is happening that has no measurable
 /// length.
 ///
@@ -15,7 +11,7 @@ public protocol ActivityIndicatorProperties: PropertyContainer {}
 ///
 /// For work whose progress can be measured, use a `ProgressBar`: a spinner
 /// says "wait", a bar says "how much longer".
-public struct ActivityIndicator: VisualElement, TintElement, ActivityIndicatorProperties{
+package struct ActivityIndicator: VisualElement, TintElement{
     /// The node this control describes.
     public var node: Node
 

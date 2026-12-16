@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Button`'s own properties, shared by the control and its `Style<Button>`.
-public protocol ButtonProperties: PropertyContainer {}
-
-extension ButtonProperties {
+extension Button {
     /// What happens to a caption too long for the button.
     package func lineBreak(_ value: LineBreak) -> Modified {
         setValue(ButtonContract.lineBreak, value)
@@ -39,7 +36,7 @@ extension ButtonProperties {
 /// A handler runs on the main actor and may `await`; the interface goes on
 /// updating while it is suspended, so `.onClicked { items = try await load() }`
 /// needs nothing around it.
-public struct Button: VisualElement, TextElement, FontElement, PaddingElement, BorderElement, ImageElement, ButtonProperties{
+public struct Button: VisualElement, TextElement, FontElement, PaddingElement, BorderElement, ImageElement{
     /// The node this control describes.
     public var node: Node
 
@@ -147,12 +144,7 @@ public struct Button: VisualElement, TextElement, FontElement, PaddingElement, B
 
     /// `isOn` from a state, `$x`: the host sets each new look as it stands.
     package func isOn(_ state: Binding<Bool>) -> Modified {
-        // Model properties and closure bindings have no host storage. The
-        // member must still be present so native buttons keep their check;
-        // Toggle writes the reported flip through its original binding.
-        state.image == nil
-            ? setValue(ButtonContract.isOn, state.wrappedValue)
-            : plain(ButtonContract.isOn, by: state)
+        setValue(ButtonContract.isOn, state.wrappedValue)
     }
 
 }
@@ -171,7 +163,7 @@ public enum ButtonRole: Int32, Sendable, HostRepresentable {
     case cancel = 2
 }
 
-extension ButtonRole: StateChoice {}
+
 
 /// Branch markers let the content button use the toolbar/menu's native host.
 struct ToolbarContentKey: EnvironmentKey {
@@ -249,5 +241,5 @@ public enum IconPosition: Int32, Sendable, HostRepresentable {
     case bottom = 3
 }
 
-extension IconPosition: StateChoice {}
+
 

@@ -102,19 +102,3 @@ public struct CalendarDate: Equatable, Hashable, Comparable, Sendable, HostRepre
         return value < 0 ? "-" + digits : digits
     }
 }
-
-extension CalendarDate: StateValue {
-    /// Year, month and day as three lanes, in that order.
-    public var carried: StateCarried { .lanes([Double(year), Double(month), Double(day)]) }
-
-    /// A day from those three lanes. Nil for any other count, so a report that
-    /// does not read leaves the state alone.
-    public init?(carried: StateCarried) {
-        guard case .lanes(let lanes) = carried, lanes.count == 3 else { return nil }
-
-        self.init(year: Int(lanes[0].rounded()), month: Int(lanes[1].rounded()), day: Int(lanes[2].rounded()))
-    }
-
-    /// Three.
-    public static var lanes: Int { 3 }
-}

@@ -1,40 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Canvas`'s own properties, shared by the control and its `Style<Canvas>`.
-@preconcurrency @MainActor public protocol CanvasProperties: PropertyContainer {}
 
-/// A canvas to draw on, one instruction at a time.
-///
-///     Canvas {
-///         Draw.fillColor(.cornflowerBlue)
-///         Draw.fillRoundedRectangle(x: 0, y: 0, width: 160, height: 48, cornerRadius: 8)
-///
-///         Draw.foregroundStyle(.white)
-///         Draw.fontSize(15)
-///         Draw.drawText(
-///             "Drawn, not built",
-///             x: 0, y: 0, width: 160, height: 48,
-///             horizontalAlignment: .center, verticalAlignment: .center)
-///     }
-///     .frame(height: 48)
-///
-/// The drawing travels as data - the canvas calls `Draw` offers, in order -
-/// and the host replays them on the platform's own canvas. A drawing that
-/// reads a state is drawn again when the state changes.
-public struct Canvas: VisualElement, CanvasProperties{
+/// A canvas drawn from the space it is given, the way SwiftUI's `Canvas` draws it.
+public struct Canvas: VisualElement {
     /// The node this control describes.
     public var node: Node
 
-    /// An empty canvas - what a `Style<Canvas>` is written against.
+    /// An empty canvas.
     package init() {
         node = Node(shape: CanvasContract.self)
     }
 
-    /// A canvas showing what the closure draws.
-    package init(@DrawingBuilder _ drawing: () -> [DrawCommand]) {
+    /// A canvas carrying pre-encoded draw commands (package-internal for host/contract tests).
+    package init(commands: [DrawCommand]) {
         node = Node(shape: CanvasContract.self)
-        node.write(CanvasContract.drawable, drawing())
+        node.write(CanvasContract.drawable, commands)
     }
 
     /// A canvas drawn from the space it is given, the way SwiftUI's closure

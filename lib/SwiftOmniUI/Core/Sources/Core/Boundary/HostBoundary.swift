@@ -15,29 +15,6 @@
         update(StandardEnvironment.appInfo, \.colorScheme, scheme)
     }
 
-    /// Replaces the standard device report used by application builds.
-    public static func setDeviceInfo(_ info: HostDeviceInfo) {
-        let device = StandardEnvironment.device
-        update(device, \.formFactor, info.formFactor)
-        update(device, \.platform, info.platform)
-        update(device, \.model, info.model)
-        update(device, \.manufacturer, info.manufacturer)
-        update(device, \.name, info.name)
-        update(device, \.versionString, info.versionString)
-        update(device, \.deviceType, info.deviceType)
-    }
-
-    /// Replaces the standard main-display report used by application builds.
-    public static func setDisplayInfo(_ info: HostDisplayInfo) {
-        let display = StandardEnvironment.display
-        update(display, \.width, info.width)
-        update(display, \.height, info.height)
-        update(display, \.density, info.density)
-        update(display, \.orientation, info.orientation)
-        update(display, \.rotation, info.rotation)
-        update(display, \.refreshRate, info.refreshRate)
-    }
-
     /// Replaces the standard application-manifest report used by builds.
     public static func setApplicationInfo(_ info: HostApplicationInfo) {
         let app = StandardEnvironment.appInfo
@@ -45,22 +22,6 @@
         update(app, \.packageName, info.packageName)
         update(app, \.versionString, info.versionString)
         update(app, \.buildString, info.buildString)
-    }
-
-    /// Replaces the standard battery report.
-    public static func setBatteryInfo(_ info: HostBatteryInfo) {
-        let battery = StandardEnvironment.battery
-        update(battery, \.chargeLevel, info.chargeLevel)
-        update(battery, \.state, info.state)
-        update(battery, \.powerSource, info.powerSource)
-        update(battery, \.energySaverStatus, info.energySaverStatus)
-    }
-
-    /// Replaces the standard connectivity report.
-    public static func setConnectivityInfo(_ info: HostConnectivityInfo) {
-        let connectivity = StandardEnvironment.connectivity
-        update(connectivity, \.networkAccess, info.networkAccess)
-        update(connectivity, \.connectionProfiles, info.connectionProfiles)
     }
 
     /// Replaces the standard locale report.
@@ -146,153 +107,10 @@
         PersistentStore.shared.usesDefaults(name)
     }
 
-    /// Decodes a complete property-state image for a native animation channel.
-    ///
-    /// Returns nil for text, plain values, feeds, placement runs and malformed
-    /// images. The lane layout remains an implementation detail of SwiftOmniUI.
-    public static func journey(from value: HostStateValue) -> HostJourney? {
-        guard case .lanes(let lanes) = value else { return nil }
-
-        let remainder = lanes.count - StateLaw.lanes - 2
-        guard remainder > 0, remainder.isMultiple(of: 3) else { return nil }
-
-        let width = remainder / 3
-        let lawStart = width * 3
-        let completionLane = lanes[lawStart + StateLaw.lanes]
-        let stopped = lanes[lawStart + StateLaw.lanes + 1]
-        guard lanes.allSatisfy(\.isFinite),
-              let completion = Int(exactly: completionLane),
-              let stoppedCount = UInt64(exactly: stopped)
-        else { return nil }
-
-        return HostJourney(
-            value: Array(lanes[0..<width]),
-            destination: Array(lanes[width..<(width * 2)]),
-            velocity: Array(lanes[(width * 2)..<(width * 3)]),
-            animation: StateLaw.animation(
-                of: Array(lanes[lawStart..<(lawStart + StateLaw.lanes)])),
-            completion: completion == 0 ? nil : completion,
-            stopped: stoppedCount)
-    }
-
-    /// Encodes a typed journey as the complete state image a host applies.
-    public static func value(of journey: HostJourney) -> HostStateValue {
-        .lanes(
-            journey.value
-                + journey.destination
-                + journey.velocity
-                + StateLaw.lanes(of: journey.animation)
-                + [Double(journey.completion ?? 0), Double(journey.stopped)])
-    }
-
-    /// Decodes an engine-authored arrangement without exposing its lane layout.
-    public static func placements(from value: HostStateValue) -> HostPlacementRun? {
-        guard let run = PlacedRun(carried: value) else { return nil }
-
-        return HostPlacementRun(
-            placements: run.placements.map {
-                HostPlacement(
-                    bounds: $0.bounds,
-                    translationX: $0.transform.x,
-                    translationY: $0.transform.y,
-                    rotation: $0.transform.rotation,
-                    scaleX: $0.transform.width,
-                    scaleY: $0.transform.height,
-                    opacity: $0.opacity,
-                    zIndex: $0.zIndex,
-                    shade: $0.shade)
-            },
-            animation: run.animation)
-    }
-
     /// Builds and returns a typed patch against the generation the host holds.
     public static func render(baseline: Int32) -> HostRender {
         Renderer.shared.renderHost(baseline: baseline)
     }
-
-    /// Reads the complete image for an outward state attachment.
-    ///
-    /// Text and plain values arrive in their declared shape. A moving
-    /// property carries its complete journey so a host can retain one animation
-    /// channel for every state number.
-    public static func value(for binding: HostStateBinding) -> HostStateValue? {
-        Renderer.shared.hostValue(for: binding)
-    }
-
-    /// Reads where a one-lane state named directly by `panX` or `panY` stands.
-    public static func gestureValue(state: Int32) -> Double? {
-        Renderer.shared.hostGestureValue(state: state)
-    }
-
-    /// Moves the first lane of a state named directly by a native gesture.
-    /// The host advances its SwiftOmniUI cycle immediately after this write.
-    @discardableResult
-    public static func moveGestureValue(_ value: Double, state: Int32) -> Bool {
-        Renderer.shared.hostMovedGesture(value, state: state)
-    }
-
-    /// Reports a complete text, plain value, or feed through an inward state
-    /// attachment.
-    ///
-    /// A moving property reports through its host animation channel instead; its
-    /// image contains the value, destination, velocity, law and completion,
-    /// rather than only the value a user moved.
-    @discardableResult
-    public static func report(
-        _ value: HostStateValue,
-        through binding: HostStateBinding
-    ) -> Bool {
-        Renderer.shared.hostReported(value, through: binding)
-    }
-
-    /// Reports the host-owned position of a moving property state.
-    ///
-    /// A frame normally updates only `value` and `velocity`. Aiming, stopping
-    /// and landing also update `destination`, keeping the journey's three
-    /// numerical groups coherent without exposing their lane layout.
-    ///
-    /// - Parameters:
-    ///   - journey: The complete journey after the host-side change.
-    ///   - update: The numerical groups the host changed.
-    ///   - binding: Any inward-capable property attachment on this state.
-    /// - Returns: Whether the current attachment accepted the report.
-    @discardableResult
-    public static func report(
-        _ journey: HostJourney,
-        updating update: HostJourneyUpdate,
-        through binding: HostStateBinding
-    ) -> Bool {
-        Renderer.shared.hostReported(journey, updating: update, through: binding)
-    }
-
-    /// Completes an awaited journey after its host animation ends or is replaced.
-    ///
-    /// - Parameters:
-    ///   - completion: The negative continuation id carried by the journey.
-    ///   - succeeded: Whether the journey reached its destination.
-    /// - Returns: Whether a continuation still waited under that id.
-    @discardableResult
-    public static func complete(_ completion: Int, succeeded: Bool) -> Bool {
-        guard completion < 0 else { return false }
-        ReplyBuffer.current = .finished([.bool(succeeded)])
-        return Renderer.shared.dispatch(completion)
-    }
-
-    /// Advances one SwiftOmniUI clock and returns the state values it published.
-    public static func cycle(
-        _ sync: Sync,
-        now: Double,
-        reducesMotion: Bool
-    ) -> HostCycle {
-        Renderer.shared.hostCycle(sync: sync, now: now, reducesMotion: reducesMotion)
-    }
-
-    /// Whether any state or engine is waiting for a host cycle.
-    public static var cyclesPending: Bool { Renderer.shared.cycleAwake() != 0 }
-
-    /// The last display cycle as one line - what it latched, ran, skipped and
-    /// wrote - for a host that traces its cycles.
-    public static var cycleTrace: String { Renderer.shared.cycleTrace() }
 
     /// What this process's renders came to, for a host that prints the tally.
     public static var tally: HostTally {
@@ -413,10 +231,10 @@
         UIThreadExecutor.shared.postTurns(with: post)
     }
 
-    /// Jobs, acts, state changes or driven values waiting for a host turn.
+    /// Jobs, acts or state changes waiting for a host turn.
     public static var wantsTurn: Bool {
         UIThreadExecutor.shared.pendingCount > 0 || Renderer.shared.actCallsPending > 0
-            || Renderer.shared.needsRender || Renderer.shared.cycleAwake() > 0
+            || Renderer.shared.needsRender
     }
 
     /// Takes the act calls queued since the previous host pump, in the order

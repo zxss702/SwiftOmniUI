@@ -75,11 +75,6 @@ private struct ControlCase {
     /// run, so the list is not Sendable and cannot be a static `let` under
     /// Swift 6 - the same rule that decided where the library keeps its state.
     private static var cases: [ControlCase] {
-        // The numbering starts over, so a case says the same numbers whichever
-        // test read this first: a state number is issued from a counter the
-        // whole process shares. See Renderer+Cycle.swift.
-        Renderer.shared.clearStates()
-
         // A binding needs somewhere to live; a State is a reference, so this is
         // the same thing an application holds.
         let followed = State(wrappedValue: 0.0)
@@ -203,16 +198,6 @@ private struct ControlCase {
                     .isOn(true)
                     .tint(.firebrick)
                     .onEvent(CheckBoxContract.toggled) { _ in })
-        let case11 =             ControlCase("RadioButton", source: "RadioButton.swift",
-                RadioButton("Medium")
-                    .text("Medium")
-                    .isOn(true)
-                    .setValue(RadioButtonContract.groupName, "size")
-                    .textCase(.uppercase)
-                    .stroke(.gray)
-                    .setValue(ShapeContract.strokeWidth, 1)
-                    .shape(.roundedRectangle(8))
-                    .onEvent(RadioButtonContract.toggled) { _ in })
         let case12 =             ControlCase("Slider", source: "Slider.swift",
                 Slider(40)
                     .minimum(0)
@@ -247,23 +232,6 @@ private struct ControlCase {
         let case17 =             ControlCase("ColorPicker", source: "ColorPicker.swift",
                 ColorPicker(.cornflowerBlue)
                     .cornerRadius(8))
-        let case18 =             ControlCase("PositionIndicator", source: "PositionIndicator.swift",
-                PositionIndicator()
-                    .setValue(PositionIndicatorContract.count, 3)
-                    .position(1)
-                    .setValue(PositionIndicatorContract.indicatorColor, .lightGray)
-                    .setValue(PositionIndicatorContract.selectedIndicatorColor, .cornflowerBlue)
-                    .setValue(PositionIndicatorContract.indicatorSize, 8)
-                    .setValue(PositionIndicatorContract.maximumVisible, 5)
-                    .setValue(PositionIndicatorContract.indicatorsShape, .square)
-                    .setValue(PositionIndicatorContract.hideSingle, false))
-        // The dots as VIEWS - the second shape the same control takes:
-        // the items run the template here, and the host counts them itself.
-        let case19 =             ControlCase("IndicatorDots", source: "PositionIndicator.swift",
-                PositionIndicator(["one", "two", "three"]) { name in
-                    Text("*").id(name)
-                }
-                .position(1))
         let case20 =             ControlCase("Grid", sources: ["Grid.swift", "GridRow.swift"],
                 Grid(horizontalSpacing: 8, verticalSpacing: 12) {
                     GridRow(alignment: .bottom) {
@@ -448,12 +416,6 @@ private struct ControlCase {
                     .strokeBorder(.firebrick, lineWidth: 2)
                     .cornerRadius(topLeft: 16, topRight: 16, bottomLeft: 0, bottomRight: 0))
         let case30 =             ControlCase("Ellipse", source: "Ellipse.swift", Ellipse())
-        let case31 =             ControlCase("Line", source: "Line.swift",
-                Line()
-                    .x1(0)
-                    .y1(0)
-                    .x2(240)
-                    .y2(40))
         let case32 =             ControlCase("Path", source: "Path.swift",
                 Path("M 0,40 L 20,0 L 40,40 Z")
                     .data("M 0,40 L 20,0 L 40,40 Z")
@@ -464,54 +426,46 @@ private struct ControlCase {
         var legacyPath = Node(shape: PathContract.self)
         legacyPath.write(PathContract.data, "M 0,40 L 20,0 L 40,40 Z")
         let case32b = ControlCase("PathSVG", source: "Path.swift", legacyPath)
-        let case33 =             ControlCase("Polygon", source: "Polygon.swift",
-                Polygon([Point(20, 0), Point(40, 40), Point(0, 40)])
-                    .setValue(PolygonContract.points, [Point(20, 0), Point(40, 40), Point(0, 40)])
-                    .fillRule(.nonzero))
-        let case34 =             ControlCase("Polyline", source: "Polyline.swift",
-                Polyline([Point(0, 30), Point(20, 5), Point(40, 25)])
-                    .setValue(PolylineContract.points, [Point(0, 30), Point(20, 5), Point(40, 25)])
-                    .fillRule(.evenOdd))
         // A canvas, and the instructions it draws - every one of them, since
         // the format they travel in is read in one place by a host.
         let case35 =             ControlCase("Canvas", source: "Canvas.swift",
-                Canvas {
-                    Draw.fillColor(.cornflowerBlue)
-                    Draw.strokeColor(Color(light: .black, dark: .white))
-                    Draw.strokeWidth(2)
-                    Draw.foregroundStyle(.white)
-                    Draw.fontSize(14)
-                    Draw.alpha(0.9)
+                Canvas(commands: [
+                    Draw.fillColor(.cornflowerBlue),
+                    Draw.strokeColor(Color(light: .black, dark: .white)),
+                    Draw.strokeWidth(2),
+                    Draw.foregroundStyle(.white),
+                    Draw.fontSize(14),
+                    Draw.alpha(0.9),
 
-                    Draw.drawLine(x1: 0, y1: 0, x2: 40, y2: 40)
-                    Draw.drawRectangle(x: 0, y: 0, width: 20, height: 10)
-                    Draw.drawRoundedRectangle(x: 0, y: 0, width: 20, height: 10, cornerRadius: 4)
-                    Draw.drawEllipse(x: 0, y: 0, width: 20, height: 20)
+                    Draw.drawLine(x1: 0, y1: 0, x2: 40, y2: 40),
+                    Draw.drawRectangle(x: 0, y: 0, width: 20, height: 10),
+                    Draw.drawRoundedRectangle(x: 0, y: 0, width: 20, height: 10, cornerRadius: 4),
+                    Draw.drawEllipse(x: 0, y: 0, width: 20, height: 20),
                     Draw.drawArc(
                         x: 0, y: 0, width: 20, height: 20,
-                        startAngle: 0, endAngle: 90, clockwise: true, closed: false)
-                    Draw.drawPath("M 0,0 L 10,10 Z")
+                        startAngle: 0, endAngle: 90, clockwise: true, closed: false),
+                    Draw.drawPath("M 0,0 L 10,10 Z"),
 
-                    Draw.fillRectangle(x: 0, y: 0, width: 20, height: 10)
-                    Draw.fillRoundedRectangle(x: 0, y: 0, width: 20, height: 10, cornerRadius: 4)
-                    Draw.fillEllipse(x: 0, y: 0, width: 20, height: 20)
+                    Draw.fillRectangle(x: 0, y: 0, width: 20, height: 10),
+                    Draw.fillRoundedRectangle(x: 0, y: 0, width: 20, height: 10, cornerRadius: 4),
+                    Draw.fillEllipse(x: 0, y: 0, width: 20, height: 20),
                     Draw.fillArc(
                         x: 0, y: 0, width: 20, height: 20,
-                        startAngle: 0, endAngle: 90, clockwise: true)
-                    Draw.fillPath("M 0,0 L 10,10 Z")
+                        startAngle: 0, endAngle: 90, clockwise: true),
+                    Draw.fillPath("M 0,0 L 10,10 Z"),
 
                     // A comma in the text: the string carries its own length,
                     // so it is text and never a separator.
                     Draw.drawText(
                         "Hello, world", x: 10, y: 20, width: 80, height: 16,
-                        horizontalAlignment: .center, verticalAlignment: .end)
+                        horizontalAlignment: .center, verticalAlignment: .end),
 
-                    Draw.saveState()
-                    Draw.translate(dx: 4, dy: 4)
-                    Draw.rotate(45)
-                    Draw.scale(sx: 2, sy: 2)
-                    Draw.restoreState()
-                }
+                    Draw.saveState(),
+                    Draw.translate(dx: 4, dy: 4),
+                    Draw.rotate(45),
+                    Draw.scale(sx: 2, sy: 2),
+                    Draw.restoreState(),
+                ])
                 .onEvent(CanvasContract.pressed) { _ in }
                 .onEvent(CanvasContract.dragged) { _ in }
                 .onEvent(CanvasContract.released) { _ in })
@@ -623,14 +577,6 @@ private struct ControlCase {
 
                         .area(.absolute(0, 0, 120, 40))
 
-                        // A drag written into states rather than reported -
-
-                        // the path that describes nothing.
-
-                        .panX(followed.projectedValue)
-
-                        .panY(followed.projectedValue)
-
                         .contentPadding(8, 4)
 
         // The input tier, which TextField, TextEditor and SearchField all
@@ -672,7 +618,6 @@ private struct ControlCase {
                 .clipped()
                 .setValue(LayoutContract.letsInputThrough, true)
                 .setValue(LayoutContract.hitShape, .capsule)
-                .style("Card")
                 .contentPadding(24, 16, 24, 16)
                 .padding(4, 8, 4, 8)
                 .horizontalAlignment(.center)
@@ -703,7 +648,7 @@ private struct ControlCase {
                 .frame(maxHeight: 300)
 
         let ns = Namespace().wrappedValue
-        let elv3 = elv2                .accessibilityElement(children: .combine)
+        let elv3a = elv2.accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isSelected)
                 .compositingGroup()
                 .drawingGroup()
@@ -712,7 +657,7 @@ private struct ControlCase {
                 .symbolEffect(.bounce, value: 1)
                 .symbolEffect(.pulse, options: .repeating, isActive: true)
                 .contentTransition(.numericText())
-                .rotationEffect(15)
+        let elv3 = elv3a.rotationEffect(15)
                 .revised { $0.write(VisualElementContract.rotationX, Angle(degrees: 30)) }
                 .revised { $0.write(VisualElementContract.rotationY, Angle(degrees: 45)) }
                 .scaleEffect(1.5)
@@ -789,7 +734,7 @@ private struct ControlCase {
                 .mask { RoundedRectangle(cornerRadius: 8).fill(.tomato) })
 
         return [
-            case0, case0b, case1, case2, case3, case4, case5, case6, case7, case8, case9, case10, case11, case12, case13, case14, case15, case16, case17, case18, case19, case20, case20a, case20b, case20c, case20d, case20e, case21, case22, case23, case24, case25, case26, case27, case28, case29, case30, case31, case32, case32b, case33, case34, case35, case36, case36b, case36c, case36d, case37, case38, case39,
+            case0, case0b, case1, case2, case3, case4, case5, case6, case7, case8, case9, case10, case12, case13, case14, case15, case16, case17, case20, case20a, case20b, case20c, case20d, case20e, case21, case22, case23, case24, case25, case26, case27, case28, case29, case30, case32, case32b, case35, case36, case36b, case36c, case36d, case37, case38, case39,
         ]
     }
 
@@ -855,7 +800,6 @@ private struct ControlCase {
 
                 let carried = Set(element.props.keys.map(\.name))
                     .union(element.cleared.map(\.name))
-                    .union(element.driven?.bindings.keys.map(\.name) ?? [])
                     .union(element.transitions.keys.map(\.name))
                     .union(element.eventNames)
 
@@ -1246,7 +1190,7 @@ private struct ControlCase {
         var node = node
         node.materialize()
 
-        let own = Set(node.props.keys.map(\.name)).union(node.driven.keys.map(\.name))
+        let own = Set(node.props.keys.map(\.name))
 
         return node.children.reduce(into: own) { names, child in
             names.formUnion(carriedNames(in: child))
@@ -1264,48 +1208,35 @@ private struct ControlCase {
         let size = State(0)
         let due = State(CalendarDate(year: 2026, month: 1, day: 1))
         let ticked = State(false)
-        let chosen = State(false)
         let servings = State(0.0)
         let query = State("")
         let alarm = State(ClockTime(hour: 0, minute: 0))
 
         let renders = Renders()
 
-        // Rendered for the numbers the states are issued, which is what the
-        // host's writes below are addressed by.
-        _ = renders.render(Node(type: "VStack", children: [
-            TextField(text.projectedValue).node,
+        let patch = renders.render(Node(type: "VStack", children: [
+            TextField(text.projectedValue).id("field").node,
             TextEditor(text.projectedValue).id("editor").node,
-            Switch(toggled.projectedValue).node,
-            Slider(volume.projectedValue).node,
-            Picker(["S", "M", "L"]).selectedIndex(size.projectedValue).node,
-            DatePicker(due.projectedValue).node,
+            Switch(toggled.projectedValue).id("switch").node,
+            Slider(volume.projectedValue).id("slider").node,
+            Picker(["S", "M", "L"]).selectedIndex(size.projectedValue).id("picker").node,
+            DatePicker(due.projectedValue).id("date").node,
             CheckBox(ticked.projectedValue).id("checkBox").node,
-            RadioButton("Medium").isOn(chosen.projectedValue).id("radio").node,
             Stepper(servings.projectedValue).id("stepper").node,
             SearchField(query.projectedValue).id("search").node,
             TimePicker(alarm.projectedValue).id("time").node,
         ]))
 
-        // What the user TYPES is the HOST's own write onto the text state,
-        // whole - a TextField and a TextEditor over one state are two fields the
-        // same words land on.
-        typed(text.number, "Ada")
-        typed(text.number, "Notes")
-        // A switch, a picker, a box and a radio button are the HOST's own
-        // writes onto plain ties, not events.
-        moved(toggled.number, to: 1)
-        // A slider's and a stepper's report is the HOST's own write onto the
-        // journey it walks, not an event.
-        dragged(volume.number, to: 12.5)
-        moved(size.number, to: 2)
-        // A chosen day and a chosen time are three lanes each, landed the same way.
-        moved(due.number, to: [2026, 8, 2], mask: 0b111)
-        moved(ticked.number, to: 1)
-        moved(chosen.number, to: 1)
-        dragged(servings.number, to: 4)
-        typed(query.number, "al")
-        moved(alarm.number, to: [9, 30, 0], mask: 0b111)
+        renders.fire(handler(patch.child("field"), "textChanged"), with: [.string("Ada")])
+        renders.fire(handler(patch.child("editor"), "textChanged"), with: [.string("Notes")])
+        renders.fire(handler(patch.child("switch"), "toggled"), with: [.bool(true)])
+        renders.fire(handler(patch.child("slider"), "valueChanged"), with: [.number(12.5)])
+        renders.fire(handler(patch.child("picker"), "selectedIndexChanged"), with: [.number(2)])
+        renders.fire(handler(patch.child("date"), "dateChanged"), with: [.numbers([2026, 8, 2])])
+        renders.fire(handler(patch.child("checkBox"), "toggled"), with: [.bool(true)])
+        renders.fire(handler(patch.child("stepper"), "valueChanged"), with: [.number(4)])
+        renders.fire(handler(patch.child("search"), "textChanged"), with: [.string("al")])
+        renders.fire(handler(patch.child("time"), "timeChanged"), with: [.numbers([9, 30, 0])])
 
         XCTAssertEqual(text.wrappedValue, "Notes")
         XCTAssertTrue(toggled.wrappedValue)
@@ -1313,28 +1244,9 @@ private struct ControlCase {
         XCTAssertEqual(size.wrappedValue, 2)
         XCTAssertEqual(due.wrappedValue, CalendarDate(year: 2026, month: 8, day: 2))
         XCTAssertTrue(ticked.wrappedValue)
-        XCTAssertTrue(chosen.wrappedValue)
         XCTAssertEqual(servings.wrappedValue, 4)
         XCTAssertEqual(query.wrappedValue, "al")
         XCTAssertEqual(alarm.wrappedValue, ClockTime(hour: 9, minute: 30))
-    }
-
-    /// A radio button hears its own CLEARING as well: a change of mind is
-    /// reported from both buttons, and the host lands the false on the state
-    /// the button borrows exactly as it lands the true.
-    func testARadioButtonThatLosesTheGroupWritesBackFalse() {
-        let chosen = State(true)
-
-        let renders = Renders()
-        renders.render(
-            RadioButton("Medium")
-                .isOn(chosen.projectedValue)
-                .setValue(RadioButtonContract.groupName, "size")
-                .node)
-
-        moved(chosen.number, to: 0)
-
-        XCTAssertFalse(chosen.wrappedValue)
     }
 
     /// A day READS AND WRITES its text form - year, month and day, hyphen-separated,
@@ -1418,44 +1330,31 @@ private struct ControlCase {
                 .onEvent(InputViewContract.textChanged) { seen.append($0) }
                 .node)
 
-        // The host lands the typed words on the state first and raises the
-        // event after, which is the order a handler relies on.
-        typed(text.number, "Ada")
         renders.fire(handler(patch, "textChanged"), with: [.string("Ada")])
 
         XCTAssertEqual(text.wrappedValue, "Ada")
         XCTAssertEqual(seen, ["Ada"])
-        XCTAssertNotNil(patch.driven?[.text], "the field is driven by the state")
     }
 
     /// The same rule in the other order: the binding written AFTER the handler
-    /// must not replace it. A binding that stored its write-back directly
-    /// would kill the handler in
-    /// `.onEvent(PickerContract.selectedIndexChanged) { } .selectedIndex($size)` without a word.
+    /// must not replace it.
     func testABindingWrittenAfterAHandlerRunsBesideIt() {
         let size = State(0)
         var seen: [Int] = []
-        var stateAsTheHandlerRan: [Int] = []
 
         let renders = Renders()
         let patch = renders.render(
             Picker(["S", "M", "L"])
                 .onEvent(PickerContract.selectedIndexChanged) {
                     seen.append($0)
-                    stateAsTheHandlerRan.append(size.wrappedValue)
                 }
                 .selectedIndex(size.projectedValue)
                 .node)
 
-        // The choice is the HOST's write onto the plain tie, landed before the
-        // event it raises beside it - so the handler reads the state already
-        // written, wherever it was written in the chain.
-        moved(size.number, to: 2)
         renders.fire(handler(patch, "selectedIndexChanged"), with: [.number(2)])
 
         XCTAssertEqual(size.wrappedValue, 2)
         XCTAssertEqual(seen, [2])
-        XCTAssertEqual(stateAsTheHandlerRan, [2])
     }
 
     /// A second handler for the same event runs beside the first - on a Button
@@ -1559,20 +1458,14 @@ private struct ControlCase {
         ]))
 
         XCTAssertEqual(patch.children[0].props[.isOn], .bool(false), "described: the value is written at build")
-        XCTAssertNil(patch.children[0].driven, "and nothing is tied")
         XCTAssertEqual(patch.children[1].props[.selectedIndex], .number(3))
 
         // The fields and the pickers take the same road over a part or a
-        // closure: the value read at build, nothing tied, the report written
-        // back through the binding.
+        // closure: the value read at build, the report written back through the binding.
         XCTAssertEqual(patch.children[2].props[.text], .string(""))
-        XCTAssertNil(patch.children[2].driven)
         XCTAssertEqual(patch.child("editor")?.props[.text], .string(""))
-        XCTAssertNil(patch.child("editor")?.driven)
         XCTAssertEqual(patch.child("date")?.props[.date], .numbers([2026, 1, 1]))
-        XCTAssertNil(patch.child("date")?.driven)
         XCTAssertEqual(patch.child("time")?.props[.time], .numbers([0, 0, 0]))
-        XCTAssertNil(patch.child("time")?.driven)
 
         renders.fire(handler(patch.children[0], "toggled"), with: [.bool(true)])
         renders.fire(handler(patch.children[1], "selectedIndexChanged"), with: [.number(1)])
@@ -1603,28 +1496,24 @@ private struct ControlCase {
         defer { Renderer.shared.clearInvalidation() }
         let first = renders.render(Probe().node)
         let editor = try XCTUnwrap(first.child("editor"))
-        XCTAssertNil(editor.driven, "transaction binding must take the described event path")
         renders.fire(handler(editor, "textChanged"), with: [.string("hello")])
         _ = Renderer.shared.renderHost(baseline: 0)
         XCTAssertEqual(Renderer.shared.differ.transaction?.animation, .snappy)
     }
 
-    /// A value the PLATFORM moves - the scroller's offset, which the platform
-    /// keeps read-only - comes back into the state as the host's own write: the host
-    /// writes the image by the number the state was issued, and the state reads
-    /// what it wrote.
+    /// A scroll offset binding writes back when scroll events arrive.
     func testAReportedPropertyWritesIntoItsBinding() {
         let scrolled = State(Point.zero)
 
         let renders = Renders()
-        renders.render(
+        let patch = renders.render(
             ScrollView {
                 Text("content")
             }
             .scrollOffset(scrolled.projectedValue)
             .node)
 
-        slid(scrolled.number, to: Point(0, 120))
+        renders.fire(handler(patch, "scrollYChanged"), with: [.number(120)])
 
         XCTAssertEqual(scrolled.wrappedValue.y, 120)
     }

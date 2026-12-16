@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Slider`'s own properties, shared by the control and its `Style<Slider>`.
-public protocol SliderProperties: PropertyContainer {}
-
-extension SliderProperties {
+extension Slider {
     /// Where the thumb stands, between `minimum` and `maximum`. Usually given
     /// in the initializer.
     public func value(_ value: Double) -> Modified {
@@ -33,7 +30,7 @@ extension SliderProperties {
 /// number it shows that, and `.onValueChanged` is how the drag gets anywhere.
 ///
 /// The range is 0 to 1 until `.minimum` and `.maximum` say otherwise.
-public struct Slider: VisualElement, TintElement, SliderProperties{
+public struct Slider: VisualElement, TintElement{
     /// The node this control describes.
     public var node: Node
 
@@ -101,7 +98,7 @@ public struct Slider: VisualElement, TintElement, SliderProperties{
     ///   carried by the host as a journey.
     /// - Returns: the control, wearing and reporting that value.
     package func value(_ value: Binding<Double>) -> Modified {
-        journey(SliderContract.value.token, by: value)
+        described(SliderContract.value.token, value, on: SliderContract.valueChanged.token)
     }
 
     // MARK: Events

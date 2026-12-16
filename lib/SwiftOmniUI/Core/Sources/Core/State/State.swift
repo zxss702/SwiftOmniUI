@@ -195,28 +195,6 @@ public final class State<Value>: @unchecked Sendable {
     }
 }
 
-extension State where Value: Walked {
-    /// State declared with its journey's law - how this value animates wherever it
-    /// is shown, and who animates it.
-    ///
-    ///     @State(animation: .spring()) private var lift = 1.0    // a spring, wherever it is shown
-    ///     @State(animation: nil) private var box = Rect.zero      // lands at once, wherever it is written
-    ///     @State(animation: .custom) private var ball = 0.0       // an engine of your own animates it
-    ///
-    /// The value's own law comes ahead of the element's `.animation(_:)`, the
-    /// application's and the library's. It can be changed later through
-    /// `$x.journey.animation`, except `.custom`, which is settled here.
-    ///
-    /// - Parameters:
-    ///   - wrappedValue: what the state holds, and where the journey starts.
-    ///   - animation: the law the value animates under, `nil` for none.
-    public convenience init(wrappedValue: @autoclosure @escaping () -> Value, animation: Animation?) {
-        self.init(making: wrappedValue)
-
-        storage.law = animation ?? .none
-    }
-}
-
 extension State where Value: PersistentValue {
     /// State the application keeps: the same state, under a name, still there on
     /// the next launch.
@@ -392,13 +370,4 @@ extension State: StateBox {
         initialMake = nil
         pendingName = nil
     }
-}
-
-extension State where Value: StateValue {
-    /// The image the host carries this state on, whichever shape - what a test
-    /// reaches for where an application writes `$x`.
-    var image: HostStorage { storage.image ?? storage.carry()! }
-
-    /// The number the host quotes this state by; asking has the host carry it.
-    var number: Int32 { Renderer.shared.number(for: image) }
 }

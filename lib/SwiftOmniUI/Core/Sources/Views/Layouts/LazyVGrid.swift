@@ -241,11 +241,11 @@ public struct LazyHGrid: View, FragmentDistributionBarrier {
 }
 
 /// The element a `LazyVGrid` describes - the grid the host virtualizes.
-struct LazyVGridElement: LayoutView, GridProperties {
+struct LazyVGridElement: LayoutView {
     var node = Node(contract: LazyVGridContract.self)
 }
 
 /// The element a `LazyHGrid` describes - the grid the host virtualizes.
-struct LazyHGridElement: LayoutView, GridProperties {
+struct LazyHGridElement: LayoutView {
     var node = Node(contract: LazyHGridContract.self)
 }

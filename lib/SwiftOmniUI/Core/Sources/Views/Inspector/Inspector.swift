@@ -87,8 +87,11 @@ public enum Inspector {
     /// Whether it may dock down the side: a third of a desktop's or a tablet's
     /// window, where it would be all of a phone's.
     static var offersSide: Bool {
-        let formFactor = StandardEnvironment.device.formFactor
-        return formFactor == .desktop || formFactor == .tablet
+        #if os(iOS) || os(Android)
+        return false
+        #else
+        return true
+        #endif
     }
 
     /// Whether a scene's inspector may show in a window of its own: the scene

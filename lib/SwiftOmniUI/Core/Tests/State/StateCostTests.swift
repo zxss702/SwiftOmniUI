@@ -157,32 +157,6 @@ import XCTest
             "the items really do carry state, or this test proves nothing")
         XCTAssertEqual(stateParts(in: plain).boxes.count, 0)
 
-        func placed<Items: RandomAccessCollection>(
-            _ items: Items,
-            _ name: KeyPath<Items.Element, String>
-        ) -> Int {
-            stateParts(in: PlacedLayout(items, id: name) { item in
-                Text(item[keyPath: name])
-            }).boxes.count
-        }
-
-        XCTAssertEqual(
-            placed(carrying, \Carrying.name), placed(plain, \Plain.name),
-            "PlacedLayout holds its items behind a reference")
-
-        func run<Items: RandomAccessCollection>(
-            _ items: Items,
-            _ name: KeyPath<Items.Element, String>
-        ) -> Int {
-            stateParts(in: GalleryView(items, id: name) { item in
-                Text(item[keyPath: name])
-            }).boxes.count
-        }
-
-        XCTAssertEqual(
-            run(carrying, \Carrying.name), run(plain, \Plain.name),
-            "GalleryView holds its items behind a reference")
-
         let lazy = stateParts(in: ForEach(carrying, id: \Carrying.name) { item in
             Text(item.name)
         })

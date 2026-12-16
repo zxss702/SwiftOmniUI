@@ -147,20 +147,3 @@ public struct ClockTime: Equatable, Hashable, Comparable, Sendable, HostRepresen
             second: Int(numbers[2]), millisecond: Int(numbers[3]))
     }
 }
-
-extension ClockTime: StateValue {
-    /// Hour, minute and second as three lanes; the millisecond is not carried
-    /// and comes back as 0.
-    public var carried: StateCarried { .lanes([Double(hour), Double(minute), Double(second)]) }
-
-    /// A time from those three lanes. Nil for any other count, so a report
-    /// that does not read leaves the state alone.
-    public init?(carried: StateCarried) {
-        guard case .lanes(let lanes) = carried, lanes.count == 3 else { return nil }
-
-        self.init(hour: Int(lanes[0].rounded()), minute: Int(lanes[1].rounded()), second: Int(lanes[2].rounded()))
-    }
-
-    /// Three.
-    public static var lanes: Int { 3 }
-}

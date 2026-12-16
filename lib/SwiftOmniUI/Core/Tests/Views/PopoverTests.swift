@@ -74,24 +74,24 @@ import XCTest
 
     }
 
-    /// The member modifiers write and drive `isOpen` like the modifier does.
-    func testTheMembersWriteAndDriveIsOpen() throws {
+    /// The member modifiers write `isOpen` like the modifier does.
+    func testTheMembersWriteIsOpen() throws {
         let closed = Popover(isPresented: $shown, arrowEdge: .top) { Text("card") }.isOpen(false)
         XCTAssertEqual(closed.node.props[.isOpen], Bool(false).propValue)
-        XCTAssertNil(closed.node.driven[.isOpen])
         XCTAssertTrue(closed.node.built.children.isEmpty)
 
-        let driven = Popover(isPresented: $shown, arrowEdge: .top) { Text("card") }.isOpen($shown)
-        XCTAssertNotNil(driven.node.driven[.isOpen])
+        shown = true
+        let open = Popover(isPresented: $shown, arrowEdge: .top) { Text("card") }.isOpen($shown)
+        XCTAssertEqual(open.node.props[.isOpen], Bool(true).propValue)
     }
 
-    /// `isPresented` is DRIVEN, not written: the host holds the binding's
-    /// number and writes each change through it.
-    func testIsPresentedIsDrivenBothWays() throws {
+    /// `isPresented` is written onto `isOpen` at build.
+    func testIsPresentedWritesIsOpen() throws {
+        shown = true
         let card = try XCTUnwrap(popover(Text("anchor")
             .popover(isPresented: $shown) { Text("card") }))
 
-        XCTAssertNotNil(card.driven[.isOpen], "the host drives the popover open and shut")
+        XCTAssertEqual(card.props[.isOpen], Bool(true).propValue)
     }
 
     /// The user taking the popover away writes `false` into the binding -

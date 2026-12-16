@@ -28,7 +28,6 @@ private struct NotchedShape: Shape {
     override func setUp() {
         super.setUp()
         Renderer.shared.clearInvalidation()
-        Renderer.shared.clearStates()
     }
 
     private func report(_ id: Int, _ renders: Renders, width: Double, height: Double, x: Double = 0) {

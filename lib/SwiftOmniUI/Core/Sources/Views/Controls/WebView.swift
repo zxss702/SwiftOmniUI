@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `WebView`'s own properties, shared by the control and its `Style<WebView>`.
-public protocol WebViewProperties: PropertyContainer {}
-
-extension WebViewProperties {
+extension WebView {
     /// What the view calls itself to the server it asks.
     ///
     /// Left unwritten it is the platform's own browser string, which is what a
@@ -45,7 +42,7 @@ extension WebViewProperties {
 /// `browser.goBack()`, `browser.reload()`,
 /// `browser.evaluateJavaScript("…")`; what it reports arrives in a binding,
 /// `.canGoBack($hasBack)`.
-public struct WebView: VisualElement, WebViewProperties{
+public struct WebView: VisualElement{
     /// The node this control describes.
     public var node: Node
 

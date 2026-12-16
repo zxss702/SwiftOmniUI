@@ -23,19 +23,12 @@ final class Differ {
     /// Design: docs/design/core/identity-and-diffing.md#a-resync-keeps-matching
     private(set) var describeAll = false
 
-    /// The style sheet this walk resolves every element against.
-    private(set) var styles: StyleSheet?
-
     /// How a changed value animates where its element says nothing else.
     var animation: Animation = .none
 
     /// The transaction the writes this render answers ran under - what
     /// `withAnimation` and `withTransaction` left for it; nil by default.
     var transaction: Transaction?
-
-    /// Whether the sheet moved at the top of this walk, which carries no view.
-    /// Design: docs/design/core/identity-and-diffing.md#what-a-carry-cannot-see
-    private(set) var stylesMoved = false
 
     /// The states written since the tree the host holds was built.
     private(set) var changed: Set<ObjectIdentifier> = []
@@ -127,7 +120,6 @@ final class Differ {
     func reconcile(
         _ rendered: RenderedNode?,
         with tree: Node,
-        styles: StyleSheet? = nil,
         describeAll: Bool = false,
         changed: Set<ObjectIdentifier> = []
     ) -> (node: RenderedNode, patch: HostPatch) {
@@ -139,8 +131,6 @@ final class Differ {
         self.describeAll = describeAll
         self.changed = changed
         walkEpoch = -1
-        stylesMoved = !StyleSheet.same(styles, self.styles)
-        self.styles = styles
         walkStamp += 1
         seedScope()
         authoredRoot = tree
@@ -178,7 +168,6 @@ final class Differ {
         // so a write after this point - a fired handler's included - lands on the
         // next one. The walk then reaches a node with one integer compare.
         walkEpoch = Renderer.shared.beginWalk()
-        stylesMoved = false
         walkStamp += 1
         seedScope()
         authoredRoot = nil
@@ -566,11 +555,6 @@ final class Differ {
 
         // Its code objects: no host asks of an element that left.
         codeObjects.removeValue(forKey: node.id)
-
-        // Its engines: nothing is left to ask for their frames.
-        for id in node.engines {
-            Renderer.shared.disarm(id)
-        }
 
         for child in node.children {
             forget(child)

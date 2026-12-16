@@ -820,7 +820,6 @@ extension Node {
             node.environmentValues = node.environmentValues.overlaid(with: written.environmentValues)
             node.focusedValues = node.focusedValues.overlaid(with: written.focusedValues)
             node.sceneFocusedValues = node.sceneFocusedValues.overlaid(with: written.sceneFocusedValues)
-            node.driven.merge(written.driven) { _, wrote in wrote }
             node.animation = AnimationPlan.merged(node.animation, under: written.animation)
 
             for (name, handler) in written.events.sorted(by: { $0.key < $1.key }) {
@@ -838,9 +837,6 @@ extension Node {
             node.created += written.created
             node.destroying += written.destroying
             node.tasks += written.tasks
-
-            // And its engines, registered against the element its body ends on.
-            node.engines += written.engines
 
             // Preferences written on a composed view belong to its body's
             // root, just like its events. Dropping these loses both the
@@ -860,7 +856,6 @@ extension Node {
         private func landing(_ child: Node, written: Node) -> Node {
             var child = child
             child.props.merge(written.props) { _, wrote in wrote }
-            child.driven.merge(written.driven) { _, wrote in wrote }
             child.animation = AnimationPlan.merged(child.animation, under: written.animation)
 
             for (name, handler) in written.events.sorted(by: { $0.key < $1.key }) {
@@ -875,7 +870,6 @@ extension Node {
             child.created += written.created
             child.destroying += written.destroying
             child.tasks += written.tasks
-            child.engines += written.engines
             child.absorbPreferenceWrites(of: written)
             child.children += written.children
             child.lazyIdentity = written.lazyIdentity ?? child.lazyIdentity
@@ -995,7 +989,6 @@ extension Node {
             lazyGridSectionLayout = fragment.lazyGridSectionLayout ?? lazyGridSectionLayout
         }
         props.merge(fragment.props) { _, wrote in wrote }
-        driven.merge(fragment.driven) { _, wrote in wrote }
         animation = AnimationPlan.merged(animation, under: fragment.animation)
 
         for (name, handler) in fragment.events.sorted(by: { $0.key < $1.key }) {
@@ -1010,7 +1003,6 @@ extension Node {
         created += fragment.created
         destroying += fragment.destroying
         tasks += fragment.tasks
-        engines += fragment.engines
 
         // Its published bags too: a fragment owns no element, so a
         // `.focusedValue` written through it lands on the children it stands

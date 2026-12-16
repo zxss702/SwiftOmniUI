@@ -137,16 +137,6 @@ public final class Renderer: @unchecked Sendable {
     /// Design: docs/design/core/acts.md#awaiting-an-answer
     var resumesPending: Int { guarded.withLock { resumes } }
 
-    /// One board per sync; the display's frame is the only sync.
-    /// Design: docs/design/core/cycle.md#the-board
-    let boards: [CycleBoard] = [CycleBoard(sync: .display)]
-
-    /// Every state issued a number, held weakly: a storage belongs to its view.
-    var states: [Int32: () -> HostStorage?] = [:]
-
-    /// The next state number, from one.
-    var nextNumber: Int32 = 1
-
     /// Installs the UI thread's executor before anything here starts a task.
     /// Design: docs/design/core/concurrency.md#mainactor-on-every-platform
     private init() {
@@ -493,7 +483,6 @@ public final class Renderer: @unchecked Sendable {
             result = differ.reconcile(
                 rendered,
                 with: built.tree,
-                styles: built.styles,
                 describeAll: describeAll,
                 changed: changedNow)
         }
@@ -581,7 +570,7 @@ public final class Renderer: @unchecked Sendable {
                 differ.animation = built.animation
 
                 settled = differ.reconcile(
-                    rendered, with: built.tree, styles: built.styles, changed: wrote)
+                    rendered, with: built.tree, changed: wrote)
             }
 
             guarded.withLock { rendering = false }
@@ -618,11 +607,11 @@ public final class Renderer: @unchecked Sendable {
         return message
     }
 
-    /// The whole tree, its styles and its animation, read in one scope, so whatever
+    /// The whole tree and its animation, read in one scope, so whatever
     /// they read lands in `rootReads`.
-    private var root: (tree: Node, styles: StyleSheet?, animation: Animation) {
+    private var root: (tree: Node, animation: Animation) {
         guard let application = application else {
-            return (Renderer.unregistered, nil, .none)
+            return (Renderer.unregistered, .none)
         }
 
         // The application is the root and its open scenes its children.
@@ -630,7 +619,7 @@ public final class Renderer: @unchecked Sendable {
         let authored = Carry(application)
         let tree = onMain { Scenes.shared.tree(of: authored.value) }
 
-        return (tree, session.styles, session.animation)
+        return (tree, session.animation)
     }
 
     /// Shown until an application registers, in the shape a real one has.

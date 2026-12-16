@@ -42,16 +42,14 @@ final class Scenes: @unchecked Sendable {
         _list.storage.value.firstIndex { $0.id == id }
     }
 
-    /// Whether the platform opens a window beside another: a desktop and an iPad do, a
-    /// phone does not, and a host that has not said does.
+    /// Whether the platform opens a window beside another: desktop platforms do,
+    /// mobile phones do not.
     static var opensWindows: Bool {
-        let device = StandardEnvironment.device
-
-        switch device.formFactor {
-        case .desktop, .unknown: return true
-        case .tablet: return device.platform == "iOS"
-        default: return false
-        }
+        #if os(Android)
+        return false
+        #else
+        return true
+        #endif
     }
 
     /// A plain activation reopens the default window alongside existing editors.

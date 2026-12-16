@@ -305,14 +305,15 @@ private struct PlainApp: App {
         XCTAssertEqual(drainedActs().first?.arguments, [.name("test.name"), .string("Ada")])
     }
 
-    /// ...and the host, reporting what the user typed into the field that carries it.
+    /// ...and the host, reporting what the user typed into the field through its event.
     func testAKeptStateTheHostReportsIsSentToTheStore() throws {
         let preferences = Preferences()
-        let patch = Renders().render(TextField(preferences.$name).node)
-        guard case .replace(let driven)? = patch.driven else { return XCTFail("expected the field's state") }
+        let renders = Renders()
+        let patch = renders.render(TextField(preferences.$name).node)
+        let handler = try XCTUnwrap(patch.events?[.textChanged])
         _ = drainedActs()
 
-        XCTAssertTrue(HostBoundary.report(.text("Grace"), through: try XCTUnwrap(driven[.text])))
+        renders.fire(handler, with: [.string("Grace")])
 
         XCTAssertEqual(drainedActs().first?.arguments, [.name("test.name"), .string("Grace")])
     }

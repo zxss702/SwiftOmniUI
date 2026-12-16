@@ -3,10 +3,8 @@
 
 import Foundation
 
-/// `Text`'s own properties, shared by the control and its `Style<Text>`.
-public protocol TextProperties: PropertyContainer {}
 
-extension TextProperties {
+extension Text {
     /// What happens to text too long for the space: wrap it, or cut it and say
     /// so.
     package func lineBreak(_ value: LineBreak) -> Modified {
@@ -69,7 +67,7 @@ extension View {
 ///         .fontSize(20)
 ///         .fontAttributes(.bold)
 ///         .multilineTextAlignment(.center)
-public struct Text: VisualElement, TextElement, FontElement, TextAlignmentElement, PaddingElement, LineHeightElement, DecorableTextElement, TextProperties{
+public struct Text: VisualElement, TextElement, FontElement, TextAlignmentElement, PaddingElement, LineHeightElement, DecorableTextElement{
     /// The node this control describes.
     public var node: Node
 

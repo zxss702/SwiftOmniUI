@@ -10,8 +10,6 @@ struct InspectorPanel: View {
     /// Where it docks.
     let place: Inspector.Place
 
-    @Environment private var device: DeviceInfo
-
     
     /// The built content.
     public var body: some View { AnyView(content) }
@@ -22,7 +20,11 @@ struct InspectorPanel: View {
         // Read here, so a panel folding or opening out is the one view built
         // again - the window under it standing as it was.
         let collapsed = place == .bottom && InspectorModel.shared.collapsed.contains(scene)
-        let wide = place == .bottom && device.formFactor != .phone && device.formFactor != .unknown
+        #if os(iOS) || os(Android)
+        let wide = false
+        #else
+        let wide = place == .bottom
+        #endif
 
         let panel = ZStack {
             if collapsed {

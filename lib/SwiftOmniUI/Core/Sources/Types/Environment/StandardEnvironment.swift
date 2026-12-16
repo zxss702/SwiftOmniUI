@@ -8,11 +8,7 @@
 /// Design: docs/design/types/environment.md#one-door-and-the-bottom-of-the-scope
 enum StandardEnvironment {
     // Written by the host's reports and read by builds, both on the UI thread.
-    nonisolated(unsafe) static let battery = Battery()
-    nonisolated(unsafe) static let connectivity = Connectivity()
-    nonisolated(unsafe) static let display = DeviceDisplay()
     nonisolated(unsafe) static let locale = LocaleInfo()
-    nonisolated(unsafe) static let device = DeviceInfo()
     nonisolated(unsafe) static let appInfo = AppInfo()
 
     /// The application's session: one per process, its phase pushed by the host.
@@ -35,11 +31,7 @@ enum StandardEnvironment {
 
     /// What every render starts its scope with, keyed as `.environment()` keys.
     nonisolated(unsafe) static let scope: [(key: ObjectIdentifier, object: AnyObject)] = [
-        (key: ObjectIdentifier(Battery.self), object: battery),
-        (key: ObjectIdentifier(Connectivity.self), object: connectivity),
-        (key: ObjectIdentifier(DeviceDisplay.self), object: display),
         (key: ObjectIdentifier(LocaleInfo.self), object: locale),
-        (key: ObjectIdentifier(DeviceInfo.self), object: device),
         (key: ObjectIdentifier(AppInfo.self), object: appInfo),
         (key: ObjectIdentifier(ApplicationSession.self), object: app),
         (key: ObjectIdentifier(SceneSession.self), object: scene),

@@ -30,27 +30,3 @@ extension Circle {
         return Path(ellipseIn: Rect(rect.x + (rect.width - side) / 2, rect.y + (rect.height - side) / 2, side, side))
     }
 }
-extension Line {
-    public func path(in rect: Rect) -> Path {
-        Path {
-            $0.move(to: Point(node.controlContent.props[LineContract.x1.token]?.number ?? 0, node.controlContent.props[LineContract.y1.token]?.number ?? 0))
-            $0.addLine(to: Point(node.controlContent.props[LineContract.x2.token]?.number ?? 0, node.controlContent.props[LineContract.y2.token]?.number ?? 0))
-        }
-    }
-}
-extension Polygon {
-    public func path(in rect: Rect) -> Path {
-        var path = Path()
-        let points = node.controlContent.props[PolygonContract.points.token].flatMap([Point].init(propValue:)) ?? []
-        if let first = points.first { path.move(to: first); path.addLines(Array(points.dropFirst())); path.closeSubpath() }
-        return path
-    }
-}
-extension Polyline {
-    public func path(in rect: Rect) -> Path {
-        var path = Path()
-        let points = node.controlContent.props[PolylineContract.points.token].flatMap([Point].init(propValue:)) ?? []
-        if let first = points.first { path.move(to: first); path.addLines(Array(points.dropFirst())) }
-        return path
-    }
-}

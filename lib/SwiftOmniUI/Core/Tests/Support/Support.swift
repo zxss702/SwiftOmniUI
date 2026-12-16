@@ -53,17 +53,6 @@ extension HostPatch {
     static let windowEvents = ["activated", "created", "deactivated", "destroying", "resumed", "stopped"]
 }
 
-extension HostDrivenUpdate {
-    var bindings: [Prop: HostStateBinding] {
-        switch self {
-        case .replace(let bindings): bindings
-        }
-    }
-
-    var isEmpty: Bool { bindings.isEmpty }
-    subscript(property: Prop) -> HostStateBinding? { bindings[property] }
-}
-
 extension HostEventUpdate {
     var handlers: [Event: Int32] {
         switch self {
@@ -127,23 +116,18 @@ final class Renders {
     /// kept element for, and what a carried view is never asked about. A
     /// test that wrote a state some view read passes it, the way the renderer
     /// does on every path.
-    ///
-    /// `styles` is the application's sheet, which the differ resolves every
-    /// element against - passed on each render, exactly as the renderer reads
-    /// it on each build, so a test can move one and watch what follows.
     /// This helper explicitly selects `.standard` for older motion assertions;
     /// default-runtime assertions pass `.none` or use `Differ` directly.
     @discardableResult
     func render(
         _ tree: Node,
-        styles: StyleSheet? = nil,
         animation: Animation = .standard,
         changed: Set<ObjectIdentifier> = []
     ) -> HostPatch {
         differ.animation = animation
         differ.named = Renderer.shared.pendingNames
 
-        let result = differ.reconcile(rendered, with: tree, styles: styles, changed: changed)
+        let result = differ.reconcile(rendered, with: tree, changed: changed)
         rendered = result.node
         runFired()
         return result.patch
@@ -161,14 +145,13 @@ final class Renders {
     @discardableResult
     func settled(
         _ tree: Node,
-        styles: StyleSheet? = nil,
         changed: Set<ObjectIdentifier> = []
     ) -> HostPatch {
         differ.animation = .standard
         differ.named = Renderer.shared.pendingNames
 
         let result = differ.settling(
-            differ.reconcile(rendered, with: tree, styles: styles, changed: changed))
+            differ.reconcile(rendered, with: tree, changed: changed))
 
         rendered = result.node
         return result.patch
@@ -777,9 +760,6 @@ enum SourceTree {
         let views = sources.appendingPathComponent("Views")
         let skipped: Set = [
             "App.swift", "ViewBuilder.swift",
-            "Style.swift", "StyleBag+Properties.swift", "StyleBuilder.swift", "StyleSheet.swift",
-            "StyleTarget.swift", "VisualState.swift", "VisualStateList.swift",
-            "VisualElement+VisualStates.swift",
             "NavigationStack.swift", "TabView.swift", "NavigationSplitView.swift",
             "ModalStack.swift",
         ]
@@ -926,113 +906,4 @@ func withTheme(_ colorScheme: ColorScheme, _ body: () -> Void) {
 ///   - number: which number, by the number it was issued.
 ///   - lanes: the value, lane by lane; a journey's value, destination and
 ///     velocity in that order.
-///   - mask: which of those lanes are being said. All of them, unless said; a
-///     journey's are said a part at a time.
-func moved(_ number: Int32, to lanes: [Double], mask: UInt64 = ~0) {
-    guard let binding = hostBinding(of: number) else {
-        return XCTFail("state \(number) rides no host channel")
-    }
 
-    guard binding.kind == .property else {
-        XCTAssertTrue(
-            HostBoundary.report(.lanes(lanes), through: binding),
-            "the host's report of state \(number) was refused")
-        return
-    }
-
-    guard let standing = HostBoundary.value(for: binding).flatMap(HostBoundary.journey(from:)) else {
-        return XCTFail("state \(number) holds no journey")
-    }
-
-    // A journey's lanes are its value, destination and velocity, one group each.
-    let width = standing.value.count
-    let groups: [(part: HostJourneyUpdate, standing: [Double])] = [
-        (.value, standing.value), (.destination, standing.destination), (.velocity, standing.velocity),
-    ]
-    var said: [[Double]] = []
-    var update: HostJourneyUpdate = []
-
-    for (index, group) in groups.enumerated() {
-        let range = (index * width)..<((index + 1) * width)
-        let named = range.contains { mask & (UInt64(1) << UInt64($0)) != 0 }
-
-        if named, range.upperBound <= lanes.count {
-            said.append(Array(lanes[range]))
-            update.insert(group.part)
-        } else {
-            said.append(group.standing)
-        }
-    }
-
-    XCTAssertEqual(
-        mask & ~((UInt64(1) << UInt64(width * 3)) - 1), 0,
-        "a host reports a journey's value, destination and velocity, never its law")
-
-    let journey = HostJourney(
-        value: said[0], destination: said[1], velocity: said[2],
-        animation: standing.animation, completion: standing.completion, stopped: standing.stopped)
-
-    XCTAssertTrue(
-        HostBoundary.report(journey, updating: update, through: binding),
-        "the host's report of state \(number) was refused")
-}
-
-/// Says where the user SCROLLED a scroller to, the way the HOST says it for a
-/// journey the user moved: where it is AND where it is going, and standing
-/// still - with the law, the waiter and the stop counter left as they were.
-///
-/// - Parameters:
-///   - number: which number, by the number it was issued.
-///   - point: where the user left the offset.
-func slid(_ number: Int32, to point: Point) {
-    moved(number, to: [point.x, point.y, point.x, point.y, 0, 0], mask: 0b111111)
-}
-
-/// Says what the user TYPED into a field the host carries the text of, the
-/// way the host says it: the words whole.
-///
-/// - Parameters:
-///   - number: which number, by the number it was issued.
-///   - text: what was typed.
-func typed(_ number: Int32, _ text: String) {
-    guard let binding = hostBinding(of: number) else {
-        return XCTFail("state \(number) rides no host channel")
-    }
-
-    XCTAssertTrue(
-        HostBoundary.report(.text(text), through: binding),
-        "the host's report of state \(number) was refused")
-}
-
-/// The channel a host would be handed a state on, both ways, or nil where no
-/// host rides it.
-private func hostBinding(of number: Int32) -> HostStateBinding? {
-    guard let kind = Renderer.shared.storage(of: number)?.door else { return nil }
-
-    return HostStateBinding(state: number, mode: .inOut, kind: kind)
-}
-
-/// The same, for the one-lane values a scroller and a drag report.
-func moved(_ number: Int32, to value: Double) {
-    moved(number, to: [value], mask: 1)
-}
-
-/// Says where a THUMB was dragged to, the way the host's tie says it for a
-/// value it walks as a journey: the value and its destination together, and a
-/// speed of nought - so nothing is left to travel.
-func dragged(_ number: Int32, to value: Double) {
-    moved(number, to: [value, value, 0], mask: 0b111)
-}
-
-/// What a state holds, read back the way the host reads it.
-///
-/// - Parameters:
-///   - number: which number, by the number it was issued.
-///   - kind: what to read it as.
-/// - Returns: the value, or nothing where the state has gone, rides no host
-///   channel, or does not make one.
-func standing<Value: StateValue>(_ number: Int32, as kind: Value.Type) -> Value? {
-    hostBinding(of: number)
-        .flatMap(HostBoundary.value(for:))
-        .flatMap(Value.init(carried:))
-}

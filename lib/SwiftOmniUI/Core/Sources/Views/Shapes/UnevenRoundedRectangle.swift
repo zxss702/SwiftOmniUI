@@ -6,7 +6,7 @@
 ///     UnevenRoundedRectangle(bottomLeadingRadius: 20, bottomTrailingRadius: 20)
 ///         .fill(.cornflowerBlue)
 ///     Rectangle().background(UnevenRoundedRectangle(topLeadingRadius: 12).fill(.gray))
-public struct UnevenRoundedRectangle: Shape, VisualElement, ShapeProperties {
+public struct UnevenRoundedRectangle: Shape, VisualElement {
     /// The node this control describes.
     public var node: Node
 

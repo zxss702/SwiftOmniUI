@@ -6,44 +6,6 @@
 // Design: docs/design/core/identity-and-diffing.md#carrying-a-view
 
 extension Differ {
-    /// Registers this element's engines, or hands the ones it has this render's
-    /// closures; a different count starts over.
-    /// Design: docs/design/core/identity-and-diffing.md#engines-on-an-element
-    private func arm(
-        _ declared: [EngineDeclaration],
-        previous: [Int]?
-    ) -> [Int] {
-        if let previous = previous, previous.count == declared.count {
-            var kept = true
-
-            for (id, engine) in zip(previous, declared) {
-                kept = Renderer.shared.board(for: engine.sync)
-                    .rearm(id, following: engine.follows, with: engine.run) && kept
-            }
-
-            // Unless the board forgot them, as after a session claimed afresh: then they
-            // are registered again under the numbers they had.
-            if kept { return previous }
-        }
-
-        for id in previous ?? [] {
-            Renderer.shared.disarm(id)
-        }
-
-        return declared.map { engine in
-            let id = allocateHandlerId()
-
-            Renderer.shared.board(for: engine.sync).arm(EngineEntry(
-                id: id,
-                priority: engine.priority,
-                sync: engine.sync,
-                follows: engine.follows,
-                run: engine.run))
-
-            return id
-        }
-    }
-
     /// Reconciles one element and returns it as it now stands, with the patch that
     /// gets the host there: a composed view carried whole, an element replaced, an
     /// element changed, or one unchanged whose empty patch its parent drops.
@@ -163,7 +125,6 @@ extension Differ {
 
         // An aim takes the key this element settled on (Aim.swift).
         let written = node.rare?.aim
-        var readings: [Sampling] = []
         var pushed = 0
         defer { pass.pushed = pushed }
         var session: AnyObject?
@@ -172,12 +133,6 @@ extension Differ {
         if let rare = node.rare {
             if let written {
                 written.attach(id, walk: walkStamp)
-            }
-            if !rare.samples.isEmpty {
-                readings.reserveCapacity(rare.samples.count)
-                for (image, into, asks, take) in rare.samples {
-                    readings.append(image.sample(into: into, every: asks.window, take: take))
-                }
             }
             if !rare.environments.isEmpty {
                 pushed = rare.environments.count
@@ -303,7 +258,7 @@ extension Differ {
                 if step == 0 {
                     seen = snapshot()
 
-                    if let rendered = rendered, !forced, !describeAll, !stylesMoved,
+                    if let rendered = rendered, !forced, !describeAll,
                         let kept = rendered.views.first,
                         kept.type == stateful.viewType,
                         rendered.seen == seen,
@@ -496,18 +451,12 @@ extension Differ {
             inner.attach(id, walk: walkStamp)
         }
 
-        // The same for a reading written on that root.
-        for (image, into, asks, take) in node.samples {
-            readings.append(image.sample(into: into, every: asks.window, take: take))
-        }
-
         pass.node = node
         pass.views = views
         pass.key = key
         pass.builds = builds
         pass.placeholder = placeholder
         pass.reads = reads
-        pass.readings = readings
         pass.session = session
         pass.seen = seen
         pass.within = within
@@ -786,26 +735,6 @@ extension Differ {
         var placeholder = pass.placeholder
         var reads = pass.reads
         node.resolveEnabled(in: envValues)
-
-        // The style is applied here, so a host receives every value already on the
-        // control (Style.swift).
-        node = styled(node, with: styles)
-        node.resolveEnabled(in: envValues)
-
-        // And its visual states resolved, the element reading what they follow.
-        // Design: docs/design/views/styles.md#which-state-a-control-is-in
-        let visualInput = node.visualStates.isEmpty ? nil : (rendered?.visualInput ?? VisualInput())
-        var visualState: String?
-
-        if let visualInput {
-            visualState = resolveVisualStates(
-                &node, input: visualInput, previous: rendered?.visualState, reads: &reads)
-
-            if placeholder == nil {
-                placeholder = authored
-            }
-        }
-
         node.resolveControlStyle(in: scope)
         node.resolveShapeFill()
 
@@ -924,22 +853,6 @@ extension Differ {
 
         if replace, let rendered = rendered {
             forget(rendered)
-        }
-
-        // The engines this element runs, under numbers it keeps; a conversion's engines
-        // come first, in property order. A replacement must arm new engines after
-        // forgetting the old ones, rather than retaining IDs that forget disarms.
-        // Design: docs/design/core/identity-and-diffing.md#engines-on-an-element
-        let nodeDriven = node.rare?.driven
-        let nodeEngines = node.rare?.engines
-        let engines: [Int]
-        if (nodeDriven?.isEmpty ?? true) && (nodeEngines?.isEmpty ?? true) && (previous?.engines.isEmpty ?? true) {
-            engines = []
-        } else {
-            let converting: [EngineDeclaration] = (nodeDriven?.isEmpty ?? true)
-                ? []
-                : nodeDriven!.keys.sorted().compactMap { nodeDriven![$0]!.conversion }.flatMap { $0.declarations() }
-            engines = arm(converting + (nodeEngines ?? []), previous: previous?.engines)
         }
 
         var patch = HostPatch(id: id, type: node.type)
@@ -1144,55 +1057,18 @@ extension Differ {
             patch.events = .replace(events.mapValues { Int32($0) })
         }
 
-        // The properties driven to a state, numbered in walk and name order; the set is
-        // sent whenever it changed, an emptied one included.
-        // Design: docs/design/core/identity-and-diffing.md#driven-properties
-        var driven: [Prop: StateEntry] = [:]
-
-        if let nodeDriven, !nodeDriven.isEmpty {
-            driven.reserveCapacity(nodeDriven.count)
-            for key in nodeDriven.keys.sorted() {
-                let registration = nodeDriven[key]!
-                let state = registration.state
-
-                // What `.inherited` means on this value can be answered only here; the answer
-                // stays on the state and is read at the crossing.
-                let mine = (plan?.animation(for: key.facts.moves.union(registration.values)) ?? .inherited).resolved(against: standing)
-
-                state.inherited = mine
-                state.door = registration.kind
-
-                driven[key] = StateEntry(
-                    number: Renderer.shared.number(for: state),
-                    mode: registration.mode,
-                    kind: registration.kind)
-            }
-        }
-
-        let tiesChanged = describeAll || previous == nil
-            ? !driven.isEmpty
-            : ((!driven.isEmpty || !previous!.driven.isEmpty) && driven != previous!.driven)
-
-        if tiesChanged {
-            patch.driven = .replace(driven.mapValues(HostStateBinding.init))
-        }
-
         pass.node = node
         pass.placeholder = placeholder
         pass.reads = reads
-        pass.visualInput = visualInput
-        pass.visualState = visualState
         pass.canvasReads = canvasReads
         pass.shapeReads = shapeReads
         pass.shapeSize = shapeSize
         pass.previous = previous
-        pass.engines = engines
         pass.patch = patch
         pass.armed = armed
         pass.transacting = transacting
         pass.tasks = tasks
         pass.events = events
-        pass.driven = driven
     }
 
     @inline(never)
@@ -1369,9 +1245,6 @@ extension Differ {
             provided: pushed == 0 ? [] : Array(scope.suffix(pushed)),
             seen: seen,
             watched: (node.rare?.watches.isEmpty ?? true) ? [] : node.watches.map { $0.value },
-            engines: pass.engines,
-            driven: pass.driven,
-            readings: pass.readings,
             children: children
         )
         result.environmentValues = node.environmentValues
@@ -1392,8 +1265,6 @@ extension Differ {
         node.canvas?.owner = result
         result.sizesArrive = pass.sizesArrive
         result.wrapFragmentChildren = pass.wrapFragmentChildren
-        result.visualInput = pass.visualInput
-        result.visualState = pass.visualState
         result.preferenceSeeds = node.preferenceSeeds
         result.anchorBoxes = node.anchorBoxes
         result.preferenceTransforms = node.preferenceTransforms
@@ -1475,10 +1346,6 @@ extension Differ {
             return "a different view here"
         }
 
-        if stylesMoved {
-            return "the styles moved"
-        }
-
         if rendered.seen != seen {
             return "an environment it sees was replaced"
         }
@@ -1510,15 +1377,12 @@ extension Differ {
             node.lazyGridSectionLayout == kept.lazyGridSectionLayout,
             node.animation == kept.animation,
             node.children.isEmpty, kept.children.isEmpty,
-            node.engines.isEmpty, kept.engines.isEmpty,
-            node.samples.isEmpty, kept.samples.isEmpty,
             Set(node.events.keys) == Set(kept.events.keys),
             node.watches.count == kept.watches.count,
             node.created.count == kept.created.count,
             node.destroying.count == kept.destroying.count,
             node.tasks.count == kept.tasks.count,
             node.environments.count == kept.environments.count,
-            node.driven.count == kept.driven.count,
             node.preferenceSeeds.count == kept.preferenceSeeds.count,
             node.preferenceObservers.map(\.box.key) == kept.preferenceObservers.map(\.box.key),
             node.preferenceTransforms.isEmpty, kept.preferenceTransforms.isEmpty,
@@ -1548,17 +1412,6 @@ extension Differ {
         for (fresh, old) in zip(node.environments, kept.environments)
         where fresh.key != old.key || fresh.object !== old.object {
             return false
-        }
-
-        for (key, fresh) in node.driven {
-            guard let old = kept.driven[key],
-                fresh.state === old.state,
-                fresh.kind == old.kind,
-                fresh.mode == old.mode,
-                fresh.values == old.values,
-                fresh.conversion == nil,
-                old.conversion == nil
-            else { return false }
         }
 
         return true
@@ -1635,26 +1488,21 @@ private struct ElementPass {
     var builds = 0
     var placeholder: Node?
     var reads: Set<ObjectIdentifier> = []
-    var readings: [Sampling] = []
     var session: AnyObject?
     var seen: ScopeSnapshot = .empty
     var within: BuildScope.Frame?
     var inputIsEnabled = true
     var lazySource: Node?
     var authored: Node
-    var visualInput: VisualInput?
-    var visualState: String?
     var canvasReads: Set<ObjectIdentifier> = []
     var shapeReads: Set<ObjectIdentifier> = []
     var shapeSize: Size?
     var previous: RenderedNode?
-    var engines: [Int] = []
     var patch: HostPatch
     var armed: Set<Int> = []
     var transacting: Transaction?
     var tasks: [MountedTask] = []
     var events: [Event: Int] = [:]
-    var driven: [Prop: StateEntry] = [:]
     var distributedWrappers: [(beforeView: Int, node: Node)] = []
     var preferenceLayer: PreferenceLayerWatch?
 

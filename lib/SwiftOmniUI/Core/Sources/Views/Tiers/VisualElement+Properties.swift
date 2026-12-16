@@ -37,9 +37,9 @@ extension Node {
         var content = self
         let fillsAcross = content.props[.horizontalAlignment]?.enumeration == AxisAlignment.fill.rawValue
         let fillsDown = content.props[.verticalAlignment]?.enumeration == AxisAlignment.fill.rawValue
-        let boundedAcross = content.props[.width] != nil || content.driven[.width] != nil
+        let boundedAcross = content.props[.width] != nil
             || (content.props[.maximumWidth]?.number.map { $0 < .infinity } ?? false)
-        let boundedDown = content.props[.height] != nil || content.driven[.height] != nil
+        let boundedDown = content.props[.height] != nil
             || (content.props[.maximumHeight]?.number.map { $0 < .infinity } ?? false)
         self = Node(contract: GridContract.self)
         isFrameWrapper = true
@@ -48,15 +48,12 @@ extension Node {
             .flex, .layoutPriority, .horizontalGuide, .verticalGuide,
             .horizontalAlignment, .verticalAlignment, .horizontalAlignmentDefault, .verticalAlignmentDefault] {
             props[property] = content.props.removeValue(forKey: property)
-            driven[property] = content.driven.removeValue(forKey: property)
         }
         if fillsAcross && (boundedAcross || fixesWidth) {
             props.removeValue(forKey: .horizontalAlignment)
-            driven.removeValue(forKey: .horizontalAlignment)
         }
         if fillsDown && (boundedDown || fixesHeight) {
             props.removeValue(forKey: .verticalAlignment)
-            driven.removeValue(forKey: .verticalAlignment)
         }
         id = content.id
         key = content.key
@@ -73,7 +70,7 @@ extension Node {
     }
 }
 
-extension VisualElementProperties where Self: View {
+extension VisualElement {
 
     /// Sizes the view to the given width and height, aligning its content
     /// inside the cell the frame owns.
@@ -88,7 +85,7 @@ extension VisualElementProperties where Self: View {
     }
 }
 
-extension VisualElementProperties {
+extension VisualElement {
     /// Whether the view responds to the user. Disabling a container disables
     /// everything in it.
     ///
@@ -150,32 +147,8 @@ extension VisualElementProperties {
     ///     ]))
     ///
     /// The same property as a colour background: the one written last wins.
-    public func background(_ value: Brush) -> Modified {
+    package func background(_ value: Brush) -> Modified {
         setValue(VisualElementContract.background, .brush(value))
-    }
-
-    /// The size the view asks for, in device units. A request: the layout has
-    /// the last word.
-    ///
-    ///     Image(source).frame(width: 64, height: 64)
-    ///     Text(title).frame(alignment: .leading)
-    ///
-    /// `alignment` is where it sits inside the frame it was given.
-    public func frame(
-        width: Double? = nil,
-        height: Double? = nil,
-        alignment: Alignment = .center
-    ) -> Modified {
-        modified { node in
-            if let width { node.write(VisualElementContract.width, width) }
-            if let height { node.write(VisualElementContract.height, height) }
-            node.write(ViewContract.horizontalContentAlignment, alignment.horizontal.axis)
-            node.write(ViewContract.verticalContentAlignment, alignment.vertical.axis)
-            if alignment != .center {
-                node.write(ViewContract.horizontalAlignment, alignment.horizontal.axis)
-                node.write(ViewContract.verticalAlignment, alignment.vertical.axis)
-            }
-        }
     }
 
     /// The bounds the view asks to keep within, in device units. A request:
@@ -197,17 +170,13 @@ extension VisualElementProperties {
         alignment: Alignment = .center
     ) -> Modified {
         modified { node in
-            if Self.self is any View.Type { node.wrapPaddedFrame(alignment: alignment) }
+            node.wrapPaddedFrame(alignment: alignment)
             if let minWidth { node.write(VisualElementContract.minimumWidth, minWidth) }
             if let maxWidth { node.write(VisualElementContract.maximumWidth, maxWidth) }
             if let minHeight { node.write(VisualElementContract.minimumHeight, minHeight) }
             if let maxHeight { node.write(VisualElementContract.maximumHeight, maxHeight) }
             node.write(ViewContract.horizontalContentAlignment, alignment.horizontal.axis)
             node.write(ViewContract.verticalContentAlignment, alignment.vertical.axis)
-            if !(Self.self is any View.Type), alignment != .center {
-                node.write(ViewContract.horizontalAlignment, alignment.horizontal.axis)
-                node.write(ViewContract.verticalAlignment, alignment.vertical.axis)
-            }
         }
     }
 
@@ -323,7 +292,7 @@ extension View {
 
     /// What is drawn behind the view, when one colour will not do.
     @_disfavoredOverload
-    public func background(_ value: Brush) -> ModifiedContent {
+    package func background(_ value: Brush) -> ModifiedContent {
         setting(VisualElementContract.background, .brush(value))
     }
 

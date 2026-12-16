@@ -88,12 +88,12 @@ import XCTest
         XCTAssertNil([String](propValue: .numbers([1])))
     }
 
-    /// A name crosses as a name, never as prose - the type decides: a style
-    /// key, a font family, a window's kind, a kept value's key alike.
+    /// A name crosses as a name, never as prose - the type decides: a font
+    /// family, a window's kind, a kept value's key alike.
     func testANameCrossesAsAName() {
-        let lamp = Lamp().setValue(VisualElementContract.style, "Card")
+        let lamp = Lamp().setValue(FontElementContract.fontFamily, "Menlo")
 
-        XCTAssertEqual(lamp.node.props["style"], .name("Card"))
+        XCTAssertEqual(lamp.node.props["fontFamily"], .name("Menlo"))
         XCTAssertEqual(Name("Menlo").propValue, .name("Menlo"))
         XCTAssertEqual(Name(propValue: .name("Menlo")), "Menlo")
         XCTAssertNil(Name(propValue: .string("Menlo")), "prose is not a name")
@@ -193,7 +193,7 @@ import XCTest
             PinType(rawValue: 1)!, ContentMode(rawValue: 1)!, LayoutDirection(rawValue: 1)!,
             HeadingLevel(rawValue: 1)!, ScrollIndicatorVisibility(rawValue: 1)!,
             LineCap(rawValue: 1)!, LineJoin(rawValue: 1)!,
-            FillRule(rawValue: 1)!, IndicatorShape(rawValue: 1)!, ToolbarItemPlacement(rawValue: 1)!,
+            FillRule(rawValue: 1)!, ToolbarItemPlacement(rawValue: 1)!,
             ToolbarSpacerVariant(rawValue: 1)!, CommandGroupPlacement(rawValue: 1),
             NavigationSplitViewVisibility.doubleColumn,
             SafeArea(rawValue: 1)!, IconPosition(rawValue: 1)!, MapType(rawValue: 1)!,

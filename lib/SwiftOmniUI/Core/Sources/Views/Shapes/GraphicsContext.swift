@@ -203,9 +203,6 @@ extension Text {
             return runs.children.map(\.spanWords).joined()
         }
         if let words = node.props[TextElementContract.text.token]?.string { return words }
-        if case .text(let words)? = node.driven[TextElementContract.text.token]?.current?() {
-            return words
-        }
         return ""
     }
 

@@ -36,19 +36,3 @@ extension ScrollTargetBehavior: HostRepresentable {
         anchor = UnitPoint(x: numbers[1], y: numbers[2])
     }
 }
-
-extension ScrollTargetBehavior: StateValue {
-    /// Kind, then the anchor's two fractions.
-    public var carried: StateCarried { .lanes([Double(kind), anchor.x, anchor.y]) }
-
-    /// The behavior those lanes stand for.
-    /// - Parameter carried: what the state holds.
-    public init?(carried: StateCarried) {
-        guard case .lanes(let lanes) = carried, lanes.count == 3 else { return nil }
-        kind = Int32(lanes[0])
-        anchor = UnitPoint(x: lanes[1], y: lanes[2])
-    }
-
-    /// Three.
-    public static var lanes: Int { 3 }
-}

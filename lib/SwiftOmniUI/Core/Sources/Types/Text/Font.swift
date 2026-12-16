@@ -213,17 +213,3 @@ extension Font.Weight: HostRepresentable {
         self.init(number)
     }
 }
-
-extension Font.Weight: StateValue {
-    /// One lane, which is the scale value itself.
-    public var carried: StateCarried { .lanes([value]) }
-
-    /// The weight the lane holds.
-    public init?(carried: StateCarried) {
-        guard case .lanes(let lanes) = carried, lanes.count == 1 else { return nil }
-        self.init(lanes[0])
-    }
-
-    /// One.
-    public static var lanes: Int { 1 }
-}

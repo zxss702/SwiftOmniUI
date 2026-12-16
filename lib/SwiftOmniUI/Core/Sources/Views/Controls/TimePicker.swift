@@ -1,11 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `TimePicker`'s own properties, shared by the control and its
-/// `Style<TimePicker>`.
-public protocol TimePickerProperties: PropertyContainer {}
-
-extension TimePickerProperties {
+extension TimePicker {
     /// Whether the clock face is showing.
     ///
     /// Settable, so a button elsewhere on the page can open it - and the
@@ -46,7 +42,7 @@ extension TimePickerProperties {
 /// The time is a `ClockTime`: hours, minutes and seconds since midnight. The
 /// picker takes `.foregroundStyle` but has no `.text`, the field showing the
 /// formatted time.
-public struct TimePicker: VisualElement, TextStyleElement, FontElement, TimePickerProperties{
+public struct TimePicker: VisualElement, TextStyleElement, FontElement{
     /// The node this control describes.
     public var node: Node
 
@@ -81,9 +77,7 @@ public struct TimePicker: VisualElement, TextStyleElement, FontElement, TimePick
     ///   is chosen.
     /// - Returns: the control, wearing and reporting that time.
     package func time(_ value: Binding<ClockTime>) -> Modified {
-        value.image == nil
-            ? described(.time, value, on: .timeChanged)
-            : plain(.time, by: value, mode: .inOut)
+        described(.time, value, on: .timeChanged)
     }
 
     // MARK: Events

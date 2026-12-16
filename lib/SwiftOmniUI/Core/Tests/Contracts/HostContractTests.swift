@@ -185,7 +185,7 @@ import XCTest
     func testDerivedLayoutsAndControlsBelongToSwiftOmniUI() {
         for type in [
             NodeType.checkBox, .ellipse, .grid,
-            .positionIndicator, .line, .path, .polygon, .polyline, .radioButton,
+            .path,
             .rectangle,
         ] {
             XCTAssertEqual(Self.layer(of: type), .stateUI)
@@ -411,7 +411,7 @@ import XCTest
         ]
 
         XCTAssertTrue(controls.isSuperset(of: [
-            "ColorPicker", "Canvas", "PositionIndicator",
+            "ColorPicker", "Canvas",
             "Menu", "MenuBar", "MenuItem", "Divider",
         ]))
         XCTAssertTrue(controls.isDisjoint(with: former), "a control keeps its former name")

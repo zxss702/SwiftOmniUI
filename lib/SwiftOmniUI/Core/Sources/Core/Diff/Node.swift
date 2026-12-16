@@ -254,7 +254,6 @@ public struct Node {
         var lazyGridSectionLayout: LazyVGridSectionLayout?
         var buildLazyGridSection: ((LazyVGridSectionLayout) -> Node)?
         var aim: AimBox?
-        var samples: [(image: HostStorage, into: ObjectIdentifier, asks: Asks, take: @Sendable () -> Void)] = []
         var environments: [(key: ObjectIdentifier, object: AnyObject)] = []
         var environmentValues = EnvironmentValues()
         var focusedValues = FocusedValues()
@@ -270,10 +269,7 @@ public struct Node {
         var lazyRowReadings: LazyRowReadings?
         var lazyRows: HostLazySource?
         var lazyRequestGeneration: Int?
-        var visualStates: [DeclaredState] = []
-        var visualStateListeners: [VisualStateListener] = []
         var events: [Event: EventHandler] = [:]
-        var driven: [Prop: StateRegistration] = [:]
         var animation: AnimationPlan?
         var watches: [Watch] = []
         var created: [EventHandler] = []
@@ -293,7 +289,6 @@ public struct Node {
         var canvas: CanvasBox?
         var shapePath: ((Size) -> [Double])?
         var layoutValues: [ObjectIdentifier: Any] = [:]
-        var engines: [EngineDeclaration] = []
         var keptState: [Stateful] = []
 
         init() {}
@@ -304,7 +299,6 @@ public struct Node {
             clone.lazyGridSectionLayout = lazyGridSectionLayout
             clone.buildLazyGridSection = buildLazyGridSection
             clone.aim = aim
-            clone.samples = samples
             clone.environments = environments
             clone.environmentValues = environmentValues
             clone.focusedValues = focusedValues
@@ -320,10 +314,7 @@ public struct Node {
             clone.lazyRowReadings = lazyRowReadings
             clone.lazyRows = lazyRows
             clone.lazyRequestGeneration = lazyRequestGeneration
-            clone.visualStates = visualStates
-            clone.visualStateListeners = visualStateListeners
             clone.events = events
-            clone.driven = driven
             clone.animation = animation
             clone.watches = watches
             clone.created = created
@@ -343,7 +334,6 @@ public struct Node {
             clone.canvas = canvas
             clone.shapePath = shapePath
             clone.layoutValues = layoutValues
-            clone.engines = engines
             clone.keptState = keptState
             return clone
         }
@@ -466,12 +456,6 @@ public struct Node {
     var aim: AimBox? {
         get { rare?.aim }
         set { if newValue != nil || rare != nil { ensureRare().aim = newValue } }
-    }
-
-    var samples: [(image: HostStorage, into: ObjectIdentifier, asks: Asks, take: @Sendable () -> Void)] {
-        get { rare?.samples ?? [] }
-        set { if !newValue.isEmpty || rare != nil { ensureRare().samples = newValue } }
-        _modify { yield &ensureRare().samples }
     }
 
     var environments: [(key: ObjectIdentifier, object: AnyObject)] {
@@ -614,35 +598,17 @@ public struct Node {
         }
     }
 
-    var visualStates: [DeclaredState] {
-        get { rare?.visualStates ?? [] }
-        set { if !newValue.isEmpty || rare != nil { ensureRare().visualStates = newValue } }
-        _modify { yield &ensureRare().visualStates }
-    }
-
-    var visualStateListeners: [VisualStateListener] {
-        get { rare?.visualStateListeners ?? [] }
-        set { if !newValue.isEmpty || rare != nil { ensureRare().visualStateListeners = newValue } }
-        _modify { yield &ensureRare().visualStateListeners }
-    }
-
     var events: [Event: EventHandler] {
         get { rare?.events ?? [:] }
         set { if !newValue.isEmpty || rare != nil { ensureRare().events = newValue } }
         _modify { yield &ensureRare().events }
     }
 
-    var driven: [Prop: StateRegistration] {
-        get { rare?.driven ?? [:] }
-        set { if !newValue.isEmpty || rare != nil { ensureRare().driven = newValue } }
-        _modify { yield &ensureRare().driven }
-    }
-
     /// Whether an external frame consumer requires the element's size to arrive.
     /// A GeometryReader instead consumes the current layout sample as input.
     var reportsFrame: Bool {
         guard let rare else { return false }
-        return rare.events[.frameChanged] != nil || rare.driven[.frame] != nil
+        return rare.events[.frameChanged] != nil
             || (props[.isGeometryReader]?.bool != true
                 && (rare.events[.namedFramesChanged] != nil || rare.events[.safeAreaInsetsChanged] != nil))
     }
@@ -757,12 +723,6 @@ public struct Node {
         get { rare?.layoutValues ?? [:] }
         set { if !newValue.isEmpty || rare != nil { ensureRare().layoutValues = newValue } }
         _modify { yield &ensureRare().layoutValues }
-    }
-
-    var engines: [EngineDeclaration] {
-        get { rare?.engines ?? [] }
-        set { if !newValue.isEmpty || rare != nil { ensureRare().engines = newValue } }
-        _modify { yield &ensureRare().engines }
     }
 
     var keptState: [Stateful] {

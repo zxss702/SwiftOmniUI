@@ -11,7 +11,6 @@ import XCTest
     override func setUp() {
         super.setUp()
         Renderer.shared.clearInvalidation()
-        Renderer.shared.clearStates()
     }
 
     func testAHostPatchCarriesTheWholeSparseChange() throws {
@@ -28,9 +27,6 @@ import XCTest
             animation: .spring(milliseconds: 240, damping: 0.8),
             lanes: [.x, .height])
         patch.transitions[.opacity] = HostTransition(animation: .eased(120, .linear))
-        patch.driven = .replace([
-            .opacity: HostStateBinding(state: 17, mode: .inOut, kind: .property),
-        ])
         patch.events = .replace([.clicked: 23])
         patch.children = .arranged([child])
 
@@ -44,13 +40,6 @@ import XCTest
         XCTAssertEqual(patch.animation?.animation.factor, 0.8)
         XCTAssertEqual(patch.animation?.lanes, [.x, .height])
         XCTAssertEqual(patch.transitions[.opacity]?.animation.millis, 120)
-
-        guard case .replace(let driven)? = patch.driven else {
-            return XCTFail("expected a complete driven-state replacement")
-        }
-        XCTAssertEqual(driven[.opacity]?.state, 17)
-        XCTAssertEqual(driven[.opacity]?.mode, .inOut)
-        XCTAssertEqual(driven[.opacity]?.kind, .property)
 
         guard case .replace(let events)? = patch.events else {
             return XCTFail("expected a complete event replacement")
@@ -69,21 +58,14 @@ import XCTest
     func testAHostPatchDistinguishesUnchangedFromEmptyReplacements() {
         let unchanged = HostPatch(id: .auto(1), type: .button)
 
-        XCTAssertNil(unchanged.driven)
         XCTAssertNil(unchanged.events)
         guard case .unchanged = unchanged.children else {
             return XCTFail("an absent child field must mean unchanged")
         }
 
         var cleared = HostPatch(id: .auto(1), type: .button)
-        cleared.driven = .replace([:])
         cleared.events = .replace([:])
         cleared.children = .arranged([])
-
-        guard case .replace(let driven)? = cleared.driven else {
-            return XCTFail("expected an empty driven-state replacement")
-        }
-        XCTAssertTrue(driven.isEmpty)
 
         guard case .replace(let events)? = cleared.events else {
             return XCTFail("expected an empty event replacement")
@@ -124,22 +106,6 @@ import XCTest
         XCTAssertEqual(merged.children.last?.properties[.text], .string("Row 0"))
     }
 
-    func testANativeHostReadsAndReportsTwoWayText() throws {
-        let name = State("Ada")
-        let renders = Renders()
-        let patch = renders.render(TextField(name.projectedValue).node)
-
-        guard case .replace(let driven)? = patch.driven else {
-            return XCTFail("expected the TextField's state attachment")
-        }
-
-        let binding = try XCTUnwrap(driven[.text])
-
-        XCTAssertEqual(HostBoundary.value(for: binding), .text("Ada"))
-        XCTAssertTrue(HostBoundary.report(.text("Grace"), through: binding))
-        XCTAssertEqual(name.get(), "Grace")
-    }
-
     func testSettlingGeometryPreservesTheUncommittedLayoutAnimation() {
         let law = Animation.eased(200, .linear)
         var authored = HostPatch(id: .manual("stack"), type: .hStack)
@@ -151,45 +117,6 @@ import XCTest
         var snap = feedback
         snap.layoutTransition = HostLayoutMotion(animation: .none, lanes: [])
         XCTAssertEqual(authored.merging(snap).layoutTransition, snap.layoutTransition)
-    }
-
-    func testANativeHostRefusesAReportThroughAnOutOnlyAttachment() throws {
-        let caption = State("Waiting")
-        let renders = Renders()
-        let patch = renders.render(Text().text(caption.projectedValue).node)
-
-        guard case .replace(let driven)? = patch.driven else {
-            return XCTFail("expected the Text's state attachment")
-        }
-
-        let binding = try XCTUnwrap(driven[.text])
-
-        XCTAssertEqual(binding.mode, .out)
-        XCTAssertFalse(HostBoundary.report(.text("Changed"), through: binding))
-        XCTAssertEqual(caption.get(), "Waiting")
-    }
-
-    func testANativeHostCyclePublishesAnApplicationStateWrite() throws {
-        let caption = State("Waiting")
-        let renders = Renders()
-        let patch = renders.render(Text().text(caption.projectedValue).node)
-
-        guard case .replace(let driven)? = patch.driven else {
-            return XCTFail("expected the Text's state attachment")
-        }
-
-        let binding = try XCTUnwrap(driven[.text])
-        caption.projectedValue.wrappedValue = "Ready"
-
-        XCTAssertTrue(HostBoundary.cyclesPending)
-
-        let cycle = HostBoundary.cycle(.display, now: 100, reducesMotion: false)
-
-        XCTAssertEqual(
-            cycle.changes,
-            [HostStateChange(state: binding.state, changed: ~0, value: .text("Ready"))])
-        XCTAssertFalse(cycle.continues)
-        XCTAssertFalse(HostBoundary.cyclesPending)
     }
 
     func testANativeHostConnectsPlatformScenesBeforeRenderingThem() {
@@ -226,86 +153,14 @@ import XCTest
         XCTAssertEqual(state.get(), "dark")
     }
 
-    func testANativeHostDecodesAndEncodesAJourneyWithoutItsLaneLayout() throws {
-        let described = HostJourney(
-            value: [0.25, 0.5, 0.75, 1],
-            destination: [1, 0.75, 0.5, 0.25],
-            velocity: [4, 3, 2, 1],
-            animation: .spring(milliseconds: 260, damping: 0.82),
-            completion: -17,
-            stopped: 3)
-
-        let decoded = try XCTUnwrap(HostBoundary.journey(from: HostBoundary.value(of: described)))
-
-        XCTAssertEqual(decoded, described)
-    }
-
-    func testANativeHostRejectsMalformedJourneyBookkeeping() {
-        XCTAssertNil(HostBoundary.journey(from: .lanes([
-            0, 1, 0,
-            0, 0, 0,
-            0,
-            .infinity,
-        ])))
-        XCTAssertNil(HostBoundary.journey(from: .lanes([
-            0, 1, 0,
-            0, 0, 0,
-            0,
-            -1,
-        ])))
-    }
-
-    func testANativeHostReportsOnlyTheJourneyGroupsItWalked() throws {
-        let fade = State(wrappedValue: 0.0, animation: .eased(400, .linear))
-        let renders = Renders()
-        let patch = renders.render(Text("moving").opacity(fade.projectedValue).node)
-
-        guard case .replace(let driven)? = patch.driven else {
-            return XCTFail("expected the opacity state attachment")
-        }
-
-        let binding = try XCTUnwrap(driven[.opacity])
-        let before = try XCTUnwrap(HostBoundary.value(for: binding))
-        let journey = try XCTUnwrap(HostBoundary.journey(from: before))
-        let frame = HostJourney(
-            value: [0.4],
-            destination: [0.9],
-            velocity: [2.5],
-            animation: journey.animation,
-            completion: journey.completion,
-            stopped: journey.stopped)
-
-        XCTAssertTrue(HostBoundary.report(frame, updating: .frame, through: binding))
-        XCTAssertEqual(fade.projectedValue.journey.value, 0.4)
-        XCTAssertEqual(fade.projectedValue.journey.velocity, 2.5)
-        XCTAssertEqual(
-            fade.projectedValue.journey.destination,
-            0,
-            "a frame report does not replace the destination")
-
-        XCTAssertTrue(HostBoundary.report(frame, updating: .position, through: binding))
-        XCTAssertEqual(fade.projectedValue.journey.destination, 0.9)
-    }
-
-    func testANativeHostCompletesAnAwaitedJourneyThroughTheTypedBoundary() {
-        var received: Reply?
-        let completion = Renderer.shared.book { received = $0 }
-
-        XCTAssertTrue(HostBoundary.complete(completion, succeeded: false))
-        XCTAssertEqual(received, .finished([.bool(false)]))
-        XCTAssertFalse(HostBoundary.complete(completion, succeeded: true))
-    }
-
     /// The tally a host prints to count leaks is the renderer's own count: a
     /// render adds one, and `alive` is every rendered element standing now.
-    /// The cycle trace names each board's last cycle.
-    func testTheTallyAndTheTraceReadTheRenderersOwnCounts() {
+    func testTheTallyReadsTheRenderersOwnCounts() {
         let before = HostBoundary.tally
         _ = HostBoundary.render(baseline: 0)
         let after = HostBoundary.tally
 
         XCTAssertEqual(after.renders, before.renders + 1)
         XCTAssertEqual(after.alive, Renderer.shared.liveNodes)
-        XCTAssertTrue(HostBoundary.cycleTrace.hasPrefix("cycle 0 latched="), HostBoundary.cycleTrace)
     }
 }

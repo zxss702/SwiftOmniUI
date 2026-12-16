@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
+﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // A closed vocabulary, numbered by SwiftOmniUI: append a case, never insert one.
@@ -31,4 +31,3 @@ public enum LineBreak: Int32, Sendable {
 }
 
 extension LineBreak: HostRepresentable {}
-extension LineBreak: StateChoice {}

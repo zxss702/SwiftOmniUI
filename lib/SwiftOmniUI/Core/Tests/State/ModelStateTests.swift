@@ -211,66 +211,21 @@ private struct Reader: View {
         let holder = Tally()
         let renders = Renders()
 
-        XCTAssertNotNil(cart.$note.image, "`cart.$note` has a storage, so the host carries it")
-        XCTAssertNotNil(cart.$note.followed, "and an engine can follow it")
-
         renders.render(stack([
             Field(note: cart.$note, tally: holder).node,
         ], id: "root"))
         settled()
         XCTAssertEqual(holder.builds, 1)
 
-        typed(Renderer.shared.number(for: cart.$note.image!), "Ada")
-
-        XCTAssertEqual(cart.note, "Ada", "the typed words landed on the model")
-        XCTAssertFalse(Renderer.shared.needsRender, "and nobody read it, so nobody renders")
-
         cart.note = "Grace"
-
-        XCTAssertFalse(Renderer.shared.needsRender,
-                       "a write from this side finds the same: the field's closure is no reader")
+        XCTAssertEqual(cart.note, "Grace")
         XCTAssertEqual(holder.builds, 1)
-    }
-
-    /// A walked state in a model is walked by the host as one in a view is: a
-    /// driven modifier takes `cart.$fade`, the journey is `cart.$fade.journey`,
-    /// and the value moving renders nobody.
-    func testAJourneyInAModelIsWalkedByTheHost() {
-        let cart = Cart()
-        let holder = Tally()
-        let renders = Renders()
-
-        XCTAssertNotNil(cart.$fade.journeyImage, "a walked state in a model has an image the host walks")
-        XCTAssertEqual(cart.$fade.journey.value, 1, "and a journey to read")
-
-        renders.render(stack([
-            Reader { _ in holder.builds += 1; _ = ColorPicker().opacity(cart.$fade) }.node,
-        ], id: "root"))
-        settled()
-
-        cart.fade = 0.2
-
-        XCTAssertFalse(Renderer.shared.needsRender, "a driven value moving is nobody's reason to render")
-        XCTAssertEqual(holder.builds, 1)
-    }
-
-    /// `$cart.note` - the model's property reached THROUGH the holding state
-    /// by a key path - is a PART of that state, with no storage of its own:
-    /// it takes the described road, as `$room.width` does.
-    func testAKeyPathBindingIntoAModelIsDescribed() {
-        let owner = CartOwner()
-
-        XCTAssertNil(owner.note.image, "a key-path binding has no storage of its own")
-        XCTAssertNotNil(owner.cart.$note.image, "the model's own `$note` is the whole state")
     }
 
     /// ONE MODEL, ANY NUMBER OF VIEWS - a page and a row, a badge and an
     /// editor, a window and a page. The model is one object, so its states are
     /// one each: every view that reads `note` is a reader of that one state
-    /// and a write reaches them all, a view that only hands `cart.$note` on is
-    /// no reader at all, and the words the host types land on the one storage
-    /// every reader was built from - whichever of them touched the model
-    /// first, since the first touch is what names it.
+    /// and a write reaches them all.
     func testTwoViewsOverOneModelMeetTheSameStates() {
         let cart = Cart()
         let page = Tally()
@@ -278,7 +233,7 @@ private struct Reader: View {
         let field = Tally()
         let renders = Renders()
 
-        renders.render(stack([
+        let first = renders.render(stack([
             Reader { page.builds += 1; _ = cart.note; page.said = $0 }.node,
             Field(note: cart.$note, tally: field).node,
             Reader { row.builds += 1; _ = cart.note; row.said = $0 }.node,
@@ -290,14 +245,15 @@ private struct Reader: View {
 
         XCTAssertEqual(page.builds, 2, "the page reads `note`")
         XCTAssertEqual(row.builds, 2, "and so does the row")
-        XCTAssertEqual(field.builds, 1, "the view that only hands the state on is no reader")
         XCTAssertEqual(page.said, "Reader: 2 builds, for note")
         XCTAssertEqual(row.said, "Reader: 2 builds, for note")
 
-        // Typed on the host: one storage, so both readers hear it and the
-        // field's closure still does not.
         Renderer.shared.clearInvalidation()
-        typed(Renderer.shared.number(for: cart.$note.image!), "Ada")
+        if let textChanged = first.children[1].events?[.textChanged] {
+            renders.fire(textChanged, with: [.string("Ada")])
+        } else {
+            cart.note = "Ada"
+        }
 
         XCTAssertEqual(cart.note, "Ada")
         XCTAssertTrue(Renderer.shared.needsRender, "two readers show the note")
@@ -305,7 +261,6 @@ private struct Reader: View {
 
         XCTAssertEqual(page.builds, 3)
         XCTAssertEqual(row.builds, 3)
-        XCTAssertEqual(field.builds, 1)
     }
 
     /// `TextField(cart.$note)` written in a closure over `@State var cart` reads

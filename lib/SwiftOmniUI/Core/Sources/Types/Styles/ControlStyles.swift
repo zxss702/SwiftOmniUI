@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
+﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // The logical control styles `.buttonStyle`, `.textFieldStyle`, `.pickerStyle`
@@ -150,13 +150,9 @@ public final class PickerStyle: @unchecked Sendable {
 }
 
 extension ButtonStyleKind: HostRepresentable {}
-extension ButtonStyleKind: StateChoice {}
 extension TextFieldStyleKind: HostRepresentable {}
-extension TextFieldStyleKind: StateChoice {}
 extension PickerStyleKind: HostRepresentable {}
-extension PickerStyleKind: StateChoice {}
 extension ListStyleKind: HostRepresentable {}
-extension ListStyleKind: StateChoice {}
 
 /// The `.listStyle` for a branch.
 public final class ListStyle: @unchecked Sendable {

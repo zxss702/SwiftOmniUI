@@ -246,10 +246,6 @@ final class RenderedNode {
             || children.contains { $0.listens(to: key) }
     }
 
-    /// The numbers its engines are registered under, in written order; the closures
-    /// live on the board.
-    var engines: [Int] = []
-
     /// Whether its sizes arrive at once because its layout is measured - kept for
     /// the clean walk.
     var sizesArrive = false
@@ -259,13 +255,6 @@ final class RenderedNode {
 
     /// Distributing wrappers peeled outside each view expansion when distributing to a fragment.
     var distributedWrappers: [(beforeView: Int, node: Node)] = []
-
-    /// The properties driven to a state, as the host was told them.
-    var driven: [Prop: StateEntry] = [:]
-
-    /// The readings `.samples` asked for here, held - which is how long one lives.
-    /// Design: docs/design/core/journeys.md#readings
-    let readings: [Sampling]
 
     /// The elements under it, in the order the host has them.
     var children: [RenderedNode] {
@@ -285,11 +274,6 @@ final class RenderedNode {
 
     /// The values `.animation(_:value:)` watched last render, for arming.
     var gates: [AnyEquatableValue] = []
-
-    /// What the user is doing to it that its visual states follow, and the state it is in; nil for an element that
-    /// declares none.
-    var visualInput: VisualInput?
-    var visualState: String?
 
     /// One element as the host has it. Made by the differ.
     init(
@@ -314,9 +298,6 @@ final class RenderedNode {
         provided: [(key: ObjectIdentifier, object: AnyObject)] = [],
         seen: ScopeSnapshot = .empty,
         watched: [Any] = [],
-        engines: [Int] = [],
-        driven: [Prop: StateEntry] = [:],
-        readings: [Sampling] = [],
         children: [RenderedNode]
     ) {
         self.animation = animation
@@ -330,9 +311,6 @@ final class RenderedNode {
         self.provided = provided
         self.seen = seen
         self.watched = watched
-        self.engines = engines
-        self.driven = driven
-        self.readings = readings
         self.id = id
         self.type = type
         self.props = props
@@ -380,7 +358,6 @@ extension HostPatch {
             && properties.isEmpty
             && clearedProperties.isEmpty
             && events == nil
-            && driven == nil
             && !children.hasChange
     }
 
@@ -425,7 +402,6 @@ extension HostPatch {
            !next.followsPresentation || layoutTransition == nil {
             merged.layoutTransition = next
         }
-        merged.driven = later.driven ?? driven
         merged.events = later.events ?? events
         merged.children = HostChildrenUpdate.merging(children, with: later.children)
 

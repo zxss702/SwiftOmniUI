@@ -4,7 +4,7 @@
 // What the view says about itself.
 // Design: docs/design/views/modifiers.md#accessibility-and-automation
 
-extension VisualElementProperties {
+extension VisualElement {
     /// What a screen reader says this view is.
     ///
     ///     Button(icon: "bin.png").accessibilityLabel("Delete")

@@ -138,9 +138,6 @@ private struct ForegroundCapsule: View {
             Capsule().fill(.blue).id("filled")
         }.foregroundStyle(.red).node)
         XCTAssertEqual(container.child(.manual("filled"))?.props[.fill], Brush.solidColor(.blue).propValue.resolvingColorScheme())
-        let sheet = StyleSheet { Style<Rectangle>().fill(.blue) }
-        XCTAssertEqual(Renders().render(Rectangle().foregroundStyle(.red).node, styles: sheet).props[.fill],
-                       Brush.solidColor(.blue).propValue.resolvingColorScheme())
     }
 
     func testForegroundDoesNotFillAStrokeOnlyShape() {

@@ -1,11 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `DatePicker`'s own properties, shared by the control and its
-/// `Style<DatePicker>`.
-public protocol DatePickerProperties: PropertyContainer {}
-
-extension DatePickerProperties {
+extension DatePicker {
     /// Whether the calendar is showing.
     ///
     /// Settable, so a button elsewhere on the page can open it - and the
@@ -55,7 +51,7 @@ extension DatePickerProperties {
 ///
 /// The date is a `CalendarDate`: a year, a month and a day. The picker takes
 /// `.foregroundStyle` but has no `.text`, the field showing the formatted date.
-public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePickerProperties{
+public struct DatePicker: VisualElement, TextStyleElement, FontElement{
     /// The node this control describes.
     public var node: Node
 
@@ -102,9 +98,7 @@ public struct DatePicker: VisualElement, TextStyleElement, FontElement, DatePick
     ///   chosen.
     /// - Returns: the control, wearing and reporting that day.
     package func date(_ value: Binding<CalendarDate>) -> Modified {
-        value.image == nil
-            ? described(.date, value, on: .dateChanged)
-            : plain(.date, by: value, mode: .inOut)
+        described(.date, value, on: .dateChanged)
     }
 
     // MARK: Events

@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// Properties shared by a `TitleBar` and `Style<TitleBar>`.
-public protocol TitleBarProperties: PropertyContainer {}
 
-extension TitleBarProperties {
+extension TitleBar {
 
     /// Places a small image beside the authored title.
     package func icon(_ value: ImageSource) -> Modified {
@@ -47,7 +45,7 @@ extension TitleBarProperties {
 ///
 /// Each slot presents one root view. Put several controls in a layout and use
 /// that layout as the root.
-public struct TitleBar: VisualElement, TitleBarProperties{
+public struct TitleBar: VisualElement{
     /// The node this control describes.
     public var node: Node
 

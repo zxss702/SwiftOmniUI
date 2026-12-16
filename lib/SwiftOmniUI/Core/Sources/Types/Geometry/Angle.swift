@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
+﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 /// A turn, in degrees or in radians - the value `.rotationEffect` and
@@ -62,18 +62,3 @@ extension Angle: ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral {
     }
 }
 
-extension Angle: StateValue {
-    /// One lane: the degrees.
-    public var carried: StateCarried { .lanes([degrees]) }
-
-    /// And back, as degrees.
-    public init?(carried: StateCarried) {
-        guard case .lanes(let lanes) = carried, lanes.count == 1 else { return nil }
-        self = .degrees(lanes[0])
-    }
-
-    /// One.
-    public static var lanes: Int { 1 }
-}
-
-extension Angle: Walked {}

@@ -61,7 +61,6 @@ import XCTest
     func testEveryNodeIsBuiltThroughItsContract() throws {
         let allowed: [(path: String, construction: String)] = [
             ("Stateful.swift", "Node(type: .composed)"),
-            ("Style.swift", "Node(type: Target().node.type)"),
             // Transparent composition: a fragment keeps no element of its own,
             // so no contract declares it (Stateful.swift's `fragment`).
             ("ForEach.swift", "Node(type: .fragment,"),
@@ -235,11 +234,9 @@ import XCTest
         "SceneElement.swift": ["WindowScene"],
         "WindowSession.swift": ["WindowScene"],
         "PageSession.swift": ["Page"],
-        "PlacedLayout.swift": ["ZStack"],
         // The tier's protocols read as `LayoutView` so a `Layout` is free to
         // be a custom arrangement; the contract they write is still Layout's.
         "Layout.swift": ["Layout"],
-        "StyleSheet.swift": ["VisualElement"],
         "Toggle.swift": ["Button", "Image"],
         // `.safeAreaInset` is written out as a ZStack holding the view with
         // its bar over the edge - the stack's `spacing` is StackBase's.

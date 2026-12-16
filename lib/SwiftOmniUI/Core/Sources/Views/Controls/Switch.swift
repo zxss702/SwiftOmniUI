@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Switch`'s own properties, shared by the control and its `Style<Switch>`.
-public protocol SwitchProperties: PropertyContainer {}
-
-extension SwitchProperties {
+extension Switch {
     /// Which way it is thrown - true for on. Usually given in the initializer.
     package func isOn(_ value: Bool) -> Modified {
         setValue(SwitchContract.isOn, value)
@@ -22,7 +19,7 @@ extension SwitchProperties {
 ///
 /// A `CheckBox` asks the same question in the shape a form uses; a
 /// `RadioButton` is what to reach for once there are more than two answers.
-public struct Switch: VisualElement, TintElement, SwitchProperties{
+package struct Switch: VisualElement, TintElement{
     /// The node this control describes.
     public var node: Node
 
@@ -56,9 +53,7 @@ public struct Switch: VisualElement, TintElement, SwitchProperties{
     ///   flips it.
     /// - Returns: the switch, wearing and reporting that value.
     package func isOn(_ value: Binding<Bool>) -> Modified {
-        value.image == nil
-            ? described(SwitchContract.isOn.token, value, on: SwitchContract.toggled.token)
-            : plain(SwitchContract.isOn.token, by: value, mode: .inOut)
+        described(SwitchContract.isOn.token, value, on: SwitchContract.toggled.token)
     }
 
     // MARK: Events

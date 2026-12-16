@@ -114,27 +114,6 @@ private struct Shows: View {
         XCTAssertEqual(drainedActs().map { $0.name }, ["persistValue"])
     }
 
-    func testAMovementStartedFromThePoolWakesTheHostAndReadsAsWork() {
-        let fade = wornOnAQuietBoard()
-        let before = Renderer.shared.book { _ in }
-        _ = Renderer.shared.dispatch(before)
-        let work = waitedFor {
-            Task.detached {
-                try await fade.projectedValue.journey.move(to: 0.1, .eased(400, .cubicOut))
-            }
-        }
-        XCTAssertEqual(work, 1)
-        ReplyBuffer.current = .finished([.bool(true)])
-        XCTAssertTrue(Renderer.shared.dispatch(before - 1))
-    }
-
-    func testACarriedWriteFromThePoolWakesTheHostAndReadsAsWork() {
-        let fade = wornOnAQuietBoard()
-        let work = waitedFor { Task.detached { fade.wrappedValue = 0.5 } }
-        XCTAssertEqual(work, 1)
-        XCTAssertFalse(Renderer.shared.needsRender)
-    }
-
     func testTurnRequestsCoalesceUntilTheHostDrains() {
         let executor = UIThreadExecutor()
         let posted = DispatchSemaphore(value: 0)
@@ -188,26 +167,6 @@ private struct Shows: View {
         stateUIRunJobs()
         start()
         return posted.wait(timeout: .now() + 5) == .success ? work : nil
-    }
-
-    /// A state a rendered view wears as a driven property, on a board with
-    /// nothing waiting and nothing queued anywhere else.
-    private func wornOnAQuietBoard() -> State<Double> {
-        _ = drainedActs()
-        stateUIRunJobs()
-        Renderer.shared.clearInvalidation()
-        Renderer.shared.clearStates()
-
-        let fade = State(wrappedValue: 1.0)
-        Renders().render(Text("worn").opacity(fade.projectedValue).id("worn").node)
-
-        _ = HostBoundary.cycle(.display, now: 0, reducesMotion: false)
-        Renderer.shared.clearInvalidation()
-
-        XCTAssertNotNil(fade.number, "the view wears the state")
-        XCTAssertEqual(Renderer.shared.cycleAwake(), 0, "and its board has nothing waiting")
-
-        return fade
     }
 
     // MARK: - What a dispatch promises

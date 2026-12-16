@@ -31,18 +31,6 @@ public final class ApplicationSession {
     ///     Text("\(application.scenes.count) open")
     public var scenes: [SceneSession] { Scenes.shared.list.map(\.session) }
 
-    /// The styles every control in the application can be given.
-    ///
-    ///     init() {
-    ///         application.styles = StyleSheet {
-    ///             Style<Text>().fontSize(14)
-    ///         }
-    ///     }
-    ///
-    /// A style resolves into the controls it applies to, and a colour pair in
-    /// it follows the color scheme. A sheet written again is the next render's.
-    @State public var styles: StyleSheet? = nil
-
     /// How changes without an explicit animation behave throughout the application.
     ///
     ///     application.animation = .spring(response: 0.26)
@@ -82,9 +70,8 @@ public final class ApplicationSession {
     }
 
     /// Forgets what an application wrote - what a registration starts from, so
-    /// a second one inherits none of the first one's styles or keys.
+    /// a second one inherits none of the first one's animation or keys.
     func forget() {
-        styles = nil
         animation = .none
         persistentKeys = []
     }

@@ -361,18 +361,15 @@ private struct Shown: View {
     /// content reads, AFTER adoption: the view on its bar holds the query's
     /// own binding, and a title written as the query moves says what the
     /// user typed.
-    func testStateReadBesideTheContentSeesTheSurvivingValue() {
+    func testStateReadBesideTheContentSeesTheSurvivingValue() throws {
         let renders = Renders()
 
         let first = renders.settled(Node.page(QueryPage()))
         let slot = first.children.first { $0.type == "TitleView" }
         let search = slot?.children.first
-        let number = search?.driven?[.text]?.state
+        let handler = try XCTUnwrap(search?.events?[.textChanged])
 
-        XCTAssertNotNil(number, "the search bar is handed the query, and the host carries it")
-
-        // What the user types is the HOST's write onto that state.
-        typed(number ?? -1, "alpha")
+        renders.fire(handler, with: [.string("alpha")])
 
         // The title the page writes as the query moves, and the label, both see
         // the typed query; the search bar shows it from the state.
@@ -543,270 +540,8 @@ extension StateTests {
         return done()
     }
 
-    /// Two frames inside one window take ONE reading: the first at once, the
-    /// second finding the window closed and booking one for its end, and a
-    /// third covered by the booking already standing.
-    ///
-    /// The moment is STATED rather than slept for, so the arithmetic is read
-    /// exactly and the test costs nothing.
-    func testTwoFramesInsideOneWindowTakeOneReading() {
-        let sampling = Sampling(window: 100, take: {})
-        let now = ContinuousClock.now
-
-        XCTAssertEqual(sampling.due(at: now), .now, "the first frame is read at once")
-
-        XCTAssertEqual(
-            sampling.due(at: now + .milliseconds(10)),
-            .waitUntil(now + .milliseconds(100)),
-            "the second books a reading for the end of the window")
-
-        XCTAssertEqual(
-            sampling.due(at: now + .milliseconds(20)), .waiting,
-            "and the third is covered by the booking already standing")
-    }
-
-    /// A frame after the window has passed is read at once again, and starts
-    /// the next window from itself rather than from the one before.
-    func testAFrameAfterTheWindowIsReadAtOnce() {
-        let sampling = Sampling(window: 100, take: {})
-        let now = ContinuousClock.now
-
-        XCTAssertEqual(sampling.due(at: now), .now)
-
-        XCTAssertEqual(
-            sampling.due(at: now + .milliseconds(101)), .now,
-            "the window had passed")
-
-        XCTAssertEqual(
-            sampling.due(at: now + .milliseconds(150)),
-            .waitUntil(now + .milliseconds(201)),
-            "and the next window runs from the reading that was taken")
-    }
-
-    /// A READ OF THE JOURNEY IS A BUILD PER FRAME, AND A READ OF THE STATE IS
-    /// NOT. Two readers over one value the host is walking: a body that prints
-    /// `fade` reads the destination, which no frame of the walk moves; a body
-    /// that prints `$fade.journey.value` asked to see every frame, and is
-    /// built on every one of them. Two reader sets, one keyed by the state and
-    /// one by the image the host walks it on - see
-    /// `State.Storage.askJourneyReaders()`.
-    func testAJourneyReadIsABuildPerFrameAndADestinationReadIsNot() {
-        let fade = State(1.0)
-        let destination = Builds()
-        let journey = Builds()
-        let renders = Renders()
-
-        renders.render(stack([
-            Text("walked").opacity(fade.projectedValue).node,
-            Shown { destination.count += 1; _ = fade.get() }.node,
-            Shown { journey.count += 1; _ = fade.projectedValue.journey.value }.node,
-        ], id: "root"))
-        _ = Renderer.shared.renderHost(baseline: 0)
-        XCTAssertEqual(destination.count, 1)
-        XCTAssertEqual(journey.count, 1)
-
-        // Three frames of a walk: the value moving, the destination standing.
-        for value in [0.9, 0.8, 0.7] {
-            moved(fade.number, to: [value, 1, 0, 0, 0, 0, 0, 0], mask: 0b1)
-            _ = renders.revisit(changed: Renderer.shared.pendingChanges)
-            Renderer.shared.clearInvalidation()
-        }
-
-        XCTAssertEqual(destination.count, 1, """
-            A body that printed the DESTINATION was built for a frame of the \
-            walk, which moves nothing it printed.
-            """)
-        XCTAssertEqual(journey.count, 4, """
-            A body that printed the JOURNEY was not built for a frame of the \
-            walk - the number it shows is stale, and nothing says so.
-            """)
-        XCTAssertEqual(fade.projectedValue.journey.value, 0.7)
-        XCTAssertEqual(fade.wrappedValue, 1, "and the state itself stood at its destination throughout")
-    }
-
-    /// A READING IS OF WHERE THE VALUE HAS GOT TO, never of where it is going.
-    ///
-    /// This is the whole design in one assertion. A state is at its value the
-    /// moment it is written, so a walked one stands at its DESTINATION from
-    /// the first frame - a sample that read the state would copy that
-    /// destination over and over and nothing would ever appear to move. What
-    /// it reads is the value's own lane, which the host writes as it walks.
-    func testASampleReadsWhereTheValueHasGotToAndNotItsDestination() {
-        let fade = State(1.0)
-        let shown = State(1.0)
-        let renders = Renders()
-
-        renders.render(stack([
-            Text("walked").opacity(fade.projectedValue).node,
-            Shown { _ = shown.get() }
-                .samples(fade.projectedValue, into: shown.projectedValue, .every(0))
-                .node,
-        ], id: "root"))
-
-        // The host says: going to 0, and got as far as 0.75 so far.
-        moved(fade.number, to: [0.75, 0, 0, 0, 0, 0, 0, 0], mask: 0b1)
-
-        XCTAssertEqual(shown.get(), 0.75, """
-            The reading took the DESTINATION rather than where the value has \
-            got to - which is the same number for the whole of a walk, so \
-            nothing would ever appear to move.
-            """)
-    }
-
-    /// A reading that finds nothing new writes nothing - which is what makes a
-    /// sample stop when the value lands, without anything having to notice
-    /// that it did.
-    func testAReadingThatFindsNothingNewAsksForNothing() {
-        let fade = State(1.0)
-        let shown = State(1.0)
-        let renders = Renders()
-
-        renders.render(stack([
-            Text("walked").opacity(fade.projectedValue).node,
-            Shown { _ = shown.get() }
-                .samples(fade.projectedValue, into: shown.projectedValue, .every(0))
-                .node,
-        ], id: "root"))
-        _ = Renderer.shared.renderHost(baseline: 0)
-
-        moved(fade.number, to: [0.5, 0, 0, 0, 0, 0, 0, 0], mask: 0b1)
-        XCTAssertTrue(Renderer.shared.needsRender, "the value moved, so the reading did")
-        _ = Renderer.shared.renderHost(baseline: 0)
-
-        // The same value again: the host says nothing new.
-        moved(fade.number, to: [0.5, 0, 0, 0, 0, 0, 0, 0], mask: 0b1)
-
-        XCTAssertFalse(
-            Renderer.shared.needsRender,
-            "a reading of a value that has not moved wrote it again")
-    }
-
-    /// The last frame inside a window is BOOKED rather than dropped, so a
-    /// sample ends where the value did rather than one frame short of it.
-    func testTheLastFrameInAWindowIsStillRead() {
-        let fade = State(1.0)
-        let shown = State(1.0)
-        let renders = Renders()
-
-        renders.render(stack([
-            Text("walked").opacity(fade.projectedValue).node,
-            Shown { _ = shown.get() }
-                .samples(fade.projectedValue, into: shown.projectedValue, .every(30))
-                .node,
-        ], id: "root"))
-
-        moved(fade.number, to: [0.5, 0, 0, 0, 0, 0, 0, 0], mask: 0b1)
-        XCTAssertEqual(shown.get(), 0.5, "the first frame is read at once")
-
-        moved(fade.number, to: [0.25, 0, 0, 0, 0, 0, 0, 0], mask: 0b1)
-
-        XCTAssertTrue(
-            drain(until: { shown.get() == 0.25 }),
-            "the frame inside the window was dropped, so the sample ends short")
-    }
-
-    /// A READING ENDS WITH THE VIEW THAT ASKED FOR IT, and holds nothing alive
-    /// after it - which is what keeps a page's states from outliving the page.
-    ///
-    /// The reading writes the target and reads the source, so it holds both;
-    /// the SOURCE's image is where it is kept. Held there strongly, the three
-    /// make a ring - source, image, reading, and the closure back to the
-    /// source - and no state of that page is ever freed. Every visit leaves
-    /// another set behind, and the board walks all of them on every frame it
-    /// runs.
-    func testAReadingEndsWithTheViewThatAskedForIt() {
-        weak var source: State<Double>.Storage?
-
-        do {
-            let fade = State(1.0)
-            let shown = State(1.0)
-            let renders = Renders()
-
-            renders.render(stack([
-                Shown { _ = shown.get() }
-                    .samples(fade.projectedValue, into: shown.projectedValue, .every(100))
-                    .node,
-            ], id: "root"))
-
-            source = fade.storage
-            XCTAssertNotNil(source, "the state is alive while the view is")
-        }
-
-        XCTAssertNil(source, """
-            The reading outlived the view that asked for it and holds the value \
-            it reads, so the page's states are never freed.
-            """)
-    }
-
-    /// A READING'S WINDOW SURVIVES THE RENDER ITS OWN WRITE ASKS FOR, and that
-    /// is the whole of what keeps a cadence a cadence.
-    ///
-    /// The loop is the one this feature is made of: a reading writes an
-    /// ORDINARY state, that write asks for a render, and the render walks the
-    /// very view that asked for the reading. Installed afresh there, the
-    /// window starts over - so the next frame is read as a first frame, it
-    /// asks for the render that resets the window again, and a reading at any
-    /// rate is taken on every frame the host sends.
-    func testAReadingSurvivesTheRenderItsOwnWriteAsks() {
-        let fade = State(1.0)
-        let shown = State(1.0)
-        let renders = Renders()
-
-        func tree() -> Node {
-            stack([
-                Text("walked").opacity(fade.projectedValue).node,
-                Shown { _ = shown.get() }
-                    .samples(fade.projectedValue, into: shown.projectedValue, .every(100_000))
-                    .node,
-            ], id: "root")
-        }
-
-        renders.render(tree())
-
-        moved(fade.number, to: [0.75, 1, 0, 0, 0, 0, 0, 0], mask: 0b1)
-        XCTAssertEqual(shown.get(), 0.75, "the first frame is read at once")
-
-        // What that write asked for: the body reads `shown`, so the view that
-        // carries the reading is described again.
-        renders.render(tree())
-
-        moved(fade.number, to: [0.5, 1, 0, 0, 0, 0, 0, 0], mask: 0b1)
-
-        XCTAssertEqual(shown.get(), 0.75, """
-            The window was thrown away by the render the reading's own write \
-            asked for, so the next frame counted as a first frame.
-            """)
-    }
-
-    /// TWO READINGS OF ONE VALUE ARE TWO READINGS, each with its own window -
-    /// which is what a cadence kept on the state itself could never be, and
-    /// the reason this is a modifier rather than a rider on the declaration.
-    func testTwoViewsMayReadOneValueAtTwoRates() {
-        let fade = State(1.0)
-        let quick = State(1.0)
-        let slow = State(1.0)
-        let renders = Renders()
-
-        renders.render(stack([
-            Text("walked").opacity(fade.projectedValue).node,
-            Shown { _ = quick.get() }
-                .samples(fade.projectedValue, into: quick.projectedValue, .every(0))
-                .node,
-            Shown { _ = slow.get() }
-                .samples(fade.projectedValue, into: slow.projectedValue, .every(100_000))
-                .node,
-        ], id: "root"))
-
-        moved(fade.number, to: [0.5, 0, 0, 0, 0, 0, 0, 0], mask: 0b1)
-        moved(fade.number, to: [0.25, 0, 0, 0, 0, 0, 0, 0], mask: 0b1)
-
-        XCTAssertEqual(quick.get(), 0.25, "the reading with no window took both frames")
-        XCTAssertEqual(slow.get(), 0.5, "the one with a long window took the first alone")
-    }
-
-    /// A WRITE MADE ON THIS SIDE ASKS AT ONCE, whatever anybody is sampling:
-    /// there is no cadence on a state's own writes at all. An author who
-    /// writes a value means it now.
+    /// A WRITE MADE ON THIS SIDE ASKS AT ONCE. An author who writes a value
+    /// means it now.
     func testAWriteOnThisSideAsksAtOnce() {
         let shown = State(1.0)
         let reader = reading { _ = shown.get() }
@@ -839,13 +574,11 @@ extension StateTests {
                        "a write through the wrapper reaches the reader")
     }
 
-    func testBindingTransactionClearsDescribedStorageAndImage() {
+    func testBindingTransactionClearsDescribedStorage() {
         let text = State("")
         let animated = text.projectedValue.transaction(Transaction(animation: .snappy))
         XCTAssertNil(animated.described, "a transaction-bearing binding must write through its closure")
-        XCTAssertNil(animated.image)
         XCTAssertNotNil(text.projectedValue.described)
-        XCTAssertNotNil(text.projectedValue.image)
     }
 
     /// `TextField($name)` borrows focus state the way SCE's fields do.

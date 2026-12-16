@@ -68,6 +68,29 @@ import XCTest
         XCTAssertEqual(node.children[1].props[.buttonStyle], ButtonStyleKind.plain.propValue)
         XCTAssertEqual(node.children[2].props[.buttonStyle], ButtonStyleKind.automatic.propValue)
     }
+
+    func testControlStylesPropagateThroughEnvironmentAndNearestWriteWins() {
+        let fields = VStack {
+            TextField("Inherited")
+            TextField("Own").textFieldStyle(.plain)
+        }.textFieldStyle(.roundedBorder).node.built
+        XCTAssertEqual(fields.children[0].props[.textFieldStyle], TextFieldStyleKind.roundedBorder.propValue)
+        XCTAssertEqual(fields.children[1].props[.textFieldStyle], TextFieldStyleKind.plain.propValue)
+
+        let pickers = VStack {
+            Picker(["A", "B"])
+            Picker(["A", "B"]).pickerStyle(.menu)
+        }.pickerStyle(.segmented).node.built
+        XCTAssertEqual(pickers.children[0].props[.pickerStyle], PickerStyleKind.segmented.propValue)
+        XCTAssertEqual(pickers.children[1].props[.pickerStyle], PickerStyleKind.menu.propValue)
+
+        let lists = VStack {
+            List(["A"]) { Text($0) }
+            List(["A"]) { Text($0) }.listStyle(.plain)
+        }.listStyle(.sidebar).node.built
+        XCTAssertEqual(lists.children[0].props[.listStyle], ListStyleKind.sidebar.propValue)
+        XCTAssertEqual(lists.children[1].props[.listStyle], ListStyleKind.plain.propValue)
+    }
 }
 
 @MainActor private final class MenuBuildTrace {

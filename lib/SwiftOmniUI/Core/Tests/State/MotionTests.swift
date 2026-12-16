@@ -502,28 +502,6 @@ import XCTest
             Animation.none)
     }
 
-    /// A VISUAL STATE's values cross as the control's own: under the
-    /// application's animation, and at once under `.animation(nil)`.
-    func testAVisualStatesValuesTravelAsTheControlsOwn() {
-        func button(_ enabled: Bool, still: Bool) -> Node {
-            let base = Button("Save")
-                .disabled(!enabled)
-                .visualState(.disabled) { $0.background(Color("#CCCCCC")) }
-
-            return (still ? AnyView(base.animation(nil)) : AnyView(base)).id("b").node
-        }
-
-        let travelling = Renders()
-        travelling.render(button(true, still: false))
-        let entered = travelling.render(button(false, still: false))
-        XCTAssertEqual(entered.props["background"], Color("#CCCCCC").propValue)
-        XCTAssertNotNil(entered.transitions["background"], "it crosses as the application's values do")
-
-        let still = Renders()
-        still.render(button(true, still: true))
-        XCTAssertNil(still.render(button(false, still: true)).transitions["background"], "and at once under none")
-    }
-
     // ---- Which values a animation is about --------------------------------------
 
     /// A animation may name WHICH values it is about, and the rest keep whatever
@@ -709,63 +687,6 @@ import XCTest
 
     // ---- A write of its own -------------------------------------------------
 
-    /// A DRAG LANDS, AND AN ASSIGNMENT TRAVELS - the rule a two-way input
-    /// keeps now that the host carries what it borrows.
-    ///
-    /// A drag is the HOST's write onto the journey's value and destination
-    /// together, so nothing is left to travel and the state reads the thumb
-    /// where the finger put it. An author's own write to the same state moves
-    /// the destination alone, and the host walks the thumb there under the
-    /// element's law - which is the one difference between a report and an
-    /// assignment, and it is a fact of the lanes rather than of a mark.
-    func testADraggedSliderWritesItsReportBackWithoutTravelling() {
-        let volume = State(wrappedValue: 0.5)
-        let renders = Renders()
-
-        renders.render(Slider(volume.projectedValue).id("s").node)
-
-        let board = Renderer.shared.board(of: volume.image)
-        board.cycle(now: 0, reducesMotion: false)
-        _ = board.dirty()
-
-        dragged(volume.number, to: 0.7)
-        board.cycle(now: 16, reducesMotion: false)
-
-        XCTAssertEqual(volume.wrappedValue, 0.7, "the report was written back")
-        XCTAssertTrue(board.dirty().isEmpty, "and nothing was left to travel")
-
-        volume.wrappedValue = 1
-        board.cycle(now: 32, reducesMotion: false)
-
-        let sent = board.dirty().first { $0.number == volume.number }
-
-        XCTAssertNotNil(sent, "an assignment crosses")
-        XCTAssertNotEqual(sent.map { $0.mask & JourneyLanes<Double>.mask(of: .destination) }, 0,
-                          "as a destination, for the host to walk the thumb to")
-        XCTAssertEqual(sent.map { $0.mask & JourneyLanes<Double>.mask(of: .value) }, 0,
-                       "and not as a value put there at once")
-    }
-
-    /// A `Stepper` is the other control the host walks for a plain `Double`,
-    /// and it answers the same way - so the guard covers both of them rather
-    /// than the one that happened to be written first.
-    func testASteppedValueIsWrittenBackWithoutTravelling() {
-        let servings = State(wrappedValue: 2.0)
-        let renders = Renders()
-
-        renders.render(Stepper(servings.projectedValue).id("s").node)
-
-        let board = Renderer.shared.board(of: servings.image)
-        board.cycle(now: 0, reducesMotion: false)
-        _ = board.dirty()
-
-        dragged(servings.number, to: 3)
-        board.cycle(now: 16, reducesMotion: false)
-
-        XCTAssertEqual(servings.wrappedValue, 3, "the report was written back")
-        XCTAssertTrue(board.dirty().isEmpty, "and nothing was left to travel")
-    }
-
     // ---- One transform, about the view's own centre -------------------------
 
     /// ONE TRANSFORM, HAPPENING IN THE ORDER IT IS WRITTEN. Each part is done
@@ -894,35 +815,6 @@ import XCTest
         ], id: "root"))
 
         XCTAssertEqual(past.child("one")?.props[.scaleX]?.number ?? 1, 0, accuracy: 0.0005)
-    }
-
-    // ---- A layout of the author's own ---------------------------------------
-
-    func testAPlacedLayoutSaysHowItsViewsTravel() {
-        let renders = Renders()
-
-        let run = State(wrappedValue: PlacedRun())
-
-        func tree(_ still: Bool) -> Node {
-            let fan = PlacedLayout([1], id: \.self) { number in
-                Text("\(number)")
-            }
-            .placement(run.projectedValue)
-
-            return (still ? fan.animation(nil) : fan).id("fan").node
-        }
-
-        func layout(_ patch: HostPatch) -> HostPatch? {
-            if patch.type == .zStack { return patch }
-
-            for child in patch.children {
-                if let found = layout(child) { return found }
-            }
-
-            return nil
-        }
-
-        XCTAssertEqual(layout(renders.render(tree(true)))?.animation?.animation, Animation.none)
     }
 
     // ---- The patch ----------------------------------------------------------

@@ -131,7 +131,6 @@ private struct LazyPage: View {
     override func setUp() {
         super.setUp()
         Renderer.shared.clearInvalidation()
-        Renderer.shared.clearStates()
     }
 
     /// The lazy element in a patch, however deep it sits.
@@ -665,7 +664,6 @@ private struct LazyPage: View {
     func testArrayViewportUpdatesReadOnlyRequestedIdsAtDifferentDataScales() throws {
         for count in [1_000, 10_000, 100_000] {
             Renderer.shared.clearInvalidation()
-            Renderer.shared.clearStates()
             let built = Built()
             let items = (0..<count).map { ReadCountedLazyItem(value: $0, built: built) }
             let renders = Renders()

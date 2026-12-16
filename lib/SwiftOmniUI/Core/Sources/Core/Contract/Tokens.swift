@@ -51,10 +51,8 @@ extension NodeType {
     static let lazyHStack = LazyHStackContract.nodeType
     static let lazyVGrid = LazyVGridContract.nodeType
     static let lazyVStack = LazyVStackContract.nodeType
-    static let positionIndicator = PositionIndicatorContract.nodeType
     static let text = TextContract.nodeType
     static let leadingContent = LeadingContentContract.nodeType
-    static let line = LineContract.nodeType
     static let map = MapContract.nodeType
     static let menu = MenuContract.nodeType
     static let menuButton = MenuButtonContract.nodeType
@@ -68,10 +66,7 @@ extension NodeType {
     static let path = PathContract.nodeType
     static let picker = PickerContract.nodeType
     static let pin = PinContract.nodeType
-    static let polygon = PolygonContract.nodeType
-    static let polyline = PolylineContract.nodeType
     static let progressBar = ProgressBarContract.nodeType
-    static let radioButton = RadioButtonContract.nodeType
     static let rectangle = RectangleContract.nodeType
     static let scene = SceneContract.nodeType
     static let scrollView = ScrollViewContract.nodeType
@@ -149,7 +144,6 @@ extension NodeType {
     static let compositingGroup = VisualElementContract.compositingGroup.token
     static let cornerRadius = ColorPickerContract.cornerRadius.token
     static let controlSize = ControlSizeElementContract.controlSize.token
-    static let count = PositionIndicatorContract.count.token
     static let currentPage = TabViewContract.currentPage.token
     static let cursorPosition = InputViewContract.cursorPosition.token
     static let data = PathContract.data.token
@@ -158,7 +152,7 @@ extension NodeType {
     static let drawable = CanvasContract.drawable.token
     static let drawingGroup = VisualElementContract.drawingGroup.token
     static let fill = ShapeContract.fill.token
-    static let fillRule = PolygonContract.fillRule.token
+    static let fillRule = ShapeContract.fillRule.token
     static let flex = ViewContract.flex.token
     static let floatsOnTop = WindowSceneContract.floatsOnTop.token
     static let layoutDirection = VisualElementContract.layoutDirection.token
@@ -186,9 +180,7 @@ extension NodeType {
     static let gridColumnSpan = ViewContract.gridColumnSpan.token
     static let gridRow = ViewContract.gridRow.token
     static let gridRowSpan = ViewContract.gridRowSpan.token
-    static let groupName = RadioButtonContract.groupName.token
     static let height = VisualElementContract.height.token
-    static let hideSingle = PositionIndicatorContract.hideSingle.token
     static let horizontalAlignment = ViewContract.horizontalAlignment.token
     static let horizontalContentAlignment = ViewContract.horizontalContentAlignment.token
 
@@ -201,9 +193,6 @@ extension NodeType {
     static let multilineTextAlignment = TextAlignmentElementContract.multilineTextAlignment.token
     static let icon = MenuItemElementContract.icon.token
     static let step = StepperContract.step.token
-    static let indicatorColor = PositionIndicatorContract.indicatorColor.token
-    static let indicatorSize = PositionIndicatorContract.indicatorSize.token
-    static let indicatorsShape = PositionIndicatorContract.indicatorsShape.token
     static let ignoresInput = VisualElementContract.ignoresInput.token
     static let isAnimating = ImageContract.isAnimating.token
     static let isOn = CheckBoxContract.isOn.token
@@ -249,7 +238,6 @@ extension NodeType {
     static let maximum = SliderContract.maximum.token
     static let maximumDate = DatePickerContract.maximumDate.token
     static let maximumHeight = VisualElementContract.maximumHeight.token
-    static let maximumVisible = PositionIndicatorContract.maximumVisible.token
     static let maximumWidth = VisualElementContract.maximumWidth.token
     static let maximumLength = InputViewContract.maximumLength.token
     static let lineLimit = TextContract.lineLimit.token
@@ -271,8 +259,6 @@ extension NodeType {
     static let placeholder = InputViewContract.placeholder.token
     static let placeholderKey = InputViewContract.placeholderKey.token
     static let placeholderColor = InputViewContract.placeholderColor.token
-    static let points = PolygonContract.points.token
-    static let position = PositionIndicatorContract.position.token
     static let priority = ToolbarItemContract.priority.token
     static let progress = ProgressBarContract.progress.token
     static let region = MapContract.region.token
@@ -314,7 +300,6 @@ extension NodeType {
     static let preferredColumnWidth = PageElementContract.preferredColumnWidth.token
     static let selectable = TextContract.selectable.token
     static let selectedIndex = PickerContract.selectedIndex.token
-    static let selectedIndicatorColor = PositionIndicatorContract.selectedIndicatorColor.token
     static let selectionLength = InputViewContract.selectionLength.token
     static let source = ImageContract.source.token
     static let spacing = StackBaseContract.spacing.token
@@ -325,7 +310,6 @@ extension NodeType {
     static let strokeLineJoin = ShapeContract.strokeLineJoin.token
     static let strokeMiterLimit = ShapeContract.strokeMiterLimit.token
     static let strokeWidth = ShapeContract.strokeWidth.token
-    static let style = VisualElementContract.style.token
     static let subtitle = TitleBarContract.subtitle.token
     static let subtitleKey = PageElementContract.subtitleKey.token
     static let swipeDirection = ViewContract.swipeDirection.token
@@ -366,11 +350,7 @@ extension NodeType {
     static let defaultPosition = WindowSceneContract.defaultPosition.token
     static let screenFrame = WindowSceneContract.screenFrame.token
     static let x = WindowSceneContract.x.token
-    static let x1 = LineContract.x1.token
-    static let x2 = LineContract.x2.token
     static let y = WindowSceneContract.y.token
-    static let y1 = LineContract.y1.token
-    static let y2 = LineContract.y2.token
     static let zIndex = VisualElementContract.zIndex.token
 }
 

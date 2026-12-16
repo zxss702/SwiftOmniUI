@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
+﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // A flag set, its bits numbered by SwiftOmniUI: append a flag, never insert one.
@@ -32,4 +32,3 @@ public struct FontAttributes: OptionSet, Sendable, Hashable {
 }
 
 extension FontAttributes: HostRepresentable {}
-extension FontAttributes: StateChoice {}

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
+﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // A closed vocabulary, numbered by SwiftOmniUI: append a case, never insert one.
@@ -21,7 +21,6 @@ public enum TextAlignment: Int32, Sendable {
 }
 
 extension TextAlignment: HostRepresentable {}
-extension TextAlignment: StateChoice {}
 
 extension TextAlignment {
     /// `start`, spelled the SwiftUI way.

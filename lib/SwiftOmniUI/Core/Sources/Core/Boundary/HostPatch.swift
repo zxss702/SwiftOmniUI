@@ -69,11 +69,6 @@
     /// this field simply snaps to that target.
     public var transitions: [Prop: HostTransition] = [:]
 
-    /// The properties driven to a state, sent whole whenever the set changed.
-    ///
-    /// Nil means unchanged; `.replace([:])` means forget every attachment.
-    public var driven: HostDrivenUpdate?
-
     /// The complete event map, sent only when the set of handled events changed.
     /// Nil means unchanged; `.replace([:])` removes every handler.
     public var events: HostEventUpdate?
@@ -102,7 +97,6 @@ extension HostPatch {
         self.lazyRows = nil
         self.lazyRequestGeneration = nil
         self.lazyIdentity = nil
-        self.driven = nil
         self.events = nil
         self.animation = nil
         self.layoutTransition = nil
@@ -151,12 +145,6 @@ extension HostChildrenUpdate: RandomAccessCollection {
 
     /// A patch in the sparse or arranged payload.
     public subscript(position: Int) -> HostPatch { patches[position] }
-}
-
-/// How a sparse patch changes host-driven state attachments.
-@_spi(Host) public enum HostDrivenUpdate: Sendable {
-    /// Replaces the complete attachment map; an empty map removes every attachment.
-    case replace([Prop: HostStateBinding])
 }
 
 /// How a sparse patch changes native event handlers.

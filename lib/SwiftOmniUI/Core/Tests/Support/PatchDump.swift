@@ -59,17 +59,6 @@ enum PatchDump {
             out += indent + "  \(key.name) \(travelling(patch.transitions[key]!.animation))\n"
         }
 
-        if case .replace(let driven)? = patch.driven {
-            let all = driven.keys
-                .sorted { ($0.name, driven[$0]!.kind.rawValue) < ($1.name, driven[$1]!.kind.rawValue) }
-                .map { key in
-                    let entry = driven[key]!
-                    return "\(key.name)<-\(entry.state) \(entry.mode) \(entry.kind)"
-                }
-
-            out += indent + "  driven " + (all.isEmpty ? "none" : all.joined(separator: " ")) + "\n"
-        }
-
         if !patch.clearedProperties.isEmpty {
             out += indent + "  clears \(patch.clearedProperties.map(\.name).joined(separator: " "))\n"
         }
@@ -226,8 +215,6 @@ enum PatchDump {
             return spelled(member, as: LineJoin.self)
         case Prop.fillRule.name:
             return spelled(member, as: FillRule.self)
-        case Prop.indicatorsShape.name:
-            return spelled(member, as: IndicatorShape.self)
         case Prop.mapType.name:
             return spelled(member, as: MapType.self)
 

@@ -14,7 +14,7 @@
 ///
 /// It has no size of its own: give it a `height`, a `width` or a
 /// layout that stretches it, or it draws nothing.
-public struct Rectangle: Shape, VisualElement, ShapeProperties, RectangleProperties {
+public struct Rectangle: Shape, VisualElement {
     /// The node this control describes.
     public var node: Node
 
@@ -25,11 +25,8 @@ public struct Rectangle: Shape, VisualElement, ShapeProperties, RectanglePropert
     }
 }
 
-/// `Rectangle`'s own properties, shared by the control and its
-/// `Style<Rectangle>`.
-public protocol RectangleProperties: PropertyContainer {}
 
-extension RectangleProperties {
+extension Rectangle {
     /// The same radius on all four corners, in device units. 0 - the default -
     /// is a square corner.
     public func cornerRadius(_ value: Double) -> Modified {

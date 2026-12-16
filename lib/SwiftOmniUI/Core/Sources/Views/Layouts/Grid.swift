@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Grid`'s own properties, shared by the control and its `Style<Grid>`.
-public protocol GridProperties: PropertyContainer {}
-
-extension GridProperties {
+extension Grid {
     /// How tall each row is - one length per row, so the count says how many
     /// rows there are.
     ///
@@ -61,7 +58,7 @@ extension GridProperties {
 ///
 /// A child that says nothing sits in row 0, column 0 - which is how two
 /// children end up on top of one another if that was not intended.
-public struct Grid: LayoutView, GridProperties {
+public struct Grid: LayoutView {
     /// The node this control describes.
     public var node: Node
 

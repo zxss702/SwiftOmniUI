@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `ScrollView`'s own properties, shared by the control and its
-/// `Style<ScrollView>`.
-public protocol ScrollViewProperties: PropertyContainer {}
 
-extension ScrollViewProperties {
+extension ScrollView {
     /// Which way it scrolls, if not down. The default is `.vertical`.
     ///
     /// `.neither` is for a scroller with nothing to scroll, such as an emptied
@@ -75,7 +72,7 @@ extension ScrollViewProperties {
 /// axis and passes a dominant gesture on the disabled axis to the enclosing
 /// scroller. A horizontal code listing can therefore live inside a vertical
 /// page without interrupting the page's movement.
-public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollViewProperties{
+public struct ScrollView: VisualElement, PaddingElement, BorderElement{
     /// The node this control describes.
     public var node: Node
 
@@ -106,7 +103,19 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement, ScrollVi
     /// scrolling into the state and a value written there moves the scroller.
     /// Design: docs/design/views/bindings.md#feeds
     package func scrollOffset(_ state: Binding<Point>) -> Self {
-        journey(.scrollOffset, by: state)
+        modified {
+            $0.write(ScrollViewContract.scrollOffset, state.wrappedValue)
+            $0.addHandler(ScrollViewContract.scrollXChanged.token) {
+                if let x = EventBuffer.current.value()?.number {
+                    state.wrappedValue = Point(x, state.wrappedValue.y)
+                }
+            }
+            $0.addHandler(ScrollViewContract.scrollYChanged.token) {
+                if let y = EventBuffer.current.value()?.number {
+                    state.wrappedValue = Point(state.wrappedValue.x, y)
+                }
+            }
+        }
     }
 
     /// Runs once the scroller has come to rest: nothing is moving and no finger

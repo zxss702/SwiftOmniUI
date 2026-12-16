@@ -127,21 +127,3 @@ extension KeyboardShortcut: HostRepresentable {
         self.init(key, modifiers: modifiers)
     }
 }
-
-extension KeyboardShortcut: StateValue {
-    /// The modifiers' bits, then the key's name.
-    public var carried: StateCarried { .text("\(modifiers.rawValue):\(key.name)") }
-
-    /// Both halves read back, or nothing where the text is not one.
-    public init?(carried: StateCarried) {
-        guard case .text(let text) = carried,
-              let cut = text.firstIndex(of: ":"),
-              let bits = Int32(text[text.startIndex..<cut])
-        else { return nil }
-        self.init(KeyEquivalent(stringLiteral: String(text[text.index(after: cut)...])),
-                  modifiers: EventModifiers(rawValue: bits))
-    }
-
-    /// None: a shortcut is bound or it is not.
-    public static var lanes: Int { 0 }
-}

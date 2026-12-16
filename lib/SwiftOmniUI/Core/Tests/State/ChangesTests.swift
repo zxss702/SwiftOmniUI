@@ -328,11 +328,11 @@ private final class Log: @unchecked Sendable {
             .node
         }
 
-        renders.render(tree())
+        let patch = renders.render(tree())
 
-        // What the host writes when a scroll - a gliding one included - moves
-        // the offset. Nothing fires yet: no render has compared anything.
-        slid(offset.number, to: Point(0, 250))
+        // What the host raises when a scroll moves the offset.
+        // Nothing fires yet: no render has compared anything.
+        renders.fire(patch.children[0].events![.scrollYChanged]!, with: [.number(250)])
         XCTAssertEqual(offset.wrappedValue.y, 250)
         XCTAssertTrue(log.lines.isEmpty, "the watch fired before any render compared")
 
@@ -345,17 +345,16 @@ private final class Log: @unchecked Sendable {
     }
 
     /// A REPORT IS A WRITE: what the platform measured lands on the state, and
-    /// whoever reads that state at build is asked for a render for it - a body
-    /// printing the offset is built again once per report, and nobody else is.
+    /// whoever reads that state at build is asked for a render for it.
     func testAReportedPropertyAsksItsReadersForARender() {
         let renders = Renders()
         let offset = State(Point.zero)
         let reader = reading { _ = offset.get() }
 
-        renders.render(VStack { ScrollView { Text("long") }.scrollOffset(offset.projectedValue) }.node)
+        let patch = renders.render(VStack { ScrollView { Text("long") }.scrollOffset(offset.projectedValue) }.node)
 
         Renderer.shared.clearInvalidation()
-        slid(offset.number, to: Point(0, 250))
+        renders.fire(patch.children[0].events![.scrollYChanged]!, with: [.number(250)])
 
         XCTAssertEqual(offset.wrappedValue.y, 250)
         XCTAssertTrue(Renderer.shared.needsRender, "the body that reads the offset is asked")
@@ -364,14 +363,14 @@ private final class Log: @unchecked Sendable {
         Renderer.shared.clearInvalidation()
     }
 
-    /// An offset is ONE POINT, so a report carries both axes at once - the
-    /// host's own write onto the image, said by the number the state was issued.
+    /// An offset is ONE POINT, so both axes reach its state through scroll events.
     func testAnOffsetReportCarriesBothAxes() {
         let renders = Renders()
         let offset = State(Point.zero)
 
-        renders.render(VStack { ScrollView { Text("wide") }.scrollOffset(offset.projectedValue) }.node)
-        slid(offset.number, to: Point(120, 40))
+        let patch = renders.render(VStack { ScrollView { Text("wide") }.scrollOffset(offset.projectedValue) }.node)
+        renders.fire(patch.children[0].events![.scrollXChanged]!, with: [.number(120)])
+        renders.fire(patch.children[0].events![.scrollYChanged]!, with: [.number(40)])
 
         XCTAssertEqual(offset.wrappedValue.x, 120, "the horizontal half did not reach its state")
         XCTAssertEqual(offset.wrappedValue.y, 40, "the vertical half did not reach its state")

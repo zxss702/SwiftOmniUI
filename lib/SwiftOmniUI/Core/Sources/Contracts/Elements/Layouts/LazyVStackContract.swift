@@ -38,6 +38,11 @@ public enum LazyVStackContract: ElementContract {
     /// The element's own members.
     public static let leadingItemChanged = ElementEvent<Self, [String]>("leadingItemChanged", layer: .structure)
 
-    public static let members: [any ContractMember] = [items, estimatedItemHeight, realizedChanged, leadingItemChanged]
+    /// The public scroll IDs currently intersecting the visible safe viewport, in visual order.
+    public static let visibleItemsChanged = ElementEvent<Self, [String]>("visibleItemsChanged", layer: .structure)
+
+    public static let members: [any ContractMember] = [
+        items, estimatedItemHeight, realizedChanged, leadingItemChanged, visibleItemsChanged,
+    ]
 }
 

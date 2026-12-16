@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// The properties every layout has, shared by the control and its `Style`.
-public protocol LayoutViewProperties: ViewProperties {}
-
 /// A view that arranges children.
-public protocol LayoutView: VisualElement, LayoutViewProperties, PaddingElement, BorderElement {}
+public protocol LayoutView: VisualElement, PaddingElement, BorderElement {}
 
-extension LayoutViewProperties {
+extension LayoutView {
     /// Whether a child drawn outside the layout's bounds is cut off at them.
     package func clipsContent(_ value: Bool) -> Modified {
         setValue(LayoutContract.clipsContent, value)

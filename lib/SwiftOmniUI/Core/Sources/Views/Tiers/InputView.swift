@@ -1,15 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// What `TextField`, `TextEditor` and `SearchField` share: the placeholder
-/// and its colour, the keyboard, the caret and selection, the length cap and
-/// read-only.
-public protocol InputViewProperties: ViewProperties {}
+/// A view the user types into: `TextField`, `TextEditor`, and `SearchField`.
+public protocol InputView: VisualElement {}
 
-/// A view the user types into.
-public protocol InputView: VisualElement, InputViewProperties {}
-
-extension InputViewProperties {
+extension InputView {
 
     /// What the field says while it is empty.
     @_disfavoredOverload package func placeholder(_ value: String) -> Modified {

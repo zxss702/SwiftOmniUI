@@ -133,9 +133,6 @@ public enum VisualElementContract: Contract {
     public static let scaleY = ElementProperty<Self, Double>(
         "scaleY", layer: .native, moves: .transform)
 
-    /// The keyed style the element wears, by its key.
-    public static let style = ElementProperty<Self, Name>("style", layer: .structure)
-
     /// The cross-axis alignment the element's container picks for it when the
     /// element has not said one - `.overlay(alignment:)` and stacks write it.
     public static let horizontalAlignmentDefault = ElementProperty<Self, AxisAlignment>(
@@ -259,7 +256,7 @@ public enum VisualElementContract: Contract {
         backgroundExtendsSafeArea, isLayoutDecoration, isVisible, layoutDirection,
         matchedGeometry, matchedGeometrySource, maximumHeight, maximumWidth, minimumHeight,
         minimumWidth, opacity, pivotX, pivotY,
-        rotation, rotationX, rotationY, safeAreaInsetEdge, safeAreaPadding, scale, scaleX, scaleY, shadow, style, symbolEffect,
+        rotation, rotationX, rotationY, safeAreaInsetEdge, safeAreaPadding, scale, scaleX, scaleY, shadow, symbolEffect,
         symbolEffectActive, symbolEffectOptions, symbolEffectValue, transition, translationX,
         translationY, unfocus, verticalAlignmentDefault, width, zIndex,
     ]

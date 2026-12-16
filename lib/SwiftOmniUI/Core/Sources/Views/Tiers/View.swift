@@ -1,11 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// The properties every positioned view has: the value half of a control's
-/// contract, shared by the control and its `Style`, including where it sits in
-/// a Grid or a ZStack.
-@preconcurrency @MainActor public protocol ViewProperties: VisualElementProperties {}
-
 /// A piece of interface: a control, a layout, or a view composed of other
 /// views.
 ///
@@ -209,7 +204,7 @@ extension View {
     }
 }
 
-extension ViewProperties {
+extension VisualElement {
     /// Adds space around the preceding view. Each view call encloses its
     /// earlier modifiers, so a later background includes this space.
     ///
@@ -219,13 +214,9 @@ extension ViewProperties {
     ///     Text("Total").padding()                          // the library's default
     public func padding(_ value: EdgeInsets) -> Modified {
         modified { node in
-            if Self.self is any View.Type {
-                node = node.mappingPaddingLeaves {
-                    $0.wrapPadding()
-                    $0.props[.contentPadding] = value.propValue
-                }
-            } else {
-                node.write(ViewContract.padding, value)
+            node = node.mappingPaddingLeaves {
+                $0.wrapPadding()
+                $0.props[.contentPadding] = value.propValue
             }
         }
     }
@@ -641,15 +632,6 @@ extension View {
     /// Sets the preferred color scheme for the enclosing presentation.
     public func preferredColorScheme(_ colorScheme: ColorScheme?) -> ModifiedContent {
         environment(\.colorScheme, colorScheme ?? StandardEnvironment.appInfo.colorScheme)
-    }
-
-    /// The keyed style from the application's style sheet that this view wears.
-    ///
-    ///     Text("Welcome").style("Headline")
-    ///
-    /// A style without a key applies to every control of its type by itself.
-    public func style(_ key: String) -> ModifiedContent {
-        setting(VisualElementContract.style, Name(key))
     }
 }
 

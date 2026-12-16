@@ -1,11 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `CheckBox`'s own properties, shared by the control and its
-/// `Style<CheckBox>`.
-public protocol CheckBoxProperties: PropertyContainer {}
-
-extension CheckBoxProperties {
+extension CheckBox {
     /// Whether the box is ticked. Usually given in the initializer.
     package func isOn(_ value: Bool) -> Modified {
         setValue(CheckBoxContract.isOn, value)
@@ -27,7 +23,7 @@ extension CheckBoxProperties {
 ///
 /// No caption of its own - a CheckBox is the box and nothing else. Put a
 /// Text beside it, as above.
-public struct CheckBox: VisualElement, TintElement, CheckBoxProperties{
+package struct CheckBox: VisualElement, TintElement{
     /// The node this control describes.
     public var node: Node
 
@@ -56,9 +52,7 @@ public struct CheckBox: VisualElement, TintElement, CheckBoxProperties{
     ///   ticks it.
     /// - Returns: the box, wearing and reporting that value.
     package func isOn(_ value: Binding<Bool>) -> Modified {
-        value.image == nil
-            ? described(CheckBoxContract.isOn.token, value, on: CheckBoxContract.toggled.token)
-            : plain(CheckBoxContract.isOn.token, by: value, mode: .inOut)
+        described(CheckBoxContract.isOn.token, value, on: CheckBoxContract.toggled.token)
     }
 
     // MARK: Events

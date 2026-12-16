@@ -148,11 +148,6 @@ struct SessionMessage {
         let path = State<[Route]>([])
         let count = State<Int>(0)
 
-        let styles = StyleSheet {
-            Style<Text>().fontSize(14).foregroundStyle(Color(light: .black, dark: .white))
-            Style<Button>().background(Color("#512BD4")).foregroundStyle(.white)
-        }
-
         // The APPLICATION over its scene and the scene over its window, which is
         // what a render is rooted in - one scene of one window here, the way
         // most applications have one.
@@ -179,7 +174,7 @@ struct SessionMessage {
             // comes into the tree, reaches the host with the page. See
             // `Differ.settling`.
             let result = differ.settling(differ.reconcile(
-                rendered, with: tree(), styles: styles, describeAll: complete,
+                rendered, with: tree(), describeAll: complete,
                 // THE CHANGES GO WITH THE RENDER, as the renderer passes them on
                 // every path: a composed view is carried where nothing it read
                 // moved, so a write the walk was never told about would leave the

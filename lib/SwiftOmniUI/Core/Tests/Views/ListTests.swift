@@ -23,7 +23,6 @@ private final class Built {
     override func setUp() {
         super.setUp()
         Renderer.shared.clearInvalidation()
-        Renderer.shared.clearStates()
     }
 
     /// The List element in a patch, however deep it sits.

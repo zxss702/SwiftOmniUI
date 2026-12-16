@@ -43,7 +43,6 @@ private final class Carried {}
     override func setUp() {
         super.setUp()
         Renderer.shared.clearInvalidation()
-        Renderer.shared.clearStates()
     }
 
     /// Describes what `build` writes, then describes it AWAY, and answers
@@ -79,21 +78,6 @@ private final class Carried {}
 
             renders.render(stack([ColorPicker().opacity(fade.projectedValue).node], id: "root"))
             return fade.storage
-        })
-    }
-
-    /// A state an ENGINE follows. The board holds an armed engine and the
-    /// engine holds what it follows, so the element handing its numbers back
-    /// at `Diff.forget(_:)` is what ends it.
-    func testAnEngineGoesWithTheElement() {
-        XCTAssertTrue(released { renders in
-            let step = State(0)
-            let out = State(0.0)
-
-            renders.render(stack([
-                Held().engine(following: step.projectedValue) { _ in out.wrappedValue += 1 }.node,
-            ], id: "root"))
-            return step.storage
         })
     }
 
@@ -155,16 +139,6 @@ private final class Carried {}
         })
     }
 
-    /// A state a FRAME FEED is written into.
-    func testAFrameFeedGoesWithTheElement() {
-        XCTAssertTrue(released { renders in
-            let room = State(Rect(0, 0, 0, 0))
-
-            renders.render(stack([Held().frame(room.projectedValue).node], id: "root"))
-            return room.storage
-        })
-    }
-
     /// A state a BUILD READ, which the renderer counts the element as a reader
     /// of from `init` to `deinit`.
     func testAStateAViewReadGoesWithTheElement() {
@@ -173,50 +147,6 @@ private final class Carried {}
 
             renders.render(stack([Held { _ = counter.get() }.node], id: "root"))
             return counter.storage
-        })
-    }
-
-    /// A state a CONVERSION is worked out from. The derived state is kept on
-    /// the source so one conversion is one state across renders, and the
-    /// conversion knows its sources weakly so the two are not a ring.
-    func testAConversionGoesWithTheElement() {
-        XCTAssertTrue(released { renders in
-            let fade = State(1.0)
-
-            renders.render(stack([
-                Text().text(fade.projectedValue.convert { "\($0)" }).node,
-            ], id: "root"))
-            return fade.storage
-        })
-    }
-
-    /// The same over SEVERAL states read as one.
-    func testAMultiConversionGoesWithTheElement() {
-        XCTAssertTrue(released { renders in
-            let name = State("a")
-            let count = State(1)
-
-            renders.render(stack([
-                Text().text(Binding.multi(name.projectedValue, count.projectedValue)
-                    .convert { "\($0) \($1)" }).node,
-            ], id: "root"))
-            return name.storage
-        })
-    }
-
-    /// A state a READING is taken of. The value's image knows the reading
-    /// weakly and the element holds it, so the reading ends with the view.
-    func testAReadingGoesWithTheElement() {
-        XCTAssertTrue(released { renders in
-            let fade = State(1.0)
-            let shown = State(1.0)
-
-            renders.render(stack([
-                Held { _ = shown.get() }
-                    .samples(fade.projectedValue, into: shown.projectedValue, .every(100))
-                    .node,
-            ], id: "root"))
-            return fade.storage
         })
     }
 

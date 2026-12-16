@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `SearchField`'s own properties, shared by the control and its
-/// `Style<SearchField>`.
-public protocol SearchFieldProperties: PropertyContainer {}
 
 /// A text field for what to search for, shown as the platform's search field.
 ///
@@ -21,9 +18,7 @@ public protocol SearchFieldProperties: PropertyContainer {}
 /// Given a binding the field shows the value and writes every edit back; given a
 /// plain string it shows that, and `.onTextChanged` is how what is typed gets
 /// anywhere.
-public struct SearchField: InputView, TextElement, FontElement, TextAlignmentElement, TintElement,
-    SearchFieldProperties
-{
+package struct SearchField: InputView, TextElement, FontElement, TextAlignmentElement, TintElement {
     /// The node this control describes.
     public var node: Node
 
@@ -61,9 +56,7 @@ public struct SearchField: InputView, TextElement, FontElement, TextAlignmentEle
     /// The same two-way text as `SearchField($text)`, written as a modifier.
     /// Design: docs/design/views/bindings.md#two-way-controls
     package func text(_ value: Binding<String>) -> Modified {
-        value.image == nil
-            ? described(TextElementContract.text.token, value, on: .textChanged)
-            : words(TextElementContract.text.token, by: value, mode: .inOut)
+        described(TextElementContract.text.token, value, on: .textChanged)
     }
 
     // MARK: Events

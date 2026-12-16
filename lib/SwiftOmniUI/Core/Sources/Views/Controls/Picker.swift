@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Picker`'s own properties, shared by the control and its `Style<Picker>`.
-public protocol PickerProperties: PropertyContainer {}
-
-extension PickerProperties {
+extension Picker {
     /// Shows or dismisses the list of choices. The user may still close it by
     /// choosing, clicking away or pressing Escape, which `onClosed` reports.
     package func isOpen(_ value: Bool) -> Modified {
@@ -31,7 +28,7 @@ extension PickerProperties {
 /// while nothing is chosen; `sizes[size]` turns it back into a value, which is
 /// why the list is worth holding. The picker takes `.foregroundStyle` but has no
 /// `.text`: the field shows the chosen item or the title.
-public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmentElement, TintElement, PickerProperties{
+public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmentElement, TintElement{
     /// The node this control describes.
     public var node: Node
 
@@ -121,9 +118,7 @@ public struct Picker: VisualElement, TextStyleElement, FontElement, TextAlignmen
     ///   user chooses.
     /// - Returns: the picker, wearing and reporting that choice.
     package func selectedIndex(_ binding: Binding<Int>) -> Self {
-        binding.image == nil
-            ? described(.selectedIndex, binding, on: .selectedIndexChanged)
-            : plain(.selectedIndex, by: binding, mode: .inOut)
+        described(.selectedIndex, binding, on: .selectedIndexChanged)
     }
 
     // MARK: Events

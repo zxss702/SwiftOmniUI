@@ -18,48 +18,48 @@
 /// The instructions run in the order they are written, and a setting holds
 /// until the next of its kind: a `fillColor` paints every `fill…` after it
 /// until another `fillColor` says otherwise.
-public enum Draw {
+package enum Draw {
     /// A renderer instruction for an already positioned glyph, at a Y-up
     /// baseline origin. The Windows font bridge supplies the exact font file;
     /// no family lookup or second shaping pass takes place.
-    @_spi(Host) public static func fontGlyph(path: String, glyph: UInt16, size: Double) -> DrawCommand {
+    package static func fontGlyph(path: String, glyph: UInt16, size: Double) -> DrawCommand {
         DrawCommand(.drawFontGlyph, [.string(path), .enumeration(Int32(glyph)), .number(size)])
     }
 
     // MARK: - What the canvas draws with
 
     /// The colour the `fill…` instructions paint with.
-    public static func fillColor(_ value: Color) -> DrawCommand {
+    package static func fillColor(_ value: Color) -> DrawCommand {
         DrawCommand(.fillColor, [value.propValue])
     }
 
     /// The colour the `draw…` instructions outline with.
-    public static func strokeColor(_ value: Color) -> DrawCommand {
+    package static func strokeColor(_ value: Color) -> DrawCommand {
         DrawCommand(.strokeColor, [value.propValue])
     }
 
     /// The colour `drawText` writes in.
-    public static func foregroundStyle(_ value: Color) -> DrawCommand {
+    package static func foregroundStyle(_ value: Color) -> DrawCommand {
         DrawCommand(.foregroundStyle, [value.propValue])
     }
 
     /// How wide that outline is, in device units.
-    public static func strokeWidth(_ value: Double) -> DrawCommand {
+    package static func strokeWidth(_ value: Double) -> DrawCommand {
         DrawCommand(.strokeWidth, [.number(value)])
     }
 
     /// How big it writes.
-    public static func fontSize(_ value: Double) -> DrawCommand {
+    package static func fontSize(_ value: Double) -> DrawCommand {
         DrawCommand(.fontSize, [.number(value)])
     }
 
     /// Font traits for Canvas text, independent of its size.
-    public static func fontStyle(family: String, weight: Double, italic: Bool) -> DrawCommand {
+    package static func fontStyle(family: String, weight: Double, italic: Bool) -> DrawCommand {
         DrawCommand(.fontStyle, [.string(family), .number(weight), .bool(italic)])
     }
 
     /// How opaque everything after this is, from 0 to 1.
-    public static func alpha(_ value: Double) -> DrawCommand {
+    package static func alpha(_ value: Double) -> DrawCommand {
         DrawCommand(.alpha, [.number(value)])
     }
 
@@ -72,7 +72,7 @@ public enum Draw {
     ///   - y1: where it starts, down.
     ///   - x2: where it ends, across.
     ///   - y2: where it ends, down.
-    public static func drawLine(x1: Double, y1: Double, x2: Double, y2: Double) -> DrawCommand {
+    package static func drawLine(x1: Double, y1: Double, x2: Double, y2: Double) -> DrawCommand {
         DrawCommand(.drawLine, [.number(x1), .number(y1), .number(x2), .number(y2)])
     }
 
@@ -83,7 +83,7 @@ public enum Draw {
     ///   - y: the top edge.
     ///   - width: how wide.
     ///   - height: how tall.
-    public static func drawRectangle(
+    package static func drawRectangle(
         x: Double, y: Double, width: Double, height: Double
     ) -> DrawCommand {
         DrawCommand(.drawRectangle, [.number(x), .number(y), .number(width), .number(height)])
@@ -97,7 +97,7 @@ public enum Draw {
     ///   - width: how wide.
     ///   - height: how tall.
     ///   - cornerRadius: how far the corners are rounded.
-    public static func drawRoundedRectangle(
+    package static func drawRoundedRectangle(
         x: Double, y: Double, width: Double, height: Double, cornerRadius: Double
     ) -> DrawCommand {
         DrawCommand(.drawRoundedRectangle, [
@@ -112,7 +112,7 @@ public enum Draw {
     ///   - y: the top edge.
     ///   - width: how wide.
     ///   - height: how tall.
-    public static func drawEllipse(
+    package static func drawEllipse(
         x: Double, y: Double, width: Double, height: Double
     ) -> DrawCommand {
         DrawCommand(.drawEllipse, [.number(x), .number(y), .number(width), .number(height)])
@@ -129,7 +129,7 @@ public enum Draw {
     ///   - endAngle: where it ends.
     ///   - clockwise: which way round it goes between the two.
     ///   - closed: whether the two ends are joined back up.
-    public static func drawArc(
+    package static func drawArc(
         x: Double, y: Double, width: Double, height: Double,
         startAngle: Double, endAngle: Double, clockwise: Bool, closed: Bool
     ) -> DrawCommand {
@@ -146,7 +146,7 @@ public enum Draw {
     ///
     /// The path's own numbers are canvas coordinates, so a shape is moved with
     /// `translate` rather than by rewriting them.
-    public static func drawPath(_ data: String) -> DrawCommand {
+    package static func drawPath(_ data: String) -> DrawCommand {
         DrawCommand(.drawPath, [.string(data)])
     }
 
@@ -159,7 +159,7 @@ public enum Draw {
     ///   - y: the top edge.
     ///   - width: how wide.
     ///   - height: how tall.
-    public static func fillRectangle(
+    package static func fillRectangle(
         x: Double, y: Double, width: Double, height: Double
     ) -> DrawCommand {
         DrawCommand(.fillRectangle, [.number(x), .number(y), .number(width), .number(height)])
@@ -173,7 +173,7 @@ public enum Draw {
     ///   - width: how wide.
     ///   - height: how tall.
     ///   - cornerRadius: how far the corners are rounded.
-    public static func fillRoundedRectangle(
+    package static func fillRoundedRectangle(
         x: Double, y: Double, width: Double, height: Double, cornerRadius: Double
     ) -> DrawCommand {
         DrawCommand(.fillRoundedRectangle, [
@@ -188,7 +188,7 @@ public enum Draw {
     ///   - y: the top edge.
     ///   - width: how wide.
     ///   - height: how tall.
-    public static func fillEllipse(
+    package static func fillEllipse(
         x: Double, y: Double, width: Double, height: Double
     ) -> DrawCommand {
         DrawCommand(.fillEllipse, [.number(x), .number(y), .number(width), .number(height)])
@@ -204,7 +204,7 @@ public enum Draw {
     ///   - startAngle: where the wedge begins, in degrees, 0 being to the right.
     ///   - endAngle: where it ends.
     ///   - clockwise: which way round it goes between the two.
-    public static func fillArc(
+    package static func fillArc(
         x: Double, y: Double, width: Double, height: Double,
         startAngle: Double, endAngle: Double, clockwise: Bool
     ) -> DrawCommand {
@@ -215,7 +215,7 @@ public enum Draw {
     }
 
     /// A filled shape written in SVG path syntax.
-    public static func fillPath(_ data: String) -> DrawCommand {
+    package static func fillPath(_ data: String) -> DrawCommand {
         DrawCommand(.fillPath, [.string(data)])
     }
 
@@ -240,7 +240,7 @@ public enum Draw {
     ///     its own coordinates, not in a reading direction.
     ///   - verticalAlignment: and down it - `.start` at the top, `.end` at the
     ///     bottom.
-    public static func drawText(
+    package static func drawText(
         _ text: String,
         x: Double,
         y: Double,
@@ -263,12 +263,12 @@ public enum Draw {
     /// - Parameters:
     ///   - dx: how far across.
     ///   - dy: how far down.
-    public static func translate(dx: Double, dy: Double) -> DrawCommand {
+    package static func translate(dx: Double, dy: Double) -> DrawCommand {
         DrawCommand(.translate, [.number(dx), .number(dy)])
     }
 
     /// Turns everything drawn after it, in degrees clockwise about the origin.
-    public static func rotate(_ degrees: Double) -> DrawCommand {
+    package static func rotate(_ degrees: Double) -> DrawCommand {
         DrawCommand(.rotate, [.number(degrees)])
     }
 
@@ -277,7 +277,7 @@ public enum Draw {
     /// - Parameters:
     ///   - sx: how much across, 1 being unchanged.
     ///   - sy: how much down.
-    public static func scale(sx: Double, sy: Double) -> DrawCommand {
+    package static func scale(sx: Double, sy: Double) -> DrawCommand {
         DrawCommand(.scale, [.number(sx), .number(sy)])
     }
 
@@ -292,12 +292,12 @@ public enum Draw {
     ///
     /// Everything after this line inherits what was in force, so the pair is
     /// what keeps one rotated shape from turning the rest of the drawing.
-    public static func saveState() -> DrawCommand {
+    package static func saveState() -> DrawCommand {
         DrawCommand(.saveState)
     }
 
     /// Puts back what the last `saveState` remembered.
-    public static func restoreState() -> DrawCommand {
+    package static func restoreState() -> DrawCommand {
         DrawCommand(.restoreState)
     }
 
@@ -311,13 +311,13 @@ public enum Draw {
     ///   - width: how wide the outline is.
     ///   - cap: how the ends of open lines are drawn.
     ///   - join: how the corners where segments meet are drawn.
-    public static func strokeStyle(width: Double, cap: LineCap, join: LineJoin) -> DrawCommand {
+    package static func strokeStyle(width: Double, cap: LineCap, join: LineJoin) -> DrawCommand {
         DrawCommand(.strokeStyle, [.number(width), .enumeration(cap.rawValue), .enumeration(join.rawValue)])
     }
 
     /// Which points a `fill…` counts as inside from here on: `true` the
     /// even-odd rule, `false` - the default - the winding one.
-    public static func fillStyle(eoFill: Bool) -> DrawCommand {
+    package static func fillStyle(eoFill: Bool) -> DrawCommand {
         DrawCommand(.fillStyle, [.bool(eoFill)])
     }
 }

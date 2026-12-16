@@ -12,22 +12,22 @@
 
 extension BorderElement {
     /// The shape the background and the outline follow, and - with `clipsContent` - what the element holds.
-    public func shape(_ value: ContainerShape) -> Modified {
+    package func shape(_ value: ContainerShape) -> Modified {
         setValue(BorderElementContract.shape, value)
     }
 
     /// What the outline is painted with; nothing is outlined without one.
-    public func stroke(_ value: Brush) -> Modified {
+    package func stroke(_ value: Brush) -> Modified {
         setValue(BorderElementContract.stroke, value)
     }
 
     /// The outline in one colour.
-    public func stroke(_ value: Color) -> Modified {
+    package func stroke(_ value: Color) -> Modified {
         stroke(.solidColor(value))
     }
 
     /// The same, `width` wide - colour and thickness said together.
-    public func stroke(_ value: Brush, width: Double) -> Modified {
+    package func stroke(_ value: Brush, width: Double) -> Modified {
         modified {
             $0.props[BorderElementContract.stroke.token] = value.propValue
             $0.write(BorderElementContract.strokeWidth, width)
@@ -35,7 +35,7 @@ extension BorderElement {
     }
 
     /// The same, in one colour.
-    public func stroke(_ value: Color, width: Double) -> Modified {
+    package func stroke(_ value: Color, width: Double) -> Modified {
         stroke(.solidColor(value), width: width)
     }
 

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
+﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // A closed vocabulary, numbered by SwiftOmniUI: append a case, never insert one.
@@ -29,4 +29,3 @@ public enum ControlSize: Int32, Sendable {
 }
 
 extension ControlSize: HostRepresentable {}
-extension ControlSize: StateChoice {}

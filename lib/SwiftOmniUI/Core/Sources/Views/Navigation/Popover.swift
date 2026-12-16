@@ -23,7 +23,7 @@ struct Popover<Content: View>: View {
         node.wrapsFragmentChildren = true
         node.producer = { isPresented.wrappedValue ? [content().node] : [] }
         node.props[.arrowEdge] = arrowEdge.propValue
-        node.drivePlain(PopoverContract.isOpen, by: isPresented)
+        node.write(PopoverContract.isOpen, isPresented.wrappedValue)
         node.environmentValues[keyPath: \.dismiss] = DismissAction { [isPresented] in
             isPresented.wrappedValue = false
         }
@@ -42,7 +42,6 @@ extension Popover: PropertyContainer {
     package func isOpen(_ value: Bool) -> Popover {
         let content = content
         return modified {
-            $0.driven[.isOpen] = nil
             $0.write(PopoverContract.isOpen, value)
             $0.producer = { value ? [content().node] : [] }
         }
@@ -52,7 +51,7 @@ extension Popover: PropertyContainer {
     package func isOpen(_ binding: Binding<Bool>) -> Popover {
         let content = content
         return modified {
-            $0.drivePlain(PopoverContract.isOpen, by: binding)
+            $0.write(PopoverContract.isOpen, binding.wrappedValue)
             $0.producer = { binding.wrappedValue ? [content().node] : [] }
             $0.environmentValues[keyPath: \.dismiss] = DismissAction { binding.wrappedValue = false }
             $0.events[.dismissed] = { binding.wrappedValue = false }

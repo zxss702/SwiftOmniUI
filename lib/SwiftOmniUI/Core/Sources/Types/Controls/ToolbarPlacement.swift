@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
+﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // A bit set, numbered by SwiftOmniUI: append a member, never insert one.
@@ -63,4 +63,3 @@ public enum WindowResizability: Int32, Sendable {
 }
 
 extension WindowResizability: HostRepresentable {}
-extension WindowResizability: StateChoice {}

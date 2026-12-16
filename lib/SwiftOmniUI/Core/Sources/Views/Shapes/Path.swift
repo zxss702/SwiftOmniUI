@@ -26,7 +26,7 @@ import CRT
 /// before drawing it.
 /// Geometry construction and transforms are independent of the UI actor;
 /// describing the path's view and applying view modifiers stay on MainActor.
-nonisolated public struct Path: Shape, VisualElement, ShapeProperties, PathProperties {
+nonisolated public struct Path: Shape, VisualElement {
     // Geometry is independent of the node and any frame wrappers.
     private var properties: Node
     private var commands: [HostPathCommand] = []
@@ -593,15 +593,12 @@ extension Path: CustomStringConvertible {
     nonisolated public var description: String { svg }
 }
 
-/// `Path`'s own properties, shared by the control and its `Style<Path>`.
-@preconcurrency @MainActor public protocol PathProperties: PropertyContainer {}
 
-extension PathProperties {
+@MainActor extension Path {
     /// The outline, in SVG path syntax - `"M 0,40 L 20,0 L 40,40 Z"`.
     ///
-    /// The same value the initializer takes; write it here to give a
-    /// `Style<Path>` an outline, or to swap one on a path that already has
-    /// modifiers on it.
+    /// The same value the initializer takes; write it here to swap an outline
+    /// on a path that already has modifiers on it.
     public func data(_ value: String) -> Modified {
         modified {
             $0.modifyControl {

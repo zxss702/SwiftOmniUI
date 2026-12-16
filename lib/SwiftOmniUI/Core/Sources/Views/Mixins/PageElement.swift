@@ -77,7 +77,7 @@ extension View {
     /// and no view is rebuilt for it.
     @_disfavoredOverload
     public func navigationTitle(_ state: Binding<String>) -> ModifiedContent {
-        revised { $0.driveWords(PageElementContract.title, by: state) }
+        setting(PageElementContract.title, state.wrappedValue)
     }
 
     /// The item the page holding this view is tabbed under - caption and

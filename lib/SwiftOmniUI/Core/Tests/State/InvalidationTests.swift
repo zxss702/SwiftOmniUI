@@ -1067,34 +1067,6 @@ private struct Greeted: View {
             "not knowing what moved must never mean guessing that nothing did")
     }
 
-    func testATickerNamesItselfAndItsReadersFollow() {
-        let renders = Renders()
-        let builds = Builds()
-        let ticker = Ticker(every: .seconds(1))
-
-        struct Clock: View {
-            let builds: Builds
-            let ticker: Ticker
-
-            var body: some View {
-                builds.count += 1
-                return ModifiedContent(node: label("\(ticker.ticks)"))
-            }
-        }
-
-        renders.render(stack([Clock(builds: builds, ticker: ticker).node], id: "root"))
-        XCTAssertEqual(builds.count, 1)
-
-        ticker.limit = 5
-
-        XCTAssertFalse(Renderer.shared.hasUntrackedCause, "a ticker names itself")
-
-        let patch = renders.revisit(changed: changed)
-
-        XCTAssertEqual(builds.count, 2, "the view that read the ticker was built again")
-        XCTAssertTrue(patch.isEmpty, "the text did not change, so nothing was sent")
-    }
-
     func testReadsAreReRecordedByEachBuild() {
         let renders = Renders()
         let builds = Builds()

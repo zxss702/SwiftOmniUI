@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Stepper`'s own properties, shared by the control and its `Style<Stepper>`.
-public protocol StepperProperties: PropertyContainer {}
-
-extension StepperProperties {
+extension Stepper {
     /// The number it is showing, between `minimum` and `maximum`. Usually given
     /// in the initializer.
     public func value(_ value: Double) -> Modified {
@@ -42,7 +39,7 @@ extension StepperProperties {
 ///
 /// Given a binding it shows the value and writes every step back. Given a number
 /// it shows that, and `.onValueChanged` is how the step gets anywhere.
-public struct Stepper: VisualElement, StepperProperties{
+public struct Stepper: VisualElement{
     /// The node this control describes.
     public var node: Node
 
@@ -92,7 +89,7 @@ public struct Stepper: VisualElement, StepperProperties{
     ///   carried by the host as a journey.
     /// - Returns: the control, wearing and reporting that value.
     package func value(_ value: Binding<Double>) -> Modified {
-        journey(StepperContract.value.token, by: value)
+        described(StepperContract.value.token, value, on: StepperContract.valueChanged.token)
     }
 
     // MARK: Events

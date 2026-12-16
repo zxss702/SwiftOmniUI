@@ -81,10 +81,12 @@ public struct Toggle: View {
     /// The control and its label: the device or the `.toggleStyle` above
     /// decides which control that is.
     public var body: some View {
-        let kind = style.kind == .automatic
-            ? (StandardEnvironment.device.formFactor == .phone
-                || StandardEnvironment.device.formFactor == .tablet ? .switch : .checkbox)
-            : style.kind
+        #if os(iOS) || os(Android)
+        let defaultKind: ToggleStyle.Kind = .switch
+        #else
+        let defaultKind: ToggleStyle.Kind = .checkbox
+        #endif
+        let kind = style.kind == .automatic ? defaultKind : style.kind
 
         return Group {
             if kind == .button {

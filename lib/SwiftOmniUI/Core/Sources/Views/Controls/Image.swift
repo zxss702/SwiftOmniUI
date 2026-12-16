@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `Image`'s own properties, shared by the control and its `Style<Image>`.
-public protocol ImageProperties: PropertyContainer {}
-
 /// A picture from the application's resources.
 ///
 ///     Image("tab_list.png")
@@ -23,7 +20,7 @@ public protocol ImageProperties: PropertyContainer {}
 ///     Image(light: "tab_list.png", dark: "tab_list_dark.png")
 ///
 /// and the picture follows the system color scheme.
-public struct Image: VisualElement, ImageElement, ImageProperties, FontElement, TextStyleElement {
+public struct Image: VisualElement, ImageElement, FontElement, TextStyleElement {
     /// The node this control describes.
     public var node: Node
 

@@ -124,7 +124,7 @@ import XCTest
     /// its half as the element holding the drawing is built.
     func testADrawingWritesEachColourAsItsFourChannels() {
         func drawn() -> PropValue? {
-            Canvas { Draw.fillColor(Color(light: Color("#6495ED"), dark: .black)) }
+            Canvas(commands: [Draw.fillColor(Color(light: Color("#6495ED"), dark: .black))])
                 .node.props[.drawable]?.resolvingColorScheme()
         }
 

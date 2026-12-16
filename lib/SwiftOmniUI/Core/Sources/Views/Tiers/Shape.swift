@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// The properties every shape has, shared by the control and its `Style`.
-public protocol ShapeProperties: ViewProperties {}
-
 /// A drawn outline.
 @preconcurrency @MainActor public protocol Shape: View {
     /// The outline in the view's allocated local rectangle.
@@ -19,7 +16,7 @@ extension Shape {
         }
     }
 
-    @_disfavoredOverload public func fill(_ value: Brush) -> ModifiedContent { revised { $0.write(ShapeContract.fill, value) } }
+    @_disfavoredOverload package func fill(_ value: Brush) -> ModifiedContent { revised { $0.write(ShapeContract.fill, value) } }
     @_disfavoredOverload public func fill(_ value: Color) -> ModifiedContent { fill(value.brush) }
     @_disfavoredOverload public func fill(_ style: some ShapeStyle) -> ModifiedContent { fill(style.brush) }
     @_disfavoredOverload public func fill(_ style: some ShapeStyle, style fillStyle: FillStyle) -> ModifiedContent {
@@ -28,7 +25,7 @@ extension Shape {
     @_disfavoredOverload package func aspect(_ value: ContentMode) -> ModifiedContent {
         revised { $0.write(ShapeContract.aspect, value) }
     }
-    @_disfavoredOverload public func stroke(_ value: Brush) -> ModifiedContent { revised { $0.write(ShapeContract.stroke, value) } }
+    @_disfavoredOverload package func stroke(_ value: Brush) -> ModifiedContent { revised { $0.write(ShapeContract.stroke, value) } }
     @_disfavoredOverload public func stroke(_ value: Color) -> ModifiedContent { stroke(value.brush) }
     @_disfavoredOverload public func stroke(_ style: some ShapeStyle) -> ModifiedContent { stroke(style.brush) }
     @_disfavoredOverload public func stroke(_ style: some ShapeStyle, lineWidth: Double) -> ModifiedContent {
@@ -51,12 +48,12 @@ extension Shape {
     }
 }
 
-extension ShapeProperties {
+extension Shape where Self: VisualElement {
 
     /// What the inside of the shape is painted with.
     ///
     ///     Ellipse().fill(.linearGradient([GradientStop(.gold, 0), GradientStop(.tomato, 1)]))
-    public func fill(_ value: Brush) -> Modified { setValue(ShapeContract.fill, value) }
+    package func fill(_ value: Brush) -> Modified { setValue(ShapeContract.fill, value) }
 
     /// The same, in one colour - `.fill(.solidColor(colour))` said shortly.
     public func fill(_ value: Color) -> Modified { fill(.solidColor(value)) }
@@ -76,7 +73,7 @@ extension ShapeProperties {
     }
 
     /// What the outline is painted with.
-    public func stroke(_ value: Brush) -> Modified { setValue(ShapeContract.stroke, value) }
+    package func stroke(_ value: Brush) -> Modified { setValue(ShapeContract.stroke, value) }
 
     /// The same, in one colour.
     public func stroke(_ value: Color) -> Modified { stroke(.solidColor(value)) }
@@ -135,13 +132,13 @@ extension ShapeProperties {
     package func aspect(_ value: ContentMode) -> Modified { setValue(ShapeContract.aspect, value) }
 }
 
-extension ShapeProperties {
+extension Shape where Self: VisualElement {
     /// The outline painted inside the shape's own bounds - where `.stroke`
     /// would straddle them by half its width.
     ///
     ///     RoundedRectangle(cornerRadius: 24)
     ///         .strokeBorder(.accent, lineWidth: 2)
-    public func strokeBorder(_ value: Brush, lineWidth: Double = 1) -> Modified {
+    package func strokeBorder(_ value: Brush, lineWidth: Double = 1) -> Modified {
         modified {
             $0.write(ShapeContract.strokeBorder, value)
             $0.write(ShapeContract.strokeWidth, lineWidth)

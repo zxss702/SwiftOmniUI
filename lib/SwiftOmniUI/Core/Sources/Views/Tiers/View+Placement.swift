@@ -6,7 +6,7 @@
 // carries; the `@_disfavoredOverload` twins on `View` answer a composed view.
 // Design: docs/design/views/modifiers.md#placement-is-written-on-the-child
 
-extension ViewProperties {
+extension VisualElement {
     /// Which row of the enclosing Grid the view sits in, counting from 0.
     ///
     ///     Text("Name").gridRow(0).gridColumn(0)

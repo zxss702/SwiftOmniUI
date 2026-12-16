@@ -29,6 +29,18 @@ extension VisualElement {
         }
     }
 
+    /// The same, for a floating-point value - a slider or a stepper.
+    func described(_ property: Prop, _ value: Binding<Double>, on event: Event) -> Modified {
+        modified {
+            $0.props[property] = .number(value.wrappedValue)
+            $0.addHandler(event) {
+                if let moved = EventBuffer.current.value()?.number {
+                    value.wrappedValue = moved
+                }
+            }
+        }
+    }
+
     /// The same, for text - what a field typed into reports.
     func described(_ property: Prop, _ value: Binding<String>, on event: Event) -> Modified {
         modified {

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
+﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // A closed vocabulary, numbered by SwiftOmniUI: append a case, never insert one.
@@ -29,7 +29,6 @@ public enum AxisAlignment: Int32, Sendable {
 }
 
 extension AxisAlignment: HostRepresentable {}
-extension AxisAlignment: StateChoice {}
 
 /// A horizontal alignment: where children sit across a `VStack`, or a view in
 /// its frame.
@@ -201,19 +200,4 @@ extension UnitPoint: HostRepresentable {
         guard let numbers = propValue.numbers, numbers.count == 2 else { return nil }
         self.init(x: numbers[0], y: numbers[1])
     }
-}
-
-extension UnitPoint: StateValue {
-    /// The two fractions, as lanes.
-    public var carried: StateCarried { .lanes([x, y]) }
-
-    /// The point those lanes stand for.
-    /// - Parameter carried: what the state holds.
-    public init?(carried: StateCarried) {
-        guard case .lanes(let lanes) = carried, lanes.count == 2 else { return nil }
-        self.init(x: lanes[0], y: lanes[1])
-    }
-
-    /// Two.
-    public static var lanes: Int { 2 }
 }

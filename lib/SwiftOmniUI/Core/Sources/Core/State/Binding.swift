@@ -46,21 +46,9 @@ public struct Binding<Value> {
         overridesTransaction = false
     }
 
-    /// A binding over a storage no box holds - a conversion's derived side: a read
-    /// works the value out from its sources, a write lands as a control's report.
+    /// A binding over a storage no box holds.
     init(over storage: State<Value>.Storage) {
-        // Held here: the storage knows its conversion weakly.
-        let conversion = storage.conversion
-
         read = {
-            if let conversion = conversion {
-                for source in conversion.sources where Renderer.shared.stateRead(source) {
-                    source.readAtBuild = true
-                }
-
-                conversion.forward(false)
-            }
-
             if Renderer.shared.stateRead(storage) { storage.readAtBuild = true }
 
             return storage.value
@@ -200,45 +188,16 @@ extension Binding {
     /// write reads.
     /// Design: docs/design/core/state.md#reading-without-recording
     var standing: Value { described.map { $0.value } ?? wrappedValue }
-
-    /// The storage an engine follows - the borrowed state's own; nothing for a part
-    /// of a state or a binding made from closures.
-    public var followed: (any FollowedState)? { described }
-
-}
-
-extension Binding where Value: StateValue {
-    /// The image the host carries the borrowed state on, made the first time anything
-    /// asks and kept for good - what every driven modifier and feed takes from
-    /// `$state`. Nothing for a part of a state or a binding made from closures.
-    public var image: HostStorage? { described?.carry() }
-}
-
-extension Binding where Value: StateValue {
-    /// The number the host quotes the borrowed state by, or nothing.
-    var number: Int32? { image.map { Renderer.shared.number(for: $0) } }
-}
-
-extension Binding where Value: Walked {
-    /// The image the host animates this state on as a journey - what a driven
-    /// property takes from `$x`.
-    var journeyImage: HostStorage? { described?.carryAsJourney() }
-
-    /// The journey the borrowed state is on: where the value is this frame, where it
-    /// is going, how fast, under what law - and `move(to:)` to send it and wait.
-    public var journey: Journey<Value> { Journey(of: self) }
 }
 
 // MARK: - A write that lands
 
 extension Binding {
-    /// Writes a report - a value the platform measured or the user moved - so it
-    /// lands where it is: value, destination and a still speed together. A landed
-    /// value is not saved.
-    /// Design: docs/design/core/state.md#a-write-that-lands
+    /// Writes a report - a value the platform measured or the user moved - without
+    /// saving it as a persisted edit.
     func land(_ value: Value) {
         if let storage = described {
-            storage.snap(value)
+            storage.value = value
             storage.askForRender()
         } else {
             wrappedValue = value

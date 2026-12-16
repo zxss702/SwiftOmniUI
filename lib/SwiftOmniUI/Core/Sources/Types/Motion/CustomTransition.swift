@@ -392,7 +392,7 @@ extension CombinedCustomTransition: CombinedTransitionUnwrapping {
     }
 }
 
-extension VisualElementProperties {
+extension VisualElement {
     /// Attaches a custom `Transition` to this element.
     @MainActor public func transition<T: Transition>(_ transition: T) -> Modified {
         self.transition(AnyTransition(transition))

@@ -10,6 +10,14 @@ extension View {
         }
     }
 
+    /// Reports the public scroll IDs currently intersecting a lazy vertical stack's
+    /// safe visible viewport, ordered from leading to trailing edge.
+    public func onLazyVisibleItemsChange(_ action: @escaping ([String]) -> Void) -> ModifiedContent {
+        hearing(LazyVStackContract.visibleItemsChanged) { identities in
+            action(identities)
+        }
+    }
+
     /// Positions the scroll view by an edge, a content offset, or a child ID.
     public func scrollPosition(_ position: Binding<ScrollPosition>, anchor: UnitPoint? = nil) -> ModifiedContent {
         let request = position.wrappedValue.request(anchor: anchor)
@@ -24,7 +32,15 @@ extension View {
                     if request?.edge == .bottom { node.write(ScrollViewContract.defaultScrollAnchor, .bottom) }
                     if request?.edge == .top { node.write(ScrollViewContract.defaultScrollAnchor, .top) }
                     for event in [ScrollViewContract.scrollXChanged.token, ScrollViewContract.scrollYChanged.token] {
-                        node.addHandler(event) { position.wrappedValue.userScrolled() }
+                        node.addHandler(event) {
+                            if !position.wrappedValue.isPositionedByUser
+                                || position.wrappedValue.edge != nil
+                                || position.wrappedValue.viewID != nil
+                                || position.wrappedValue.x != nil
+                                || position.wrappedValue.y != nil {
+                                position.wrappedValue.userScrolled()
+                            }
+                        }
                     }
                     return
                 }

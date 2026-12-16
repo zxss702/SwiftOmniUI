@@ -1,11 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `ColorPicker`'s own properties, shared by the control and its
-/// `Style<ColorPicker>`.
-public protocol ColorPickerProperties: PropertyContainer {}
-
-extension ColorPickerProperties {
+extension ColorPicker {
     /// What the rectangle is filled with. Use this rather than `.background`,
     /// a second surface behind the box that its corner radius does not round.
     public func color(_ value: Color) -> Modified {
@@ -52,7 +48,7 @@ extension ColorPickerProperties {
 /// or a deliberate piece of empty space. It has no content and no children -
 /// for a coloured area around something, give the layout holding it a
 /// background.
-public struct ColorPicker: VisualElement, ColorPickerProperties{
+public struct ColorPicker: VisualElement{
     /// The node this control describes.
     public var node: Node
 
@@ -75,7 +71,7 @@ extension ColorPicker {
     /// value, and no view is rebuilt for it.
     /// Not `.background`, which is a second square behind the one a box draws.
     package func color(_ state: Binding<Color>) -> Modified {
-        journey(.color, by: state)
+        setValue(ColorPickerContract.color, state.wrappedValue)
     }
 
 }

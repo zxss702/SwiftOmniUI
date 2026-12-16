@@ -58,7 +58,7 @@ public enum RoundedCornerStyle: Sendable {
 ///
 ///     RoundedRectangle(cornerRadius: 8).fill(.cornflowerBlue)
 ///     Text("…").clipShape(RoundedRectangle(cornerRadius: 8))
-public struct RoundedRectangle: Shape, VisualElement, ShapeProperties {
+public struct RoundedRectangle: Shape, VisualElement {
     /// The node this control describes.
     public var node: Node
 
@@ -87,7 +87,7 @@ public struct RoundedRectangle: Shape, VisualElement, ShapeProperties {
 ///
 ///     Capsule().fill(.tomato).frame(width: 80, height: 32)
 ///     Text("…").clipShape(Capsule())
-public struct Capsule: Shape, VisualElement, ShapeProperties {
+public struct Capsule: Shape, VisualElement {
     /// The node this control describes.
     public var node: Node
 
@@ -112,7 +112,7 @@ public struct Capsule: Shape, VisualElement, ShapeProperties {
 ///
 ///     Circle().fill(.teal).frame(width: 24, height: 24)
 ///     Image("avatar.png").clipShape(Circle())
-public struct Circle: Shape, VisualElement, ShapeProperties {
+public struct Circle: Shape, VisualElement {
     /// The node this control describes.
     public var node: Node
 

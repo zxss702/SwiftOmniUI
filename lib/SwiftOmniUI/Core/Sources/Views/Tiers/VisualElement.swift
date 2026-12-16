@@ -3,11 +3,7 @@
 
 /// A control backed by a node, and drawn - the tier every self-rendering view
 /// conforms through.
-@preconcurrency @MainActor public protocol VisualElement: ModifiableElement, ViewProperties, View {}
-
-/// The properties every drawn control has: the value half of
-/// `VisualElement`, shared by the control and its `Style`.
-@preconcurrency @MainActor public protocol VisualElementProperties: PropertyContainer {}
+@preconcurrency @MainActor public protocol VisualElement: ModifiableElement, View {}
 
 extension VisualElement {
     /// Who this control is among its siblings: its key across renders.
@@ -39,15 +35,6 @@ extension VisualElement {
     /// - Parameter aim: the aim the control answers to.
     public func aim(_ aim: Aim<Self>) -> Modified {
         modified { $0.modifyControl { $0.aim = aim.box } }
-    }
-
-    /// The keyed style from the application's style sheet that this view wears.
-    ///
-    ///     Text("Welcome").style("Headline")
-    ///
-    /// A style without a key applies to every control of its type by itself.
-    public func style(_ key: String) -> Modified {
-        modified { $0.modifyControl { $0.write(VisualElementContract.style, Name(key)) } }
     }
 }
 

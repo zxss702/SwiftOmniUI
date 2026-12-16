@@ -99,7 +99,7 @@ public struct ProgressView: View {
 
     @ViewBuilder private var indicator: some View {
         if let progress {
-            ProgressBar().journey(ProgressBarContract.progress, by: progress)
+            ProgressBar(progress.wrappedValue)
         } else if let value {
             ProgressBar(value)
         } else {

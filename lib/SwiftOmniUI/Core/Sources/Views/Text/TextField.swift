@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `TextField`'s own properties, shared by the control and its
-/// `Style<TextField>`.
-public protocol TextFieldProperties: PropertyContainer {}
 
-extension TextFieldProperties {
+extension TextField {
     /// Whether what is typed is hidden behind the platform's secure-entry marks.
     package func isPassword(_ value: Bool) -> Modified {
         setValue(TextFieldContract.isPassword, value)
@@ -30,7 +27,7 @@ extension TextFieldProperties {
 ///
 /// The handler receives the whole text as it stands after the edit. It runs
 /// beside a binding rather than instead of one, so a field may have both.
-public struct TextField: InputView, TextElement, FontElement, TextAlignmentElement, TextFieldProperties {
+public struct TextField: InputView, TextElement, FontElement, TextAlignmentElement {
     /// The node this control describes.
     public var node: Node
 
@@ -79,9 +76,7 @@ public struct TextField: InputView, TextElement, FontElement, TextAlignmentEleme
     ///   types.
     /// - Returns: the control, wearing and reporting that text.
     package func text(_ value: Binding<String>) -> Modified {
-        value.image == nil
-            ? described(TextElementContract.text.token, value, on: .textChanged)
-            : words(TextElementContract.text.token, by: value, mode: .inOut)
+        described(TextElementContract.text.token, value, on: .textChanged)
     }
 
     // MARK: Events

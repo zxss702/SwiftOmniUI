@@ -9,8 +9,8 @@
 /// Handed to `stateUIUseApp` once, at startup; the host then connects the
 /// platform's application and scene lifecycle to it.
 ///
-/// It declares its scene and nothing else. What the whole application is - its
-/// styles, how its values move, what it keeps between launches - is its
+/// It declares its scene and nothing else. What the whole application is - how
+/// its values move, what it keeps between launches - is its
 /// `ApplicationSession`, written where the application is made:
 ///
 ///     @main
@@ -18,7 +18,6 @@
 ///         @Environment private var application: ApplicationSession
 ///
 ///         init() {
-///             application.styles = AppStyles.sheet
 ///             application.persistentKeys = [.lastNote]
 ///         }
 ///

@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/// `TextEditor`'s own properties, shared by the control and its
-/// `Style<TextEditor>`.
-public protocol TextEditorProperties: PropertyContainer {}
 
 /// A text field of several lines.
 ///
@@ -17,7 +14,7 @@ public protocol TextEditorProperties: PropertyContainer {}
 /// a field that wraps and keeps the newlines the user types. A Return is
 /// text here, so it has no `onSubmitted`; `isFocused` says when the editing
 /// ends.
-public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElement, TextEditorProperties {
+public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElement {
     /// The node this control describes.
     public var node: Node
 
@@ -61,9 +58,7 @@ public struct TextEditor: InputView, TextElement, FontElement, TextAlignmentElem
     /// The same two-way text as `TextEditor($text)`, written as a modifier.
     /// Design: docs/design/views/bindings.md#two-way-controls
     package func text(_ value: Binding<String>) -> Modified {
-        value.image == nil
-            ? described(TextElementContract.text.token, value, on: .textChanged)
-            : words(TextElementContract.text.token, by: value, mode: .inOut)
+        described(TextElementContract.text.token, value, on: .textChanged)
     }
 
 }

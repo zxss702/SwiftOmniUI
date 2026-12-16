@@ -8,92 +8,62 @@
 
 extension Text {
     init(_ text: Binding<String>) {
-        self = Text().text(text)
+        self = Text(text.wrappedValue)
     }
 
     func text(_ state: Binding<String>) -> Text {
-        setValue(TextElementContract.text, on: state, mode: .out, kind: .text)
+        setValue(TextElementContract.text, state.wrappedValue)
     }
 }
 
 extension Button {
     init(_ text: Binding<String>) {
-        self = Button().text(text)
+        self = Button(text.wrappedValue)
     }
 
     func text(_ state: Binding<String>) -> Button {
-        setValue(TextElementContract.text, on: state, mode: .out, kind: .text)
+        setValue(TextElementContract.text, state.wrappedValue)
     }
 }
 
 extension View {
-    func frame(_ state: Binding<Rect>) -> ModifiedContent {
-        revised { $0.drive(VisualElementContract.frame.token, on: state, mode: .in, kind: .feed) }
-    }
-
-    func panX(_ value: Binding<Double>) -> ModifiedContent {
-        revised { $0.driveNumber(ViewContract.panXChannel.token, by: value) }
-    }
-
-    func panY(_ value: Binding<Double>) -> ModifiedContent {
-        revised { $0.driveNumber(ViewContract.panYChannel.token, by: value) }
-    }
-
-    func samples<Value: Walked>(
-        _ source: Binding<Value>,
-        into target: Binding<Value>,
-        _ asks: Asks
-    ) -> ModifiedContent {
-        revised {
-            guard let from = source.described, let image = from.walkedImage(),
-                  let into = target.described
-            else { return }
-            $0.samples.append((image: image, into: ObjectIdentifier(into), asks: asks, take: {
-                guard let now = from.journeyLanes?.value else { return }
-                guard StateImage.bytes(of: now.carried)
-                    != StateImage.bytes(of: into.value.carried) else { return }
-                target.wrappedValue = now
-            }))
-        }
-    }
-
     func opacity(_ state: Binding<Double>) -> ModifiedContent {
-        revised { $0.drive(VisualElementContract.opacity.token, on: state, mode: .out, kind: .property) }
+        revised { $0.write(VisualElementContract.opacity, state.wrappedValue) }
     }
 
     func frame(width: Binding<Double>) -> ModifiedContent {
-        revised { $0.drive(VisualElementContract.width.token, on: width, mode: .out, kind: .property) }
+        revised { $0.write(VisualElementContract.width, width.wrappedValue) }
     }
 
     func frame(height: Binding<Double>) -> ModifiedContent {
-        revised { $0.drive(VisualElementContract.height.token, on: height, mode: .out, kind: .property) }
+        revised { $0.write(VisualElementContract.height, height.wrappedValue) }
     }
 
     func offset(x: Binding<Double>? = nil, y: Binding<Double>? = nil) -> ModifiedContent {
         revised {
-            if let x { $0.drive(VisualElementContract.translationX.token, on: x, mode: .out, kind: .property) }
-            if let y { $0.drive(VisualElementContract.translationY.token, on: y, mode: .out, kind: .property) }
+            if let x { $0.write(VisualElementContract.translationX, x.wrappedValue) }
+            if let y { $0.write(VisualElementContract.translationY, y.wrappedValue) }
         }
     }
 
     func scaleEffect(_ state: Binding<Double>) -> ModifiedContent {
-        revised { $0.drive(VisualElementContract.scale.token, on: state, mode: .out, kind: .property) }
+        revised { $0.write(VisualElementContract.scale, state.wrappedValue) }
     }
 
     func rotationEffect(_ state: Binding<Double>) -> ModifiedContent {
-        revised { $0.driveJourney(VisualElementContract.rotation.token, by: state) }
+        revised { $0.props[VisualElementContract.rotation.token] = state.wrappedValue.propValue }
     }
 
     func background(_ state: Binding<Color>) -> ModifiedContent {
-        revised { $0.driveJourney(VisualElementContract.background.token, by: state) }
+        revised { $0.props[VisualElementContract.background.token] = state.wrappedValue.propValue }
     }
 
     func zIndex(_ state: Binding<Double>) -> ModifiedContent {
-        revised { $0.drive(VisualElementContract.zIndex.token, on: state, mode: .out, kind: .property) }
+        revised { $0.write(VisualElementContract.zIndex, state.wrappedValue) }
     }
 
     func hidden(_ state: Binding<Bool>) -> ModifiedContent {
-        revised { $0.drivePlain(VisualElementContract.isVisible, by: state.convert { !$0 }) }
+        revised { $0.write(VisualElementContract.isVisible, !state.wrappedValue) }
     }
 
     func disabled(_ state: Binding<Bool>) -> ModifiedContent {
@@ -107,42 +77,42 @@ extension View {
 
 extension VisualElement {
     func opacity(_ state: Binding<Double>) -> Modified {
-        journey(VisualElementContract.opacity, by: state)
+        setValue(VisualElementContract.opacity, state.wrappedValue)
     }
 
     func background(_ state: Binding<Color>) -> Modified {
-        journey(VisualElementContract.background.token, by: state)
+        setValue(VisualElementContract.background.token, state.wrappedValue.propValue)
     }
 
     func frame(width: Binding<Double>) -> Modified {
-        journey(VisualElementContract.width, by: width)
+        setValue(VisualElementContract.width, width.wrappedValue)
     }
 
     func frame(height: Binding<Double>) -> Modified {
-        journey(VisualElementContract.height, by: height)
+        setValue(VisualElementContract.height, height.wrappedValue)
     }
 
     func offset(x: Binding<Double>? = nil, y: Binding<Double>? = nil) -> Modified {
         var copy = self
-        if let x { copy = copy.journey(VisualElementContract.translationX, by: x) as! Self }
-        if let y { copy = copy.journey(VisualElementContract.translationY, by: y) as! Self }
+        if let x { copy = copy.setValue(VisualElementContract.translationX, x.wrappedValue) as! Self }
+        if let y { copy = copy.setValue(VisualElementContract.translationY, y.wrappedValue) as! Self }
         return copy as! Modified
     }
 
     func scaleEffect(_ state: Binding<Double>) -> Modified {
-        journey(VisualElementContract.scale, by: state)
+        setValue(VisualElementContract.scale, state.wrappedValue)
     }
 
     func rotationEffect(_ state: Binding<Double>) -> Modified {
-        journey(VisualElementContract.rotation.token, by: state)
+        setValue(VisualElementContract.rotation.token, state.wrappedValue.propValue)
     }
 
     func zIndex(_ state: Binding<Double>) -> Modified {
-        journey(VisualElementContract.zIndex, by: state)
+        setValue(VisualElementContract.zIndex, state.wrappedValue)
     }
 
     func hidden(_ state: Binding<Bool>) -> Modified {
-        plain(VisualElementContract.isVisible, by: state.convert { !$0 })
+        setValue(VisualElementContract.isVisible, !state.wrappedValue)
     }
 
     func disabled(_ state: Binding<Bool>) -> Modified {
@@ -156,7 +126,7 @@ extension NavigationStack {
     }
 }
 
-extension TitleBarProperties {
+extension TitleBar {
     func subtitle(_ value: String) -> Modified { setValue(TitleBarContract.subtitle, value) }
     func barForegroundColor(_ value: Color) -> Modified { setValue(TitleBarContract.barForegroundColor, value) }
 }
@@ -246,7 +216,7 @@ extension View {
     }
 }
 
-extension VisualElementProperties {
+extension VisualElement {
     func transformEffect(_ transform: ViewTransform) -> Modified {
         modified {
             $0.write(VisualElementContract.translationX, transform.x)
