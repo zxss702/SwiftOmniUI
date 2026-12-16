@@ -44,6 +44,7 @@ $bin = (swift build --package-path $application -c release --scratch-path (Join-
     --show-bin-path @arch).Trim()
 
 Write-Host "laying $(Split-Path $application -Leaf), $Architecture, in $Destination"
+Stop-SwiftOmniUIProcessesInDirectory -Directory $Destination
 if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination }
 New-Item -ItemType Directory -Force $Destination | Out-Null
 robocopy $bin $Destination /E /XD *.objlib *.swiftmodule /XF *.lib *.exp *.ilk *.pdb plutil.exe swift-runtime.txt `

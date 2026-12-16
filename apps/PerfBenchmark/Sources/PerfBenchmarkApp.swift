@@ -10,7 +10,6 @@ struct PerfBenchmarkApp: App {
     @Environment private var application: ApplicationSession
 
     init() {
-        application.styles = AppStyles.sheet
         // One spring so every value an animated page drives carries the same law.
         application.animation = .spring(response: 300)
     }

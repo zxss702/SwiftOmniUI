@@ -1,76 +1,11 @@
 # Styles and drawing
 
-SwiftOmniUI resolves styles, color scheme variants, and visual-state setters in Swift
-before a host receives a control patch. The host sees the effective semantic
-properties it must apply; it does not run a second style cascade.
-
-## Style sheets
-
-A `StyleSheet` contains typed styles. An unkeyed style applies implicitly to
-every control of its target type. A keyed style is selected with `.style(...)`:
-
-```swift internals
-enum HandbookStyles {
-    static var sheet: StyleSheet {
-        StyleSheet {
-            Style<Text>()
-                .fontSize(15)
-                .foregroundStyle(Color(light: .black, dark: .white))
-
-            Style<Button>("Primary")
-                .foregroundStyle(.white)
-                .background(.cornflowerBlue)
-                .shape(.roundedRectangle(8))
-
-            Style<Button>("Danger")
-                .basedOn("Primary")
-                .background(.firebrick)
-        }
-    }
-}
-```
-
-Install the sheet on `ApplicationSession` when the application is made:
-
-```swift quote
-struct NotesApp: App {
-    @Environment private var application: ApplicationSession
-
-    init() {
-        application.styles = HandbookStyles.sheet
-    }
-
-    var body: some Scene { MainWindow() }
-}
-```
-
-Use a keyed style by name:
-
-```swift
-Button("Delete")
-    .style("Danger")
-```
-
-`basedOn` is flattened when the sheet is resolved. A derived style inherits
-only properties it does not replace, and resolving the style for a control
-does not walk the chain again. The referenced style may appear later in the
-same sheet. A missing base contributes nothing. If a chain contains a cycle,
-resolution stops at the first key it would visit again; the values accumulated
-before that cut remain, with each derived style still winning over its base.
-This makes a malformed cycle finite and deterministic, but a cycle does not
-express a useful precedence and should be removed.
-
-A property written directly on a control wins over a style. A recognized keyed
-style for the same target replaces that target's implicit style, so it must
-inherit from or state every value it requires. A key that is absent, or belongs
-to another target type, is unresolved and falls through to the implicit style
-for the control's own type. If no implicit style exists, only the control's own
-values remain. The differ consumes the key in every case; hosts never resolve
-style names.
-
-The style's generic target is a compile-time boundary. It offers only the
-property modifiers valid for that control; events, gestures, identity, and
-driven bindings are not style values.
+SwiftOmniUI follows SwiftUI's styling model: environment-propagated modifiers
+(`.font`, `.foregroundStyle`, `.tint`, `.buttonStyle`, `.textFieldStyle`,
+`.pickerStyle`, `.listStyle`, `.toggleStyle`, `.labelStyle`), `ViewModifier`
+composition, and color-scheme-aware colors and brushes. Everything resolves in
+Swift before a host receives a control patch; the host sees concrete semantic
+properties.
 
 ## ColorScheme values
 
@@ -104,86 +39,6 @@ concrete color or resource name and needs no parallel color scheme binding model
 Use `@Environment var app: AppInfo` only when application logic needs the
 color scheme as a value. A themed color or image follows the color scheme without an
 application branch.
-
-## Visual states
-
-A visual state is a set of values a control shows while it is in a state:
-disabled, held down, under the pointer, holding the keyboard, on or off. Two
-modifiers work with it, one for each half of a control: `.visualState` says
-what the control looks like in a state, in a style or on the control, and
-`.onVisualStateChanged` says what happens when it enters one.
-
-```swift internals
-Style<Button>()
-    .background(.cornflowerBlue)
-    .visualState(.disabled) { state in
-        state
-            .background(.gray)
-            .foregroundStyle(.darkGray)
-    }
-    .visualState(.pressed) { state in
-        state.opacity(0.75)
-    }
-```
-
-The states offered after the dot are the ones that control enters. Every
-view has normal, disabled, focused and pointer-over; a button adds pressed, a
-switch on and off, a check box on, a radio button checked and unchecked. A
-state the control never enters does not compile.
-
-SwiftOmniUI decides which state a control is in, the same way on every platform:
-the first that holds of disabled, pressed, pointer-over, focused, on or
-checked, off or unchecked - and normal when none does. What the control shows
-is every state that holds at once, the earlier in that order winning a value
-two of them set. A disabled switch that is on is dimmed, and green:
-
-```swift internals
-@State var isOn = true
-
-Switch($isOn)
-    .disabled(!(false))
-    .visualState(.disabled) { $0.opacity(0.5) }
-    .visualState(.on) { $0.background(.green) }
-```
-
-Normal's values show only when no other state holds.
-
-Leaving a state gives the control its own values back. A state's values are
-ordinary property changes: they move under the control's `.animation(_:)` like
-any other value, and `.animation(.none)` makes them change at once.
-
-A control can override or add states locally. Its values merge with its
-style's by state and property, so a local change does not erase the
-style's other values:
-
-```swift internals
-Button("Save")
-    .visualState(.pressed) { state in
-        state.background(.steelBlue)
-    }
-```
-
-`onVisualStateChanged` runs after the control entered a state - never for the
-state it starts in - and receives the typed state. Naming states declares
-them without changing how the control looks and hears only them; naming none
-hears every state the control declares, normal included:
-
-```swift quote
-@State private var scale = 1.0
-
-Button("Hold")
-    .scaleEffect($scale)
-    .onVisualStateChanged(.pressed, .normal) { state in
-        try await $scale.journey.move(
-            to: state == .pressed ? 0.96 : 1,
-            .eased(90))
-}
-```
-
-Use the handler when entering a state starts or sequences another `Journey`,
-as the scale does here, or when the application acts on it. A look belongs
-in `.visualState`: a style can carry it for every control of a type, and a
-style carries no handlers.
 
 ## Flat colors and brushes
 

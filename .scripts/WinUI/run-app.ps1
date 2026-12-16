@@ -43,14 +43,6 @@ $application = (Resolve-Path $App).Path
 $name = Split-Path $application -Leaf
 $scratch = Join-Path $application '.build\winui'
 
-# A running head holds its executable, which the build writes again: it stops first.
-$running = Get-Process -Name "${name}WinUI" -ErrorAction SilentlyContinue
-if ($running) {
-    Write-Host "stopping the ${name}WinUI that runs"
-    $running | Stop-Process -Force
-}
-$global:LASTEXITCODE = 0
-
 Initialize-SwiftOmniUIProjection
 $env:SWIFTOMNIUI_HOST = 'winui'
 
@@ -62,6 +54,14 @@ if (-not $env:SWIFTTERM_BUILD_TAG) { $env:SWIFTTERM_BUILD_TAG = 'none' }
 if (-not $env:SWIFTTERM_BUILD_COMMIT) { $env:SWIFTTERM_BUILD_COMMIT = 'unknown' }
 if (-not $env:SWIFTTERM_BUILD_DIRTY) { $env:SWIFTTERM_BUILD_DIRTY = '0' }
 
+$bin = (swift build --package-path $application -c $Configuration --scratch-path $scratch --show-bin-path @arch).Trim()
+if ($LASTEXITCODE -or -not $bin) { throw "could not determine the WinUI output directory for $name" }
+$executable = Join-Path $bin "${name}WinUI.exe"
+
+# Only stop processes running from this build's output directory; copies in
+# other configurations, architectures or deployed folders do not lock these files.
+Stop-SwiftOmniUIProcessesInDirectory -Directory $bin
+
 Write-Host "building ${name}WinUI, $Configuration, $Architecture - SwiftPM reads the packages first, printing nothing"
 Write-SwiftOmniUIEditorBuilds
 $iconResource = Get-SwiftOmniUIAppIconResource -Application $application -Scratch $scratch -Architecture $Architecture
@@ -69,8 +69,6 @@ $iconArguments = if ($iconResource) { @('-Xlinker', $iconResource) } else { @() 
 swift build --package-path $application -c $Configuration --product "${name}WinUI" --scratch-path $scratch @arch @iconArguments
 if ($LASTEXITCODE) { throw "the WinUI head of $name did not build" }
 Write-Host "laying the Windows App SDK beside ${name}WinUI.exe"
-$bin = (swift build --package-path $application -c $Configuration --scratch-path $scratch --show-bin-path @arch).Trim()
-$executable = Join-Path $bin "${name}WinUI.exe"
 $backends = @(Get-SwiftOmniUILinkedBackends -Package $application -Product "${name}WinUI")
 Set-SwiftOmniUISelfContained -Directory $bin -Executables $executable -Architecture $Architecture -Backends $backends
 

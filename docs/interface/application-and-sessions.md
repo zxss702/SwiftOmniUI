@@ -42,7 +42,6 @@ struct HomePage: View {
 | --- | --- |
 | `phase` | active, inactive, or background |
 | `scenes` | currently open scene sessions, in opening order |
-| `styles` | the application's `StyleSheet` |
 | `animation` | default animation law |
 | `persistentKeys` | state keys hydrated before the first description |
 | `openScene()` | asks for another independent scene session |
@@ -55,7 +54,6 @@ struct NotesApp: App {
     @Environment private var application: ApplicationSession
 
     init() {
-        application.styles = AppStyles.sheet
         application.animation = .spring(response: 300)
         application.persistentKeys = [.lastDocument]
     }

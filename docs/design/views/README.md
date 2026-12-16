@@ -23,7 +23,6 @@ hangs off them, `Styles` the styles and `Inspector` the inspector.
 | [bindings.md](bindings.md) | binding twins, carried states, modes, driven text, two-way controls, feeds, sampling |
 | [controls.md](controls.md) | the shape of a control, closed vocabularies, and each control's own rules |
 | [pages.md](pages.md) | application, scenes, windows, pages, the arrangements and their keys |
-| [styles.md](styles.md) | styles resolved before the patch, visual states, the sheet |
 | [measured-layouts.md](measured-layouts.md) | frame reports, placed layouts, the scroll reader and the gallery |
 | [inspector.md](inspector.md) | the in-app inspector of renders |
 

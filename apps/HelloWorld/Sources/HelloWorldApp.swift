@@ -8,17 +8,15 @@
 /// is called and how big it opens are its session's, written from a view in it
 /// (`@Environment private var window: WindowSession`).
 public struct HelloWorldApp: App {
-    /// The application as it runs - where its styles go.
-    @Environment private var application: ApplicationSession
+    public init() {}
 
-    /// The application's styles - see Styles/AppStyles.swift - written
-    /// as the application is made. A colour in one follows the color scheme by
-    /// itself.
-    public init() {
-        application.styles = AppStyles.sheet
+    public var body: some Scene {
+        Window {
+            MainPage()
+                .font(.system(size: 15))
+                .foregroundStyle(Color(light: .black, dark: .white))
+        }
     }
-
-    public var body: some Scene { Window { MainPage() } }
 }
 
 // Everything on screen is described in Swift and materialized by the selected

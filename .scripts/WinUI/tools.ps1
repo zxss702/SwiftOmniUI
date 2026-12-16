@@ -133,6 +133,33 @@ function Write-SwiftOmniUIEditorBuilds {
     if ($builds) { Write-Host 'the editor is building for its index, which slows this build' }
 }
 
+# Stops only running processes whose executable lives under `Directory`, so
+# copies running from other build configurations, architectures or deployed
+# folders stay untouched.
+function Stop-SwiftOmniUIProcessesInDirectory([string]$Directory) {
+    if (-not $Directory -or -not (Test-Path -LiteralPath $Directory)) { return }
+    $resolved = (Resolve-Path -LiteralPath $Directory).ProviderPath
+    $prefix = [IO.Path]::GetFullPath($resolved).TrimEnd('\', '/') + '\'
+    $matching = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        if (-not $_.ExecutablePath -or $_.ProcessId -eq $PID) { return $false }
+        try {
+            $exePath = [IO.Path]::GetFullPath($_.ExecutablePath)
+            return $exePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+        } catch {
+            return $false
+        }
+    })
+    if (-not $matching.Count) { return }
+    foreach ($proc in $matching) {
+        Write-Host "stopping $($proc.Name) (PID $($proc.ProcessId)) in $resolved"
+        Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($proc in $matching) {
+        Wait-Process -Id $proc.ProcessId -Timeout 5 -ErrorAction SilentlyContinue
+    }
+    $global:LASTEXITCODE = 0
+}
+
 # Makes `Directory` self-contained for each of `Executables`, built for
 # `Architecture`: the Windows App SDK's runtime beside them, what each backend
 # linked there needs (lib\Backends\*.WinUI\SelfContained.ps1), the Swift
