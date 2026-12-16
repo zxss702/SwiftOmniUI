@@ -6,7 +6,15 @@
 @testable import SwiftOmniUIWinUI
 import SwiftOmniUIConformance
 import CSwiftOmniUIWinUI
+import Observation
 import XCTest
+
+@MainActor
+@Observable
+private final class MockAgentSession {
+    var sendToAIText = ""
+    var recordID: String? = "conv-1"
+}
 
 /// A stack's children travel to the places a patch gives them; one that joins fades in, one hidden fades out first.
 final class WinUILayoutMotionTests: XCTestCase {
@@ -1358,6 +1366,370 @@ final class WinUILayoutMotionTests: XCTestCase {
             XCTAssertEqual(editor.frame.height, 104.0, accuracy: 0.5, "clear frame-0 edH snapped")
             XCTAssertEqual(editor.controlFrame.height, 104.0, accuracy: 0.5, "clear frame-0 ctrlH snapped")
             try capture("clear", expectedBgH: 40, expectedEdH: 16)
+        }
+    }
+
+    func testBottomSafeAreaInsetBarStaysPinnedToBottomDuringTypingAndShrink() throws {
+        try onUIThread {
+            struct IsolatedBottomBar: View {
+                @State var text = ""
+                var body: some View {
+                    let currentHeight: Double = text.isEmpty ? 40 : 128
+                    VStack {
+                        HStack(alignment: .bottom, spacing: 8) {
+                            Button {} label: { Circle().frame(width: 40, height: 40) }
+                                .buttonStyle(.plain)
+                            ZStack(alignment: .bottom) {
+                                TextEditor(text: $text.transaction(.init(animation: .snappy)))
+                                    .scrollContentBackground(.hidden)
+                                    .background(alignment: .topLeading) {
+                                        if text.isEmpty {
+                                            Text("输入消息").allowsHitTesting(false)
+                                        }
+                                    }
+                                    .animation(nil, value: text.isEmpty)
+                                    .safeAreaPadding(.vertical, 12)
+                                    .safeAreaPadding(.leading, 12)
+                                    .frame(height: currentHeight)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+                                Rectangle()
+                                    .fill(Color.clear)
+                                    .frame(height: 16)
+                                    .offset(y: -currentHeight + 8)
+                            }
+                            .frame(height: currentHeight)
+                            Button {} label: { Circle().frame(width: 40, height: 40) }
+                                .buttonStyle(.plain)
+                        }
+                        .opacity(1)
+                    }
+                    .overlay(alignment: .bottom) { EmptyView() }
+                    .padding(.all, 16)
+                }
+            }
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: LayoutSize(width: 480, height: 600)) {
+                HStack {
+                    Color.blue.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    EmptyView()
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    IsolatedBottomBar()
+                }
+            }
+            host.layOut()
+            WinUITestHost.pump(0.002)
+            let editor = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
+            let buttons = host.views(WinUIPlainButtonView.self).sorted { $0.origin.x < $1.origin.x }
+            let leftBtn = try XCTUnwrap(buttons.first)
+            let rightBtn = try XCTUnwrap(buttons.last)
+            let insetZ = try XCTUnwrap(host.views(WinUIZStackView.self).first { $0.sourceElement?.safeAreaInsetEdge == .bottom && $0.items.count == 2 })
+            let bar = try XCTUnwrap(insetZ.items.last?.view)
+            let bg = try XCTUnwrap(editor.placingLayout)
+            XCTAssertTrue(swiftomniui_winui_focus(editor.handle, true))
+
+            let expectedBarBottom = bar.origin.y + bar.frame.height
+            let expectedBgBottom = bg.origin.y + bg.frame.height
+            let expectedLeftBottom = leftBtn.origin.y + leftBtn.frame.height
+            let expectedRightBottom = rightBtn.origin.y + rightBtn.frame.height
+
+            @MainActor func check(_ label: String, ticks: Int) {
+                for tick in 0..<ticks {
+                    clock.now += 16
+                    host.frame()
+                    host.layOut()
+                    WinUITestHost.pump(0.002)
+                    let barBottom = bar.origin.y + bar.frame.height
+                    let bgBottom = bg.origin.y + bg.frame.height
+                    let leftBottom = leftBtn.origin.y + leftBtn.frame.height
+                    let rightBottom = rightBtn.origin.y + rightBtn.frame.height
+                    XCTAssertEqual(barBottom, expectedBarBottom, accuracy: 1.5,
+                                   "\(label) tick=\(tick) bar bottom drifted: y=\(bar.origin.y) h=\(bar.frame.height)")
+                    XCTAssertEqual(bgBottom, expectedBgBottom, accuracy: 1.5,
+                                   "\(label) tick=\(tick) bg bottom drifted: y=\(bg.origin.y) h=\(bg.frame.height)")
+                    XCTAssertEqual(leftBottom, expectedLeftBottom, accuracy: 1.5,
+                                   "\(label) tick=\(tick) leftBtn bottom drifted: y=\(leftBtn.origin.y) h=\(leftBtn.frame.height)")
+                    XCTAssertEqual(rightBottom, expectedRightBottom, accuracy: 1.5,
+                                   "\(label) tick=\(tick) rightBtn bottom drifted: y=\(rightBtn.origin.y) h=\(rightBtn.frame.height)")
+                }
+            }
+
+            // Type "n" -> expand 40 -> 128
+            editor.type("n")
+            host.step()
+            check("expand-n", ticks: 40)
+
+            // Clear -> shrink 128 -> 40, then quickly type "m" mid-shrink!
+            editor.type("")
+            host.step()
+            check("clear-mid", ticks: 8)
+
+            editor.type("m")
+            host.step()
+            check("retype-m", ticks: 40)
+
+            // Clear fully back to 40
+            editor.type("")
+            host.step()
+            check("clear-final", ticks: 40)
+        }
+    }
+
+    func testAgentViewDoubleSafeAreaInsetBottomBarDoesNotJumpOffBottomOnShrink() throws {
+        try onUIThread {
+            struct EquatableEditor: View, Equatable {
+                nonisolated static func == (lhs: EquatableEditor, rhs: EquatableEditor) -> Bool {
+                    lhs.comparisonText == rhs.comparisonText
+                }
+                @Binding var text: String
+                private let comparisonText: String
+                init(text: Binding<String>) {
+                    self._text = text
+                    self.comparisonText = text.wrappedValue
+                }
+                var body: some View {
+                    let currentHeight = !text.isEmpty ? 128.0 : 40.0
+                    ZStack(alignment: .bottom) {
+                        TextEditor(text: $text)
+                            .scrollContentBackground(.hidden)
+                            .safeAreaPadding(.vertical, 12)
+                            .safeAreaPadding(.leading, 12)
+                            .frame(height: currentHeight)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+                            .contentShape(RoundedRectangle(cornerRadius: 20))
+                            .id("ag-editor-bg")
+                        Rectangle().fill(.clear).frame(height: 16).offset(y: -currentHeight + 8)
+                    }
+                    .frame(height: currentHeight)
+                }
+            }
+            struct BottomBar: View {
+                @Environment(MockAgentSession.self) var session
+                @State var onDrop = false
+                var body: some View {
+                    @Bindable var session = session
+                    VStack {
+                        HStack(alignment: .bottom) {
+                            Button {} label: { Text("A").frame(width: 40, height: 40) }
+                            EquatableEditor(text: $session.sendToAIText.transaction(.init(animation: .snappy))).equatable()
+                            Button {} label: { Text("S").frame(width: 40, height: 40) }
+                                .keyboardShortcut(.return, modifiers: .command)
+                                .help("发送 Ctrl + Enter")
+                                .id("ag-send")
+                        }
+                        .opacity(onDrop ? 0.000001 : 1)
+                        .buttonStyle(.plain)
+                    }
+                    .overlay(alignment: .bottom) {
+                        if onDrop {
+                            Text("Drop").frame(height: 128).frame(maxWidth: .infinity)
+                        }
+                    }
+                    .animation(nil, value: onDrop)
+                    .padding(16)
+                    .task(id: session.sendToAIText) {}
+                }
+            }
+            struct MockAgentView: View {
+                let session: MockAgentSession
+                @State var scrollPosition = ScrollPosition(edge: .bottom)
+                var body: some View {
+                    HStack {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 12) {
+                                ForEach(0..<40, id: \.self) { i in
+                                    Text("Message \(i)").frame(height: 36)
+                                }
+                            }
+                            .padding(16)
+                        }
+                        .onGeometryChange(for: Double.self) { proxy in
+                            proxy.size.width
+                        } action: { _ in }
+                        .scrollPosition($scrollPosition)
+                        .onScrollGeometryChange(for: Double.self) { geo in
+                            ceil(geo.contentSize.height + geo.contentInsets.bottom - geo.visibleRect.maxY)
+                        } action: { _, rawBottom in
+                            if rawBottom > 1 {
+                                var tx = Transaction()
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    scrollPosition.scrollTo(edge: .bottom)
+                                }
+                            }
+                        }
+                        .id("ag-scroll")
+                    }
+                    .safeAreaInset(edge: .bottom) {
+                        EmptyView()
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        BottomBar()
+                    }
+                    .hiddenSafeBarBackground()
+                    .environment(session)
+                }
+            }
+            let session = MockAgentSession()
+            let sidebar = State(wrappedValue: true)
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: WinUITestHost.wideRoom) {
+                NavigationSplitView(sidebar.projectedValue) {
+                    Text("Sidebar").navigationSplitViewColumnWidth(200)
+                } detail: {
+                    NavigationStack {
+                        MockAgentView(session: session)
+                    }
+                }
+            }
+            host.runtime.animator.anchorsNewAnimationsToFirstFrame = true
+            for _ in 0..<12 { host.step(); host.frame() }
+            let editorInput = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
+            let editorBg = try XCTUnwrap(host.view(id: .manual("ag-editor-bg")))
+            let scroll = try XCTUnwrap(host.view(id: .manual("ag-scroll")) as? WinUIScrollView)
+            let buttons = host.views(WinUIPlainButtonView.self)
+            let attach = try XCTUnwrap(buttons.first)
+            let send = try XCTUnwrap(host.view(id: .manual("ag-send")))
+            let restAttachY = attach.origin.y
+            let restSendY = send.origin.y
+            let restEdBottom = editorInput.origin.y + editorInput.laidOutFrame.height
+
+            for (phase, value) in [("expand", "a"), ("shrink", "")] {
+                let started = clock.now
+                editorInput.type(value)
+                var intermediateInsetSamples: [Double] = []
+                for sample in [0.0, 16, 32, 50, 80, 120, 200, 350] {
+                    clock.now = started + sample
+                    host.step()
+                    host.frame()
+                    let edBottom = editorInput.origin.y + editorInput.laidOutFrame.height
+                    let bgBottom = editorBg.origin.y + editorBg.laidOutFrame.height
+                    XCTAssertEqual(attach.origin.y, restAttachY, accuracy: 1.5, "\(phase) t=\(sample) attachY")
+                    XCTAssertEqual(send.origin.y, restSendY, accuracy: 1.5, "\(phase) t=\(sample) sendY (got \(send.origin.y), want \(restSendY))")
+                    XCTAssertEqual(edBottom, restEdBottom, accuracy: 1.5, "\(phase) t=\(sample) editorBottom")
+                    XCTAssertEqual(editorInput.origin.y - editorBg.origin.y, 12.0, accuracy: 1.5,
+                                   "\(phase) t=\(sample) editor top drifted from background: edY=\(editorInput.origin.y) bgY=\(editorBg.origin.y) edH=\(editorInput.laidOutFrame.height) bgH=\(editorBg.laidOutFrame.height)")
+                    XCTAssertEqual(bgBottom, restEdBottom + 12.0, accuracy: 1.5,
+                                   "\(phase) t=\(sample) bgBottom drifted: bgBot=\(bgBottom) want=\(restEdBottom + 12.0)")
+                    if sample == 50 || sample == 120 {
+                        intermediateInsetSamples.append(scroll.document.layoutPadding.bottom)
+                    }
+                    // Verify the bottom-anchor chain stays unbroken through
+                    // safeAreaInset -> overlay -> VStack -> HStack -> buttons
+                    // so phase differences between nested height animations
+                    // cannot push the bottom row downward during shrink.
+                    var ancestor: WinUIView? = send
+                    while let current = ancestor {
+                        if current is WinUIZStackView, current.sourceElement?.safeAreaInsetEdge == .bottom {
+                            break
+                        }
+                        if current.placingLayout != nil {
+                            XCTAssertNotNil(current.placementBottom,
+                                            "\(phase) t=\(sample) broken bottom-anchor chain at \(type(of: current))")
+                        }
+                        ancestor = current.placingLayout
+                    }
+                }
+                // ScrollView's bottom safe-area inset must animate smoothly alongside the bar,
+                // never snapping straight to the destination height (72 or 160) mid-flight.
+                XCTAssertEqual(intermediateInsetSamples.count, 2)
+                XCTAssertGreaterThan(intermediateInsetSamples[0], 72.5, "\(phase) scroll inset snapped low at 50ms")
+                XCTAssertLessThan(intermediateInsetSamples[0], 159.5, "\(phase) scroll inset snapped high at 50ms")
+                XCTAssertNotEqual(intermediateInsetSamples[0], intermediateInsetSamples[1], accuracy: 5,
+                                  "\(phase) scroll inset must progress between 50ms and 120ms")
+                clock.now = started + 800
+                for _ in 0..<12 { host.step(); host.frame() }
+            }
+        }
+    }
+
+    func testGitGraphNestedBottomSafeAreaResizeDoesNotCycleOrDrift() throws {
+        try onUIThread {
+            struct MockGitControlView: View {
+                @Binding var historyGraphHeight: Double
+                var body: some View {
+                    ScrollView {
+                        VStack(spacing: 4) {
+                            ForEach(0..<15, id: \.self) { i in
+                                Text("Change \(i)").frame(height: 24)
+                            }
+                        }
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        Text("Commit Header").frame(maxWidth: .infinity).frame(height: 44)
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        ScrollView {
+                            LazyVStack(spacing: 4) {
+                                ForEach(0..<20, id: \.self) { i in
+                                    Text("Commit \(i)").frame(height: 28)
+                                }
+                            }
+                        }
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            HStack(spacing: 8) {
+                                Button {} label: { Text("Fetch").frame(width: 32, height: 32) }
+                                Button {} label: { Text("Push").frame(width: 32, height: 32) }
+                                    .help("Push")
+                                    .id("git-bar-push")
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .id("git-bar")
+                        }
+                        .hiddenSafeBarBackground()
+                        .frame(height: historyGraphHeight)
+                    }
+                }
+            }
+            let height = State(wrappedValue: 250.0)
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: WinUITestHost.wideRoom) {
+                MockGitControlView(historyGraphHeight: height.projectedValue)
+            }
+            host.runtime.animator.anchorsNewAnimationsToFirstFrame = true
+            for _ in 0..<12 { host.step(); host.frame() }
+            let bar = try XCTUnwrap(host.view(id: .manual("git-bar")))
+            let push = try XCTUnwrap(host.view(id: .manual("git-bar-push")))
+            let restBarY = bar.origin.y
+            let restPushY = push.origin.y
+
+            // Rapidly drag height up and down with animation (as GitControlView's DragGesture does)
+            let targets: [Double] = [280, 320, 370, 420, 380, 310, 220, 160, 250]
+            for (stepIdx, target) in targets.enumerated() {
+                let started = clock.now
+                withAnimation(.default.speed(3)) {
+                    height.wrappedValue = target
+                }
+                for dt in [0.0, 16.0, 32.0] {
+                    clock.now = started + dt
+                    host.step()
+                    host.frame()
+                    if abs(bar.origin.y - restBarY) > 1.5 {
+                        var chain: [String] = []
+                        var cur: WinUIView? = bar
+                        while let v = cur {
+                            chain.append("\(type(of: v))(origY=\(String(format: "%.1f", v.origin.y)),placedY=\(String(format: "%.1f", v.placedFrame.y)),h=\(String(format: "%.1f", v.placedFrame.height)),pb=\(v.placementBottom.map { String(format: "%.1f", $0) } ?? "nil"))")
+                            cur = v.placingLayout
+                        }
+                        XCTFail("step \(stepIdx) target=\(target) dt=\(dt) barY=\(bar.origin.y) want=\(restBarY) chain=\(chain.joined(separator: " <- "))")
+                        return
+                    }
+                    XCTAssertEqual(push.origin.y, restPushY, accuracy: 1.5,
+                                   "step \(stepIdx) target=\(target) dt=\(dt) pushY drifted: got \(push.origin.y), want \(restPushY)")
+                }
+            }
+            // Let the final animation settle completely (where Layout cycle previously crashed)
+            let settleStart = clock.now
+            for dt in stride(from: 16.0, through: 600.0, by: 16.0) {
+                clock.now = settleStart + dt
+                host.step()
+                host.frame()
+                XCTAssertEqual(bar.origin.y, restBarY, accuracy: 1.5, "settle dt=\(dt) barY drifted")
+                XCTAssertEqual(push.origin.y, restPushY, accuracy: 1.5, "settle dt=\(dt) pushY drifted")
+            }
         }
     }
 

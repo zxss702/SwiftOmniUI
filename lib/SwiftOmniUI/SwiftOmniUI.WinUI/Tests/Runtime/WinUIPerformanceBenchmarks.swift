@@ -287,29 +287,153 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
                 XCTFail("split not found")
                 return
             }
+            var resizeBuckets: [String: (count: Int, ms: Double)] = [:]
+            WinUIElement.workObserver = { kind, _, duration in
+                var entry = resizeBuckets[kind] ?? (0, 0)
+                entry.count += 1
+                entry.ms += duration
+                resizeBuckets[kind] = entry
+            }
             let sidebarSizingsBefore = WinUILayoutView.sizings
+            let clock = ContinuousClock()
+            func toMs(_ d: Duration) -> Double {
+                Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
+            }
+            var resizeMs = 0.0, updMs = 0.0, frmMs = 0.0
             let sidebarMs = Self.measureMs("SidebarResize(20 steps / 30+25+30 rows)") {
                 for step in 1...20 {
-                    swiftomniui_winui_split_resize(split.sidebar.handle, step % 2 == 0 ? 8 : -4)
-                    swiftomniui_winui_update_layout(split.handle)
-                    host.frame()
+                    resizeMs += toMs(clock.measure { swiftomniui_winui_split_resize(split.sidebar.handle, step % 2 == 0 ? 8 : -4) })
+                    updMs += toMs(clock.measure { swiftomniui_winui_update_layout(split.handle) })
+                    frmMs += toMs(clock.measure { host.frame() })
                 }
             }
+            WinUIElement.workObserver = nil
             let sidebarSizings = WinUILayoutView.sizings - sidebarSizingsBefore
-            print("[BENCH][WinUI]   -> SidebarResize sizings=\(sidebarSizings) (\(sidebarSizings / 20)/step)")
+            print("[BENCH][WinUI]   -> SidebarResize sizings=\(sidebarSizings) (\(sidebarSizings / 20)/step) | resize=\((resizeMs*10).rounded()/10)ms upd=\((updMs*10).rounded()/10)ms frame=\((frmMs*10).rounded()/10)ms")
+            for (kind, stat) in resizeBuckets.sorted(by: { $0.value.ms > $1.value.ms }).prefix(6) {
+                print("[BENCH][WinUI]   -> SidebarResize work[\(kind)]: count=\(stat.count) total=\((stat.ms*100).rounded()/100)ms")
+            }
 
             let barSizingsBefore = WinUILayoutView.sizings
+            var barTurnMs = 0.0, barUpdMs = 0.0, barFrmMs = 0.0
             let barMs = Self.measureMs("BottomBarHeightResize(20 steps / 30+25+30 rows)") {
                 for step in 1...20 {
                     barHeight.wrappedValue = 220.0 + Double(step) * 8.0
-                    host.runtime.pump.turn()
-                    swiftomniui_winui_update_layout(split.handle)
-                    host.frame()
+                    barTurnMs += toMs(clock.measure { host.runtime.pump.turn() })
+                    barUpdMs += toMs(clock.measure { swiftomniui_winui_update_layout(split.handle) })
+                    barFrmMs += toMs(clock.measure { host.frame() })
                 }
             }
             let barSizings = WinUILayoutView.sizings - barSizingsBefore
-            print("[BENCH][WinUI]   -> BottomBarHeightResize sizings=\(barSizings) (\(barSizings / 20)/step)")
+            print("[BENCH][WinUI]   -> BottomBarHeightResize sizings=\(barSizings) (\(barSizings / 20)/step) | turn=\((barTurnMs*10).rounded()/10)ms upd=\((barUpdMs*10).rounded()/10)ms frame=\((barFrmMs*10).rounded()/10)ms")
             XCTAssertGreaterThan(sidebarMs + barMs, 0)
+        }
+    }
+
+    func testDiffViewScrollThroughput() {
+        onUIThread {
+            struct BenchDiffAnchorKey: PreferenceKey {
+                nonisolated(unsafe) static var defaultValue: [Anchor<Rect>] = []
+                static func reduce(value: inout [Anchor<Rect>], nextValue: () -> [Anchor<Rect>]) {
+                    value.append(contentsOf: nextValue())
+                }
+            }
+            struct BenchDiffRow: View {
+                let index: Int
+                let withSelectionPreferences: Bool
+                var body: some View {
+                    let isAdd = index % 5 == 0
+                    let isRemove = index % 7 == 0
+                    HStack(spacing: 8) {
+                        Group {
+                            Text(isAdd ? "" : "\(index + 1)")
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 40, alignment: .trailing)
+                            Text(isRemove ? "" : "\(index + 1)")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                        }
+                        .font(.system(size: 11, weight: .light, design: .monospaced))
+
+                        let codeContent = HStack(alignment: .top, spacing: 0) {
+                            Text("        ")
+                            (Text("let ").foregroundStyle(Color("#7C3AED"))
+                                + Text("rowValue_\(index) ")
+                                + Text("= ").foregroundStyle(Color("#0284C7"))
+                                + Text("\"diff line content for benchmark row \(index)\"").foregroundStyle(Color("#16A34A")))
+                        }
+                        .font(.system(size: 14, weight: .regular, design: .monospaced))
+                        .lineSpacing(6.5)
+                        .padding(EdgeInsets(top: 3.25, leading: 8, bottom: 3.25, trailing: 0))
+
+                        if withSelectionPreferences {
+                            codeContent
+                                .backgroundPreferenceValue(Text.LayoutKey.self) { _ in
+                                    Color.clear.anchorPreference(key: BenchDiffAnchorKey.self, value: .bounds) { [$0] }
+                                }
+                        } else {
+                            codeContent
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 19.5, alignment: .leading)
+                    .background(isAdd ? Color("#16A34A").opacity(0.1) : (isRemove ? Color("#DC2626").opacity(0.1) : Color.clear))
+                }
+            }
+
+            @MainActor func runCase(label: String, withSelectionPreferences: Bool) -> Double {
+                let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1100, height: 750)) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(0..<600, id: \.self) { i in
+                                BenchDiffRow(index: i, withSelectionPreferences: withSelectionPreferences)
+                            }
+                        }
+                        .environment(\.estimatedItemHeight, 23.0)
+                        .padding(.bottom, 128)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                host.settle { host.views(WinUILabelView.self).count >= 40 }
+                guard let scroll = host.views(WinUIScrollView.self).first else {
+                    XCTFail("scroll view not found")
+                    return 0
+                }
+                var buckets: [String: (count: Int, ms: Double)] = [:]
+                WinUIElement.workObserver = { kind, _, duration in
+                    var entry = buckets[kind] ?? (0, 0)
+                    entry.count += 1
+                    entry.ms += duration
+                    buckets[kind] = entry
+                }
+                defer { WinUIElement.workObserver = nil }
+
+                let clock = ContinuousClock()
+                var moveMs = 0.0, pumpMs = 0.0, jobsMs = 0.0, turnMs = 0.0, frameMs = 0.0
+                func toMs(_ d: Duration) -> Double {
+                    Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
+                }
+                let ms = Self.measureMs(label) {
+                    for offset in stride(from: 600.0, through: 12_000.0, by: 600.0) {
+                        moveMs += toMs(clock.measure { scroll.scroller.move(to: Point(0, offset)) })
+                        pumpMs += toMs(clock.measure { WinUITestHost.pump(0.01) })
+                        jobsMs += toMs(clock.measure { _ = host.runtime.core.runJobs() })
+                        turnMs += toMs(clock.measure { host.runtime.pump.turn() })
+                        frameMs += toMs(clock.measure { host.frame() })
+                    }
+                }
+                let allViews = host.views(WinUIView.self)
+                let nativeViews = allViews.filter(\.hasNativeHandle).count
+                print("[BENCH][WinUI]   -> \(label): move=\((moveMs*10).rounded()/10)ms pump=\((pumpMs*10).rounded()/10)ms jobs=\((jobsMs*10).rounded()/10)ms turn=\((turnMs*10).rounded()/10)ms frame=\((frameMs*10).rounded()/10)ms | views=\(allViews.count) native=\(nativeViews)")
+                for (kind, stat) in buckets.sorted(by: { $0.value.ms > $1.value.ms }).prefix(8) {
+                    print("[BENCH][WinUI]   -> work[\(kind)]: count=\(stat.count) total=\((stat.ms*100).rounded()/100)ms")
+                }
+                return ms
+            }
+
+            let msWith = runCase(label: "DiffViewScroll[withPref](20 jumps / 600 rows)", withSelectionPreferences: true)
+            let msPlain = runCase(label: "DiffViewScroll[noPref](20 jumps / 600 rows)", withSelectionPreferences: false)
+            XCTAssertGreaterThan(msWith + msPlain, 0)
         }
     }
 }

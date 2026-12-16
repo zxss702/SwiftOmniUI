@@ -223,4 +223,97 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
                 "3 short cards inside .frame(minHeight: geometry.size.height, alignment: .center) must be vertically centered (cmdY=\(command.origin.y), geoH=\(geoH))")
         }
     }
+
+    func testFullWidthPassiveOnHoverOverlayDoesNotBlockUnderlyingScrollView() throws {
+        try onUIThread {
+            let hovered = State(wrappedValue: false)
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 720, height: 480)) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(0..<20, id: \.self) { row in
+                            Text("Dialogue \(row)").frame(height: 44)
+                        }
+                    }
+                }
+                .overlay {
+                    GeometryReader { geometry in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(0..<3, id: \.self) { _ in
+                                    Circle().frame(width: 7, height: 7).foregroundStyle(Color.black.opacity(0.2))
+                                }
+                            }
+                            .onHover { isHover in
+                                if isHover { hovered.wrappedValue = true }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+                        }
+                    }
+                    .frame(width: hovered.wrappedValue ? 304 : 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onHover { isHover in
+                        if !isHover { hovered.wrappedValue = false }
+                    }
+                    .clipped()
+                }
+            }
+            host.settle {
+                host.views(WinUILabelView.self).count >= 5
+                    && host.views(WinUIPathView.self).filter(\.drawsInk).count >= 3
+            }
+            host.frame()
+            host.step()
+
+            let fullWidthHoverPanels = host.views(WinUILayoutView.self).filter { layout in
+                !layout.isLayoutOnly
+                    && layout.effectiveNativeHearing == .pointer
+                    && layout.laidOutFrame.width > 500
+            }
+            XCTAssertFalse(fullWidthHoverPanels.isEmpty, "expected a full-width overlay panel listening to onHover")
+            for panel in fullWidthHoverPanels {
+                XCTAssertTrue(
+                    panel.isPassivePointerHost,
+                    "a full-width transparent .onHover overlay without contentShape/background must remain hit-test-transparent so underlying ScrollView clicks and wheel scrolling pass through")
+            }
+
+            let innerDotStack = try XCTUnwrap(host.views(WinUILazyStackView.self).first {
+                $0.laidOutFrame.width <= 32 && $0.effectiveNativeHearing == .pointer
+            })
+            XCTAssertFalse(
+                innerDotStack.isPassivePointerHost,
+                "a LazyVStack painting zero-COM GPU circles into its DisplayLayer must keep hit area for onHover")
+
+            // Passive hover must track the full-width overlay by bounds (matching macOS NSTrackingArea):
+            // moving inside the overlay (including over transparent regions) must never fire spurious
+            // exits, while moving outside or leaving the window delivers exit cleanly.
+            let overlayPanel = try XCTUnwrap(fullWidthHoverPanels.first)
+            let windowNumber = try XCTUnwrap(overlayPanel.sourceElement?.winUI.owningWindow?.number)
+            let origin = overlayPanel.origin
+            let frame = overlayPanel.laidOutFrame
+
+            // Enter inside overlay and expand via inner dot stack hover.
+            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + 12, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            innerDotStack.heard(.pointer(.pointerEntered, .zero))
+            XCTAssertTrue(hovered.wrappedValue)
+            host.frame()
+            host.step()
+
+            // Move across the expanded column and into the transparent right half of the overlay:
+            // hovered must stay true without oscillating.
+            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + 150, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            XCTAssertTrue(hovered.wrappedValue, "moving inside expanded command column must not drop passive hover")
+            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + frame.width - 20, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            XCTAssertTrue(hovered.wrappedValue, "moving across transparent area inside passive overlay bounds must not drop passive hover")
+
+            // Leaving the overlay bounds or the window must deliver pointerExited cleanly.
+            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + frame.width + 20, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            XCTAssertFalse(hovered.wrappedValue, "moving outside passive overlay bounds must end hover")
+
+            // Re-enter and verify window exit also ends passive hover.
+            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + 12, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            hovered.wrappedValue = true
+            WinUIPassiveHover.pointerExited(window: windowNumber)
+            XCTAssertFalse(hovered.wrappedValue, "pointer leaving window must end passive hover")
+        }
+    }
 }

@@ -234,6 +234,18 @@ final class WinUIDenseLazyTests: XCTestCase {
 
             var longest = 0.0, longestFrame = 0.0, maxGap = 0.0
             var slowestFrameDetail = ""
+            var workTotals: [String: (count: Int, total: Double, max: Double)] = [:]
+            if ProcessInfo.processInfo.environment["SOUI_MOUNT_TRACE"] == "1" {
+                WinUIElement.workObserver = { phase, type, ms in
+                    let key = "\(phase)-\(type.name)"
+                    var entry = workTotals[key] ?? (0, 0, 0)
+                    entry.count += 1
+                    entry.total += ms
+                    entry.max = max(entry.max, ms)
+                    workTotals[key] = entry
+                }
+            }
+            defer { WinUIElement.workObserver = nil }
             var requestTrace: [String] = []
             let requestHook = lazy.cells.onRowsRequested
             lazy.cells.onRowsRequested = { [weak lazy] in
@@ -319,6 +331,11 @@ final class WinUIDenseLazyTests: XCTestCase {
 
             let report = "Dense file \(grid ? "grid" : "sidebar"): initial=\(initial)ms, mounted=\(mounted), peak=\(peak), slowest frame callback=\(longestFrame)ms [\(slowestFrameDetail)], longest message pump=\(longest)ms, largest uncovered geometry=\(maxGap)dip"
             print(report)
+            if !workTotals.isEmpty {
+                for (key, stat) in workTotals.sorted(by: { $0.value.total > $1.value.total }).prefix(25) {
+                    print("  TRACE \(key): count=\(stat.count) total=\((stat.total * 100).rounded() / 100)ms max=\((stat.max * 100).rounded() / 100)ms")
+                }
+            }
             if continuous || controller { return }
 
             let existing = lazy.mounted.mapValues(\.view)

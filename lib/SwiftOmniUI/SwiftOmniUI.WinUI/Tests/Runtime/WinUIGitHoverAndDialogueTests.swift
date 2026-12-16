@@ -805,4 +805,170 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             XCTAssertTrue(rowButton.isLayoutOnly && !rowButton.hasNativeHandle)
         }
     }
+
+    func testSingleLineTruncationModesAndWidthExpansionNoStaleCache() throws {
+        try onUIThread {
+            let boxWidth = State(wrappedValue: 220.0)
+            let sample = "fix: ObservableUndoManager 的通知回调显式按主 actor 执行"
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 640, height: 320)) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(sample)
+                        .lineLimit(1)
+                        .frame(width: boxWidth.wrappedValue, alignment: .leading)
+                    Text(sample)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .frame(width: boxWidth.wrappedValue, alignment: .leading)
+                    Text(sample)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(width: boxWidth.wrappedValue, alignment: .leading)
+                }
+                .padding(.all, 16)
+            }
+            host.settle { host.views(WinUILabelView.self).count == 3 }
+            host.frame()
+            host.step()
+
+            let labels = host.views(WinUILabelView.self).sorted { $0.origin.y < $1.origin.y }
+            XCTAssertEqual(labels.count, 3)
+            XCTAssertEqual(labels[0].writtenTruncation, 0, "default single-line truncation must be tail (0)")
+            XCTAssertEqual(labels[1].writtenTruncation, 1, ".truncationMode(.head) must set truncation=1")
+            XCTAssertEqual(labels[2].writtenTruncation, 2, ".truncationMode(.middle) must set truncation=2")
+            for label in labels {
+                XCTAssertTrue(label.isLayoutOnly && !label.hasNativeHandle, "truncated labels must stay zero-COM GPU rendered")
+                XCTAssertEqual(label.laidOutFrame.width, 220, accuracy: 2)
+            }
+
+            // Expand width so the full string fits: previously, the trimmed 220px layout
+            // poisoned `singleLineLeading` and kept rendering the stale narrow truncated text!
+            boxWidth.wrappedValue = 560.0
+            host.runtime.pump.turn()
+            host.step()
+            host.frame()
+            host.step()
+
+            let expanded = host.views(WinUILabelView.self).sorted { $0.origin.y < $1.origin.y }
+            XCTAssertEqual(expanded.count, 3)
+            for label in expanded {
+                XCTAssertGreaterThan(label.laidOutFrame.width, 320, "widened label must expand beyond the previous trimmed width")
+            }
+
+            // Verify pixels on the tail-truncated row paint ink past x=300 (well beyond the old 220px trim point).
+            let container = try XCTUnwrap(host.views(WinUILayoutView.self).first { !$0.isLayoutOnly && $0.hasNativeDisplayList })
+            let tailLabel = expanded[0]
+            let midY = tailLabel.origin.y + tailLabel.laidOutFrame.height * 0.5
+            let probePoints = stride(from: 260.0, through: 360.0, by: 4.0).map { (tailLabel.origin.x + $0, midY) }
+            let pixels = container.pixels(at: probePoints)
+            XCTAssertTrue(
+                pixels.contains { ($0 & 0xFF00_0000) != 0 && $0 != 0xFFFF_FFFF && $0 != 0x0000_0000 },
+                "widened single-line label must paint full characters past the old 220px truncation boundary (no stale trimmed cache)")
+        }
+    }
+
+    private struct DiamondClipShape: Shape {
+        func path(in rect: Rect) -> Path {
+            var p = Path()
+            p.move(to: Point(x: rect.width * 0.5, y: 0))
+            p.addLine(to: Point(x: rect.width, y: rect.height * 0.5))
+            p.addLine(to: Point(x: rect.width * 0.5, y: rect.height))
+            p.addLine(to: Point(x: 0, y: rect.height * 0.5))
+            p.closeSubpath()
+            return p
+        }
+    }
+
+    func testFlattenedGPUClipShapesAllClipAccurately() throws {
+        try onUIThread {
+            let blue: UInt32 = 0xFF00_00FF
+            let red: UInt32 = 0xFFFF_0000
+            let green: UInt32 = 0xFF00_FF00
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack(alignment: .leading, spacing: 10) {
+                    // 1. Capsule (e.g. progress bar)
+                    HStack(spacing: 0) {
+                        Rectangle().fill(Color("#FF0000"))
+                        Rectangle().fill(Color("#00FF00"))
+                    }
+                    .frame(width: 120, height: 40)
+                    .clipShape(Capsule())
+
+                    // 2. Circle
+                    HStack(spacing: 0) {
+                        Rectangle().fill(Color("#FF0000"))
+                    }
+                    .frame(width: 60, height: 60)
+                    .clipShape(Circle())
+
+                    // 3. UnevenRoundedRectangle (TL & BR rounded 24, TR & BL sharp 0)
+                    HStack(spacing: 0) {
+                        Rectangle().fill(Color("#FF0000"))
+                    }
+                    .frame(width: 60, height: 60)
+                    .clipShape(UnevenRoundedRectangle(
+                        topLeadingRadius: 24,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 24,
+                        topTrailingRadius: 0,
+                        style: .circular))
+
+                    // 4. Custom Path clip (Diamond)
+                    HStack(spacing: 0) {
+                        Rectangle().fill(Color("#FF0000"))
+                    }
+                    .frame(width: 60, height: 60)
+                    .clipShape(DiamondClipShape())
+                }
+                .padding(.all, 10)
+                .background(Color("#0000FF"))
+                .frame(width: 200, height: 300)
+            }
+            host.frame()
+            host.step()
+            host.frame()
+
+            let root = try XCTUnwrap(host.views(WinUILayoutView.self).first { !$0.isLayoutOnly && $0.hasNativeDisplayList })
+            let clippedStacks = host.views(WinUIStackView.self).filter { $0.axis == .horizontal }
+                .sorted { $0.flattenedOriginInHost.y < $1.flattenedOriginInHost.y }
+            XCTAssertEqual(clippedStacks.count, 4)
+            for stack in clippedStacks {
+                XCTAssertTrue(stack.isLayoutOnly && !stack.hasNativeHandle,
+                              "pure GPU clipped container must stay zero-COM flattened")
+            }
+
+            // 1. Capsule: corner clipped to blue, left interior red, right interior green
+            let cap = clippedStacks[0].flattenedOriginInHost
+            XCTAssertEqual(root.pixels(at: [
+                (cap.x + 2, cap.y + 2),
+                (cap.x + 25, cap.y + 20),
+                (cap.x + 95, cap.y + 20),
+                (cap.x + 118, cap.y + 38),
+            ]), [blue, red, green, blue], "Capsule GPU clip must round all four corners")
+
+            // 2. Circle: corner clipped to blue, center red
+            let cir = clippedStacks[1].flattenedOriginInHost
+            XCTAssertEqual(root.pixels(at: [
+                (cir.x + 3, cir.y + 3),
+                (cir.x + 30, cir.y + 30),
+                (cir.x + 57, cir.y + 57),
+            ]), [blue, red, blue], "Circle GPU clip must clip corners outside circle")
+
+            // 3. UnevenRoundedRectangle: TL & BR blue, TR & BL red
+            let uneven = clippedStacks[2].flattenedOriginInHost
+            XCTAssertEqual(root.pixels(at: [
+                (uneven.x + 2, uneven.y + 2),
+                (uneven.x + 58, uneven.y + 2),
+                (uneven.x + 2, uneven.y + 58),
+                (uneven.x + 58, uneven.y + 58),
+            ]), [blue, red, red, blue], "UnevenRoundedRectangle GPU clip must respect per-corner radii")
+
+            // 4. Custom Path (Diamond): corners blue, center red
+            let dia = clippedStacks[3].flattenedOriginInHost
+            XCTAssertEqual(root.pixels(at: [
+                (dia.x + 4, dia.y + 4),
+                (dia.x + 30, dia.y + 30),
+                (dia.x + 56, dia.y + 56),
+            ]), [blue, red, blue], "Custom Path GPU clip must clip to diamond geometry")
+        }
+    }
 }
