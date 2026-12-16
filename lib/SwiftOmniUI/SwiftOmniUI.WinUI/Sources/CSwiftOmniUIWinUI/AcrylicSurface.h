@@ -205,14 +205,7 @@ namespace swiftomniui {
                 }
                 std::vector<AcrylicBand> bands;
                 if (scene && extent.Width > 0 && extent.Height > 0) {
-                    bool inFlyout = false;
-                    if (!acrylicSceneIsWindow(scene)) {
-                        for (auto at = xaml::Media::VisualTreeHelper::GetParent(self); at;
-                             at = xaml::Media::VisualTreeHelper::GetParent(at)) {
-                            if (at.try_as<controls::FlyoutPresenter>()) { inFlyout = true; break; }
-                        }
-                    }
-                    if (!inFlyout) bands = acrylicLocalRegions(self, {0, 0, extent.Width, extent.Height});
+                    bands = acrylicLocalRegions(self, {0, 0, extent.Width, extent.Height});
                 }
                 drawing.paint(self, bands);
             } catch (...) { report("updating a safe bar material"); }
