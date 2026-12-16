@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  InspectorStrip.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// An inspector folded to one line: the last render that reached its scene,
 /// said the way the list says it, and the button that opens it out again.

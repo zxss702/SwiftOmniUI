@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TextRenderer.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 /// A custom renderer for `Text`, as SwiftUI's protocol names it.
 ///

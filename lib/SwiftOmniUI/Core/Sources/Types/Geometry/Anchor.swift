@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Anchor.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 /// A reference to a view's frame, resolved later against a `GeometryProxy`'s
 /// coordinate space - as `.anchorPreference` produces one and

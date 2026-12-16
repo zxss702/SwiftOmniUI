@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HoverPhase.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/20.
+//
 
 public enum HoverPhase: Equatable, Sendable {
     case active(Point)

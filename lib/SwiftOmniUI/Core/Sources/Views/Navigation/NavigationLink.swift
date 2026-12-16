@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  NavigationLink.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // The pages a link pushed live in the stack element's session, which the
 // differ hands back every render, and the stack's producer reads them.

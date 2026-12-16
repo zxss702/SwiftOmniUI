@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Event.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/11/7.
+//
 
 /// One semantic event a control can report, with the same stable SwiftOmniUI name
 /// its matching modifier uses, such as `textChanged` or `clicked`.

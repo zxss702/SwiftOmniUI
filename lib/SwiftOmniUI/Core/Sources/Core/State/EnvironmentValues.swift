@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  EnvironmentValues.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // The keyed environment: values an ancestor hands down by name, written with
 // `.environment(\.key, value)` and read below with `@Environment(\.key)` -

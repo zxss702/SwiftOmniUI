@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  CarriedCostTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/6.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // What a render COSTS under the carry: a container's content runs when the
 // differ descends and not when the author's line constructs it, and a composed

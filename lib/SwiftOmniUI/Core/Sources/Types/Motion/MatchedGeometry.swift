@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MatchedGeometry.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // Matched geometry: the identity that lets one element's frame continue
 // another's - the capsule that flies from the tab it left to the tab it joined.

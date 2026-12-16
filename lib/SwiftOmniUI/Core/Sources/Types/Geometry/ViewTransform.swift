@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ViewTransform.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/31.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // The platform's C maths library, for `sin`, `cos` and `atan2`, not Foundation.
 // Design: docs/design/types/transforms.md#the-arithmetic-is-in-the-core

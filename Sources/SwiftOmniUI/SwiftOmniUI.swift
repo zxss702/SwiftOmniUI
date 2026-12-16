@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SwiftOmniUI.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/11.
+//
 
 // The one UI import an application makes: SwiftUI itself where the platform
 // ships it, the SwiftOmniUI engine everywhere else - the same spellings, the

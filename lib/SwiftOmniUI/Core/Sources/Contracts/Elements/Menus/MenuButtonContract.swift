@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MenuButtonContract.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 /// A menu that lives in the view: a button whose label opens its entries.
 public enum MenuButtonContract: ElementContract {

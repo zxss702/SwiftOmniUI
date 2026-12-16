@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ItemsLayout.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/27.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// How an `List` lays its items out: one under another, one beside
 /// another, or in columns as many as its width holds.

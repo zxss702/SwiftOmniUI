@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MenuBar.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // The desktop menu bar: a page writes its menus into its session, and the
 // platform puts them where it puts menus. A phone shows none of it.

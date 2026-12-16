@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ViewBuilder.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/11/19.
+//
 
 // The result builder behind the nested syntax. Besides joining statements into
 // a child list, every method records where each view was written - a path such

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ControlDictionary.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/15.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // The control dictionary - docs/controls - as the library's contracts and the
 // hosts' test runs say it is. A page per element contract and per tier,

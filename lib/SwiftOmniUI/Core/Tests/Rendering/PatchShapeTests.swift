@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PatchShapeTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // The shape of a patch: what a first render says, and what the renders after
 // it leave out - each render asserted by the rule it keeps. What each control

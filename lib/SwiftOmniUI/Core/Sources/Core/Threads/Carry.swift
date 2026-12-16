@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Carry.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/8.
+//
 
 // A `Sendable` box for `assumeIsolated`'s result: the callers stand on the
 // UI thread already, so the box crosses the signature, never a thread.

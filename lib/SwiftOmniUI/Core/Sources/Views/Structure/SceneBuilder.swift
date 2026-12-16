@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SceneBuilder.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/2.
+//
 
 /// The builder an `App`'s `body` is written with: the scenes of the body, or
 /// an `if` choosing between two.

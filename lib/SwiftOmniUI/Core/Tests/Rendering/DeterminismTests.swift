@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  DeterminismTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // The graph and the patch are DETERMINISTIC, and this is where that is proven.
 //

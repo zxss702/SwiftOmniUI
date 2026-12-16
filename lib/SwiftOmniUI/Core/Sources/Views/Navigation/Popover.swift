@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Popover.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 // `.popover`: a transient view anchored to the element that carries it.
 // Design: docs/design/views/pages.md

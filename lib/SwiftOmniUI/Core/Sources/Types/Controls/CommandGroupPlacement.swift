@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  CommandGroupPlacement.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // A closed vocabulary, numbered by SwiftOmniUI: append a case, never insert one.
 // Design: docs/design/types/vocabularies.md#written-out-and-appended

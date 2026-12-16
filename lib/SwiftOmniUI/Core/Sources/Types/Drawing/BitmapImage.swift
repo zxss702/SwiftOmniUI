@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  BitmapImage.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/21.
+//
+
 // Immutable, real image pixels. Logical dimensions are independent of raster scale.
 
 public struct BitmapImage: Equatable, Sendable {

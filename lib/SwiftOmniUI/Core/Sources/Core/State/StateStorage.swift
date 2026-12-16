@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  StateStorage.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // Where a state's value lives, one level below the `@State` property wrapper.
 // Design: docs/design/core/state.md#storage-and-box

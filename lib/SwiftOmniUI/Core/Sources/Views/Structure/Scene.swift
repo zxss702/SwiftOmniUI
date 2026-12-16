@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Scene.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/12.
+//  Update by 知阳 on 2026/12/1.
+//
 
 // How an application is laid out in windows.
 // Design: docs/design/views/pages.md#scenes

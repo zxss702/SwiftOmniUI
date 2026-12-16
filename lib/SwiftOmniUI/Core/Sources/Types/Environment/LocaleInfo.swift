@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LocaleInfo.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// The user's language, region, zone and calendar habits, as the host
 /// reports them. Resolve it with `@Environment var locale: LocaleInfo`.

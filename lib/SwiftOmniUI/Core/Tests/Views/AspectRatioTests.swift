@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  AspectRatioTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/22.
+//
+
 @_spi(Host) @testable import SwiftOmniUICore
 import XCTest
 

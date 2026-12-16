@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Node.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // The tree an author writes: a `Node` is one element as written this render and
 // is thrown away after it. Its key and handler ids belong to the element it
@@ -346,6 +351,7 @@ public struct Node {
         static let stopsFragmentDistribution: UInt8 = 1 << 3
         static let strokeUsesForeground: UInt8 = 1 << 4
         static let strokeBorderUsesForeground: UInt8 = 1 << 5
+        static let forEachIdentity: UInt8 = 1 << 6
     }
 
     /// The element's SwiftOmniUI type token, such as `.text`,
@@ -436,6 +442,12 @@ public struct Node {
     var strokeBorderUsesForeground: Bool {
         get { (flags & Flag.strokeBorderUsesForeground) != 0 }
         set { if newValue { flags |= Flag.strokeBorderUsesForeground } else { flags &= ~Flag.strokeBorderUsesForeground } }
+    }
+
+    /// Whether `id` was synthesized by `ForEach` rather than explicitly written with `.id(...)`.
+    var isForEachIdentity: Bool {
+        get { (flags & Flag.forEachIdentity) != 0 }
+        set { if newValue { flags |= Flag.forEachIdentity } else { flags &= ~Flag.forEachIdentity } }
     }
 
     var lazyIdentity: String? {

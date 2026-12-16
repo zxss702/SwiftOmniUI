@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TextElementContract.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/15.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// What every element showing words has: the words, and the case they are
 /// drawn in.

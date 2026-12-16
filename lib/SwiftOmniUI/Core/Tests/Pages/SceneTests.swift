@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SceneTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/12.
+//  Update by 知阳 on 2026/12/1.
+//
 
 // An application's windows are its SCENES - one per session, each a main
 // window and the windows it opens beside it - and this is what the tree says

@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Window.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/2.
+//
 
 /// A window whose page is written in place - the one line of scene a
 /// one-window application needs:

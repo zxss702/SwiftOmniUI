@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Renderer+Dispatch.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/11/30.
+//
 
 // What an id the host reports runs: a handler, or a continuation waiting.
 // Design: docs/design/core/render.md#starting-a-handler

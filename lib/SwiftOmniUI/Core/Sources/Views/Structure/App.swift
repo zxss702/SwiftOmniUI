@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  App.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // The structure every host shows: App, Scene, WindowScene, Page.
 // Design: docs/design/views/pages.md#app-scene-window-page
@@ -248,7 +253,9 @@ extension Node {
         // content ride on the page: the stack holding it reads them off its
         // root before the placeholder is built.
         node.itemDestination = content.itemDestination
-        node.destinations.merge(content.destinations) { own, _ in own }
+        if let src = content.rare, !src.destinations.isEmpty {
+            node.destinations.merge(src.destinations) { own, _ in own }
+        }
         node.session = request
         return node
     }

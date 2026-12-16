@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TextLayout.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // Where the host laid a text's lines, runs and glyphs out, said back through
 // `Text.LayoutKey` the way `.preference` reports anything else. The host's own

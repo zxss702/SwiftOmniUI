@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Alert.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 // `.alert`: the platform's own dialog, driven by a bool - an act asked of the
 // page that is showing.
@@ -150,9 +154,9 @@ struct AlertAnchor<Actions: View, Message: View>: View {
 
     /// The words a button or a text carries, the key them, and the role
     /// marking a button.
-    private var textProp: Prop { Prop("text") }
-    private var keyProp: Prop { Prop("textKey") }
-    private var roleProp: Prop { Prop("role") }
+    private var textProp: Prop { .text }
+    private var keyProp: Prop { .textKey }
+    private var roleProp: Prop { .role }
 
     /// One button extracted from the actions: its caption, its mark and what
     /// it does.
@@ -168,7 +172,7 @@ struct AlertAnchor<Actions: View, Message: View>: View {
         if node.type.name == "Button", let title = node.props[textProp]?.string {
             let role = node.props[roleProp].flatMap(ButtonRole.init(propValue:)) ?? .normal
             let key = node.props[keyProp].flatMap(LocalizedStringKey.init(propValue:))
-            found.append(AlertButton(title: title, key: key, role: role, handler: node.events[Event("clicked")]))
+            found.append(AlertButton(title: title, key: key, role: role, handler: node.events[.clicked]))
         }
         for child in node.children { collectButtons(in: child, into: &found) }
     }

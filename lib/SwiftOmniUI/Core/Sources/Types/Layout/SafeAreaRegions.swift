@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SafeAreaRegions.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 /// The parts of the screen's unsafe strip a view may ignore - the container
 /// strips, the keyboard strip, or both. What the SwiftUI-formed

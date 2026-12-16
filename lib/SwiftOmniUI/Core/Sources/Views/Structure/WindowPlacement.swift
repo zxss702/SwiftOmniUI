@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WindowPlacement.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/7.
+//
 
 /// Where a window opens on the screen and the size it opens at - what
 /// `.defaultPlacement` carries onto a scene, its `Windows`, or a

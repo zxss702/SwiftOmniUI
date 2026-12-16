@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Section.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/8.
+//
 
 /// A named group of views under a header and over a footer - SwiftUI's
 /// `Section`:

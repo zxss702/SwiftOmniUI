@@ -1,5 +1,9 @@
-﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ControlStyles.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 // The logical control styles `.buttonStyle`, `.textFieldStyle`, `.pickerStyle`
 // and `.listStyle` name - what the control IS, each host draws with its own

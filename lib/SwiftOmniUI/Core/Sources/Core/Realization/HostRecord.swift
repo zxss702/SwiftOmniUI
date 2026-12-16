@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostRecord.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/26.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// One member judged on a host by hand: on an element, or on a tier for every element wearing it.
 /// Design: docs/design/contracts/dictionary.md#marks

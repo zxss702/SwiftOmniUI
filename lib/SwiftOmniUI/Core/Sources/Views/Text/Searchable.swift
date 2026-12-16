@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Zhiyang and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Searchable.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/16.
+//
 
 /// Preferred location of the search field installed by `searchable`.
 /// Desktop hosts put automatic searches in the page's native toolbar.

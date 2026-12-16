@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MotionTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/31.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // A VALUE THAT CHANGES TRAVELS. What these pin is the Swift half of that: which
 // property changes get a animation written beside them, which get none, and what

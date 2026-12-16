@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  FocusState.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // The focus as a piece of state: which view holds it, read and written.
 // `@FocusState` pairs with `.focused(_:)` - a Bool for one view, an optional

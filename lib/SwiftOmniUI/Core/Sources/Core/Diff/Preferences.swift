@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Preferences.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // What `.preference` writes onto a node and what `.onPreferenceChange` watches.
 // Design: docs/design/core/identity-and-diffing.md#preferences
@@ -25,6 +29,9 @@ struct PreferenceKeyBox {
         reduce = { value, next in
             // swiftlint:disable:next force_cast
             var typed = value as! K.Value
+            // Drop the existential's reference before mutating so CoW collections
+            // (Array/Dictionary/Set) stay uniquely referenced and append in O(1).
+            value = ()
             // swiftlint:disable:next force_cast
             K.reduce(value: &typed) { next() as! K.Value }
             value = typed

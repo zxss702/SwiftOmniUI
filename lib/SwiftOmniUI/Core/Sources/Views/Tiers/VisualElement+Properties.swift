@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  VisualElement+Properties.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // The modifiers every drawn view shares, on the tier a `Style` can also
 // wear: the property half writes `Modified`, keeping an element's own type

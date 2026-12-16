@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SwiftUISurfaceTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // The SwiftUI-surface additions that compose on what the library already
 // knows: `Font.default`, `UnevenRoundedRectangle`, `ContentUnavailableView`,

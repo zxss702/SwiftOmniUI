@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  RegistryTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/16.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // A host's realization, registered contract by contract and exercised with a
 // test double for a platform view: views made through their registration,

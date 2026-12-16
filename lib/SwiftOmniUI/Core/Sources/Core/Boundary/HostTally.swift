@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostTally.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/24.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// What this process's renders came to - the tally a host prints to count leaks.
 /// Design: docs/design/core/diagnostics.md#the-tally

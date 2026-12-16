@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  StandardEnvironmentValues.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 /// `\.colorScheme` reads the appearance the host reports - light or dark, and
 /// `system` where it has not said. Unwritten it answers live; a view that

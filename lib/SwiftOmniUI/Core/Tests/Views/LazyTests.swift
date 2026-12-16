@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LazyTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 // The children of a lazy container as the core sends them: every identity in
 // order, and only the rows a host's window asks for built - each on its own.

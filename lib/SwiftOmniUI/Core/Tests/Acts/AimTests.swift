@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  AimTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/12.
+//  Update by 知阳 on 2026/11/30.
+//
 
 // An aim is an id nobody spells: the differ fills it with the element's own
 // identity, and the act aims with the number. These tests drive the differ for

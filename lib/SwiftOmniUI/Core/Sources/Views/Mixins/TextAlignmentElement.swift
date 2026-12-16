@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TextAlignmentElement.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 /// Where a control's text sits inside the control - not where the control
 /// sits in its parent, which is `horizontalAlignment` and `verticalAlignment`.

@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  CustomLayout.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // A layout an author writes: `sizeThatFits` and `placeSubviews` run where the
 // container lays out, on the host's own pass, over `LayoutSubview` adapters

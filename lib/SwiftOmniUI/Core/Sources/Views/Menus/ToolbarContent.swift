@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ToolbarContent.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 /// Something that can stand in a `.toolbar` block - an item, a group of items,
 /// or a spacer between them - the way a `View` is something that can stand in

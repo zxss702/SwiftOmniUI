@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LifetimeTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/12.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // `.onAppear` and `.onDisappear`: what runs as an element comes into the
 // tree and as it leaves - its lifetime in the TREE, which the differ knows and

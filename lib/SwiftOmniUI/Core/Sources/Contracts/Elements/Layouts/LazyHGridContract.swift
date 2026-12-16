@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LazyHGridContract.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 /// A grid a scroller builds a column at a time as it scrolls into view -
 /// `LazyVGrid` across.

@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SafeAreaInset.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 extension View {
     /// A bar pinned to an edge of the window, drawn over the content: the

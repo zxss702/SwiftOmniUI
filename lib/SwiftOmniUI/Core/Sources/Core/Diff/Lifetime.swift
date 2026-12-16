@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Lifetime.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/12.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // `.onAppear` and `.onDisappear`: about the tree, not the platform. They run
 // after the render's walk, and what they write is in its message.

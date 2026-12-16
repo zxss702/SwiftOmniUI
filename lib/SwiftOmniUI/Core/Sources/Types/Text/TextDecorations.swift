@@ -1,5 +1,10 @@
-﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TextDecorations.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // A flag set, its bits numbered by SwiftOmniUI: append a flag, never insert one.
 // Design: docs/design/types/vocabularies.md#flag-sets-carry-bits

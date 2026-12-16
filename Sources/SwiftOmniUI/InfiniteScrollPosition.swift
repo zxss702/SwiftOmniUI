@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  InfiniteScrollPosition.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/11/30.
+//
 
 /// Position in a tiled scroll surface. The signed index never becomes a
 /// floating-point pixel offset; only the distance inside one tile does.

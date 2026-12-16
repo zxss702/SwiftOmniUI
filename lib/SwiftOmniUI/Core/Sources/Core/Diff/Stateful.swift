@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Stateful.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // How `@State` on a composed view survives the view being rebuilt: the view
 // enters the tree as a placeholder, and the differ adopts the old boxes'
@@ -790,10 +795,20 @@ extension Node {
                     var child = node.children[0]
                     child.absorbFragmentWrites(of: node, environments: false)
                     child = landing(child, written: written)
-                    child.environments = node.environments + child.environments
-                    child.environmentValues = child.environmentValues.overlaid(with: node.environmentValues)
-                    child.focusedValues = child.focusedValues.overlaid(with: node.focusedValues)
-                    child.sceneFocusedValues = child.sceneFocusedValues.overlaid(with: node.sceneFocusedValues)
+                    if let nodeRare = node.rare {
+                        if !nodeRare.environments.isEmpty {
+                            child.environments = nodeRare.environments + child.environments
+                        }
+                        if !nodeRare.environmentValues.isEmpty {
+                            child.environmentValues = child.environmentValues.overlaid(with: nodeRare.environmentValues)
+                        }
+                        if !nodeRare.focusedValues.isEmpty {
+                            child.focusedValues = child.focusedValues.overlaid(with: nodeRare.focusedValues)
+                        }
+                        if !nodeRare.sceneFocusedValues.isEmpty {
+                            child.sceneFocusedValues = child.sceneFocusedValues.overlaid(with: nodeRare.sceneFocusedValues)
+                        }
+                    }
                     node = child
                     return node
                 }
@@ -807,46 +822,71 @@ extension Node {
                     childWritten.id = nil
                     childWritten.key = nil
                 }
-                childWritten.preferenceObservers = []
-                childWritten.preferenceTransforms = []
-                node.preferenceObservers += written.preferenceObservers
-                node.preferenceTransforms += written.preferenceTransforms
+                if let src = written.rare {
+                    if !src.preferenceObservers.isEmpty {
+                        childWritten.preferenceObservers = []
+                        node.preferenceObservers += src.preferenceObservers
+                    }
+                    if !src.preferenceTransforms.isEmpty {
+                        childWritten.preferenceTransforms = []
+                        node.preferenceTransforms += src.preferenceTransforms
+                    }
+                }
                 node.children = node.children.map { landing($0, written: childWritten) }
                 return node
             }
 
-            node.props.merge(written.props) { _, wrote in wrote }
-            node.environments = written.environments + node.environments
-            node.environmentValues = node.environmentValues.overlaid(with: written.environmentValues)
-            node.focusedValues = node.focusedValues.overlaid(with: written.focusedValues)
-            node.sceneFocusedValues = node.sceneFocusedValues.overlaid(with: written.sceneFocusedValues)
-            node.animation = AnimationPlan.merged(node.animation, under: written.animation)
-
-            for (name, handler) in written.events.sorted(by: { $0.key < $1.key }) {
-                if name == .tapGesture, !written.tapGestures.isEmpty { continue }
-                node.addHandler(name, handler)
+            if !written.props.isEmpty {
+                node.props.merge(written.props) { _, wrote in wrote }
             }
-            if !written.tapGestures.isEmpty {
-                node.mergeTapGestures(written.tapGestures)
+            if let src = written.rare {
+                if !src.environments.isEmpty {
+                    node.environments = src.environments + node.environments
+                }
+                if !src.environmentValues.isEmpty {
+                    node.environmentValues = node.environmentValues.overlaid(with: src.environmentValues)
+                }
+                if !src.focusedValues.isEmpty {
+                    node.focusedValues = node.focusedValues.overlaid(with: src.focusedValues)
+                }
+                if !src.sceneFocusedValues.isEmpty {
+                    node.sceneFocusedValues = node.sceneFocusedValues.overlaid(with: src.sceneFocusedValues)
+                }
+                if let writtenAnim = src.animation {
+                    node.animation = AnimationPlan.merged(node.animation, under: writtenAnim)
+                }
+
+                if !src.events.isEmpty {
+                    for (name, handler) in src.events.sorted(by: { $0.key < $1.key }) {
+                        if name == .tapGesture, !src.tapGestures.isEmpty { continue }
+                        node.addHandler(name, handler)
+                    }
+                }
+                if !src.tapGestures.isEmpty {
+                    node.mergeTapGestures(src.tapGestures)
+                }
+
+                // Its own watches first, then what was written on it - one order every render.
+                if !src.watches.isEmpty { node.watches += src.watches }
+
+                // And its lifetime handlers, in the same order (Lifetime.swift).
+                if !src.created.isEmpty { node.created += src.created }
+                if !src.destroying.isEmpty { node.destroying += src.destroying }
+                if !src.tasks.isEmpty { node.tasks += src.tasks }
+
+                // Preferences written on a composed view belong to its body's
+                // root, just like its events. Dropping these loses both the
+                // Text.LayoutKey reader and the selection anchors above it.
+                node.absorbPreferenceWrites(of: written)
             }
-
-            // Its own watches first, then what was written on it - one order every render.
-            node.watches += written.watches
-
-            // And its lifetime handlers, in the same order (Lifetime.swift).
-            node.created += written.created
-            node.destroying += written.destroying
-            node.tasks += written.tasks
-
-            // Preferences written on a composed view belong to its body's
-            // root, just like its events. Dropping these loses both the
-            // Text.LayoutKey reader and the selection anchors above it.
-            node.absorbPreferenceWrites(of: written)
 
             // And slot children written on it - a `.contextMenu` - after its own.
-            node.children += written.children
+            if !written.children.isEmpty { node.children += written.children }
 
-            node.id = written.id ?? node.id
+            if written.id != nil {
+                node.id = written.id
+                node.isForEachIdentity = written.isForEachIdentity
+            }
             node.key = written.key ?? node.key
             return node
         }
@@ -855,29 +895,43 @@ extension Node {
         /// runs on a single root, except the view's key scopes the child's.
         private func landing(_ child: Node, written: Node) -> Node {
             var child = child
-            child.props.merge(written.props) { _, wrote in wrote }
-            child.animation = AnimationPlan.merged(child.animation, under: written.animation)
-
-            for (name, handler) in written.events.sorted(by: { $0.key < $1.key }) {
-                if name == .tapGesture, !written.tapGestures.isEmpty { continue }
-                child.addHandler(name, handler)
+            if !written.props.isEmpty {
+                child.props.merge(written.props) { _, wrote in wrote }
             }
-            if !written.tapGestures.isEmpty {
-                child.mergeTapGestures(written.tapGestures)
-            }
+            if let src = written.rare {
+                if let writtenAnim = src.animation {
+                    child.animation = AnimationPlan.merged(child.animation, under: writtenAnim)
+                }
 
-            child.watches += written.watches
-            child.created += written.created
-            child.destroying += written.destroying
-            child.tasks += written.tasks
-            child.absorbPreferenceWrites(of: written)
-            child.children += written.children
-            child.lazyIdentity = written.lazyIdentity ?? child.lazyIdentity
+                if !src.events.isEmpty {
+                    for (name, handler) in src.events.sorted(by: { $0.key < $1.key }) {
+                        if name == .tapGesture, !src.tapGestures.isEmpty { continue }
+                        child.addHandler(name, handler)
+                    }
+                }
+                if !src.tapGestures.isEmpty {
+                    child.mergeTapGestures(src.tapGestures)
+                }
+
+                if !src.watches.isEmpty { child.watches += src.watches }
+                if !src.created.isEmpty { child.created += src.created }
+                if !src.destroying.isEmpty { child.destroying += src.destroying }
+                if !src.tasks.isEmpty { child.tasks += src.tasks }
+                child.absorbPreferenceWrites(of: written)
+                if let lazyId = src.lazyIdentity { child.lazyIdentity = lazyId }
+                if child.session == nil, let session = src.session { child.session = session }
+            }
+            if !written.children.isEmpty { child.children += written.children }
             if child.type == .composed || child.type == .fragment {
-                child.lazyGridSectionLayout = written.lazyGridSectionLayout
+                let gridLayout = written.rare?.lazyGridSectionLayout
+                if gridLayout != nil || child.rare?.lazyGridSectionLayout != nil {
+                    child.lazyGridSectionLayout = gridLayout
+                }
             }
-            if child.session == nil { child.session = written.session }
-            child.id = written.id ?? child.id
+            if written.id != nil {
+                child.id = written.id
+                child.isForEachIdentity = written.isForEachIdentity
+            }
             child.key = written.key.map { scope in
                 child.key.map { "\(scope).\($0)" } ?? scope
             } ?? child.key
@@ -983,55 +1037,83 @@ extension Node {
     /// the fragment's scopes onto the child too; false where the differ has
     /// them in scope already.
     mutating func absorbFragmentWrites(of fragment: Node, environments: Bool = true) {
-        hasExplicitFontBasis = hasExplicitFontBasis || fragment.hasExplicitFontBasis
-        lazyIdentity = fragment.lazyIdentity ?? lazyIdentity
-        if type == .composed || type == .fragment {
-            lazyGridSectionLayout = fragment.lazyGridSectionLayout ?? lazyGridSectionLayout
+        if fragment.hasExplicitFontBasis { hasExplicitFontBasis = true }
+        if !fragment.props.isEmpty {
+            props.merge(fragment.props) { _, wrote in wrote }
         }
-        props.merge(fragment.props) { _, wrote in wrote }
-        animation = AnimationPlan.merged(animation, under: fragment.animation)
-
-        for (name, handler) in fragment.events.sorted(by: { $0.key < $1.key }) {
-            if name == .tapGesture, !fragment.tapGestures.isEmpty { continue }
-            addHandler(name, handler)
+        guard let src = fragment.rare else { return }
+        if let lazyId = src.lazyIdentity { lazyIdentity = lazyId }
+        if (type == .composed || type == .fragment), let gridLayout = src.lazyGridSectionLayout {
+            lazyGridSectionLayout = gridLayout
         }
-        if !fragment.tapGestures.isEmpty {
-            mergeTapGestures(fragment.tapGestures)
+        if let fragAnim = src.animation {
+            animation = AnimationPlan.merged(animation, under: fragAnim)
         }
 
-        watches += fragment.watches
-        created += fragment.created
-        destroying += fragment.destroying
-        tasks += fragment.tasks
+        if !src.events.isEmpty {
+            for (name, handler) in src.events.sorted(by: { $0.key < $1.key }) {
+                if name == .tapGesture, !src.tapGestures.isEmpty { continue }
+                addHandler(name, handler)
+            }
+        }
+        if !src.tapGestures.isEmpty {
+            mergeTapGestures(src.tapGestures)
+        }
+
+        if !src.watches.isEmpty { watches += src.watches }
+        if !src.created.isEmpty { created += src.created }
+        if !src.destroying.isEmpty { destroying += src.destroying }
+        if !src.tasks.isEmpty { tasks += src.tasks }
 
         // Its published bags too: a fragment owns no element, so a
         // `.focusedValue` written through it lands on the children it stands
         // for.
-        focusedValues = focusedValues.overlaid(with: fragment.focusedValues)
-        sceneFocusedValues = sceneFocusedValues.overlaid(with: fragment.sceneFocusedValues)
-
-        absorbPreferenceWrites(of: fragment)
-        layoutValues.merge(fragment.layoutValues) { _, wrote in wrote }
-        destinations.merge(fragment.destinations) { _, wrote in wrote }
-        if itemDestination == nil { itemDestination = fragment.itemDestination }
-        if textRenderer == nil { textRenderer = fragment.textRenderer }
-        if customLayout == nil { customLayout = fragment.customLayout }
-
-        if environments {
-            self.environments = fragment.environments + self.environments
-            environmentValues = environmentValues.overlaid(with: fragment.environmentValues)
+        if !src.focusedValues.isEmpty {
+            focusedValues = focusedValues.overlaid(with: src.focusedValues)
+        }
+        if !src.sceneFocusedValues.isEmpty {
+            sceneFocusedValues = sceneFocusedValues.overlaid(with: src.sceneFocusedValues)
         }
 
-        if session == nil { session = fragment.session }
-        if aim == nil { aim = fragment.aim }
+        absorbPreferenceWrites(of: fragment)
+        if !src.layoutValues.isEmpty {
+            layoutValues.merge(src.layoutValues) { _, wrote in wrote }
+        }
+        if !src.destinations.isEmpty {
+            destinations.merge(src.destinations) { _, wrote in wrote }
+        }
+        if itemDestination == nil, let dest = src.itemDestination { itemDestination = dest }
+        if textRenderer == nil, let renderer = src.textRenderer { textRenderer = renderer }
+        if customLayout == nil, let layout = src.customLayout { customLayout = layout }
+
+        if environments {
+            if !src.environments.isEmpty {
+                self.environments = src.environments + self.environments
+            }
+            if !src.environmentValues.isEmpty {
+                environmentValues = environmentValues.overlaid(with: src.environmentValues)
+            }
+        }
+
+        if session == nil, let fragSession = src.session { session = fragSession }
+        if aim == nil, let fragAim = src.aim { aim = fragAim }
     }
 
     /// Preference metadata follows the same root as the modifier's frame
     /// handlers, through both composed views and transparent fragments.
     mutating func absorbPreferenceWrites(of written: Node) {
-        preferenceSeeds = written.preferenceSeeds + preferenceSeeds
-        anchorBoxes = written.anchorBoxes + anchorBoxes
-        preferenceObservers += written.preferenceObservers
-        preferenceTransforms += written.preferenceTransforms
+        guard let src = written.rare else { return }
+        if !src.preferenceSeeds.isEmpty {
+            preferenceSeeds = src.preferenceSeeds + preferenceSeeds
+        }
+        if !src.anchorBoxes.isEmpty {
+            anchorBoxes = src.anchorBoxes + anchorBoxes
+        }
+        if !src.preferenceObservers.isEmpty {
+            preferenceObservers += src.preferenceObservers
+        }
+        if !src.preferenceTransforms.isEmpty {
+            preferenceTransforms += src.preferenceTransforms
+        }
     }
 }

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ListTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/27.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // The items of an List as the core sends them: every identity in order,
 // and only the entries a host holds in its cells built - each on its own.

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ScreenReader.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/9.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // Announcements, as an act: something changed that the user is not looking at.
 // Design: docs/design/core/acts.md#announcements

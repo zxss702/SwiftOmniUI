@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Background.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/15.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// What is drawn behind a view: one colour, or a brush.
 ///

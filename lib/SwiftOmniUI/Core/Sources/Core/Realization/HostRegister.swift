@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostRegister.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/26.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// What a host realizes of the contracts, member by member: its judgements written by hand, what its runtime says it
 /// realizes, the elements it has none of and those its family never has. It decides whether a test of a member runs

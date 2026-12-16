@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ImageElement.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/7.
+//
 
 /// How `Image` and `Button` fit their picture. The picture itself goes in
 /// their initializer, or in a button's `.icon(_:)`.

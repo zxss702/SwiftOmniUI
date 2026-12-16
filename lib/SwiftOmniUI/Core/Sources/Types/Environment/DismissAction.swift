@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  DismissAction.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 /// What dismisses the presentation a view stands in: a sheet's or popover's
 /// own closer, a pushed navigation page's way back down the stack, or the

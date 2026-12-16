@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostEventsTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // Events the HOST raises, typed, through `HostBoundary.raise` - subscriptions
 // found, handlers queued on this library's executor and drained the way the

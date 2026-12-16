@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SwiftOmniUIPlatform.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/24.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// Which platform and architecture this library was compiled for.
 @_spi(Host) public func stateUIPlatform() -> String {

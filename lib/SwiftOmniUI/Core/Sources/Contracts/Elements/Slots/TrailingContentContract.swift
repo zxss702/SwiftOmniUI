@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TrailingContentContract.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/15.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// The slot holding the view a container shows at its far end - a title bar's
 /// trailing view.

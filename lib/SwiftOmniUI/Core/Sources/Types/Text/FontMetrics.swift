@@ -1,4 +1,9 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  FontMetrics.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/21.
+//
 
 /// Native, unrounded font metrics in the same logical units as `Font.system(size:)`.
 /// Descenders are negative, matching AppKit/CoreText's baseline coordinates.

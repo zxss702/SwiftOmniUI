@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  GraphicsContext.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // The drawing surface `Canvas`'s closure form is handed, as SwiftUI writes it:
 // the calls gather into the canvas's `drawable` drawing, which a host replays

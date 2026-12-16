@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TupleView.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/2.
+//
 
 /// Two or more views standing together, made by a `ViewBuilder` block of more
 /// than one statement - never written by hand.

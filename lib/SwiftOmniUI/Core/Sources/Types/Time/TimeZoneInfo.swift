@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TimeZoneInfo.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// What the host knows about time zones: which zone the user is in, and how
 /// far a zone is from UTC on a given day - the same answer on every platform.

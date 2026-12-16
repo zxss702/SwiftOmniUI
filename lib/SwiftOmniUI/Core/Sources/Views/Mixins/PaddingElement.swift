@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PaddingElement.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 /// The space a control keeps inside itself, around its content: worn by
 /// every layout, and by the controls that pad their content - Text, Button

@@ -1,5 +1,9 @@
-﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Angle.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/2.
+//
 
 /// A turn, in degrees or in radians - the value `.rotationEffect` and
 /// `.rotation3DEffect` take.

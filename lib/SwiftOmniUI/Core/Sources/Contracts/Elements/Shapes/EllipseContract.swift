@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  EllipseContract.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/15.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// An oval filling the room it is given - a circle when that room is square.
 public enum EllipseContract: ElementContract {

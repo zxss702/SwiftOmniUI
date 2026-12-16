@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PicturePixels.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/12.
+//
 
 // The facade's own half of `PicturePixels`: on platforms shipping SwiftUI the
 // platform's own decoders read a picture's pixels; everywhere else the engine

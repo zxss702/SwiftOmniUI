@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  NavigationSplitView.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/14.
+//  Update by 知阳 on 2026/11/12.
+//
 
 // The split view: two pages, and whether the sidebar shows is a Bool the
 // author holds, written back when the user shows or hides it.

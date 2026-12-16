@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PipelineMarksContract.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/11.
+//
 
 /// The marks the library writes on a node its own pipeline reads before the
 /// node mounts - which never reach a host: no element wears the tier, so its

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ViewContract.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/15.
+//  Update by 知阳 on 2026/11/27.
+//
 
 /// What every view a layout positions has: where it sits in its layout, the
 /// space kept around it, and the gestures, drags and frame reports it answers.

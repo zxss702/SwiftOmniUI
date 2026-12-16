@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Fonts.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/12.
+//
 
 // The facade's own half of `Fonts`: on platforms shipping SwiftUI the
 // platform's own font registry takes the files; everywhere else the engine

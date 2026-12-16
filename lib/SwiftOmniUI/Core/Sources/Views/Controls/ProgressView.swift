@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ProgressView.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/2.
+//
 
 /// A piece of work's progress - a `ProgressBar` when the fraction is known, an
 /// `ActivityIndicator` when it is not:

@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ProgressViewStyle.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // Progress styles: how a ProgressView shows the work - a bar that fills, a
 // wheel that turns. The kind crosses as a word; the host draws the closest

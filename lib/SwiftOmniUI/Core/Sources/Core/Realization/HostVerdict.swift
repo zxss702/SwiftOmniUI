@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostVerdict.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/26.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// What a host's run of its tests said of one member of one element, or of the element itself: the mark the
 /// control dictionary shows for it, and why it is empty where it is. A run writes one a line.

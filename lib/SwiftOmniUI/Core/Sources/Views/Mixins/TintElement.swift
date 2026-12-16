@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TintElement.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/14.
+//  Update by 知阳 on 2026/12/7.
+//
 
 /// A control's accent: the colour the platform draws what is chosen, filled
 /// or under way in - a switch that is on, the covered part of a slider, a

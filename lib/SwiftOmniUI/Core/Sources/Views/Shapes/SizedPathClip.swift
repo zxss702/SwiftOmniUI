@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SizedPathClip.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/13.
+//
 
 /// Drawing clips and interaction regions share size feedback, but write
 /// independent properties: a content shape must never clip the drawing.

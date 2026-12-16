@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TextLayoutTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // The rich-text pipeline: a picture standing among words, two texts as one,
 // the baseline's lift, an attribute that survives typesetting, and the host's

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  NodeType.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/11/7.
+//
 
 /// The kind of element a `Node` describes: a native-host capability, a
 /// structural node SwiftOmniUI defines, or an application's own control.

@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SymbolEffect.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // Symbol effects: the short-lived animations a symbol plays - a bounce when a
 // value lands, a pulse while work runs. The kind crosses as a word; the host

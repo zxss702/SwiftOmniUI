@@ -1,5 +1,9 @@
-﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MenuStyle.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // Menu styles: how a Menu button draws its trigger - a bordered button, a
 // bare label that opens on a click. The kind crosses as a word; the host

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Differ.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // The differ: what a render built, walked against the tree the host holds, with
 // only the differences packed into a `HostPatch`. Element ids and handler ids
@@ -369,13 +374,12 @@ final class Differ {
             }
             rendered.children = children
 
-            if addressed.map(\.id) != held {
+            let idsMatch = addressed.count == held.count
+                && zip(addressed, held).allSatisfy { $0.id == $1 }
+            if !idsMatch {
                 patch.children = .arranged(addressed)
-            } else {
-                let changedChildren = addressed.filter { !$0.isEmpty }
-                if !changedChildren.isEmpty {
-                    patch.children = .changed(changedChildren)
-                }
+            } else if addressed.contains(where: { !$0.isEmpty }) {
+                patch.children = .changed(addressed.filter { !$0.isEmpty })
             }
         } else {
             var children: [RenderedNode] = []
@@ -400,14 +404,13 @@ final class Differ {
             }
             rendered.children = children
 
-            if addressed.map(\.id) != held {
+            let idsMatch = addressed.count == held.count
+                && zip(addressed, held).allSatisfy { $0.id == $1 }
+            if !idsMatch {
                 patch.children = .arranged(addressed)
-            } else {
-                let changedChildren = addressed.filter { !$0.isEmpty }
-                if !changedChildren.isEmpty {
-                    patch.children = .changed(changedChildren)
-                    if rendered.lazySource != nil { patch.lazyContentChanged = true }
-                }
+            } else if addressed.contains(where: { !$0.isEmpty }) {
+                patch.children = .changed(addressed.filter { !$0.isEmpty })
+                if rendered.lazySource != nil { patch.lazyContentChanged = true }
             }
 
         }

@@ -1,4 +1,11 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  AspectRatio.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/22.
+//
+
+private let aspectFitProp = Prop("aspectFit")
 
 extension View {
     /// Proposes a size with the given width-to-height ratio. With no explicit
@@ -6,7 +13,7 @@ extension View {
     /// fill covers it without clipping the child automatically.
     public func aspectRatio(_ aspectRatio: Double? = nil, contentMode: ContentMode) -> some View {
         var container = AspectRatioLayout(ratio: aspectRatio, mode: contentMode) { self }
-        if contentMode == .fit { container.node.props[Prop("aspectFit")] = true.propValue }
+        if contentMode == .fit { container.node.props[aspectFitProp] = true.propValue }
         return container
     }
 

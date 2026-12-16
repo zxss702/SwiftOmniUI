@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostPatch.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/16.
+//
 
 /// What changed about one element, and about the elements under it.
 ///
@@ -42,6 +47,9 @@
 
     /// The source row used by lazy geometry; the element's own `id` still retains its view.
     public var lazyIdentity: String?
+
+    /// Whether this element's manual identity came from `ForEach` rather than explicit `.id(...)`.
+    public var isForEachIdentity = false
 
     /// Whether this render brings the complete element. Renderer-only merge
     /// bookkeeping; it is not part of the host contract and never crosses a

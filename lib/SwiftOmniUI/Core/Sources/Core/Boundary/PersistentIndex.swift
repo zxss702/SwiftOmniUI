@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PersistentIndex.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/15.
+//
 
 /// Copy-on-write hash trie used by immutable lazy snapshots. Editing a key
 /// copies only its hash path; copying a snapshot never copies a whole Dictionary.

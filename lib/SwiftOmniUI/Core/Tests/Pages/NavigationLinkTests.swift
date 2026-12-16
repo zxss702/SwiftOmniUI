@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  NavigationLinkTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
+
 //
 // A link pushes a page onto the stack it stands in - as Swift describes it.
 //

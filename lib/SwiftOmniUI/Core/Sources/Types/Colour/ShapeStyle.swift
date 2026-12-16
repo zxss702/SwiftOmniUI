@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ShapeStyle.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // What a `.fill`, a `.background` or a `.foregroundStyle` paints with - the
 // SwiftUI vocabulary over this library's `Brush`: a colour, a gradient, or a

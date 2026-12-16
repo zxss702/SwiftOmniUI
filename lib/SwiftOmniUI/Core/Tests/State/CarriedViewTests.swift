@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  CarriedViewTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/11.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // A composed view is described again when what it was built with changed, or
 // when a state it read changed - and CARRIED, subtree and all, otherwise. Its

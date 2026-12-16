@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostBoundary+Inspection.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/26.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// What a host tells the inspector of its own work, and what it reads of it.
 /// Design: docs/design/host/patches.md#what-a-message-costs

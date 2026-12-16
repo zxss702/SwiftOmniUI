@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  FontElement.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/25.
+//  Update by 知阳 on 2026/12/7.
+//
 
 /// How the text of a control is set in type - its size, its family, its
 /// weight.

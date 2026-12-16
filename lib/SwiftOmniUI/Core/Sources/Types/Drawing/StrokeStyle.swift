@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  StrokeStyle.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // The style an outline or a fill is drawn in, as SwiftUI's `GraphicsContext`
 // calls take them: what a `stroke` draws with, and which points a `fill`

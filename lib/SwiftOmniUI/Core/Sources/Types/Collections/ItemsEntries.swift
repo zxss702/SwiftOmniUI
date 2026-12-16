@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ItemsEntries.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/27.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// Everything an `List` shows, in order, each named by its identity: the
 /// list's header and footer, and each section's header, footer and items. A

@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PreferenceKey.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 /// A value a view writes for its ancestors to read back: `.preference` writes
 /// it, `.onPreferenceChange` and `.backgroundPreferenceValue` hear it, and the

@@ -1,4 +1,9 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Position.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/11/27.
+//
 
 extension View {
     /// Places this view's center at a point in its parent's coordinate space.

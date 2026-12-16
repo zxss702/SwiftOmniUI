@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ViewModifier.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // A reusable bundle of modifiers, named and shared: the SwiftUI `ViewModifier`
 // shape - `body(content:)` takes the view it was written on and hands back

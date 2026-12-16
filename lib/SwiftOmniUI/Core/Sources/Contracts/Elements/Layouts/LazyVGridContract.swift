@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LazyVGridContract.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 /// A grid a scroller builds a row at a time as it scrolls into view: the
 /// cells fill its columns row first, and the host asks for the rows in view.

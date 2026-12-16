@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LazyMotionTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/16.
+//
 
 // Which elements say how their children animate. A lazy column or grid stands
 // its children from native measurement exactly as a stack does, so the timing a

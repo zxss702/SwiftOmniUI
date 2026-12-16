@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostRealizationTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/16.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // What the core says about what a host realizes: a node type described for the
 // first time that the host does not realize, and an application event a

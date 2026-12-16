@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  BindableTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // `@Bindable`: a view's handle on an `@Observable` model it was lent - the
 // object to read, `$model.prop` the binding a control takes, and a write to a

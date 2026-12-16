@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  AnyTransition.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // How an element arrives and goes: the values a host crosses an element from
 // when it is inserted and to when it is removed - the SwiftUI vocabulary.

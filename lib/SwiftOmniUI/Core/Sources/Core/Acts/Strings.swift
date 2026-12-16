@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Strings.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 /// Lookup keys resolved where a string crosses to the host outside a member -
 /// a dialog's title, a prompt's caption. Mounted members' `*Key` values the

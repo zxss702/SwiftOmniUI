@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  View+Preferences.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // Preferences: values a view writes for its ancestors, folded by each key's
 // `reduce` as they climb - `.preference` and `.anchorPreference` write,

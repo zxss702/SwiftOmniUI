@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Differ+Element.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // One element reconciled: its composed views carried or built, its properties,
 // events, engines and driven states compared, and the patch that says so.
@@ -47,10 +52,10 @@ extension Differ {
                 prepareElement(&pass)
             } else {
                 var strippedFragment = pass.node
-                if expanded.count > 1 {
-                    strippedFragment.lazyIdentity = nil
-                    strippedFragment.preferenceObservers = []
-                    strippedFragment.preferenceTransforms = []
+                if expanded.count > 1, let rare = strippedFragment.rare {
+                    if rare.lazyIdentity != nil { strippedFragment.lazyIdentity = nil }
+                    if !rare.preferenceObservers.isEmpty { strippedFragment.preferenceObservers = [] }
+                    if !rare.preferenceTransforms.isEmpty { strippedFragment.preferenceTransforms = [] }
                 }
                 pass.node.children = expanded.map { child in
                     var child = child
@@ -528,6 +533,7 @@ extension Differ {
         let savedEnv = envValues
         let savedPushed = pass.pushed
         let outerId = pass.authored.id
+        let outerForEachId = pass.authored.isForEachIdentity
         let outerKey = pass.authored.key
         let outerLazyIdentity = pass.authored.lazyIdentity
         let outerLazyRowStack = pass.authored.props[.lazyRowStack]?.numbers
@@ -625,6 +631,7 @@ extension Differ {
             }
             var rebuilt = Self.wrapLeaf(current, in: shells)
             rebuilt.id = outerId
+            rebuilt.isForEachIdentity = outerForEachId
             rebuilt.key = outerKey
             rebuilt.lazyIdentity = outerLazyIdentity
             rebuilt.environmentValues = accumulatedEnv
@@ -662,6 +669,7 @@ extension Differ {
             var row = Node(type: isHorizontal ? .hStack : .vStack, children: alignedChildren)
             if stack.count > 2 { row.write(StackBaseContract.spacing, stack[2]) }
             row.id = outerId
+            row.isForEachIdentity = outerForEachId
             row.key = outerKey
             row.lazyIdentity = outerLazyIdentity
             row.environmentValues = accumulatedEnv
@@ -669,6 +677,7 @@ extension Differ {
         } else {
             var fragment = Node(type: .fragment, children: wrapped)
             fragment.id = outerId
+            fragment.isForEachIdentity = outerForEachId
             fragment.key = outerKey
             fragment.lazyIdentity = outerLazyIdentity
             fragment.environmentValues = accumulatedEnv
@@ -702,14 +711,17 @@ extension Differ {
         cloneShells: Bool = false
     ) -> Node {
         let leafId = leaf.id
+        let leafForEachId = leaf.isForEachIdentity
         let leafKey = leaf.key
         let leafLazy = leaf.lazyIdentity
         var wrapped = leaf
         wrapped.id = nil
+        wrapped.isForEachIdentity = false
         wrapped.key = nil
         for (_, shell) in shells.reversed() {
             var node = cloneShells ? shell.clonedForDistributedSibling() : shell
             node.id = nil
+            node.isForEachIdentity = false
             node.key = nil
             node.lazyIdentity = nil
             if let index = node.fragmentContentIndex, node.children.indices.contains(index) {
@@ -721,6 +733,7 @@ extension Differ {
             wrapped = node
         }
         wrapped.id = leafId
+        wrapped.isForEachIdentity = leafForEachId
         wrapped.key = leafKey
         wrapped.lazyIdentity = leafLazy
         return wrapped
@@ -858,6 +871,7 @@ extension Differ {
         var patch = HostPatch(id: id, type: node.type)
         patch.replace = replace
         patch.fresh = describeAll || previous == nil
+        patch.isForEachIdentity = node.isForEachIdentity
         if patch.fresh || node.lazyIdentity != previous?.lazyIdentity {
             patch.lazyIdentity = node.lazyIdentity
         }
@@ -915,7 +929,13 @@ extension Differ {
         if describeAll || previous == nil {
             patch.properties = node.props
         } else if let was = previous {
-            patch.properties = node.props.filter { key, value in was.props[key] != value }
+            var diff: [Prop: HostValue] = [:]
+            for (key, value) in node.props {
+                if was.props[key] != value {
+                    diff[key] = value
+                }
+            }
+            patch.properties = diff
         }
 
         // Fast path for brand-new un-animated nodes (e.g. newly materialized lazy rows):

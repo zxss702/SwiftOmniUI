@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  InspectionTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/11.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // WHAT AN INSPECTOR IS SHOWN, written down by the walk itself: every composed
 // view a render reached - built, with the reason it could not be carried;

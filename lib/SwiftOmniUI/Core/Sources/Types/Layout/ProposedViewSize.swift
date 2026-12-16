@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ProposedViewSize.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 /// The room a parent offers a child during layout, each axis nil where the
 /// parent leaves it open - what a custom `Layout` reads in `sizeThatFits` and

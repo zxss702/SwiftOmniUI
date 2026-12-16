@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SecureField.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 /// A text field whose text is hidden behind the platform's secure-entry
 /// marks - a `TextField` marked `isPassword`, given SwiftUI's name for one.

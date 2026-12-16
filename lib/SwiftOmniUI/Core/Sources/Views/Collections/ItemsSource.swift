@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ItemsSource.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/27.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// What builds the view of one entry of an List, whatever its items' type.
 protocol ItemsViews: AnyObject, Sendable {

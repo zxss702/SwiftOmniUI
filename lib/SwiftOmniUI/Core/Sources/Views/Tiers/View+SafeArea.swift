@@ -1,17 +1,25 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  View+SafeArea.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // `.safeAreaInset(edge:) {}` places a bar in the incoming safe region and
 // reduces the region passed to its base. Ordinary content avoids that region;
 // a ScrollView extends its native viewport behind it and consumes it as margins.
 // Design: docs/design/views/modifiers.md#composed-modifiers
 
+#if os(Windows) || os(Linux)
+private let hiddenSafeBarBackgroundProp = Prop("hiddenSafeBarBackground")
+#endif
+
 extension View {
     #if os(Windows) || os(Linux)
     /// Hides the native SafeBar material without changing its content or layout.
     /// Apply after `safeAreaInset`, or to a subtree containing safe-area insets.
     public func hiddenSafeBarBackground(_ hidden: Bool = true) -> ModifiedContent {
-        revised { $0.props[Prop("hiddenSafeBarBackground")] = hidden.propValue }
+        revised { $0.props[hiddenSafeBarBackgroundProp] = hidden.propValue }
     }
     #endif
 

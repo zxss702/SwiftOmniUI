@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LocalizedStringKeyTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // The key the SwiftUI spelling writes: a literal carries its pattern and
 // arguments across to the host, a `String` stays the words they are.

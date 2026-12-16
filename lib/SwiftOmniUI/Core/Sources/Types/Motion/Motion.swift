@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Motion.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/31.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // How a value animates when it changes: one vocabulary for the application, an
 // element, a state and a single write.

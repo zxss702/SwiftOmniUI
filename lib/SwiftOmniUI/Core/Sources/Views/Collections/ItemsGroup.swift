@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ItemsGroup.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/27.
+//  Update by 知阳 on 2026/12/7.
+//
 
 /// One group of an `List`'s items, under a header and over a footer where
 /// it has them.

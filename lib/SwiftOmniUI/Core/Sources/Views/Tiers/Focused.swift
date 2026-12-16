@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Focused.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 // The keyboard focus as a two-way binding: heard off the element and asked of it.
 // Design: docs/design/core/acts.md#focus-and-the-keyboard

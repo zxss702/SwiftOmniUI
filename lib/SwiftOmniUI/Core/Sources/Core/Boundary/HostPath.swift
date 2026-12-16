@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostPath.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/13.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// One normalized command in an SVG path. Every point is absolute, and the
 /// shorthand commands have already been expanded, so native hosts only need

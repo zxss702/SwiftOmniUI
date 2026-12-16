@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  VisualElement+Effects.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/4.
+//
 
 // Effects on the whole element: a matched frame continuing across a move, a
 // symbol's short animation, how drawn content swaps. Each writes what the

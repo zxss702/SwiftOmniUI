@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  FocusedValue.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/7.
+//
 
 // The focus chain's readers: `@FocusedValue` for the values a focused branch
 // publishes, `@FocusedSceneValue` for the scene's own - both resolved through

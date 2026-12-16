@@ -1,5 +1,10 @@
-﻿// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MotionLaw.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/15.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // The platform's C maths library, for the spring's `exp`, `sin` and `cos`.
 #if canImport(Android)

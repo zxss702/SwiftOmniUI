@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Tree.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // What a host holds (`RenderedNode`) and what it is told next (`HostPatch`).
 // Design: docs/design/core/identity-and-diffing.md#keys
@@ -394,6 +399,7 @@ extension HostPatch {
         merged.customLayoutChanged = customLayoutChanged || later.customLayoutChanged
         merged.lazyRows = later.lazyRows ?? lazyRows
         merged.lazyIdentity = later.lazyIdentity ?? lazyIdentity
+        merged.isForEachIdentity = later.isForEachIdentity || isForEachIdentity
         merged.lazyRequestGeneration = later.lazyRequestGeneration ?? lazyRequestGeneration
         merged.animation = later.animation ?? animation
         // Feedback in a settling pass can update the target while the authored

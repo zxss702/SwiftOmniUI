@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  VisualElement.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/16.
+//
 
 /// A control backed by a node, and drawn - the tier every self-rendering view
 /// conforms through.
@@ -17,7 +22,10 @@ extension VisualElement {
     /// - Parameter value: who this view is - distinct among its siblings and
     ///   the same across renders.
     public func id(_ value: some Hashable) -> Modified {
-        modified { $0.id = String(describing: value) }
+        modified {
+            $0.id = String(describing: value)
+            $0.isForEachIdentity = false
+        }
     }
 
     /// Puts an aim on this control, which is how an act reaches it.

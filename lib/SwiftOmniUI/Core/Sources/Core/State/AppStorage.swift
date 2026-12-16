@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  AppStorage.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // `@AppStorage`: a kept state backed by standard UserDefaults on desktop hosts.
 // Design: docs/design/core/state.md#kept-state

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ForEach.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// One view per item of a collection, each keyed by its item - never by the
 /// position it happened to be built at.
@@ -219,6 +224,7 @@ struct Identified: Element {
         guard node.type == .fragment else {
             if node.id == nil {
                 node.id = identity
+                node.isForEachIdentity = true
             }
 
             return node
@@ -227,6 +233,7 @@ struct Identified: Element {
         if node.children.count == 1 {
             if node.children[0].id == nil {
                 node.children[0].id = identity
+                node.children[0].isForEachIdentity = true
             }
 
             return node

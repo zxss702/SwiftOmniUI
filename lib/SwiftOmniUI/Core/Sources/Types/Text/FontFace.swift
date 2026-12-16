@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  FontFace.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/21.
+//
+
 // A process-private font face opened from the exact font file supplied by the caller.
 
 @MainActor public final class FontFace {

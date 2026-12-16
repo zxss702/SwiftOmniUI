@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TruncationMode.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 /// Where a line that will not fit is cut, with an ellipsis at the cut -
 /// `.truncationMode`'s choice, a `LineBreak` said the SwiftUI way.

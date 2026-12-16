@@ -1,5 +1,9 @@
-﻿// SPDX-FileCopyrightText: 2026 Pawe艂 Krzywdzi艅ski and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PresentationDetent.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 // A presented sheet's sizes and dressing: `PresentationDetent` and `Visibility`.
 // Design: docs/design/types/vocabularies.md#written-out-and-appended

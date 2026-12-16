@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  UIThread.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/11/30.
+//
 
 // The UI thread's executor, `MainActor`'s, drained by the host through
 // `HostBoundary.runJobs`, and the doorbell that tells the host to ask.

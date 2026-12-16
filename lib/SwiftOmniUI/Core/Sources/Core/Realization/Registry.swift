@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Registry.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/16.
+//  Update by 知阳 on 2026/12/4.
+//
 
 // A host's realization, contract by contract: how it makes each element's view,
 // which members the view takes, and which events it raises.
@@ -117,7 +122,10 @@
         // Property order is a registration invariant. Sorting each patch also
         // sorted unrelated layout/drawing keys for every newly realized row.
         let appliers = registration.appliers.sorted { $0.key.name < $1.key.name }
+        let applierByKey = registration.appliers
         let wholes = registration.wholes
+        var allKeys: Set<Prop> = Set(applierByKey.keys)
+        for whole in wholes { allKeys.formUnion(whole.keys) }
         let children = registration.childAppliers.map { child in
             (type: child.type, apply: { (view: View, kept: [HostChild]) in
                 guard let made = view as? Made else { return }
@@ -129,21 +137,52 @@
         entries[Realized.nodeType] = Entry(
             make: make,
             apply: { view, changed, read, carried in
-                guard !changed.isEmpty, let made = view as? Made else { return [] }
+                guard !changed.isEmpty, !allKeys.isEmpty, let made = view as? Made else { return [] }
 
-                var applied: Set<Prop> = []
-
-                for (key, apply) in appliers where changed.contains(key) {
-                    apply(made, read(key))
-                    applied.insert(key)
+                if changed.count == 1 {
+                    let only = changed.first!
+                    guard allKeys.contains(only) else { return [] }
+                    if let apply = applierByKey[only] {
+                        apply(made, read(only))
+                    }
+                    if !wholes.isEmpty {
+                        var values: ElementValues<Realized>?
+                        for whole in wholes where whole.keys.contains(only) {
+                            let v = values ?? {
+                                let created = ElementValues<Realized>(changed: changed, reading: read, carriedIn: carried)
+                                values = created
+                                return created
+                            }()
+                            whole.apply(made, v)
+                        }
+                    }
+                    return changed
                 }
 
-                let values = ElementValues<Realized>(changed: changed, reading: read, carriedIn: carried)
+                guard !changed.isDisjoint(with: allKeys) else { return [] }
 
-                for whole in wholes where !whole.keys.isDisjoint(with: changed) {
-                    whole.apply(made, values)
-                    for key in whole.keys where changed.contains(key) {
+                var applied: Set<Prop> = []
+                applied.reserveCapacity(min(changed.count, allKeys.count))
+
+                if !appliers.isEmpty {
+                    for (key, apply) in appliers where changed.contains(key) {
+                        apply(made, read(key))
                         applied.insert(key)
+                    }
+                }
+
+                if !wholes.isEmpty {
+                    var values: ElementValues<Realized>?
+                    for whole in wholes where !whole.keys.isDisjoint(with: changed) {
+                        let v = values ?? {
+                            let created = ElementValues<Realized>(changed: changed, reading: read, carriedIn: carried)
+                            values = created
+                            return created
+                        }()
+                        whole.apply(made, v)
+                        for key in whole.keys where changed.contains(key) {
+                            applied.insert(key)
+                        }
                     }
                 }
 

@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  View+Selection.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/21.
+//
+
 extension View {
     /// Native desktop commands and edge autoscrolling for a container that owns
     /// its text selection. Does not make the contents editable or steal focus

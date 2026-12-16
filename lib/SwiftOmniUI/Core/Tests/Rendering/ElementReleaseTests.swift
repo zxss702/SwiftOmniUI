@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ElementReleaseTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/10.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // WHAT AN ELEMENT ATTACHES, AND WHETHER IT GOES WHEN THE ELEMENT DOES.
 //

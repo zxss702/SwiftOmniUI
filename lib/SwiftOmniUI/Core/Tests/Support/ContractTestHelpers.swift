@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ContractTestHelpers.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/12/7.
+//
 
 // Test-only helpers for exercising low-level Node/Contract/Driven-state plumbing
 // in SwiftOmniUITests without exposing non-SwiftUI modifiers on the public View API.

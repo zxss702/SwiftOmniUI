@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Builds.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/31.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // Why a view is being described, in the author's own names - what
 // `debugInfo()` answers.

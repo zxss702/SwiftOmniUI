@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ReaderTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/6.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // WHO THE READER IS. A read at build makes the closure it happens in a reader
 // of the state - the body, or the content of the container the read sits in -

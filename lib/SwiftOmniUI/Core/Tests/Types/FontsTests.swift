@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  FontsTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/12.
+//
 
 // `Fonts.register`: before a host binds `add` the path waits in `pending`;
 // once bound the path is handed over - and a file registers once, however

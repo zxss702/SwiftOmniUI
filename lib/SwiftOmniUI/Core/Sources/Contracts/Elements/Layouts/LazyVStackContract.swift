@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LazyVStackContract.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 /// A column a scroller builds as it scrolls into view: SwiftOmniUI says which
 /// children there are, in order, and builds the ones the host asks for; the

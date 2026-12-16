@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ClipShape.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/3.
+//
 
 // The shapes a `.clipShape` cuts by, and the views that draw them.
 // Design: docs/design/types/vocabularies.md#written-out-and-appended

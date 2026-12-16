@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ToolbarSpacerContract.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 /// Room between the items of a page's toolbar - `ToolbarSpacer` writes it.
 public enum ToolbarSpacerContract: ElementContract {

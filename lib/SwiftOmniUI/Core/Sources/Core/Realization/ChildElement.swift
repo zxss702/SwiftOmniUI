@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ChildElement.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 /// One child element a registered view draws itself - a map's marker: what it is read and reported through. The host
 /// keeps one for as long as the child lives, so a child is the same object every time its parent's view is handed it.

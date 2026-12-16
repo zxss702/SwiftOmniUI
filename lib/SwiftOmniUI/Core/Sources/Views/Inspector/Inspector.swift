@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Inspector.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/11.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // The inspector: what every render costs and builds, shown inside the
 // application, one per scene; the record itself is Inspection.swift's.

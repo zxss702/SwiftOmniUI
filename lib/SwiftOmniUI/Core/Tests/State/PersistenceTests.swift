@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PersistenceTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/20.
+//  Update by 知阳 on 2026/12/16.
+//
 
 // State that outlives the process: what is hydrated, what is shared, what is saved.
 

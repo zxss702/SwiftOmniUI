@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PicturePixels.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/12.
+//
 
 // A picture's own pixels, read back - for code that works on the picture
 // itself, an average or a dominant colour.

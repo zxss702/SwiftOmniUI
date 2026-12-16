@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  HostLocaleInfo.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/24.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// Locale facts supplied by a native host, whenever the user's settings change.
 @_spi(Host) public struct HostLocaleInfo: Equatable, Sendable {

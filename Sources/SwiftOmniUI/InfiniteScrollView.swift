@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  InfiniteScrollView.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/11/30.
+//
 
 // For desktop hosts with native wheel/trackpad event delivery.
 #if os(macOS) || os(Linux) || os(Windows)

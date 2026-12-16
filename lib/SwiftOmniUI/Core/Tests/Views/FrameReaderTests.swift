@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  FrameReaderTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/8/19.
+//  Update by 知阳 on 2026/12/1.
+//
 
 // `.onFrameChanged` hands its handler the four values its space means, out of
 // the one ten-number report the host sends - and a GeometryReader builds its
