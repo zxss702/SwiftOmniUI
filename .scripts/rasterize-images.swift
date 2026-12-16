@@ -1,5 +1,11 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  rasterize-images.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/24.
+//  Update by 知阳 on 2026/10/11.
+//
+
 //
 // Draws an application's pictures for a head whose toolkit draws no SVG - its
 // Android head: every SVG three times over, in sRGB, as

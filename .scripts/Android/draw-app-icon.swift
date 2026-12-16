@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  draw-app-icon.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/24.
+//
+
 //
 // Draws an application's launcher icon for its Android head, from the artwork
 // in Resources/AppIcon: an adaptive icon, @mipmap/appicon, whose background is
