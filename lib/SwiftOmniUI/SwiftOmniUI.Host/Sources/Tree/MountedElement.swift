@@ -141,10 +141,12 @@ import CRT
     public private(set) var native: (any NativeElement)!
 
     private(set) weak var tree: MountedTree?
+    private let insideLazyRun: Bool
+    private var cachedLayoutDirection: LayoutDirection = .leftToRight
     private var wornStates: [Int32] = []
     private var drivenValues: [Prop: HostStateValue] = [:]
     private var created = false
-    private var pendingCreation = true
+    private var pendingCreation = false
     private var described = false
 
     init(_ patch: HostPatch, tree: MountedTree, parent: MountedElement?) {
@@ -152,15 +154,29 @@ import CRT
         type = patch.type
         self.tree = tree
         self.parent = parent
+        self.insideLazyRun = parent.map { $0.insideLazyRun || $0.isLazyRun } ?? false
         mount = tree.allocateMount()
-        var ancestor = parent
-        while let each = ancestor, !each.pendingCreation {
-            each.pendingCreation = true
-            ancestor = each.parent
+        // Only mark the ancestor chain for `takeCreatedHandlers()` when this
+        // element actually registers a `.created` handler.
+        let hasCreatedHandler: Bool = {
+            guard patch.type != .windowScene, case .replace(let ev) = patch.events else { return false }
+            return ev[.created] != nil
+        }()
+        if hasCreatedHandler {
+            pendingCreation = true
+            var ancestor = parent
+            while let each = ancestor, !each.pendingCreation {
+                each.pendingCreation = true
+                ancestor = each.parent
+            }
+        } else {
+            created = true
         }
         // The native half is made knowing what describes the element - a host picks its control by the
         // properties - so they stand while it is made; `apply` describes the element itself.
         properties = patch.properties
+        cachedLayoutDirection = Self.resolveLayoutDirection(
+            properties: patch.properties, parent: parent, tree: tree)
         native = nil
         native = tree.makeNative(self)
         tree.remember(self)
@@ -194,7 +210,7 @@ import CRT
         let previouslyShown = isPagePresented ? shownChildren : []
         var changed: Set<Prop>
         if patch.clearedProperties.isEmpty {
-            changed = Set(patch.properties.keys)
+            changed = patch.properties.isEmpty ? [] : Set(patch.properties.keys)
         } else {
             changed = Set<Prop>(minimumCapacity: patch.clearedProperties.count + patch.properties.count)
             changed.formUnion(patch.clearedProperties)
@@ -232,7 +248,7 @@ import CRT
 
         // A value written on its own leaves the key it was found by behind: the lookup key shadowing it lifts,
         // its own standing alone.
-        if !patch.properties.isEmpty {
+        if described, !patch.properties.isEmpty {
             for (property, keyProp) in Self.keyProperties
             where patch.properties[property] != nil && patch.properties[keyProp] == nil && properties[keyProp] != nil {
                 properties[keyProp] = nil
@@ -246,9 +262,13 @@ import CRT
         if case .replace(let driven) = patch.driven {
             tree.replaceBindings(on: self, with: driven)
             self.driven = driven
-            drivenValues = drivenValues.filter { driven[$0.key] != nil }
+            if !drivenValues.isEmpty {
+                drivenValues = drivenValues.filter { driven[$0.key] != nil }
+            }
         }
-        wear(driven)
+        if !driven.isEmpty || !wornStates.isEmpty {
+            wear(driven)
+        }
 
         for (property, binding) in driven where binding.mode != .in {
             drivenValues[property] = tree.core.value(for: binding)
@@ -301,8 +321,8 @@ import CRT
 
         let lazy = type == .lazyVStack || type == .lazyHStack || type == .lazyVGrid || type == .lazyHGrid
         // What a lazy run builds or lets go - its rows and the run itself - names no page's chrome.
-        if !tree.chromeMayChange, !changed.isEmpty || { if case .arranged = patch.children { true } else { false } }(),
-           sequence(first: self, next: \.parent).allSatisfy({ !$0.isLazyRun }) {
+        if !tree.chromeMayChange, !insideLazyRun, !lazy,
+           !changed.isEmpty || { if case .arranged = patch.children { true } else { false } }() {
             tree.chromeMayChange = true
         }
         if lazy, let source = patch.lazyRows {
@@ -390,9 +410,12 @@ import CRT
 
         if restack() { childOrderChanged = true }
         if changed.contains(.layoutDirection) {
+            updateLayoutDirection()
             directionTurned(arrangingItself: false)
         } else if !described {
-            native.directionChanged()
+            if cachedLayoutDirection != .leftToRight {
+                native.directionChanged()
+            }
         }
         framesRead = driven[.frame] != nil || events[.frameChanged] != nil
             || children.contains { $0.framesRead }
@@ -533,6 +556,7 @@ import CRT
     /// arrange their children again, the element itself when its patch will not.
     /// Design: docs/design/host/layout.md#right-to-left
     func directionTurned(arrangingItself: Bool) {
+        updateLayoutDirection()
         native.directionChanged()
         if arrangingItself, !children.isEmpty { native.arrangeChildren() }
         for child in children where child.inheritsDirection {
@@ -822,10 +846,24 @@ import CRT
     /// language's at the root, as the host reported the locale.
     /// Design: docs/design/host/layout.md#right-to-left
     public var layoutDirection: LayoutDirection {
-        switch value(.layoutDirection)?.enumeration.flatMap(LayoutDirection.init(rawValue:)) {
+        cachedLayoutDirection
+    }
+
+    private static func resolveLayoutDirection(
+        properties: [Prop: HostValue], parent: MountedElement?, tree: MountedTree?
+    ) -> LayoutDirection {
+        switch properties[.layoutDirection]?.enumeration.flatMap(LayoutDirection.init(rawValue:)) {
         case .leftToRight?: return .leftToRight
         case .rightToLeft?: return .rightToLeft
-        default: return parent?.layoutDirection ?? tree?.core.languageDirection ?? .leftToRight
+        default: return parent?.cachedLayoutDirection ?? tree?.core.languageDirection ?? .leftToRight
+        }
+    }
+
+    private func updateLayoutDirection() {
+        switch value(.layoutDirection)?.enumeration.flatMap(LayoutDirection.init(rawValue:)) {
+        case .leftToRight?: cachedLayoutDirection = .leftToRight
+        case .rightToLeft?: cachedLayoutDirection = .rightToLeft
+        default: cachedLayoutDirection = parent?.cachedLayoutDirection ?? tree?.core.languageDirection ?? .leftToRight
         }
     }
 

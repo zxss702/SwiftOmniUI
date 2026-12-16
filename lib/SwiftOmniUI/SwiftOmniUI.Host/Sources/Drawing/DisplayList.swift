@@ -99,6 +99,13 @@
     }
 }
 
+@_spi(Host) public enum DisplayClipShape: Equatable, Sendable {
+    case rect(Rect)
+    case roundedRect(rect: Rect, topLeft: Double, topRight: Double, bottomRight: Double, bottomLeft: Double)
+    case ellipse(Rect)
+    case path(rect: Rect, commands: [Double], evenOdd: Bool)
+}
+
 @_spi(Host) public enum DisplayItem: Equatable, Sendable {
     case roundedRect(
         rect: Rect,
@@ -162,7 +169,7 @@
         defaultFontFamily: String,
         opacity: Double
     )
-    case pushClip(rect: Rect, radius: Double)
+    case pushClip(DisplayClipShape)
     case popClip
 }
 
@@ -188,7 +195,8 @@ extension DisplayList {
         var out = EncodedDisplayList()
         out.ints.reserveCapacity(items.count * 12)
         out.doubles.reserveCapacity(items.count * 12)
-        var stringIndices: [String: Int32] = [:]
+        out.strings.reserveCapacity(items.count)
+        var stringIndices: [String: Int32] = Dictionary(minimumCapacity: items.count)
 
         func intern(_ s: String) -> Int32 {
             if let existing = stringIndices[s] { return existing }
@@ -346,10 +354,29 @@ extension DisplayList {
                     }
                 }
 
-            case .pushClip(let rect, let radius):
+            case .pushClip(let shape):
                 out.ints.append(DisplayOp.pushClip.rawValue)
-                writeRect(rect)
-                out.doubles.append(radius)
+                switch shape {
+                case .rect(let rect):
+                    out.ints.append(0)
+                    writeRect(rect)
+                case .roundedRect(let rect, let tl, let tr, let br, let bl):
+                    out.ints.append(1)
+                    writeRect(rect)
+                    out.doubles.append(tl)
+                    out.doubles.append(tr)
+                    out.doubles.append(br)
+                    out.doubles.append(bl)
+                case .ellipse(let rect):
+                    out.ints.append(2)
+                    writeRect(rect)
+                case .path(let rect, let commands, let evenOdd):
+                    out.ints.append(3)
+                    out.ints.append(evenOdd ? 1 : 0)
+                    out.ints.append(Int32(commands.count))
+                    writeRect(rect)
+                    out.doubles.append(contentsOf: commands)
+                }
 
             case .popClip:
                 out.ints.append(DisplayOp.popClip.rawValue)

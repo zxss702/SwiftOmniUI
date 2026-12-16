@@ -311,7 +311,9 @@
     }
 
     func forget(_ element: MountedElement) {
-        replaceBindings(on: element, with: [:])
+        if !element.driven.isEmpty {
+            replaceBindings(on: element, with: [:])
+        }
         mounted[element.mount] = nil
     }
 

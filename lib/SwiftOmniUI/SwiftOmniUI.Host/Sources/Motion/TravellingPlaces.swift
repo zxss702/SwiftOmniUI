@@ -26,6 +26,7 @@
     private var arrangedHeight: Double?
 
     private var arrangement = Arrangement()
+    private var unmaskedArrangement = Arrangement()
     public var arrangementStartedAt: Double? { arrangement.startedAt }
     private var presentedItems: [UInt64: AnimationLanes] = [:]
     private var commitsArrangement = true
@@ -87,6 +88,22 @@
         // patch brings no motion of its own. An explicit snap still wins.
         let followsSample = !said || (!arrangement.fades && animation?.animation.isInherited != false)
         arrangement.followsPresentation = samplesGeometry || (followingPresentation && followsSample)
+
+        if framesRead {
+            var unmasked = layoutMotion?.arrangement(
+                said: said && animating, resized: resized, animation: animation, framesRead: false) ?? Arrangement()
+            if unmasked.fades {
+                unmasked.startedAt = startedAt ?? inheritedStart ?? layoutMotion?.arrangementTime()
+            }
+            unmasked.lanes.subtract(presentedLanes)
+            unmasked.presentedLanes = presentedLanes
+            unmasked.refines = refining && !(said && animating) && !resized && presentedLanes.isEmpty
+            let unmaskedFollows = !said || (!unmasked.fades && animation?.animation.isInherited != false)
+            unmasked.followsPresentation = samplesGeometry || (followingPresentation && unmaskedFollows)
+            unmaskedArrangement = unmasked
+        } else {
+            unmaskedArrangement = arrangement
+        }
     }
 
     /// Stands `view`, the mounted element `mount`'s, at `place`, or on its way there; its `values` say which sides
@@ -95,7 +112,8 @@
         _ view: any PlacedView, mount: UInt64, at place: Rect, values: LayoutValues,
         fadeIn: ((Animation, Rect) -> Void)?,
         arrivedFrom: Rect? = nil,
-        immediateLanes: AnimationLanes = []
+        immediateLanes: AnimationLanes = [],
+        childFramesRead: Bool? = nil
     ) {
         guard commitsArrangement, let layoutMotion else {
             view.placedFrame = place
@@ -118,7 +136,7 @@
                 stated.insert(.height)
             }
         }
-        var placement = arrangement
+        var placement = (childFramesRead == false) ? unmaskedArrangement : arrangement
         let presented = presentedItems[mount] ?? []
         placement.lanes.subtract(presented)
         placement.presentedLanes.formUnion(presented)

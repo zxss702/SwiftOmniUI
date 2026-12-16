@@ -335,12 +335,15 @@
             : windowRuns.clamped(to: 0..<identities.count)
         var lower = demandItems.lowerBound
         var upper = demandItems.upperBound
-        if measureBeforeExpanding, includesNeighbours, !measureFromEnd, unknownRuns > 1,
-           lower < built.upperBound, built.lowerBound <= lower {
-            // The host has measured dense rows in this same visible window.
-            // Keep the unseen rows' geometry at 44, but do not force a series
-            // of tiny renders solely because that estimate overstates them.
-            upper = max(upper, movedBoundary(built.upperBound, by: unknownRuns, grid: grid))
+        if measureBeforeExpanding, includesNeighbours, unknownRuns > 1 {
+            if !measureFromEnd, lower < built.upperBound, built.lowerBound <= lower {
+                // The host has measured dense rows in this same visible window.
+                // Keep the unseen rows' geometry at 44, but do not force a series
+                // of tiny renders solely because that estimate overstates them.
+                upper = max(upper, movedBoundary(built.upperBound, by: unknownRuns, grid: grid))
+            } else if measureFromEnd, upper > built.lowerBound, built.upperBound >= upper {
+                lower = min(lower, movedBoundary(built.lowerBound, by: -unknownRuns, grid: grid))
+            }
         }
         let requested = lower..<upper
         needsMeasurement = false
@@ -730,6 +733,8 @@
     public var estimate: Double {
         usesMeasuredEstimate ? max(1, sums.measuredAverage ?? defaultEstimate) : max(1, defaultEstimate)
     }
+    /// O(1) mean of all measured extents so far, or nil before any row is measured.
+    public var measuredAverage: Double? { sums.measuredAverage }
     /// Geometry version used to reuse viewport searches.
     public private(set) var revision = 0
     private var measured: [String: Double] = [:]
@@ -938,6 +943,9 @@
 
     /// Whether this complete grid run has been measured.
     public func hasMeasurement(for run: Int) -> Bool { sums.extent(at: run) != nil }
+
+    /// O(1) mean of all measured run extents so far, or nil before any run is measured.
+    public var measuredAverage: Double? { sums.measuredAverage }
 
     mutating func group(perRun: Int, items: Int) {
         guard perRun != sourcePerRun else { return }

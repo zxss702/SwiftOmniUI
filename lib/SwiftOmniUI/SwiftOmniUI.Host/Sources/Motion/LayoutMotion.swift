@@ -387,7 +387,7 @@ extension PlacedView {
 
     /// Forgets the place of an element that leaves the tree.
     public func remove(mount: UInt64) {
-        seats[mount] = nil
+        if !seats.isEmpty { seats[mount] = nil }
         animator.halt(.placed(mount))
     }
 

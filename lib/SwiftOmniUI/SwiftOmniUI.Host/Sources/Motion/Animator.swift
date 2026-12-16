@@ -199,6 +199,7 @@ private struct AnimatorKernelKey: Equatable {
 
     /// Ends `target`'s animation where it stands.
     public func halt(_ target: AnimationTarget) {
+        guard !animations.isEmpty else { return }
         animations.removeValue(forKey: target)
         if !unanchored.isEmpty { unanchored.remove(target) }
     }

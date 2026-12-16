@@ -210,7 +210,7 @@
 
     /// Drops every animation of an element that leaves.
     public func remove(mount: UInt64) {
-        if let keys = keysByMount.removeValue(forKey: mount) {
+        if !keysByMount.isEmpty, let keys = keysByMount.removeValue(forKey: mount) {
             for key in keys {
                 transitions.removeValue(forKey: key)
                 retainedTargets.removeValue(forKey: key)
