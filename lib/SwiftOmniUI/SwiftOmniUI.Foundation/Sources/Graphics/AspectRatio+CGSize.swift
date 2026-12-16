@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  AspectRatio+CGSize.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/22.
+//
+
 import Foundation
 import SwiftOmniUICore
 

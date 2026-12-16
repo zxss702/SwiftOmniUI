@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  OnOpenURL.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // `.onOpenURL`: a URL the platform handed the application, delivered to the
 // nearest listener beneath. SwiftOmniUI's core carries the URL as a string - it

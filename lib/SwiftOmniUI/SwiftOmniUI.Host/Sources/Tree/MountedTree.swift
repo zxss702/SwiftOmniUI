@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MountedTree.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 
@@ -158,9 +163,13 @@
     }
     private var mounted: [UInt64: MountedReference] = [:]
 
-    /// Whether a render since the windows last composed their chrome touched anything outside lazy runs' rows: a
-    /// window composes its chrome again only then. The host clears it once its windows have.
+    /// Whether a render since the windows last composed their chrome touched anything that can change chrome or
+    /// window presentation. The host clears it once its windows have updated.
     public var chromeMayChange = true
+
+    /// Whether a render since the windows last checked content bounds touched any measured property or structure
+    /// outside lazy runs' rows.
+    public var windowSizingMayChange = true
 
     /// What the message being applied costs, while an inspector records; nil otherwise.
     var tally: RenderTally?

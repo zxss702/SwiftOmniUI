@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIShowing.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// Whose a list's or a calendar's opening and closing are: the program's are not reported, the user's are - the
 /// user closing what the program opened too. WinUI may show it a moment after it is asked, so the program's asking

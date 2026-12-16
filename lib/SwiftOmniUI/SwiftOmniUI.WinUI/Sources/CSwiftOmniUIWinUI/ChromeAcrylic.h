@@ -72,25 +72,30 @@ namespace swiftomniui {
                 // Resolve scroll edges after the same layout used for the column bounds.
                 commitAcrylicScene(scope, afterLayout);
                 regions = acrylicColumnInsets(scope);
-                const auto bounds = acrylicSceneBounds(scope);
-                const auto scopeRoot = acrylicSceneRoot(scope);
-                // Window toolbar geometry is layout input. Do not subtract
-                // PaneTransform's current animation sample: the native parent
-                // will move/clip the complete column layer itself.
-                const auto slot = acrylicLayoutBounds(scopeRoot, root);
-                for (auto const &region : chrome) {
-                    auto rect = region.rect;
-                    rect.X -= slot.X; rect.Y -= slot.Y;
-                    auto x = std::max(rect.X, bounds.X), y = std::max(rect.Y, bounds.Y);
-                    auto right = std::min(rect.X + rect.Width, bounds.X + bounds.Width);
-                    auto bottom = std::min(rect.Y + rect.Height, bounds.Y + bounds.Height);
-                    if (right <= x || bottom <= y) continue;
-                    auto bands = acrylicChromeRegions(scope, {x, y, right - x, bottom - y}, region.mode);
-                    regions.insert(regions.end(), bands.begin(), bands.end());
+                if (!chrome.empty()) {
+                    const auto bounds = acrylicSceneBounds(scope);
+                    const auto scopeRoot = acrylicSceneRoot(scope);
+                    // Window toolbar geometry is layout input. Do not subtract
+                    // PaneTransform's current animation sample: the native parent
+                    // will move/clip the complete column layer itself.
+                    const auto slot = acrylicLayoutBounds(scopeRoot, root);
+                    for (auto const &region : chrome) {
+                        auto rect = region.rect;
+                        rect.X -= slot.X; rect.Y -= slot.Y;
+                        auto x = std::max(rect.X, bounds.X), y = std::max(rect.Y, bounds.Y);
+                        auto right = std::min(rect.X + rect.Width, bounds.X + bounds.Width);
+                        auto bottom = std::min(rect.Y + rect.Height, bounds.Y + bounds.Height);
+                        if (right <= x || bottom <= y) continue;
+                        auto bands = acrylicChromeRegions(scope, {x, y, right - x, bottom - y}, region.mode);
+                        regions.insert(regions.end(), bands.begin(), bands.end());
+                    }
                 }
-                auto mapping = scopeRoot.TransformToVisual(self);
-                for (auto &band : regions) {
-                    band.rect = mapping.TransformBounds(band.rect);
+                if (!regions.empty()) {
+                    const auto scopeRoot = acrylicSceneRoot(scope);
+                    auto mapping = scopeRoot.TransformToVisual(self);
+                    for (auto &band : regions) {
+                        band.rect = mapping.TransformBounds(band.rect);
+                    }
                 }
             }
             drawing.paint(self, regions);
@@ -109,6 +114,7 @@ namespace swiftomniui {
         std::vector<winrt::Windows::Foundation::Rect> regions;
         xaml::FrameworkElement::LayoutUpdated_revoker layoutCommitted;
         bool committing = false;
+        bool settled = false;
         ChromeAcrylic() {
             Tag(winrt::box_value(L"chromeAcrylic"));
             IsHitTestVisible(false);
@@ -127,6 +133,7 @@ namespace swiftomniui {
                 layoutCommitted.revoke();
                 for (auto &column : columns) unmount(*column.get());
                 regions.clear();
+                settled = false;
             });
         }
         static void unmount(ColumnAcrylic &column) {
@@ -164,6 +171,7 @@ namespace swiftomniui {
         void refresh(bool afterLayout = false) {
             if (committing) return;
             committing = true;
+            double perfT0 = perfCounters.enabled ? perfNowMs() : 0.0;
             try {
                 IInspectable projected = *this;
                 auto self = projected.as<xaml::FrameworkElement>();
@@ -202,7 +210,7 @@ namespace swiftomniui {
                         } else if (!isLayer(element) && controls::Grid::GetRow(element) < 3) append(element);
                     }
                     const uint64_t currentGen = acrylicMaterialGeneration();
-                    if (afterLayout && lastMaterialGeneration == currentGen && !regions.empty()
+                    if (afterLayout && settled && lastMaterialGeneration == currentGen
                         && gridSize == lastGridSize && chrome == lastChrome) {
                         bool columnSizeChanged = false;
                         for (size_t index = 0; index < columns.size(); ++index) {
@@ -224,6 +232,7 @@ namespace swiftomniui {
                     lastChrome = chrome;
                     const auto sources = acrylicWindowColumns(grid);
                     regions.clear();
+                    bool allColumnsReady = gridSize.x > 0 && gridSize.y > 0;
                     for (size_t index = 0; index < columns.size(); ++index) {
                         auto &column = *columns[index].get();
                         auto source = index < sources.size() ? sources[index] : xaml::FrameworkElement{nullptr};
@@ -231,7 +240,9 @@ namespace swiftomniui {
                         if (!owner && source) owner = projected.as<controls::Panel>(); // standalone NavigationStack
                         if (!owner) { unmount(column); continue; }
                         mount(column, owner);
-                        lastColumnSizes[index] = owner.ActualSize();
+                        auto ownerSize = owner.ActualSize();
+                        lastColumnSizes[index] = ownerSize;
+                        if (ownerSize.x <= 0 || ownerSize.y <= 0) allColumnsReady = false;
                         column.refresh(grid, source, chrome, afterLayout);
                         if (!column.drawing.regions.empty()) {
                             IInspectable surface = column;
@@ -239,8 +250,10 @@ namespace swiftomniui {
                             for (auto const &rect : column.drawing.regions) regions.push_back(mapping.TransformBounds(rect));
                         }
                     }
+                    settled = allColumnsReady && !sources.empty();
                 }
             } catch (...) { report("committing native column material ownership"); }
+            if (perfCounters.enabled) perfCounters.acrylicMs += perfNowMs() - perfT0;
             committing = false;
         }
     };

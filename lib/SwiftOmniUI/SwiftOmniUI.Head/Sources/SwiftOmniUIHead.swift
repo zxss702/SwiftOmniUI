@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SwiftOmniUIHead.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/7.
+//
 
 // The host this build is for, to the head that depends on SwiftOmniUIHead.
 

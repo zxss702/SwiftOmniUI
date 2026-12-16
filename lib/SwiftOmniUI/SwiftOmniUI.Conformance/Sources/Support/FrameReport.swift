@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  FrameReport.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/26.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// The numbers a view's frame report carries, read as a case compares them: in whole pixels, which every host's
 /// layout gives alike.

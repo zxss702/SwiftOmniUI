@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  AttributedText.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // `Text(AttributedString)`: an attributed string shown as runs, each run's
 // look mapped onto a span. SwiftOmniUI's text already draws runs; the

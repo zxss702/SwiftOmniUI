@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  GTKDeclarationExportTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/10/30.
+//
 
 // What this runtime says about itself, written to lib/SwiftOmniUI/exports/ and held to it (`GTKExports`): the registrations are
 // the declaration, so nothing here can disagree with the code.

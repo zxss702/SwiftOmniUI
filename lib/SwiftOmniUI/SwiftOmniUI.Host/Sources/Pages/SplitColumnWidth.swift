@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SplitColumnWidth.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/14.
+//
 
 /// Width bounds keep their axis positions even when a modifier omits the ideal or maximum.
 @_spi(Host) public struct SplitColumnWidth: Equatable, Sendable {

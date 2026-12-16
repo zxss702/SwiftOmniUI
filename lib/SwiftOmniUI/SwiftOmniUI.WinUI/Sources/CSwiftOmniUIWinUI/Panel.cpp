@@ -539,7 +539,9 @@ namespace {
         Size MeasureOverride(Size available) {
             if (alphaMask) alphaMask->measure(available);
             double size[2] = {0, 0};
+            double t0 = perfCounters.enabled ? perfNowMs() : 0.0;
             callbacks.measure(view, available.Width, available.Height, size);
+            if (perfCounters.enabled) perfCounters.panelMeasureMs += perfNowMs() - t0;
             if (layoutTraceEnabled) traceLayoutEvent('M', view, available.Width, available.Height, size[0], size[1]);
             if (navigationViewport) navigationViewport.Measure({available.Width, available.Height + navigationTop + navigationBottom});
             return Size(static_cast<float>(size[0]), static_cast<float>(size[1]));
@@ -550,7 +552,9 @@ namespace {
             EditorLayoutPass editors;
             if (alphaMask) alphaMask->arrange(final);
             inArrange = true;
+            double t0 = perfCounters.enabled ? perfNowMs() : 0.0;
             callbacks.arrange(view, final.Width, final.Height);
+            if (perfCounters.enabled) perfCounters.panelArrangeMs += perfNowMs() - t0;
             inArrange = false;
             if (displayLayer) {
                 IInspectable self = *this;

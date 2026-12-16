@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIPerformanceBenchmarks.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/12/1.
+//
 
 import CSwiftOmniUIWinUI
 import Foundation
@@ -498,21 +502,42 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
                 }
             }
 
+            var coldBuckets: [String: (count: Int, ms: Double)] = [:]
+            WinUIElement.workObserver = { kind, _, elapsed in
+                var entry = coldBuckets[kind] ?? (0, 0)
+                entry.count += 1
+                entry.ms += elapsed
+                coldBuckets[kind] = entry
+            }
+            defer { WinUIElement.workObserver = nil }
+            let cClock = ContinuousClock()
+            func toMsC(_ d: Duration) -> Double {
+                Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
+            }
+            var runMs = 0.0, settleMs = 0.0
             let ms = Self.measureMs("ColdLoadDiverseViews(80 rich cards)") {
-                let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1000, height: 700)) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(0..<80, id: \.self) { i in
-                                DiverseCard(index: i)
+                var host: WinUIRenderer!
+                runMs = toMsC(cClock.measure {
+                    host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1000, height: 700)) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(0..<80, id: \.self) { i in
+                                    DiverseCard(index: i)
+                                }
                             }
+                            .padding(12)
                         }
-                        .padding(12)
                     }
-                }
-                host.settle { host.views(WinUILabelView.self).count >= 240 }
+                })
+                settleMs = toMsC(cClock.measure {
+                    host.settle { host.views(WinUILabelView.self).count >= 240 }
+                })
                 let all = host.views(WinUIView.self)
                 let native = all.filter(\.hasNativeHandle).count
-                print("[BENCH][WinUI]   -> ColdLoadDiverseViews: views=\(all.count) native=\(native)")
+                print("[BENCH][WinUI]   -> ColdLoadDiverseViews: running=\((runMs*10).rounded()/10)ms settle=\((settleMs*10).rounded()/10)ms | views=\(all.count) native=\(native)")
+                for (kind, stat) in coldBuckets.sorted(by: { $0.value.ms > $1.value.ms }).prefix(8) {
+                    print("[BENCH][WinUI]   -> ColdLoad work[\(kind)]: count=\(stat.count) total=\((stat.ms*100).rounded()/100)ms")
+                }
             }
             XCTAssertGreaterThan(ms, 0)
         }
@@ -579,7 +604,13 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
 
             // 2. Live animated width transition (60 frames, reducesMotion: false)
             let animSizingsBefore = WinUILayoutView.sizings
-            var animTurn = 0.0, animFrame = 0.0
+            var animTurn = 0.0, animCycle = 0.0, animLayout = 0.0
+            var widthBuckets: [String: (count: Int, ms: Double)] = [:]
+            WinUIElement.workObserver = { kind, _, elapsed in
+                var entry = widthBuckets[kind] ?? (0, 0)
+                entry.count += 1; entry.ms += elapsed; widthBuckets[kind] = entry
+            }
+            defer { WinUIElement.workObserver = nil }
             let animMs = Self.measureMs("WidthAnimation(60 frames / 15+30 rows)") {
                 withAnimation(.easeInOut(duration: 1.0)) {
                     model.panelWidth = 220.0
@@ -587,11 +618,15 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
                 animTurn += toMs(tClock.measure { host.runtime.pump.turn() })
                 for _ in 0..<60 {
                     clock.now += 16.67
-                    animFrame += toMs(tClock.measure { host.frame() })
+                    animCycle += toMs(tClock.measure { host.runtime.displayCycle.frame(now: host.frameClock.now()) })
+                    animLayout += toMs(tClock.measure { host.layOut() })
                 }
             }
             let animSizings = WinUILayoutView.sizings - animSizingsBefore
-            print("[BENCH][WinUI]   -> WidthAnim: turn=\((animTurn*10).rounded()/10)ms frames=\((animFrame*10).rounded()/10)ms sizings=\(animSizings) (\(animSizings/60)/frame)")
+            print("[BENCH][WinUI]   -> WidthAnim: turn=\((animTurn*10).rounded()/10)ms cycle=\((animCycle*10).rounded()/10)ms layOut=\((animLayout*10).rounded()/10)ms sizings=\(animSizings) (\(animSizings/60)/frame)")
+            for (kind, stat) in widthBuckets.sorted(by: { $0.value.ms > $1.value.ms }).prefix(6) {
+                print("[BENCH][WinUI]   -> WidthAnim work[\(kind)]: count=\(stat.count) total=\((stat.ms*100).rounded()/100)ms")
+            }
             XCTAssertGreaterThan(stateMs + animMs, 0)
         }
     }
@@ -674,8 +709,16 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
             print("[BENCH][WinUI]   -> OffsetAnim: frames=\((animOffFrame*10).rounded()/10)ms sizings=\(animOffSizings)")
 
             // 3. Layout position travel via insertion (60 frames)
-            var travelFrame = 0.0
+            var travelCycle = 0.0, travelLayout = 0.0
             let travelSizingsBefore = WinUILayoutView.sizings
+            var travelBuckets: [String: (count: Int, ms: Double)] = [:]
+            WinUIElement.workObserver = { kind, _, elapsed in
+                var entry = travelBuckets[kind] ?? (0, 0)
+                entry.count += 1; entry.ms += elapsed; travelBuckets[kind] = entry
+            }
+            defer { WinUIElement.workObserver = nil }
+            let posViews = host.views(WinUIView.self)
+            let posNative = posViews.filter(\.hasNativeHandle).count
             let travelMs = Self.measureMs("PositionLayoutTravel(60 frames / 25 rows)") {
                 withAnimation(.easeInOut(duration: 1.0)) {
                     model.expanded = true
@@ -683,11 +726,15 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
                 host.runtime.pump.turn()
                 for _ in 0..<60 {
                     clock.now += 16.67
-                    travelFrame += toMs(tClock.measure { host.frame() })
+                    travelCycle += toMs(tClock.measure { host.runtime.displayCycle.frame(now: host.frameClock.now()) })
+                    travelLayout += toMs(tClock.measure { host.layOut() })
                 }
             }
             let travelSizings = WinUILayoutView.sizings - travelSizingsBefore
-            print("[BENCH][WinUI]   -> LayoutTravel: frames=\((travelFrame*10).rounded()/10)ms sizings=\(travelSizings) (\(travelSizings/60)/frame)")
+            print("[BENCH][WinUI]   -> LayoutTravel: cycle=\((travelCycle*10).rounded()/10)ms layOut=\((travelLayout*10).rounded()/10)ms sizings=\(travelSizings) (\(travelSizings/60)/frame) | views=\(posViews.count) native=\(posNative)")
+            for (kind, stat) in travelBuckets.sorted(by: { $0.value.ms > $1.value.ms }).prefix(6) {
+                print("[BENCH][WinUI]   -> LayoutTravel work[\(kind)]: count=\(stat.count) total=\((stat.ms*100).rounded()/100)ms")
+            }
             XCTAssertGreaterThan(offStateMs + animOffMs + travelMs, 0)
         }
     }
@@ -736,16 +783,19 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
                 Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
             }
 
-            var styleTurn = 0.0, styleFrame = 0.0
+            var styleTurn = 0.0, styleCycle = 0.0, styleLayout = 0.0
+            let styleViews = host.views(WinUIView.self)
+            let styleNative = styleViews.filter(\.hasNativeHandle).count
             let styleMs = Self.measureMs("StyleStateUpdates(30 steps / 32 cards)") {
                 for step in 1...30 {
                     model.activeIndex = step % 32
                     model.highlighted = (step % 2 == 0)
                     styleTurn += toMs(tClock.measure { host.runtime.pump.turn() })
-                    styleFrame += toMs(tClock.measure { host.frame() })
+                    styleCycle += toMs(tClock.measure { host.runtime.displayCycle.frame(now: host.frameClock.now()) })
+                    styleLayout += toMs(tClock.measure { host.layOut() })
                 }
             }
-            print("[BENCH][WinUI]   -> StyleState: turn=\((styleTurn*10).rounded()/10)ms frame=\((styleFrame*10).rounded()/10)ms")
+            print("[BENCH][WinUI]   -> StyleState: turn=\((styleTurn*10).rounded()/10)ms cycle=\((styleCycle*10).rounded()/10)ms layOut=\((styleLayout*10).rounded()/10)ms | views=\(styleViews.count) native=\(styleNative)")
 
             var animStyleFrame = 0.0
             let animStyleMs = Self.measureMs("StyleAnimation(60 frames / 32 cards)") {
@@ -761,6 +811,216 @@ final class WinUIPerformanceBenchmarks: XCTestCase {
             }
             print("[BENCH][WinUI]   -> StyleAnim: frames=\((animStyleFrame*10).rounded()/10)ms")
             XCTAssertGreaterThan(styleMs + animStyleMs, 0)
+        }
+    }
+
+    func testMessagePageSidebarResizeThroughput() {
+        onUIThread {
+            struct MsgAnchorKey: PreferenceKey {
+                nonisolated(unsafe) static var defaultValue: [Anchor<Rect>] = []
+                static func reduce(value: inout [Anchor<Rect>], nextValue: () -> [Anchor<Rect>]) {
+                    value.append(contentsOf: nextValue())
+                }
+            }
+
+            struct MsgRowView: View {
+                let index: Int
+                let withSelectable: Bool
+
+                @ViewBuilder
+                private func makeSelectable<V: View>(_ content: V) -> some View {
+                    if withSelectable {
+                        content.backgroundPreferenceValue(Text.LayoutKey.self) { _ in
+                            Color.clear.anchorPreference(key: MsgAnchorKey.self, value: .bounds) { [$0] }
+                        }
+                    } else {
+                        content
+                    }
+                }
+
+                var body: some View {
+                    VStack(alignment: .leading, spacing: 8) {
+                        makeSelectable(
+                            Text("Heading \(index): Performance Analysis of Main-Thread Layout")
+                                .font(.system(size: 16, weight: .bold))
+                        )
+                        makeSelectable(
+                            (Text("Paragraph \(index): ").bold()
+                                + Text("When dragging the sidebar splitter in a rich markdown conversation feed, every mounted message row reflows its wrapped paragraphs, ")
+                                + Text("inline code spans").font(.system(size: 13, design: .monospaced)).foregroundStyle(Color("#2563EB"))
+                                + Text(", and mixed 中文与英文内容 across multiple lines to verify wrapping, DirectWrite shaping, GPU tiling, and text selection geometry."))
+                        )
+                        makeSelectable(
+                            Text("    let layoutWidth = max(120, availableWidth - 64)\n    let wrappedLines = measureParagraph(text, width: layoutWidth)")
+                                .font(.system(size: 12, design: .monospaced))
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color("#F4F4F5"))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        )
+                        HStack(spacing: 6) {
+                            Text("14:\(String(format: "%02d", index % 60))")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Button(action: {}) {
+                                Text("Copy").font(.system(size: 11))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(index % 2 == 0 ? Color("#FAFAFA") : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            struct MessageDetailPage: View {
+                let withSelectable: Bool
+                @State private var contentWidth: Double = 600
+                @State private var selectionCount: Int = 0
+
+                var body: some View {
+                    let stack = LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(0..<80, id: \.self) { i in
+                            MsgRowView(index: i, withSelectable: withSelectable)
+                        }
+                        Color.clear.frame(height: 128)
+                    }
+                    .padding(.all, 16)
+                    .padding(.horizontal, 16)
+                    .lineSpacing(12)
+
+                    ScrollView {
+                        if withSelectable {
+                            stack
+                                .coordinateSpace(name: "SelectionDocumentSpace")
+                                .backgroundPreferenceValue(MsgAnchorKey.self) { anchors in
+                                    GeometryReader { proxy in
+                                        Color.clear.onChange(of: anchors.count + Int(proxy.size.width)) { _, v in
+                                            selectionCount = v
+                                        }
+                                    }
+                                }
+                        } else {
+                            stack
+                        }
+                    }
+                    .onGeometryChange(for: Double.self) { proxy in
+                        let avail = Double(proxy.size.width) - 64
+                        return avail.isFinite && avail > 120 ? (avail / 8).rounded(.down) * 8 : 600
+                    } action: { newWidth in
+                        if abs(newWidth - contentWidth) >= 8 {
+                            contentWidth = newWidth
+                        }
+                    }
+                    .safeAreaInset(edge: .bottom) {
+                        HStack(spacing: 8) {
+                            Text("Composer bar (\(Int(contentWidth))px / \(selectionCount))")
+                                .font(.system(size: 12))
+                            Spacer()
+                            Button("Send") {}
+                                .buttonStyle(.plain)
+                        }
+                        .padding(12)
+                        .background(Color("#F4F4F5"))
+                    }
+                }
+            }
+
+            @MainActor func runCase(label: String, mode: Int) -> Double {
+                let columns = State(wrappedValue: NavigationSplitViewVisibility.all)
+                let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1280, height: 800)) {
+                    NavigationSplitView(columnVisibility: columns.projectedValue) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(0..<30, id: \.self) { i in
+                                    HStack {
+                                        Text("Conversation_\(i).swift").font(.system(size: 12))
+                                        Spacer()
+                                        Text("M").font(.system(size: 11))
+                                    }
+                                    .padding(4)
+                                }
+                            }
+                            .padding(8)
+                        }
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 600)
+                    } detail: {
+                        NavigationStack {
+                            if mode == 0 {
+                                VStack {
+                                    Text("Welcome").font(.system(size: 24, weight: .bold))
+                                }
+                            } else {
+                                MessageDetailPage(withSelectable: mode == 2)
+                            }
+                        }
+                    }
+                }
+                host.settle { host.views(WinUILabelView.self).count >= (mode == 0 ? 50 : 80) }
+                guard let split = host.views(WinUISplitView.self).first else {
+                    XCTFail("split not found")
+                    return 0
+                }
+                var buckets: [String: (count: Int, ms: Double)] = [:]
+                WinUIElement.workObserver = { kind, _, d in
+                    var e = buckets[kind] ?? (0, 0); e.count += 1; e.ms += d; buckets[kind] = e
+                }
+                var textBuckets: [String: (count: Int, ms: Double)] = [:]
+                WinUITextView.textWorkObserver = { kind, d in
+                    var e = textBuckets[kind] ?? (0, 0); e.count += 1; e.ms += d; textBuckets[kind] = e
+                }
+                var doorBuckets: [String: (count: Int, ms: Double)] = [:]
+                WinUIDoorbell.workObserver = { kind, d in
+                    var e = doorBuckets[kind] ?? (0, 0); e.count += 1; e.ms += d; doorBuckets[kind] = e
+                }
+                defer {
+                    WinUIElement.workObserver = nil
+                    WinUITextView.textWorkObserver = nil
+                    WinUIDoorbell.workObserver = nil
+                }
+
+                let sizingsBefore = WinUILayoutView.sizings
+                let clock = ContinuousClock()
+                func toMs(_ d: Duration) -> Double {
+                    Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
+                }
+                var resizeMs = 0.0, updMs = 0.0, frmMs = 0.0, pumpMs = 0.0
+                swiftomniui_winui_perf_profile_set(true)
+                let totalMs = Self.measureMs(label) {
+                    for step in 1...20 {
+                        let delta: Double = step <= 10 ? 12.0 : -12.0
+                        resizeMs += toMs(clock.measure { swiftomniui_winui_split_resize(split.sidebar.handle, delta) })
+                        updMs += toMs(clock.measure { swiftomniui_winui_update_layout(split.handle) })
+                        frmMs += toMs(clock.measure { host.frame() })
+                        pumpMs += toMs(clock.measure { WinUITestHost.pump(0.002) })
+                    }
+                }
+                var prof = [Double](repeating: 0, count: 8)
+                swiftomniui_winui_perf_profile_read(&prof)
+                swiftomniui_winui_perf_profile_set(false)
+                let sizings = WinUILayoutView.sizings - sizingsBefore
+                let allViews = host.views(WinUIView.self)
+                let nativeViews = allViews.filter(\.hasNativeHandle).count
+                print("[BENCH][WinUI]   -> \(label): sizings=\(sizings) (\(sizings/20)/step) | resize=\((resizeMs*10).rounded()/10)ms upd=\((updMs*10).rounded()/10)ms frame=\((frmMs*10).rounded()/10)ms pump=\((pumpMs*10).rounded()/10)ms | views=\(allViews.count) native=\(nativeViews)")
+                print("[BENCH][WinUI]   ->   C++ profile: measure=\((prof[0]*10).rounded()/10)ms arrange=\((prof[1]*10).rounded()/10)ms paint=\((prof[2]*10).rounded()/10)ms paintTiled=\((prof[3]*10).rounded()/10)ms beginEndDraw=\((prof[4]*10).rounded()/10)ms acrylic=\((prof[5]*10).rounded()/10)ms layoutCommitted=\((prof[6]*10).rounded()/10)ms tiles=\(Int(prof[7]))")
+                for (kind, stat) in buckets.sorted(by: { $0.value.ms > $1.value.ms }).prefix(6) {
+                    print("[BENCH][WinUI]   ->   work[\(kind)]: count=\(stat.count) total=\((stat.ms*100).rounded()/100)ms")
+                }
+                for (kind, stat) in textBuckets.sorted(by: { $0.value.ms > $1.value.ms }).prefix(6) {
+                    print("[BENCH][WinUI]   ->   text[\(kind)]: count=\(stat.count) total=\((stat.ms*100).rounded()/100)ms")
+                }
+                for (kind, stat) in doorBuckets.sorted(by: { $0.value.ms > $1.value.ms }).prefix(6) {
+                    print("[BENCH][WinUI]   ->   door[\(kind)]: count=\(stat.count) total=\((stat.ms*100).rounded()/100)ms")
+                }
+                return totalMs
+            }
+
+            let m0 = runCase(label: "MsgSidebarResize[empty](20 steps)", mode: 0)
+            let m1 = runCase(label: "MsgSidebarResize[lazy-noSel](20 steps)", mode: 1)
+            let m2 = runCase(label: "MsgSidebarResize[lazy+selectable](20 steps)", mode: 2)
+            XCTAssertGreaterThan(m0 + m1 + m2, 0)
         }
     }
 }

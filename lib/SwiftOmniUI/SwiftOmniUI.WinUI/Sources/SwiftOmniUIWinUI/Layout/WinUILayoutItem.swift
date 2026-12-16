@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUILayoutItem.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/11/22.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -55,7 +60,9 @@ struct WinUILayoutItem: LayoutChild {
         var measured: LayoutSize
         if let layout = view as? WinUILayoutView {
             measured = height == nil ? layout.naturalSize(width: offer) : layout.naturalSize(proposal: offered)
-            if WinUILayoutView.queryingSize == 0 {
+            // Pure flattened subtrees have zero native XAML UIElements to prepare;
+            // arrangeFlattened prepares their exact allocation plan directly.
+            if WinUILayoutView.queryingSize == 0, (!layout.isLayoutOnly || layout.hasNativeChildInSubtree) {
                 let expands = values.flex != nil || values.expandingAxes == .horizontal || values.expandingAxes == .both
                 let allocated = Extent.of(option: expands ? 3 : values.horizontal, stated: values.width,
                                           natural: measured.width, available: proposal.width ?? measured.width,

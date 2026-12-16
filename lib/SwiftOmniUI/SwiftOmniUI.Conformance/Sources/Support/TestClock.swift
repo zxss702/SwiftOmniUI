@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TestClock.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// A clock a test winds by hand, in milliseconds: a host's display frames run at the time it says.
 @MainActor

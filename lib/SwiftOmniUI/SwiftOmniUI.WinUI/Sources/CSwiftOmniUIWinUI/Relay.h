@@ -152,6 +152,29 @@ namespace swiftomniui {
     void traceLayoutEvent(char kind, int64_t id, double a, double b, double c, double d);
     void dumpLayoutTrace();
 
+    struct PerfCounters {
+        bool enabled = false;
+        double panelMeasureMs = 0;
+        double panelArrangeMs = 0;
+        double displayPaintMs = 0;
+        double displayPaintTiledMs = 0;
+        double displayBeginEndMs = 0;
+        double acrylicMs = 0;
+        double layoutCommittedMs = 0;
+        double tilePaintCount = 0;
+    };
+    extern PerfCounters perfCounters;
+    inline double perfNowMs() {
+        static double invFreq = [] {
+            LARGE_INTEGER f{};
+            QueryPerformanceFrequency(&f);
+            return f.QuadPart > 0 ? 1000.0 / static_cast<double>(f.QuadPart) : 0.0;
+        }();
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+        return static_cast<double>(now.QuadPart) * invFreq;
+    }
+
     /// The file dialog showing in the process, and the field its file's name is typed in; null for none.
     HWND fileDialog();
     HWND fileNameField(HWND dialog);

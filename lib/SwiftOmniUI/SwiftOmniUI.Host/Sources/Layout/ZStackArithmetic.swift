@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ZStackArithmetic.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/24.
+//  Update by 知阳 on 2026/11/17.
+//
 
 @_spi(Host) import SwiftOmniUICore
 

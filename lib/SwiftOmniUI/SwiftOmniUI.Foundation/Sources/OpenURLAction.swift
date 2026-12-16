@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  OpenURLAction.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/8.
+//
 
 // `OpenURLAction(handler:)` - SwiftUI's spelling, where the handler answers
 // whether it dealt with the URL or the system should after all. The core

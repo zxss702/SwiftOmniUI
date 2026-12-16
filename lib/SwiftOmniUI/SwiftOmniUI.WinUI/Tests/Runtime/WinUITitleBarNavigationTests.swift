@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUITitleBarNavigationTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/11/30.
+//
 
 import CSwiftOmniUIWinUI
 @_spi(Host) import SwiftOmniUICore

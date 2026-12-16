@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUILayoutView.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -324,6 +329,40 @@ class WinUILayoutView: WinUIView {
     /// Returns the viewport tile rectangle (in this panel's coordinates) to paint
     /// when `usesViewportDisplayList == true`.
     func displayListViewport(in bounds: Rect) -> Rect? { nil }
+
+    /// Computes the visible viewport window (in local coordinates, with overscan)
+    /// when this panel is a tall/wide content root inside a `WinUIScrollDocument`,
+    /// enabling viewport-tiled GPU painting so offscreen rows are neither allocated
+    /// nor repainted during cold load, resize, or state updates.
+    func scrollDisplayViewport(in bounds: Rect, scroll: WinUIScrollView) -> Rect? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let vp = scroll.scroller.placed ?? scroll.laidOutFrame
+        guard vp.width > 0, vp.height > 0 else { return nil }
+        let overflowsY = bounds.height > max(vp.height + 128, 768)
+        let overflowsX = bounds.width > max(vp.width + 128, 1024)
+        guard lastDisplayViewport != nil || overflowsY || overflowsX else { return nil }
+        let origin = placed ?? Rect(0, 0, bounds.width, bounds.height)
+        let offset = scroll.scroller.standing.offset
+        let overscanX: Double = overflowsX ? 128 : 0
+        let overscanY: Double = overflowsY ? 128 : 0
+        let minX = max(0, (offset.x - origin.x - overscanX).rounded(.down))
+        let minY = max(0, (offset.y - origin.y - overscanY).rounded(.down))
+        let maxX = min(bounds.width, (offset.x - origin.x + vp.width + overscanX).rounded(.up))
+        let maxY = min(bounds.height, (offset.y - origin.y + vp.height + overscanY).rounded(.up))
+        let width = max(1, maxX - minX)
+        let height = max(1, maxY - minY)
+        return Rect(x: minX, y: minY, width: width, height: height)
+    }
+
+    /// Updates the tiled GPU viewport window on scroll without re-arranging or re-encoding the DisplayList.
+    func updateScrollDisplayViewport(in scroll: WinUIScrollView) {
+        guard !isLayoutOnly, hasNativeDisplayList, lastDisplayViewport != nil, !usesViewportDisplayList else { return }
+        guard let viewport = scrollDisplayViewport(in: allocatedBounds, scroll: scroll),
+              viewport != lastDisplayViewport else { return }
+        lastDisplayViewport = viewport
+        swiftomniui_winui_panel_update_viewport_display_window(
+            handle, viewport.x, viewport.y, viewport.width, viewport.height)
+    }
 
     /// Active GPU DisplayList being collected by the currently arranging host panel.
     static var activeDisplayList: DisplayList?
@@ -792,7 +831,7 @@ class WinUILayoutView: WinUIView {
                 }
                 result.append(view)
             } else if let layout = view as? WinUILayoutView {
-                layout.collectNativeViews(from: layout.heldViews(), owner: owner, into: &result)
+                layout.collectNativeViewsFromItems(owner: owner, into: &result)
             }
         }
     }
@@ -811,7 +850,7 @@ class WinUILayoutView: WinUIView {
                 }
                 result.append(view)
             } else if let layout = view as? WinUILayoutView {
-                layout.collectNativeViews(from: layout.heldViews(), owner: owner, into: &result)
+                layout.collectNativeViewsFromItems(owner: owner, into: &result)
             }
         }
     }
@@ -1035,7 +1074,12 @@ class WinUILayoutView: WinUIView {
     /// Asks WinUI to arrange the children again: a place in the air lands in the pass it asks for.
     func invalidateArrange() {
         if isLayoutOnly {
-            nearestNativeHost?.invalidateArrange()
+            localPaintGeneration &+= 1
+            if let parent = placingLayout {
+                parent.invalidateArrange()
+            } else {
+                nearestNativeHost?.invalidateArrange()
+            }
             return
         }
         // A new panel already owes XAML its first Arrange. Initial properties
@@ -1615,6 +1659,9 @@ class WinUILayoutView: WinUIView {
             if let list = Self.activeDisplayList {
                 if usesViewportDisplayList {
                     commitViewportDisplayList(list, viewport: displayListViewport(in: bounds))
+                } else if let scroll = (placingLayout as? WinUIScrollDocument)?.scrollView,
+                          let viewport = scrollDisplayViewport(in: bounds, scroll: scroll) {
+                    commitViewportDisplayList(list, viewport: viewport)
                 } else {
                     commitDisplayList(list)
                 }

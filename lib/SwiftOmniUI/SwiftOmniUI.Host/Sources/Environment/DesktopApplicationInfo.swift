@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  DesktopApplicationInfo.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/17.
+//
 
 #if os(Windows) || os(Linux) || os(macOS)
 import Foundation

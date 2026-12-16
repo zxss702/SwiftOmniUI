@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIElement+Layout.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -10,7 +15,7 @@ extension WinUIElement {
     /// An explicit visibility change refreshes only already-mounted insets in
     /// this scope. This is not part of scrolling or per-frame geometry work.
     func refreshSafeBarBackgrounds() {
-        let key = Prop("hiddenSafeBarBackground")
+        let key = Prop.hiddenSafeBarBackground
         func refresh(_ node: MountedElement) {
             if node.safeAreaInsetEdge != nil, let inset = node.winUI.view as? WinUIZStackView {
                 inset.holdChildren()

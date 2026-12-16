@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WebHistory.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 /// Whether there is a page behind and a page ahead, as a web view last said it: a way is said only as it changes.
 /// Design: docs/design/host/web.md#the-way-back-and-forward

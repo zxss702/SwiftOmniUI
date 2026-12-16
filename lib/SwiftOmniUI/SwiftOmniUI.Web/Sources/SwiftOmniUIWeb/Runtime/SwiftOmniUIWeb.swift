@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SwiftOmniUIWeb.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/7.
+//
 
 /// Runs a SwiftOmniUI application in a web page, as the browser's own elements, from the WebAssembly module the page
 /// loaded.

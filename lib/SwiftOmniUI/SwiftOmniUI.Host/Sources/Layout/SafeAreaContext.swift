@@ -1,7 +1,16 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  SafeAreaContext.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/13.
+//
 
 @_spi(Host) import SwiftOmniUICore
+
+@_spi(Host) public extension Prop {
+    static let aspectFit = Prop("aspectFit")
+    static let hiddenSafeBarBackground = Prop("hiddenSafeBarBackground")
+}
 
 /// The proposal and the safe region in one container's coordinates. Native hosts
 /// carry this with placement; geometry and scrolling read the same result.
@@ -204,7 +213,8 @@ extension MountedElement {
         return .neither
     }
     public var safeAreaPadding: EdgeInsets? {
-        value(Prop("safeAreaPadding")) == nil ? nil : insets(Prop("safeAreaPadding"))
+        guard let sides = value(.safeAreaPadding)?.numbers, sides.count >= 4 else { return nil }
+        return EdgeInsets(sides[0], sides[1], sides[2], sides[3])
     }
     public var isSafeAreaBoundary: Bool {
         safeAreaInsetEdge != nil || safeAreaPadding != nil || ignoresSafeArea != nil
@@ -273,7 +283,7 @@ extension MountedElement {
     public var safeBarBackgroundHidden: Bool {
         var next: MountedElement? = self
         while let element = next {
-            if let hidden = element.value(Prop("hiddenSafeBarBackground"))?.bool { return hidden }
+            if let hidden = element.value(.hiddenSafeBarBackground)?.bool { return hidden }
             next = element.parent
         }
         return false

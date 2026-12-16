@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUILazyPrefetch.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/22.
+//
 
 /// Distances are DIPs, time is milliseconds. The next observed frame can move
 /// while requested rows are being built and arranged. The compositor's viewport

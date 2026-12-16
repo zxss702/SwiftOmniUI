@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUILabelView.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -23,10 +28,16 @@ final class WinUILabelView: WinUITextView {
     private var cachedDisplayRuns: [DisplayTextRun]?
     private var cachedDisplayRunsDecorations: (underline: Bool, strikethrough: Bool) = (false, false)
     private var cachedDisplayRunsLook = TextLook()
+    /// Cached encoded payload for multi-run DirectWrite measure/selection queries
+    /// (maxWidth/maxHeight are passed separately on the FFI call).
+    private var cachedMeasureEncoded: EncodedDisplayList?
     /// Unwrapped single-line inner size measured via DirectWrite: invariant for any width >= unwrappedFit.width.
     private var unwrappedFit: (width: Double, height: Double)?
     /// Last wrapped DirectWrite measurement cache for repeated probes at the same width during resize.
     private var lastWrappedMeasure: (width: Double, height: Double, size: LayoutSize)?
+    /// Separate slot for zero-width minimum probes (e.g. WindowContentSizing / StackArithmetic)
+    /// so probing at width 0 never evicts the active layout width measurement.
+    private var lastZeroWidthMeasure: (height: Double, size: LayoutSize)?
 
     isolated deinit {
         for id in inlineBitmapIDs where id > 0 {
@@ -57,6 +68,8 @@ final class WinUILabelView: WinUITextView {
     override func discardMeasurementResults() {
         unwrappedFit = nil
         lastWrappedMeasure = nil
+        lastZeroWidthMeasure = nil
+        cachedMeasureEncoded = nil
         super.discardMeasurementResults()
     }
 
@@ -123,7 +136,11 @@ final class WinUILabelView: WinUITextView {
                 return LayoutSize(width: innerW + padH, height: fit.height + padV)
             }
         }
-        if let cached = lastWrappedMeasure, cached.width == innerW, cached.height == innerH {
+        if innerW == 0 {
+            if let cached = lastZeroWidthMeasure, cached.height == innerH {
+                return cached.size
+            }
+        } else if let cached = lastWrappedMeasure, cached.width == innerW, cached.height == innerH {
             return cached.size
         }
         let hasRuns = runs.map { !$0.isEmpty } ?? false
@@ -142,12 +159,13 @@ final class WinUILabelView: WinUITextView {
         let measureStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
         var size = [0.0, 0.0]
         if useEncodedRuns {
-            let encoded = makeEncodedTextDisplayItem(
-                rect: Rect(
-                    x: 0, y: 0,
-                    width: queryW.isFinite ? max(1, queryW) : 1_000_000,
-                    height: innerH.isFinite ? max(1, innerH) : 1_000_000),
-                opacity: 1)
+            let encoded = cachedMeasureEncoded ?? {
+                let built = makeEncodedTextDisplayItem(
+                    rect: Rect(x: 0, y: 0, width: 1_000_000, height: 1_000_000),
+                    opacity: 1)
+                cachedMeasureEncoded = built
+                return built
+            }()
             if let encoded {
                 WinUIStrings.withCStrings(encoded.strings) { strings in
                     encoded.ints.withUnsafeBufferPointer { ints in
@@ -180,7 +198,11 @@ final class WinUILabelView: WinUITextView {
         }
         let clampedW = (innerW.isFinite && size[0] > innerW) ? innerW : size[0]
         let result = LayoutSize(width: clampedW + padH, height: size[1] + padV)
-        lastWrappedMeasure = (innerW, innerH, result)
+        if innerW == 0 {
+            lastZeroWidthMeasure = (innerH, result)
+        } else {
+            lastWrappedMeasure = (innerW, innerH, result)
+        }
         return result
     }
 
@@ -318,11 +340,14 @@ final class WinUILabelView: WinUITextView {
         text: String, innerWidth: Double, innerHeight: Double, count: Int, into rectangles: inout [Double]
     ) -> Int32 {
         if let runs, !runs.isEmpty, runsAffectMetrics {
-            let rect = Rect(
-                x: 0, y: 0,
-                width: innerWidth.isFinite ? max(1, innerWidth) : 1_000_000,
-                height: innerHeight.isFinite ? max(1, innerHeight) : 1_000_000)
-            guard let encoded = makeEncodedTextDisplayItem(rect: rect, opacity: 1) else { return 0 }
+            let encoded = cachedMeasureEncoded ?? {
+                let built = makeEncodedTextDisplayItem(
+                    rect: Rect(x: 0, y: 0, width: 1_000_000, height: 1_000_000),
+                    opacity: 1)
+                cachedMeasureEncoded = built
+                return built
+            }()
+            guard let encoded else { return 0 }
             return WinUIStrings.withCStrings(encoded.strings) { strings in
                 encoded.ints.withUnsafeBufferPointer { ints in
                     encoded.doubles.withUnsafeBufferPointer { doubles in

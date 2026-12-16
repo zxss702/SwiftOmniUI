@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ModelContainer.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // Re-exported: this module IS JsonData's bridge to SwiftOmniUI, so the model
 // layer's types - `@Model`, `ModelContext`, `ModelContainer` - arrive with

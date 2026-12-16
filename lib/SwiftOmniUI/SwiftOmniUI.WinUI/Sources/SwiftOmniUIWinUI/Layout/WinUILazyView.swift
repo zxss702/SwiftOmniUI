@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUILazyView.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -85,41 +89,55 @@ class WinUILazyView: WinUITravellingLayout {
         var y = content.y
         var w = content.width
         var h = content.height
-        if w > Self.maxTileCoverageSpan, let live = liveViewport {
-            let center = live.x + live.width * 0.5
-            let desiredStart = (center - Self.maxTileCoverageSpan * 0.5).rounded(.down)
-            let maxStart = content.x + content.width - Self.maxTileCoverageSpan
-            x = min(max(content.x, desiredStart), maxStart)
-            w = Self.maxTileCoverageSpan
-        } else if w > Self.maxTileCoverageSpan {
-            w = Self.maxTileCoverageSpan
+        if let live = liveViewport, live.width > 0, live.height > 0 {
+            let paintMargin = (motionDirection != nil || jumpViewport != nil) ? 384.0 : 128.0
+            if axis == .vertical {
+                let minY = max(content.y, (live.y - paintMargin).rounded(.down))
+                let maxY = min(content.y + content.height, (live.y + live.height + paintMargin).rounded(.up))
+                if maxY > minY {
+                    y = minY
+                    h = min(Self.maxTileCoverageSpan, maxY - minY)
+                }
+                if w > Self.maxTileCoverageSpan {
+                    let center = live.x + live.width * 0.5
+                    let desiredStart = (center - Self.maxTileCoverageSpan * 0.5).rounded(.down)
+                    let maxStart = content.x + content.width - Self.maxTileCoverageSpan
+                    x = min(max(content.x, desiredStart), maxStart)
+                    w = Self.maxTileCoverageSpan
+                }
+            } else {
+                let minX = max(content.x, (live.x - paintMargin).rounded(.down))
+                let maxX = min(content.x + content.width, (live.x + live.width + paintMargin).rounded(.up))
+                if maxX > minX {
+                    x = minX
+                    w = min(Self.maxTileCoverageSpan, maxX - minX)
+                }
+                if h > Self.maxTileCoverageSpan {
+                    let center = live.y + live.height * 0.5
+                    let desiredStart = (center - Self.maxTileCoverageSpan * 0.5).rounded(.down)
+                    let maxStart = content.y + content.height - Self.maxTileCoverageSpan
+                    y = min(max(content.y, desiredStart), maxStart)
+                    h = Self.maxTileCoverageSpan
+                }
+            }
+            return Rect(x: x, y: y, width: w, height: h)
         }
-        if h > Self.maxTileCoverageSpan, let live = liveViewport {
-            let center = live.y + live.height * 0.5
-            let desiredStart = (center - Self.maxTileCoverageSpan * 0.5).rounded(.down)
-            let maxStart = content.y + content.height - Self.maxTileCoverageSpan
-            y = min(max(content.y, desiredStart), maxStart)
-            h = Self.maxTileCoverageSpan
-        } else if h > Self.maxTileCoverageSpan {
-            h = Self.maxTileCoverageSpan
-        }
+        if w > Self.maxTileCoverageSpan { w = Self.maxTileCoverageSpan }
+        if h > Self.maxTileCoverageSpan { h = Self.maxTileCoverageSpan }
         return Rect(x: x, y: y, width: w, height: h)
     }
 
     private func refreshDisplayViewportWindowIfNeeded(for liveViewport: Rect) {
         guard hasNativeDisplayList,
               let content = lastMountedGPUContentBounds,
-              let current = lastDisplayViewport,
-              content.width > Self.maxTileCoverageSpan || content.height > Self.maxTileCoverageSpan else { return }
-        let margin = 1536.0
-        let needsShiftY = content.height > Self.maxTileCoverageSpan
-            && ((liveViewport.y - current.y < margin && current.y > content.y)
-                || ((current.y + current.height) - (liveViewport.y + liveViewport.height) < margin
-                    && current.y + current.height < content.y + content.height))
-        let needsShiftX = content.width > Self.maxTileCoverageSpan
-            && ((liveViewport.x - current.x < margin && current.x > content.x)
-                || ((current.x + current.width) - (liveViewport.x + liveViewport.width) < margin
-                    && current.x + current.width < content.x + content.width))
+              let current = lastDisplayViewport else { return }
+        let margin = 64.0
+        let needsShiftY = (liveViewport.y - current.y < margin && current.y > content.y + 0.5)
+            || ((current.y + current.height) - (liveViewport.y + liveViewport.height) < margin
+                && current.y + current.height < content.y + content.height - 0.5)
+        let needsShiftX = (liveViewport.x - current.x < margin && current.x > content.x + 0.5)
+            || ((current.x + current.width) - (liveViewport.x + liveViewport.width) < margin
+                && current.x + current.width < content.x + content.width - 0.5)
         if needsShiftX || needsShiftY {
             updateViewportDisplayWindow(clampedTileWindow(within: content, liveViewport: liveViewport))
         }
@@ -1147,7 +1165,7 @@ class WinUILazyView: WinUITravellingLayout {
     /// never lands in blank space on the first frame of a wheel/trackpad gesture
     /// or after brief pauses between wheel notches.
     private func restingOverscan(for room: Double) -> Double {
-        self is WinUILazyGridView ? min(room * 0.3, 240.0) : min(room * 0.85, 800.0)
+        self is WinUILazyGridView ? min(room * 0.3, 240.0) : min(room * 0.45, 360.0)
     }
 
     /// While moving, combine a generous base buffer on both edges with

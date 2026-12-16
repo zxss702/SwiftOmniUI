@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  OpenTypeGlyphNames.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/21.
+//
+
 // Reads only OpenType glyph names; outlines and metrics stay in the native font engine.
 import Foundation
 @_spi(Host) import SwiftOmniUICore

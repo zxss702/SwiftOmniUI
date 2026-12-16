@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIMarkdownScrollTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/26.
+//
+
 @_spi(Host) @testable import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
 @testable import SwiftOmniUIWinUI

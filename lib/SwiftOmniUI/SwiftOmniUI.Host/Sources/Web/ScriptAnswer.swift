@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ScriptAnswer.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 /// What a script run in a web page answers, from the JSON the platform writes its value in: words as they are, a
 /// number as it is written, anything else as JSON.

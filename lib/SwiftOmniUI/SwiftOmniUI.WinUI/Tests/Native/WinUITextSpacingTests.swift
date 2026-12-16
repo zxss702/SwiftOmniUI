@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUITextSpacingTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/22.
+//
+
 import CSwiftOmniUIWinUI
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost

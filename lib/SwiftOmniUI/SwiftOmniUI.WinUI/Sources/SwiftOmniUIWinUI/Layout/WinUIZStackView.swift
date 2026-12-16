@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIZStackView.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -9,7 +14,9 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/drawing.md#a-placed-child
 @MainActor
 class WinUIZStackView: WinUITravellingLayout {
-    override var canHostFlattenedChildren: Bool { isLayoutOnly }
+    override var canHostFlattenedChildren: Bool {
+        isLayoutOnly || (sourceElement?.safeAreaInsetEdge == nil && !hasCustomZIndex && boxView == nil)
+    }
 
     override var canRecycle: Bool {
         canRecycleFlattenedLayout && places.layoutMotion == nil && safeAreaBackground == nil
@@ -399,7 +406,14 @@ class WinUIZStackView: WinUITravellingLayout {
                 return
             }
         }
-        hasCustomZIndex = true
+        if !hasCustomZIndex {
+            hasCustomZIndex = true
+            if !isLayoutOnly, WinUIView.arranging == 0, WinUIView.measuring == 0 {
+                for item in items where item.view.isLayoutOnly && item.view is WinUILayoutView {
+                    item.view.setLayoutOnly(false)
+                }
+            }
+        }
         for (rank, item) in items.enumerated() {
             let view = item.view
             if !view.isLayoutOnly {

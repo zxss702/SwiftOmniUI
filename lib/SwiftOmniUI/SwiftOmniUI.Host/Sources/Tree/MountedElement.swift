@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MountedElement.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 
@@ -95,6 +100,9 @@ import CRT
     /// Last passive drawing size, independent of the full coordinate report.
     var reportedDrawingSize: Size?
 
+    /// Whether this element's manual identity came from `ForEach` rather than explicit `.id(...)`.
+    public private(set) var isForEachIdentity = false
+
     /// Whether this page tree is shown, as its phases last told.
     public internal(set) var isPagePresented = false
 
@@ -139,17 +147,35 @@ import CRT
 
     private(set) weak var tree: MountedTree?
     private let insideLazyRun: Bool
+    private let insideChromeSubtree: Bool
     private var cachedLayoutDirection: LayoutDirection = .leftToRight
     private var created = false
     private var pendingCreation = false
     private var described = false
 
+    private static let chromeSubtreeRoots: Set<NodeType> = [
+        .titleBar, .toolbarItems, .toolbarItem, .toolbarSpacer, .titleView,
+        .leadingContent, .trailingContent, .content, .menuBar, .menu, .menuItem,
+    ]
+    private static let chromeNodeTypes: Set<NodeType> = chromeSubtreeRoots.union([
+        .windowScene, .navigationStack, .tabView, .navigationSplitView, .page, .modalStack, .overlay,
+    ])
+    private static let chromeProperties: Set<Prop> = [
+        .title, .titleKey, .subtitle, .subtitleKey, .document,
+        .windowBackground, .toolbarVisibility, .toolbarBackground,
+        .barBackgroundColor, .barForegroundColor, .backButtonTitle, .badge,
+        .safeAreaInsetEdge, .hiddenSafeBarBackground, .isVisible, .clipsContent,
+        .preferredColumnWidth, .presentationDetents, .interactiveDismissDisabled,
+    ]
+
     init(_ patch: HostPatch, tree: MountedTree, parent: MountedElement?) {
         id = patch.id
         type = patch.type
+        isForEachIdentity = patch.isForEachIdentity
         self.tree = tree
         self.parent = parent
         self.insideLazyRun = parent.map { $0.insideLazyRun || $0.isLazyRun } ?? false
+        self.insideChromeSubtree = (parent?.insideChromeSubtree == true) || Self.chromeSubtreeRoots.contains(patch.type)
         mount = tree.allocateMount()
         // Only mark the ancestor chain for `takeCreatedHandlers()` when this
         // element actually registers a `.created` handler.
@@ -240,9 +266,11 @@ import CRT
         // A value written on its own leaves the key it was found by behind: the lookup key shadowing it lifts,
         // its own standing alone.
         if described, !patch.properties.isEmpty {
-            for (property, keyProp) in Self.keyProperties
-            where patch.properties[property] != nil && patch.properties[keyProp] == nil && properties[keyProp] != nil {
-                properties[keyProp] = nil
+            for property in patch.properties.keys {
+                if let keyProp = Self.keyProperty(for: property),
+                   patch.properties[keyProp] == nil, properties[keyProp] != nil {
+                    properties[keyProp] = nil
+                }
             }
         }
 
@@ -297,9 +325,19 @@ import CRT
 
         let lazy = type == .lazyVStack || type == .lazyHStack || type == .lazyVGrid || type == .lazyHGrid
         // What a lazy run builds or lets go - its rows and the run itself - names no page's chrome.
-        if !tree.chromeMayChange, !insideLazyRun, !lazy,
-           !changed.isEmpty || { if case .arranged = patch.children { true } else { false } }() {
-            tree.chromeMayChange = true
+        if !insideLazyRun, !lazy {
+            let arranged: Bool = { if case .arranged = patch.children { return true }; return false }()
+            if arranged || !changed.isEmpty {
+                if !tree.chromeMayChange,
+                   arranged || insideChromeSubtree || Self.chromeNodeTypes.contains(type)
+                    || safeAreaInsetEdge != nil || !changed.isDisjoint(with: Self.chromeProperties) {
+                    tree.chromeMayChange = true
+                }
+                if !tree.windowSizingMayChange,
+                   arranged || changed.contains(where: { !Self.unmeasuredProperties.contains($0) }) {
+                    tree.windowSizingMayChange = true
+                }
+            }
         }
         if lazy, let source = patch.lazyRows {
             if lazyRows !== source { lazyItemsRevision &+= 1 }
@@ -550,8 +588,6 @@ import CRT
     /// The layouts whose children can overlap, drawn in `zIndex` order.
     private static let layered: Set<NodeType> = [.grid, .zStack]
 
-    private static let aspectFitProp = Prop("aspectFit")
-
     /// A departure that landed: the child leaves, and its parent's layout drops
     /// its view.
     private func departed(_ child: MountedElement) {
@@ -731,8 +767,8 @@ import CRT
     /// and where the element carries the property's lookup key, what the host's tables answer it.
     public func value(_ property: Prop) -> HostValue? {
         let presented = tree?.presentedPropertyValue(mount: mount, property: property) ?? properties[property]
-        if Self.keyProperties[property] != nil,
-           let key = lookupKey(for: property),
+        if let keyProp = Self.keyProperty(for: property),
+           let key = resolvedValue(keyProp).flatMap(LocalizedStringKey.init(propValue:)),
            let resolved = tree?.localization(key) {
             return .string(resolved)
         }
@@ -740,20 +776,16 @@ import CRT
     }
 
     /// The `*Key` property shadowing each one it looks its value up by.
-    private static let keyProperties: [Prop: Prop] = [
-        .text: .textKey,
-        .title: .titleKey,
-        .subtitle: .subtitleKey,
-        .placeholder: .placeholderKey,
-        .hint: .hintKey,
-    ]
-
-    /// The lookup key carried beside `property`, where `property` is one a
-    /// `*Key` member shadows - `text`, `title`, `subtitle`, `placeholder`,
-    /// `hint` - and none elsewhere.
-    private func lookupKey(for property: Prop) -> LocalizedStringKey? {
-        Self.keyProperties[property].flatMap { resolvedValue($0) }
-            .flatMap(LocalizedStringKey.init(propValue:))
+    @inline(__always)
+    private static func keyProperty(for property: Prop) -> Prop? {
+        switch property {
+        case .text: return .textKey
+        case .title: return .titleKey
+        case .subtitle: return .subtitleKey
+        case .placeholder: return .placeholderKey
+        case .hint: return .hintKey
+        default: return nil
+        }
     }
 
     /// The text value of `property`.
@@ -822,34 +854,144 @@ import CRT
     /// resolved values instead of recursively describing the subtree again.
     public func layoutValues(readingChildren readChild: (MountedElement) -> LayoutValues) -> LayoutValues {
         let direct = (tree?.hasPropertyMotions(on: mount) ?? false) == false
-        @inline(__always) func raw(_ property: Prop) -> PropValue? {
-            direct ? properties[property] : value(property)
-        }
-        @inline(__always) func rawNumber(_ property: Prop) -> Double? {
-            direct ? properties[property]?.number : number(property)
-        }
-        @inline(__always) func rawBool(_ property: Prop) -> Bool? {
-            direct ? properties[property]?.bool : bool(property)
-        }
-        @inline(__always) func rawStated(_ property: Prop) -> Double? {
-            guard let v = rawNumber(property), v.isFinite, v >= 0 else { return nil }
-            return v
-        }
-        @inline(__always) func rawWhole(_ property: Prop) -> Int? {
-            guard let v = rawNumber(property) else { return nil }
-            return Int(v)
-        }
-
         var values = LayoutValues()
         let hasProps = !direct || !properties.isEmpty
-        if hasProps {
+
+        var hAlign: Int32?
+        var hAlignDefault: Int32?
+        var vAlign: Int32?
+        var vAlignDefault: Int32?
+        var rawMinW: Double?
+        var rawMinH: Double?
+        var rawMaxW: Double?
+        var rawMaxH: Double?
+        var imageResizable = false
+        var imageAspect: Int32?
+        var orientationRaw: Int32?
+        var itemsLayoutRaw: PropValue?
+        var isAspectFit = false
+
+        if direct {
+            if !properties.isEmpty {
+                for (prop, val) in properties {
+                    switch prop {
+                    case .padding:
+                        if let sides = val.numbers, sides.count >= 4 {
+                            values.margin = EdgeInsets(sides[0], sides[1], sides[2], sides[3])
+                        }
+                    case .flex:
+                        if let v = val.number, v.isFinite, v >= 0 { values.flex = v }
+                    case .isFrameContent:
+                        values.isFrameContent = val.bool ?? false
+                    case .isLayoutDecoration:
+                        values.isLayoutDecoration = val.bool ?? false
+                    case .horizontalAlignment:
+                        hAlign = val.enumeration
+                    case .horizontalAlignmentDefault:
+                        hAlignDefault = val.enumeration
+                    case .verticalAlignment:
+                        vAlign = val.enumeration
+                    case .verticalAlignmentDefault:
+                        vAlignDefault = val.enumeration
+                    case .width:
+                        if let v = val.number, v.isFinite, v >= 0 { values.width = v }
+                    case .height:
+                        if let v = val.number, v.isFinite, v >= 0 { values.height = v }
+                    case .minimumWidth:
+                        if let v = val.number, v.isFinite, v >= 0 { rawMinW = v }
+                    case .minimumHeight:
+                        if let v = val.number, v.isFinite, v >= 0 { rawMinH = v }
+                    case .maximumWidth:
+                        if let v = val.number, v >= 0 { rawMaxW = v }
+                    case .maximumHeight:
+                        if let v = val.number, v >= 0 { rawMaxH = v }
+                    case .gridRow:
+                        if let v = val.number { values.row = Int(v) }
+                    case .gridColumn:
+                        if let v = val.number { values.column = Int(v) }
+                    case .layoutPriority:
+                        if let v = val.number, v.isFinite, v >= 0 { values.priority = v }
+                    case .horizontalGuide:
+                        if let guide = val.numbers, guide.count >= 2 {
+                            values.horizontalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
+                        }
+                    case .verticalGuide:
+                        if let guide = val.numbers, guide.count >= 2 {
+                            values.verticalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
+                        }
+                    case .gridRowSpan:
+                        if let v = val.number { values.rowSpan = max(Int(v), 1) }
+                    case .gridColumnSpan:
+                        if let v = val.number { values.columnSpan = max(Int(v), 1) }
+                    case .area:
+                        values.area = Area(propValue: val)
+                    case ImageContract.isResizable.token:
+                        imageResizable = val.bool == true
+                    case ImageElementContract.aspect.token:
+                        imageAspect = val.enumeration
+                    case .orientation:
+                        orientationRaw = val.enumeration
+                    case .itemsLayout:
+                        itemsLayoutRaw = val
+                    case .aspectFit:
+                        isAspectFit = val.bool == true
+                    default:
+                        break
+                    }
+                }
+            }
+        } else {
+            @inline(__always) func raw(_ property: Prop) -> PropValue? { value(property) }
+            @inline(__always) func rawNumber(_ property: Prop) -> Double? { number(property) }
+            @inline(__always) func rawBool(_ property: Prop) -> Bool? { bool(property) }
+            @inline(__always) func rawStated(_ property: Prop) -> Double? {
+                guard let v = rawNumber(property), v.isFinite, v >= 0 else { return nil }
+                return v
+            }
+            @inline(__always) func rawWhole(_ property: Prop) -> Int? {
+                guard let v = rawNumber(property) else { return nil }
+                return Int(v)
+            }
             if let sides = raw(.padding)?.numbers, sides.count >= 4 {
                 values.margin = EdgeInsets(sides[0], sides[1], sides[2], sides[3])
             }
             values.flex = rawStated(.flex)
             values.isFrameContent = rawBool(.isFrameContent) ?? false
             values.isLayoutDecoration = rawBool(.isLayoutDecoration) ?? false
+            hAlign = raw(.horizontalAlignment)?.enumeration
+            hAlignDefault = raw(.horizontalAlignmentDefault)?.enumeration
+            vAlign = raw(.verticalAlignment)?.enumeration
+            vAlignDefault = raw(.verticalAlignmentDefault)?.enumeration
+            values.width = rawStated(.width)
+            values.height = rawStated(.height)
+            rawMinW = rawStated(.minimumWidth)
+            rawMinH = rawStated(.minimumHeight)
+            rawMaxW = rawNumber(.maximumWidth).flatMap { $0 >= 0 ? $0 : nil }
+            rawMaxH = rawNumber(.maximumHeight).flatMap { $0 >= 0 ? $0 : nil }
+            values.row = rawWhole(.gridRow) ?? 0
+            values.column = rawWhole(.gridColumn) ?? 0
+            values.priority = rawStated(.layoutPriority) ?? 0
+            if let guide = raw(.horizontalGuide)?.numbers, guide.count >= 2 {
+                values.horizontalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
+            }
+            if let guide = raw(.verticalGuide)?.numbers, guide.count >= 2 {
+                values.verticalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
+            }
+            values.rowSpan = max(rawWhole(.gridRowSpan) ?? 1, 1)
+            values.columnSpan = max(rawWhole(.gridColumnSpan) ?? 1, 1)
+            values.area = raw(.area).flatMap(Area.init(propValue:))
+            if type == .image {
+                imageResizable = raw(ImageContract.isResizable.token)?.bool == true
+                if imageResizable { imageAspect = raw(ImageElementContract.aspect.token)?.enumeration }
+            } else if type == .scrollView {
+                orientationRaw = raw(.orientation)?.enumeration
+            } else if type == .list {
+                itemsLayoutRaw = raw(.itemsLayout)
+            } else if type == .customLayout {
+                isAspectFit = rawBool(.aspectFit) == true
+            }
         }
+
         switch type {
         case _ where isGeometryReader:
             // Its content cannot change the reader's ideal size or scroll axes.
@@ -857,9 +999,8 @@ import CRT
         case .rectangle, .ellipse, .path, .canvas:
             if values.flex == nil { values.expandingAxes = .both }
         case .image:
-            if hasProps, raw(ImageContract.isResizable.token)?.bool == true {
-                let aspect = raw(ImageElementContract.aspect.token)?.enumeration
-                    .flatMap(ContentMode.init(rawValue:)) ?? .stretch
+            if imageResizable {
+                let aspect = imageAspect.flatMap(ContentMode.init(rawValue:)) ?? .stretch
                 if aspect == .fit {
                     values.scalesToFit = true
                 } else {
@@ -871,12 +1012,12 @@ import CRT
         case .textEditor:
             values.expandingAxes = .both
         case .scrollView:
-            values.scrollAxes = (hasProps ? raw(.orientation)?.enumeration.flatMap(Axis.init(rawValue:)) : nil) ?? .vertical
+            values.scrollAxes = orientationRaw.flatMap(Axis.init(rawValue:)) ?? .vertical
             values.expandingAxes = values.scrollAxes == .vertical ? .both : values.scrollAxes
         case .list:
             // A native list consumes a viewport even with no realized rows.
             // Its cells must not supply the enclosing stack's ideal height.
-            if hasProps, case .row? = raw(.itemsLayout).flatMap(ItemsLayout.init(propValue:)) {
+            if case .row? = itemsLayoutRaw.flatMap(ItemsLayout.init(propValue:)) {
                 values.scrollAxes = .horizontal
             } else {
                 values.scrollAxes = .vertical
@@ -888,7 +1029,7 @@ import CRT
             // An arrangement is a viewport: it takes the room it is given and
             // lays out its own pages and bars inside it.
             values.expandingAxes = .both
-        case .customLayout where hasProps && rawBool(Self.aspectFitProp) == true:
+        case .customLayout where isAspectFit:
             var horizontal = false, vertical = false, scalesToFit = false
             for child in currentChildren {
                 let childValues = readChild(child)
@@ -953,12 +1094,8 @@ import CRT
         }
         if values.scrollAxes != .neither { values.safeBarSizingAxes = safeBarSizingAxes }
         if hasProps {
-            let hAlign = raw(.horizontalAlignment)?.enumeration
-            let vAlign = raw(.verticalAlignment)?.enumeration
-            values.horizontal = hAlign ?? raw(.horizontalAlignmentDefault)?.enumeration ?? 3
-            values.vertical = vAlign ?? raw(.verticalAlignmentDefault)?.enumeration ?? 3
-            values.width = rawStated(.width)
-            values.height = rawStated(.height)
+            values.horizontal = hAlign ?? hAlignDefault ?? 3
+            values.vertical = vAlign ?? vAlignDefault ?? 3
             if isLayoutDivider {
                 values.expandingAxes = dividerAxis
                 values.scalesToFit = false
@@ -967,10 +1104,10 @@ import CRT
             }
             let across = values.margin.left + values.margin.right
             let down = values.margin.top + values.margin.bottom
-            values.minimumWidth = rawStated(.minimumWidth).map { max(0, $0 - across) }
-            values.minimumHeight = rawStated(.minimumHeight).map { max(0, $0 - down) }
-            values.maximumWidth = rawNumber(.maximumWidth).flatMap { $0 >= 0 ? max(0, $0 - across) : nil }
-            values.maximumHeight = rawNumber(.maximumHeight).flatMap { $0 >= 0 ? max(0, $0 - down) : nil }
+            values.minimumWidth = rawMinW.map { max(0, $0 - across) }
+            values.minimumHeight = rawMinH.map { max(0, $0 - down) }
+            values.maximumWidth = rawMaxW.map { max(0, $0 - across) }
+            values.maximumHeight = rawMaxH.map { max(0, $0 - down) }
             if values.width != nil || values.height != nil
                 || (values.maximumWidth.map { $0 < .infinity } ?? false)
                 || (values.maximumHeight.map { $0 < .infinity } ?? false) {
@@ -986,18 +1123,6 @@ import CRT
                 || values.scrollAxes == .vertical || values.scrollAxes == .both)
             values.expandingAxes = expandsAcross && expandsDown ? .both : expandsAcross ? .horizontal
                 : expandsDown ? .vertical : .neither
-            values.row = rawWhole(.gridRow) ?? 0
-            values.column = rawWhole(.gridColumn) ?? 0
-            values.priority = rawStated(.layoutPriority) ?? 0
-            if let guide = raw(.horizontalGuide)?.numbers, guide.count >= 2 {
-                values.horizontalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
-            }
-            if let guide = raw(.verticalGuide)?.numbers, guide.count >= 2 {
-                values.verticalGuide = AlignmentGuide(slot: Int32(guide[0]), offset: guide[1])
-            }
-            values.rowSpan = max(rawWhole(.gridRowSpan) ?? 1, 1)
-            values.columnSpan = max(rawWhole(.gridColumnSpan) ?? 1, 1)
-            values.area = raw(.area).flatMap(Area.init(propValue:))
         } else {
             values.horizontal = 3
             values.vertical = 3

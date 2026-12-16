@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TextLook.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/10/30.
+//
 
 @_spi(Host) import SwiftOmniUICore
 
@@ -101,6 +106,26 @@ extension MountedElement {
     /// between its letters, its lines' height and its decorations - each nil or empty where it says nothing.
     public var textLook: TextLook {
         var look = TextLook()
+        if tree?.hasPropertyMotions(on: mount) != true {
+            for (prop, val) in properties {
+                switch prop {
+                case .fontSize: look.size = val.number
+                case .fontAttributes: look.attributes = val.enumeration.map { FontAttributes(rawValue: $0) } ?? .none
+                case .fontFamily: look.family = val.name
+                case .fontTextStyle: look.textStyle = val.enumeration.flatMap(FontTextStyle.init(rawValue:))
+                case .fontWeight: look.weight = val.number
+                case .fontDesign: look.design = val.enumeration.flatMap(FontDesign.init(rawValue:))
+                case .foregroundStyle: look.color = val
+                case .characterSpacing: look.letterSpacing = val.number ?? 0
+                case .lineHeight: look.lineHeight = val.number
+                case .lineSpacing: look.lineSpacing = val.number ?? 0
+                case .textDecorations: look.decorations = val.enumeration.map { TextDecorations(rawValue: $0) } ?? .none
+                case .baselineOffset: look.baselineOffset = val.number
+                default: break
+                }
+            }
+            return look
+        }
         look.size = number(.fontSize)
         look.attributes = value(.fontAttributes)?.enumeration.map { FontAttributes(rawValue: $0) } ?? .none
         look.family = value(.fontFamily)?.name

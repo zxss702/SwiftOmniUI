@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  ScrollMovementTests.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/24.
+//  Update by 知阳 on 2026/10/30.
+//
 
 import XCTest
 @_spi(Host) @testable import SwiftOmniUICore

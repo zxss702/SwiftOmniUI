@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PageElement+Foundation.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/8.
+//
 
 // `navigationDocument(_:)` taking a `URL` - SwiftUI's spelling, where the
 // core modifier only knows a document path as text.

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MountedElement+Frames.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 
@@ -43,9 +48,9 @@ extension MountedElement {
         return insets
     }
 
-    /// Whether the last reported frame carried scroll-document coordinates (14 numbers).
+    /// Whether the last reported frame carried scroll-document coordinates (13 numbers: 10 frame + 3 document).
     public var hasReportedDocumentFrame: Bool {
-        reportedFrame.count >= 14
+        reportedFrame.count >= 13
     }
 
     /// Whether this element receives its position, including internal layout

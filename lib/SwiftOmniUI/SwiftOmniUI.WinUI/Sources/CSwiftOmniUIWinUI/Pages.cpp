@@ -19,6 +19,7 @@
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Microsoft.UI.Xaml.Markup.h>
+#include <winrt/Microsoft.UI.Xaml.Input.h>
 #include <winrt/Microsoft.UI.Input.h>
 #include <algorithm>
 #include <array>
@@ -175,24 +176,66 @@ namespace {
         if (clip.Rect() != rect) clip.Rect(rect);
     }
 
-    void setInlineSplitWidth(controls::Border const &track, controls::ContentControl const &pane, double target, bool animate) {
+    // Only the transparent handle is a hit target. Its overlay contributes no
+    // desired size, and the cursor follows native hit testing and drag capture.
+    struct SplitGrip : controls::PanelT<SplitGrip> {
+        explicit SplitGrip(bool trailing) : trailing(trailing) {}
+
+        void resizeCursor() {
+            ProtectedCursor(winrt::Microsoft::UI::Input::InputSystemCursor::Create(
+                winrt::Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
+        }
+
+        winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size room) {
+            Children().GetAt(0).Measure({6, room.Height});
+            return {0, 0};
+        }
+
+        winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size room) {
+            auto width = std::min(6.0f, room.Width);
+            Children().GetAt(0).Arrange({trailing ? 0.0f : room.Width - width, 0, width, room.Height});
+            return room;
+        }
+
+        bool trailing;
+        bool dragging = false;
+        bool collapsedByDrag = false;
+        uint32_t dragPointerId = 0;
+        double startPointerX = 0.0;
+        double startLength = 0.0;
+        double savedWidth = 0.0;
+    };
+
+    bool isSplitDragging(controls::SplitView const &split) {
+        auto pane = split.Pane().try_as<controls::Grid>();
+        if (!pane || pane.Children().Size() < 2) return false;
+        auto raw = pane.Children().GetAt(1).try_as<xaml::IFrameworkElementOverrides>();
+        return raw ? winrt::get_self<SplitGrip>(raw)->dragging : false;
+    }
+
+    void setInlineSplitWidth(controls::SplitView const &split, controls::Border const &track,
+                             controls::ContentControl const &pane, double target, bool animate) {
         namespace animation = media::Animation;
+        const bool keepEnabled = isSplitDragging(split);
         auto previous = track.Tag().try_as<animation::Storyboard>();
         auto destination = previous
             ? previous.Children().GetAt(0).as<animation::DoubleAnimation>().To().Value()
             : track.Width();
-        if (destination == target) return;
+        if (destination == target) {
+            if (!previous) pane.IsEnabled(target > 0 || keepEnabled);
+            return;
+        }
         auto from = track.ActualWidth();
         if (previous) previous.Stop();
         track.Tag(nullptr);
         if (!animate || from == target) {
             track.Width(target);
-            pane.IsEnabled(target > 0);
+            pane.IsEnabled(target > 0 || keepEnabled);
             return;
         }
 
         track.Width(from);
-        if (target > 0) pane.IsEnabled(true);
+        if (target > 0 || keepEnabled) pane.IsEnabled(true);
         animation::DoubleAnimation width;
         width.From(from);
         width.To(target);
@@ -206,12 +249,15 @@ namespace {
         animation::Storyboard motion;
         motion.Children().Append(width);
         motion.Completed(guarded("finishing a split column transition",
-            [weakTrack = winrt::make_weak(track), weakPane = winrt::make_weak(pane), target]
+            [weakSplit = winrt::make_weak(split), weakTrack = winrt::make_weak(track),
+             weakPane = winrt::make_weak(pane), target]
             (IInspectable const &sender, IInspectable const &) {
                 auto track = weakTrack.get();
                 if (!track || track.Tag() != sender) return;
                 track.Width(target);
-                if (auto pane = weakPane.get(); pane && target == 0) pane.IsEnabled(false);
+                auto split = weakSplit.get();
+                bool dragging = split && isSplitDragging(split);
+                if (auto pane = weakPane.get(); pane && target == 0 && !dragging) pane.IsEnabled(false);
                 sender.as<animation::Storyboard>().Stop();
                 track.Tag(nullptr);
             }));
@@ -252,32 +298,8 @@ namespace {
         }
         auto size = track.ActualSize();
         positionInlinePane(pane, {size.x, size.y});
-        setInlineSplitWidth(track, pane, split.IsPaneOpen() ? length : 0, animate && hasInlineTemplate && split.IsLoaded());
+        setInlineSplitWidth(split, track, pane, split.IsPaneOpen() ? length : 0, animate && hasInlineTemplate && split.IsLoaded());
     }
-
-    // Only the transparent Thumb is a hit target. Its overlay contributes no
-    // desired size, and the cursor follows native hit testing and drag capture.
-    struct SplitGrip : controls::PanelT<SplitGrip> {
-        explicit SplitGrip(bool trailing) : trailing(trailing) {}
-
-        void resizeCursor() {
-            ProtectedCursor(winrt::Microsoft::UI::Input::InputSystemCursor::Create(
-                winrt::Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
-        }
-
-        winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size room) {
-            Children().GetAt(0).Measure({6, room.Height});
-            return {0, 0};
-        }
-
-        winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size room) {
-            auto width = std::min(6.0f, room.Width);
-            Children().GetAt(0).Arrange({trailing ? 0.0f : room.Width - width, 0, width, room.Height});
-            return room;
-        }
-
-        bool trailing;
-    };
 
     // The native pane remembers a user-resized width independently of the modifier's ideal.
     // Tag holds minimum, ideal, maximum, user width, breakpoint, and content minimum/maximum.
@@ -324,7 +346,7 @@ namespace {
             if (!beside) split.ClearValue(controls::SplitView::PaneBackgroundProperty());
             split.DisplayMode(mode);
         }
-        bool handleShown = split.IsPaneOpen() && beside && !alone && resizable;
+        bool handleShown = (split.IsPaneOpen() || isSplitDragging(split)) && beside && !alone && resizable;
         auto gripVisibility = handleShown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
         if (grip.Visibility() != gripVisibility) grip.Visibility(gripVisibility);
         if (split.OpenPaneLength() != length) split.OpenPaneLength(length);
@@ -760,15 +782,12 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_split_make(int64_t view, doubl
         controls::ContentControl face;
         face.HorizontalContentAlignment(xaml::HorizontalAlignment::Stretch);
         face.VerticalContentAlignment(xaml::VerticalAlignment::Stretch);
-        controls::Primitives::Thumb grip;
-        grip.Template(xaml::Markup::XamlReader::Load(
-            LR"(<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                                 TargetType="Thumb"><Grid Background="Transparent" /></ControlTemplate>)")
-            .as<controls::ControlTemplate>());
+        controls::Grid grip;
+        grip.Background(media::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
         xaml::Automation::AutomationProperties::SetName(grip, trailing ? L"Resize detail column" : L"Resize sidebar column");
-        grip.UseSystemFocusVisuals(false);
         grip.VerticalAlignment(xaml::VerticalAlignment::Stretch);
-        auto gripOverlay = winrt::make<SplitGrip>(trailing).as<controls::Panel>();
+        auto gripImpl = winrt::make_self<SplitGrip>(trailing);
+        auto gripOverlay = gripImpl.as<controls::Panel>();
         gripOverlay.Children().Append(grip);
         gripOverlay.Loaded(guarded("setting a split resize cursor",
             [](IInspectable const &sender, xaml::RoutedEventArgs const &) {
@@ -778,9 +797,95 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_split_make(int64_t view, doubl
         pane.Children().Append(gripOverlay);
         split.Pane(pane);
         auto weak = winrt::make_weak(split);
-        grip.DragDelta(guarded("resizing a split column",
-            [weak](IInspectable const &, controls::Primitives::DragDeltaEventArgs const &args) {
-                if (auto split = weak.get()) resizeSplit(split, args.HorizontalChange());
+        auto weakOverlay = winrt::make_weak(gripOverlay);
+        auto endDrag = [weak, weakOverlay](xaml::UIElement const &target, xaml::Input::Pointer const &pointer) {
+            auto overlay = weakOverlay.get();
+            if (!overlay) return;
+            auto *state = winrt::get_self<SplitGrip>(overlay.as<xaml::IFrameworkElementOverrides>());
+            if (!state->dragging) return;
+            if (pointer && pointer.PointerId() != state->dragPointerId) return;
+            state->dragging = false;
+            state->collapsedByDrag = false;
+            if (pointer) target.ReleasePointerCapture(pointer);
+            if (auto split = weak.get()) sizeSplit(split, split.ActualWidth(), false);
+        };
+        grip.PointerPressed(guarded("starting a split column resize",
+            [weak, weakOverlay](IInspectable const &sender, xaml::Input::PointerRoutedEventArgs const &args) {
+                auto split = weak.get();
+                auto overlay = weakOverlay.get();
+                if (!split || !overlay) return;
+                auto point = args.GetCurrentPoint(split);
+                if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse
+                    && !point.Properties().IsLeftButtonPressed()) {
+                    return;
+                }
+                auto target = sender.as<xaml::UIElement>();
+                if (!target.CapturePointer(args.Pointer())) return;
+                auto *state = winrt::get_self<SplitGrip>(overlay.as<xaml::IFrameworkElementOverrides>());
+                state->dragging = true;
+                state->collapsedByDrag = false;
+                state->dragPointerId = args.Pointer().PointerId();
+                state->startPointerX = point.Position().X;
+                state->startLength = split.OpenPaneLength();
+                state->savedWidth = state->startLength;
+                args.Handled(true);
+            }));
+        grip.PointerMoved(guarded("resizing a split column",
+            [weak, weakOverlay, trailing](IInspectable const &, xaml::Input::PointerRoutedEventArgs const &args) {
+                auto split = weak.get();
+                auto overlay = weakOverlay.get();
+                if (!split || !overlay) return;
+                auto *state = winrt::get_self<SplitGrip>(overlay.as<xaml::IFrameworkElementOverrides>());
+                if (!state->dragging || args.Pointer().PointerId() != state->dragPointerId) return;
+                double currentX = args.GetCurrentPoint(split).Position().X;
+                double totalDelta = currentX - state->startPointerX;
+                double rawLength = state->startLength + (trailing ? -totalDelta : totalDelta);
+                auto widths = split.Tag().as<SplitWidths>();
+                auto available = std::max(0.0, split.ActualWidth());
+                auto least = std::max(widths.GetAt(0), available - widths.GetAt(6));
+                auto most = std::max(least, std::min(widths.GetAt(2), available - widths.GetAt(5)));
+                bool canCollapse = !trailing && split.DisplayMode() == controls::SplitViewDisplayMode::Inline;
+                if (canCollapse) {
+                    double collapseThreshold = std::max(least * 0.5, least - 60.0);
+                    if (!state->collapsedByDrag && rawLength <= collapseThreshold) {
+                        state->collapsedByDrag = true;
+                        widths.SetAt(3, std::clamp(state->savedWidth, least, most));
+                        split.IsPaneOpen(false);
+                        sizeSplit(split, available, swiftomniui_winui_animations_enabled());
+                        args.Handled(true);
+                        return;
+                    }
+                    if (state->collapsedByDrag) {
+                        if (rawLength >= collapseThreshold + 8.0) {
+                            state->collapsedByDrag = false;
+                            auto clamped = std::clamp(rawLength, least, most);
+                            widths.SetAt(3, clamped);
+                            split.IsPaneOpen(true);
+                            sizeSplit(split, available, swiftomniui_winui_animations_enabled());
+                        }
+                        args.Handled(true);
+                        return;
+                    }
+                }
+                auto clamped = std::clamp(rawLength, least, most);
+                if (widths.GetAt(3) != clamped || split.OpenPaneLength() != clamped) {
+                    widths.SetAt(3, clamped);
+                    sizeSplit(split);
+                }
+                args.Handled(true);
+            }));
+        grip.PointerReleased(guarded("finishing a split column resize",
+            [endDrag](IInspectable const &sender, xaml::Input::PointerRoutedEventArgs const &args) {
+                endDrag(sender.as<xaml::UIElement>(), args.Pointer());
+                args.Handled(true);
+            }));
+        grip.PointerCaptureLost(guarded("losing split column resize capture",
+            [endDrag](IInspectable const &sender, xaml::Input::PointerRoutedEventArgs const &args) {
+                endDrag(sender.as<xaml::UIElement>(), args.Pointer());
+            }));
+        grip.PointerCanceled(guarded("canceling split column resize",
+            [endDrag](IInspectable const &sender, xaml::Input::PointerRoutedEventArgs const &args) {
+                endDrag(sender.as<xaml::UIElement>(), args.Pointer());
             }));
         split.SizeChanged(guarded("sizing a split view", [weak, trailing](IInspectable const &sender, xaml::SizeChangedEventArgs const &) {
             auto split = sender.as<controls::SplitView>();

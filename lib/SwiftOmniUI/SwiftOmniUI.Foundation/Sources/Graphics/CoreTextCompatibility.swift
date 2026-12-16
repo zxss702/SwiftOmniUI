@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  CoreTextCompatibility.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/21.
+//
+
 // The CoreText/CoreGraphics subset used by portable clients. Native font files,
 // native glyph geometry and native bitmap rendering provide the implementation.
 import Foundation

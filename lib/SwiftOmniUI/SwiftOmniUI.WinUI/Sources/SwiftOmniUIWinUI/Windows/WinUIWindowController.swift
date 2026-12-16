@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIWindowController.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/26.
+//  Update by 知阳 on 2026/12/4.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -81,6 +86,10 @@ final class WinUIWindowController {
     private var sizingDependencies: [SizingDependency] = []
     private var sizedResizability: Int32?
     private var sizedWindowBounds: WindowBounds?
+    private var lastAppliedTraits: WindowTraits?
+    private var lastAppliedResizable: Bool?
+    private var lastBoundBounds: WindowBounds?
+    private var lastBoundChromeHeight: Double?
 
     private func boundContent(_ element: MountedElement, requested: WindowFrame?, quiet: Bool, keepingSizing: Bool) {
         let sizing: WindowContentSizing
@@ -104,7 +113,7 @@ final class WinUIWindowController {
                 return WinUILayoutView.querySize {
                     SingleChildArithmetic.size(of: item, padding: EdgeInsets(0), width: 0, height: 0)
                 }
-            }) { node, width in
+            }, layoutValues: { $0.winUI.resolvedLayoutValues }) { node, width in
                 guard let item = node.winUI.layoutItem else { return nil }
                 if let known = asked[width]?[ObjectIdentifier(node)] { return known }
                 let size = WinUILayoutView.querySize {
@@ -119,12 +128,23 @@ final class WinUIWindowController {
             sizedWindowBounds = currentBounds
             sizingDependencies = Array(dependencies.values)
         }
-        if let traits { window.apply(traits, isResizable: sizing.isResizable) }
+        if let traits, !quiet || traits != lastAppliedTraits || sizing.isResizable != lastAppliedResizable {
+            window.apply(traits, isResizable: sizing.isResizable)
+            lastAppliedTraits = traits
+            lastAppliedResizable = sizing.isResizable
+        }
         let chromeHeight = window.chromeHeight
-        window.boundContent(sizing.bounds, chromeHeight: chromeHeight)
+        let boundsChanged = !quiet || sizing.bounds != lastBoundBounds || chromeHeight != lastBoundChromeHeight
+        if boundsChanged {
+            window.boundContent(sizing.bounds, chromeHeight: chromeHeight)
+            lastBoundBounds = sizing.bounds
+            lastBoundChromeHeight = chromeHeight
+        }
         if let requested { window.requestContent(requested, chromeHeight: chromeHeight) }
-        let frame = sizing.constrain(window.contentSize(chromeHeight: chromeHeight))
-        if !frame.isEmpty { window.requestContent(frame, chromeHeight: chromeHeight) }
+        if boundsChanged || requested != nil {
+            let frame = sizing.constrain(window.contentSize(chromeHeight: chromeHeight))
+            if !frame.isEmpty { window.requestContent(frame, chromeHeight: chromeHeight) }
+        }
     }
 
     /// Keeps a sheet for each page shown as one, in its order, each under its page's title.

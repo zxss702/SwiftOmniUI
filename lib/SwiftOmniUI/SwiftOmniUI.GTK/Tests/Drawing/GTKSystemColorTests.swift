@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  GTKSystemColorTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/14.
+//
 
 import CSwiftOmniUIGTK
 @_spi(Host) @testable import SwiftOmniUICore

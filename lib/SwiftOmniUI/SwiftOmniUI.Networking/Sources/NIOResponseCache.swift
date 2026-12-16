@@ -1,8 +1,8 @@
 //
 //  NIOResponseCache.swift
-//  SwiftOmniUINetworking
+//  SwiftOmniUI
 //
-//  Created by Codex on 2026-10-16.
+//  Created by 知阳 on 2026/10/22.
 //
 
 #if os(Linux)

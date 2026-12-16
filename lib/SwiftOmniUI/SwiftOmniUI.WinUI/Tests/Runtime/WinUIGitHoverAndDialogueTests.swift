@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIGitHoverAndDialogueTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/12/6.
+//
 
 import CSwiftOmniUIWinUI
 @_spi(Host) import SwiftOmniUICore
@@ -1038,6 +1042,68 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             let midIDs = reported.value
             XCTAssertFalse(midIDs.contains("turn-0"), "scrolled visible IDs must reflect the new viewport: \(midIDs)")
             XCTAssertFalse(midIDs.contains { $0.contains("AnyHashable") }, "scrolled visible IDs must remain unwrapped: \(midIDs)")
+        }
+    }
+
+    func testMarkdownWrappedParagraphWithLineSpacingDoesNotClipBottomLine() throws {
+        try onUIThread {
+            @Observable final class Box {
+                var step = 0
+            }
+            let box = Box()
+            struct BubbleHost: View {
+                let box: Box
+                let p1a = "The worktree contains a very large set of changes, including widespread replacement of SPDX copyright and license headers, WinUI implementation changes, and a new untracked "
+                let p1b = "GlassEffect.swift"
+                let p1c = ". I couldn't safely separate and review these into atomic commits with the available Git tools; in particular, I also cannot read the untracked file's contents or safely split changes."
+                let p2 = "The worktree remains unchanged. Please confirm whether the SPDX header replacements are intentional, and provide the intended grouping or make the untracked file available for review."
+                var body: some View {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                (box.step == 0
+                                    ? Text("The worktree contains")
+                                    : (Text(p1a) + Text(p1b).font(.system(.body, design: .monospaced)) + Text(p1c)))
+                                    .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                                if box.step >= 1 {
+                                    Text(p2)
+                                        .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                                }
+                            }
+                            .padding(EdgeInsets(top: 10, leading: 16, bottom: 15, trailing: 16))
+                            .background {
+                                GeometryReader { geo in
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(Color.white)
+                                        .frame(width: geo.size.width, height: geo.size.height)
+                                }
+                            }
+                            .padding(.trailing, 48)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.all, 16)
+                        .padding(.horizontal, 16)
+                        .lineSpacing(12)
+                    }
+                }
+            }
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 900, height: 600)) {
+                BubbleHost(box: box)
+            }
+            for _ in 0..<8 { host.step() }
+            box.step = 1
+            for _ in 0..<12 { host.step() }
+            let labels = host.views(WinUILabelView.self)
+            XCTAssertEqual(labels.count, 2)
+            for (idx, label) in labels.enumerated() {
+                let placed = try XCTUnwrap(label.placed)
+                let remeasured = label.measure(width: placed.width, height: nil)
+                print("STEP1 LABEL[\(idx)] isLayoutOnly=\(label.isLayoutOnly) hasNative=\(label.hasNativeHandle) placed=\(placed) remeasured=\(remeasured)")
+                XCTAssertGreaterThanOrEqual(
+                    placed.height + 0.5, remeasured.height,
+                    "Label[\(idx)] placed height \(placed.height) < remeasured \(remeasured.height) at width \(placed.width)"
+                )
+            }
         }
     }
 }

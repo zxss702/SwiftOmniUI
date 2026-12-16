@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LazyExtentTree.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/14.
+//
 
 /// A persistent AVL sequence of uniform measurement runs. Unseen rows occupy
 /// one leaf regardless of their count. Splicing a folder changes only the

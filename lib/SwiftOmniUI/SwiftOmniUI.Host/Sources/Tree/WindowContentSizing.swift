@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WindowContentSizing.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/9.
+//
 
 @_spi(Host) import SwiftOmniUICore
 
@@ -13,6 +17,7 @@
     public init(
         of window: MountedElement, content: MountedElement?,
         measureMinimum: ((MountedElement) -> LayoutSize?)? = nil,
+        layoutValues: (MountedElement) -> LayoutValues = { $0.layoutValues },
         measure: (MountedElement, Double?) -> LayoutSize?
     ) {
         bounds = WindowBounds(of: window)
@@ -20,7 +25,7 @@
         let mode = requested == WindowResizability.automatic.rawValue ? WindowResizability.contentMinSize.rawValue : requested
         guard mode == WindowResizability.contentSize.rawValue || mode == WindowResizability.contentMinSize.rawValue,
               let content, let natural = measure(content, nil) else { return }
-        let declared = Self.declared(content, natural: natural, measure: measure)
+        let declared = Self.declared(content, natural: natural, layoutValues: layoutValues, measure: measure)
         // A minimum probe can reflow every label in the window. Only an
         // axis without a declared minimum needs that fallback measurement.
         let small = declared.minimumWidth == nil || declared.minimumHeight == nil
@@ -40,6 +45,7 @@
 
     private static func declared(
         _ content: MountedElement, natural: LayoutSize,
+        layoutValues: (MountedElement) -> LayoutValues,
         measure: (MountedElement, Double?) -> LayoutSize?
     ) -> WindowBounds {
         var result = WindowBounds()
@@ -47,7 +53,7 @@
         var widthSaid = false
         var heightSaid = false
         while let current = node, let size = current === content ? natural : measure(current, nil) {
-            let values = current.layoutValues
+            let values = layoutValues(current)
             let across = values.margin.left + values.margin.right + max(0, natural.width - size.width)
             let down = values.margin.top + values.margin.bottom + max(0, natural.height - size.height)
             if !widthSaid, values.width != nil || current.value(.minimumWidth) != nil || current.value(.maximumWidth) != nil {

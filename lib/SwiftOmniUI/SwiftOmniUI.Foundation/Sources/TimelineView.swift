@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  TimelineView.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/5.
+//
 
 // `TimelineView`: content rebuilt on a schedule's tick, handed the current
 // date. Foundation-free SwiftOmniUI carries the ticker; the `Date` it is read as

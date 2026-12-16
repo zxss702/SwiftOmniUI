@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIMarkdownSelectionTests.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/11/17.
+//
 
 import CSwiftOmniUIWinUI
 @_spi(Host) import SwiftOmniUICore

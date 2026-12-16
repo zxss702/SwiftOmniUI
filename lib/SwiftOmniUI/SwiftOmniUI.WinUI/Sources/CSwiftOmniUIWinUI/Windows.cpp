@@ -540,7 +540,11 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_window_make(int64_t number, bo
             [weakGrid = winrt::make_weak(grid)](IInspectable const &, IInspectable const &) {
                 auto grid = weakGrid.get();
                 if (!grid || !grid.IsLoaded() || !grid.XamlRoot()) return;
-                if (callbacks.layoutCommitted) callbacks.layoutCommitted();
+                if (callbacks.layoutCommitted) {
+                    double t0 = perfCounters.enabled ? perfNowMs() : 0.0;
+                    callbacks.layoutCommitted();
+                    if (perfCounters.enabled) perfCounters.layoutCommittedMs += perfNowMs() - t0;
+                }
             }));
         auto shortcutToken = std::make_shared<winrt::event_token>();
         *shortcutToken = grid.PreviewKeyDown(guarded("dispatching window keyboard shortcuts",

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIScrollView.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -243,10 +248,11 @@ final class WinUIScrollView: WinUILayoutView {
 
     override func contentSize(width: Double?) -> LayoutSize {
         // No native properties, parent relationships, or invalidations here.
-        return document.contentSize(width: width)
+        return document.naturalSize(width: width)
     }
 
     override var hasNativeProposals: Bool { true }
+    override var retainsArithmeticOnNativeMeasure: Bool { true }
     override func nativeProposals(width: Double?, size: LayoutSize) -> [NativeProposal] {
         let viewport = resolve(in: Rect(0, 0, width ?? size.width, size.height))
         return [NativeProposal(view: scroller, place: viewport)]
@@ -481,6 +487,11 @@ final class WinUIScrollView: WinUILayoutView {
         guard standing != offset else { return }
         let previous = offset
         offset = standing
+        for item in document.items {
+            if let panel = item.view as? WinUILayoutView, panel.lastDisplayViewport != nil {
+                panel.updateScrollDisplayViewport(in: self)
+            }
+        }
         onGeometryChanged?()
         if waitingForInitialEdge { schedulePositionResolution() }
 

@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIElement.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -81,7 +86,18 @@ final class WinUIElement: NativeElement {
         .backgroundExtendsSafeArea, .flex, .isFrameContent, .isLayoutDecoration, .orientation,
         .horizontalAlignmentDefault, .verticalAlignmentDefault,
         .layoutPriority, .horizontalGuide, .verticalGuide,
-        ImageContract.isResizable.token, ImageElementContract.aspect.token, Prop("aspectFit"),
+        ImageContract.isResizable.token, ImageElementContract.aspect.token, .aspectFit,
+    ])
+
+    /// Properties that can change whether a mounted view is eligible to stay flattened (`isLayoutOnly`).
+    private static let flatteningSensitiveProperties: Set<Prop> = layoutFlatteningDisqualifiers.union([
+        .isVisible, .isEnabled, .allowDrop, .selectionActive, .blendMode,
+        .safeAreaPadding, .safeAreaInsetEdge, .ignoresSafeArea,
+        TextContract.textRenderer.token, TextContract.selectable.token,
+        ShapeContract.renderTransform.token, ShapeContract.aspect.token,
+        .fill, .stroke, .strokeWidth, .flex,
+        GridContract.scrollHeader.token, GridContract.scrollRuler.token, GridContract.scrollBootstrap.token,
+        .background, .clipsContent, .shape, .zIndex,
     ])
 
     private static func geometryLanes(affectedBy properties: Set<Prop>) -> AnimationLanes {
@@ -271,7 +287,7 @@ final class WinUIElement: NativeElement {
             started = WinUIFrameClock.monotonic()
         }
         defer { Self.workObserver?("applied", type, WinUIFrameClock.monotonic() - started) }
-        if changed.contains(Prop("hiddenSafeBarBackground")) { refreshSafeBarBackgrounds() }
+        if changed.contains(.hiddenSafeBarBackground) { refreshSafeBarBackgrounds() }
         if !element.children.isEmpty, let view, let host {
             element.applyDrawnChildren(to: view, through: WinUIRegistrations.registry, in: host.runtime)
         }
@@ -279,42 +295,50 @@ final class WinUIElement: NativeElement {
             label.finishReclaim(applied: changed, hasRuns: hasRuns)
         }
         configureGestures()
-        updateSubtreeBlocksFlattening()
-        if let path = view as? WinUIPathView {
-            // Empty Spacers and pure visual shapes draw on their enclosing local
-            // host panel's GPU DisplayLayer with zero XAML PathPanel COM objects.
-            let container = parent?.nearestView
-            let arithmeticParent = container is WinUIStackView || container is WinUIGridView || container is WinUIZStackView
-            let emptySpace = arithmeticParent && type == .rectangle && element.value(.flex) != nil && !path.drawsInk
-                && element.events.isEmpty && !element.readsOwnFrame && element.children.isEmpty
-                && element.value(.hint) == nil && element.value(.pointerStyle) == nil
-                && MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
-                && path.nativeContentOwner == nil && path.nativeLayoutOwner == nil && path.nativeSafeBarOwner == nil
-            let gpuDrawn = path.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(path)
-            path.setLayoutOnly(emptySpace || gpuDrawn)
-        } else if let divider = view as? WinUIDividerView {
-            divider.setLayoutOnly(canDrawLeafIntoHostDisplayList(divider))
-        } else if let image = view as? WinUIImageView {
-            image.setLayoutOnly(image.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(image))
-        } else if let label = view as? WinUILabelView {
-            let hasCustomTextBoundary = element.value(TextContract.textRenderer.token) != nil
-                || element.value(TextContract.selectable.token)?.bool == true
-            label.setLayoutOnly(!hasCustomTextBoundary
-                                && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
-        } else if let layout = view as? WinUILayoutView,
-                  !(layout is WinUIMaskedView),
-                  (layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
-                  || layout is WinUIPlainButtonView) {
-            // Pure arithmetic containers and plain GPU buttons with no own
-            // drawing, clipping, group visual effects, or unroutable input stay
-            // detached from XAML; their display items and pointer/tap hit rects
-            // are hosted by the nearest native host panel.
-            let followsScroll = element.value(GridContract.scrollHeader.token) != nil
-                || element.value(GridContract.scrollRuler.token) != nil
-                || element.value(GridContract.scrollBootstrap.token) != nil
-            layout.setLayoutOnly(!followsScroll && canFlattenLayout(layout))
+        let needsFlatteningUpdate = !wasDescribed
+            || element.childrenChanged
+            || element.childOrderChanged
+            || contextMenuChanged
+            || element.isDeparting
+            || !changed.isDisjoint(with: Self.flatteningSensitiveProperties)
+        if needsFlatteningUpdate {
+            updateSubtreeBlocksFlattening()
+            if let path = view as? WinUIPathView {
+                // Empty Spacers and pure visual shapes draw on their enclosing local
+                // host panel's GPU DisplayLayer with zero XAML PathPanel COM objects.
+                let container = parent?.nearestView
+                let arithmeticParent = container is WinUIStackView || container is WinUIGridView || container is WinUIZStackView
+                let emptySpace = arithmeticParent && type == .rectangle && element.value(.flex) != nil && !path.drawsInk
+                    && element.events.isEmpty && !element.readsOwnFrame && element.children.isEmpty
+                    && element.value(.hint) == nil && element.value(.pointerStyle) == nil
+                    && MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
+                    && path.nativeContentOwner == nil && path.nativeLayoutOwner == nil && path.nativeSafeBarOwner == nil
+                let gpuDrawn = path.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(path)
+                path.setLayoutOnly(emptySpace || gpuDrawn)
+            } else if let divider = view as? WinUIDividerView {
+                divider.setLayoutOnly(canDrawLeafIntoHostDisplayList(divider))
+            } else if let image = view as? WinUIImageView {
+                image.setLayoutOnly(image.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(image))
+            } else if let label = view as? WinUILabelView {
+                let hasCustomTextBoundary = element.value(TextContract.textRenderer.token) != nil
+                    || element.value(TextContract.selectable.token)?.bool == true
+                label.setLayoutOnly(!hasCustomTextBoundary
+                                    && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
+            } else if let layout = view as? WinUILayoutView,
+                      !(layout is WinUIMaskedView),
+                      (layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
+                      || layout is WinUIPlainButtonView) {
+                // Pure arithmetic containers and plain GPU buttons with no own
+                // drawing, clipping, group visual effects, or unroutable input stay
+                // detached from XAML; their display items and pointer/tap hit rects
+                // are hosted by the nearest native host panel.
+                let followsScroll = element.value(GridContract.scrollHeader.token) != nil
+                    || element.value(GridContract.scrollRuler.token) != nil
+                    || element.value(GridContract.scrollBootstrap.token) != nil
+                layout.setLayoutOnly(!followsScroll && canFlattenLayout(layout))
+            }
         }
-        if let label = view as? WinUITextView {
+        if let label = view as? WinUITextView, !wasDescribed || changed.contains(TextContract.reportsLayout.token) {
             let reportsLayout = element.value(TextContract.reportsLayout.token)?.bool == true
             if reportsLayout {
                 if label.onTextLayout == nil {
@@ -459,6 +483,7 @@ final class WinUIElement: NativeElement {
     }
 
     private func allowsManualIdFlattening(in parentLayout: WinUILayoutView) -> Bool {
+        if element.isForEachIdentity { return true }
         if parentLayout is WinUILazyView { return true }
         var cursor: WinUILayoutView? = parentLayout
         while let current = cursor {
@@ -481,6 +506,7 @@ final class WinUIElement: NativeElement {
               let nativeHost = resolvedFlatteningNativeHost(from: parentLayout),
               nativeHost.canHostFlattenedChildren,
               nativeHost.canHostDisplayList,
+              nativeHost.boxView == nil,
               layout.nativeContentOwner == nil,
               layout.nativeLayoutOwner == nil,
               layout.nativeSafeBarOwner == nil,
@@ -502,7 +528,6 @@ final class WinUIElement: NativeElement {
               !subtreeBlocksFlattening,
               !element.isDeparting,
               !element.isSafeAreaBoundary,
-              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil,
               !hasLayoutFlatteningDisqualifyingProperties(rejectDisabled: layout is WinUIPlainButtonView),
               !layout.items.contains(where: \.departing) else { return false }
         if case .manual = element.id, !allowsManualIdFlattening(in: parentLayout) { return false }
@@ -580,8 +605,7 @@ final class WinUIElement: NativeElement {
               (nativeHost is WinUILazyView) || !element.children.contains(where: { $0.type == .contextMenu }),
               (nativeHost is WinUILazyView) || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               element.handler(.isFocusedChanged) == nil,
-              !element.isSafeAreaBoundary,
-              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil else {
+              !element.isSafeAreaBoundary else {
             return false
         }
         return true
@@ -606,8 +630,7 @@ final class WinUIElement: NativeElement {
               (nativeHost is WinUILazyView) || !element.children.contains(where: { $0.type == .contextMenu }),
               (nativeHost is WinUILazyView) || !(parent?.view == nil && parent?.element.children.contains(where: { $0.type == .contextMenu }) == true),
               element.handler(.isFocusedChanged) == nil,
-              !element.isSafeAreaBoundary,
-              element.safeAreaPadding == nil, element.safeAreaInsetEdge == nil, element.ignoresSafeArea == nil else {
+              !element.isSafeAreaBoundary else {
             return false
         }
         return true
@@ -665,7 +688,7 @@ final class WinUIElement: NativeElement {
         case .rectangle, .ellipse, .path:
             guard element.value(ShapeContract.renderTransform.token) == nil,
                   element.value(ShapeContract.aspect.token) == nil else { return false }
-            if case .manual = element.id, !(parent?.nearestView is WinUILazyView) { return false }
+            if case .manual = element.id, !element.isForEachIdentity, !(parent?.nearestView is WinUILazyView) { return false }
         default:
             return false
         }
@@ -689,7 +712,7 @@ final class WinUIElement: NativeElement {
               !hasLayoutChildren else {
             return false
         }
-        if view is WinUIPathView, case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
+        if view is WinUIPathView, case .manual = element.id, !element.isForEachIdentity, !(parentLayout is WinUILazyView) { return false }
         return true
     }
 
@@ -743,7 +766,7 @@ final class WinUIElement: NativeElement {
               !hasLayoutChildren else {
             return false
         }
-        if view is WinUIPathView, case .manual = element.id, !(parentLayout is WinUILazyView) { return false }
+        if view is WinUIPathView, case .manual = element.id, !element.isForEachIdentity, !(parentLayout is WinUILazyView) { return false }
         return true
     }
 

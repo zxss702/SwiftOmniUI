@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WebDocument.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 /// Where a WebKit web view goes to show a document written in place with no address of its own: a `data:` address
 /// holding it, which WebKit keeps in the page's history as any other - of a document shown without one it keeps none.

@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  Path+CGTypes.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/8.
+//
 
 // `Path` spelled the way SwiftUI spells it - `CGPoint`, `CGSize` and `CGRect`
 // arguments beside the core's `Point`, `Size` and `Rect`. The geometry types

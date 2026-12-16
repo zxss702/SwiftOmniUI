@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUITestReach.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/17.
+//
 
 @_spi(Host) import SwiftOmniUIHost
 @testable import SwiftOmniUIWinUI

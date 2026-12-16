@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  StackArithmetic.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/23.
+//  Update by 知阳 on 2026/12/2.
+//
 
 @_spi(Host) import SwiftOmniUICore
 
@@ -62,7 +67,13 @@
                 height: padding.top + padding.bottom + gaps + along)
 
         case .horizontal:
-            let visible = items.filter(\.isShown)
+            let allShown = items.allSatisfy(\.isShown)
+            let visible = allShown ? items : items.filter(\.isShown)
+            guard !visible.isEmpty else {
+                return LayoutSize(
+                    width: padding.left + padding.right,
+                    height: padding.top + padding.bottom)
+            }
             let gaps = visible.count > 1 ? (spacing ?? automaticSpacing) * Double(visible.count - 1) : 0
             let availableHeight = offeredHeight.flatMap { $0.isFinite ? max(0, $0 - padding.top - padding.bottom) : nil }
             let ideal = visible.map { item -> LayoutSize in
@@ -131,52 +142,66 @@
     private static func leftToRight<Child: LayoutChild>(
         of items: [Child], axis: Axis, spacing: Double?, padding: EdgeInsets, in bounds: Rect
     ) -> [Rect?] {
+        guard !items.isEmpty else { return [] }
         let content = bounds.inset(padding)
-        var naturals = items.map { item -> LayoutSize in
-            guard item.isShown else { return .zero }
+        let resolvedSpacing = spacing ?? automaticSpacing
+        var naturals: [LayoutSize] = []
+        naturals.reserveCapacity(items.count)
+        for item in items {
+            guard item.isShown else {
+                naturals.append(.zero)
+                continue
+            }
             let margin = item.values.margin
-            let cross = axis == .vertical ? content.width : content.height
-            return item.size(offered: axis == .vertical ? max(0, cross - margin.left - margin.right) : nil)
+            naturals.append(item.size(offered: axis == .vertical ? max(0, content.width - margin.left - margin.right) : nil))
         }
         let extents = alongs(items, naturals: naturals, axis: axis, spacing: spacing, in: content, crossFinite: true)
-        if axis == .horizontal {
-            for index in items.indices where items[index].isShown {
-                let margin = items[index].values.margin
-                naturals[index] = items[index].size(offered: ProposedViewSize(
-                    width: extents[index], height: max(0, content.height - margin.top - margin.bottom)))
-            }
-        }
-
-        // A baseline is a line the row shares: its place is the deepest
-        // baseline any shown child asks for, each child landing its own on it.
-        // Only the cross axis of a horizontal layout answers baseline slots.
         var baseline = 0.0
         if axis == .horizontal {
-            baseline = content.y + (zip(items, naturals).map { item, natural -> Double in
-                guard item.isShown, item.values.vertical == 4 || item.values.vertical == 5 else { return 0 }
-                return guide(item.values.verticalGuide, in: item, size: natural,
-                             slot: item.values.vertical)
-            }.max() ?? 0)
+            var maxBaseline = 0.0
+            for index in items.indices where items[index].isShown {
+                let item = items[index]
+                let values = item.values
+                let margin = values.margin
+                let slot = values.vertical
+                naturals[index] = item.size(offered: ProposedViewSize(
+                    width: extents[index], height: max(0, content.height - margin.top - margin.bottom)))
+                if slot == 4 || slot == 5 {
+                    let g = guide(values.verticalGuide, in: item, size: naturals[index], slot: slot)
+                    if g > maxBaseline { maxBaseline = g }
+                }
+            }
+            baseline = content.y + maxBaseline
         }
         // The row or column stands centered in the room the children do not
         // take - the way SwiftUI's stacks stand, the flexible children's
         // shares already counted in `extents`.
-        let gaps = Self.gaps(of: items, axis: axis, spacing: spacing)
-        var taken = gaps.reduce(0, +)
-        for (item, along) in zip(items, extents) where item.isShown {
-            let margin = item.values.margin
-            taken += along + (axis == .vertical ? margin.top + margin.bottom : margin.left + margin.right)
+        var visibleCount = 0
+        var taken = 0.0
+        for index in items.indices where items[index].isShown {
+            visibleCount += 1
+            let margin = items[index].values.margin
+            taken += extents[index] + (axis == .vertical ? margin.top + margin.bottom : margin.left + margin.right)
+        }
+        if visibleCount > 1 {
+            taken += resolvedSpacing * Double(visibleCount - 1)
         }
         let leftover = (axis == .vertical ? content.height : content.width) - taken
         var offset = (axis == .vertical ? content.y : content.x) + max(0, leftover) / 2
-        var index = 0
+        var shownBefore = false
+        var places: [Rect?] = []
+        places.reserveCapacity(items.count)
 
-        return zip(items, zip(naturals, extents)).map { item, pair in
-            let (natural, along) = pair
-            let gap = gaps[index]
-            index += 1
-            guard item.isShown else { return nil }
-            offset += gap
+        for index in items.indices {
+            let item = items[index]
+            guard item.isShown else {
+                places.append(nil)
+                continue
+            }
+            if shownBefore { offset += resolvedSpacing }
+            shownBefore = true
+            let natural = naturals[index]
+            let along = extents[index]
             let values = item.values
             let margin = values.margin
 
@@ -193,9 +218,8 @@
                     available: available,
                     guide: values.horizontalGuide?.slot == values.horizontal
                         ? values.horizontalGuide?.offset : nil)
-                let place = Rect(x: x, y: offset, width: width, height: along)
+                places.append(Rect(x: x, y: offset, width: width, height: along))
                 offset += along + margin.bottom
-                return place
 
             case .horizontal:
                 offset += margin.left
@@ -215,11 +239,11 @@
                         guide: values.verticalGuide?.slot == values.vertical
                             ? values.verticalGuide?.offset : nil)
                 }
-                let place = Rect(x: offset, y: y, width: along, height: height)
+                places.append(Rect(x: offset, y: y, width: along, height: height))
                 offset += along + margin.right
-                return place
             }
         }
+        return places
     }
 
     /// Each shown child's extent along `axis`: flexible children accept the
@@ -229,77 +253,86 @@
         _ items: [Child], naturals: [LayoutSize], axis: Axis, spacing: Double?, in content: Rect,
         crossFinite: Bool = true
     ) -> [Double] {
-        var minima = items.map { item in
-            let minimum = axis == .vertical ? item.values.minimumHeight : item.values.minimumWidth
-            return max(max(0, minimum ?? 0), item.values.flex ?? 0)
-        }
-        let maxima = items.indices.map { index -> Double in
-            let values = items[index].values
-            let maximum = axis == .vertical ? values.maximumHeight : values.maximumWidth
+        let count = items.count
+        let isVertical = axis == .vertical
+        var minima = [Double](repeating: 0, count: count)
+        var maxima = [Double](repeating: 0, count: count)
+        var isFlexible = [Bool](repeating: false, count: count)
+        var flexible: [Int] = []
+        var extents = [Double](repeating: 0, count: count)
+        var visibleCount = 0
+        var taken = 0.0
+
+        for index in 0..<count {
+            let item = items[index]
+            let values = item.values
+            let minimum = isVertical ? values.minimumHeight : values.minimumWidth
+            let minVal = max(max(0, minimum ?? 0), values.flex ?? 0)
+            minima[index] = minVal
+
+            let maximum = isVertical ? values.maximumHeight : values.maximumWidth
             let scrolls = values.scrollAxes == .both
-                || (axis == .vertical ? values.scrollAxes == .vertical : values.scrollAxes == .horizontal)
+                || (isVertical ? values.scrollAxes == .vertical : values.scrollAxes == .horizontal)
             let expands = values.expandingAxes == .both
-                || (axis == .vertical ? values.expandingAxes == .vertical : values.expandingAxes == .horizontal)
-            let bounded = axis == .horizontal ? values.maximumWidth != nil : values.maximumHeight != nil
-            if items[index].isShown && crossFinite && values.scalesToFit
+                || (isVertical ? values.expandingAxes == .vertical : values.expandingAxes == .horizontal)
+            let bounded = isVertical ? values.maximumHeight != nil : values.maximumWidth != nil
+            let maxVal: Double
+            if item.isShown && crossFinite && values.scalesToFit
                 && values.flex == nil && !bounded && !scrolls && !expands {
                 let fitted: Double
-                if axis == .vertical {
+                if isVertical {
                     fitted = naturals[index].height
                 } else {
                     let margin = values.margin
-                    fitted = items[index].size(offered: ProposedViewSize(
+                    fitted = item.size(offered: ProposedViewSize(
                         width: content.width, height: max(0, content.height - margin.top - margin.bottom))).width
                 }
-                return max(minima[index], min(maximum ?? .greatestFiniteMagnitude, fitted))
+                maxVal = max(minVal, min(maximum ?? .greatestFiniteMagnitude, fitted))
+            } else {
+                maxVal = max(minVal, maximum ?? .greatestFiniteMagnitude)
             }
-            return max(minima[index], maximum ?? .greatestFiniteMagnitude)
+            maxima[index] = maxVal
+
+            guard item.isShown else { continue }
+            visibleCount += 1
+            let stated = isVertical ? values.height : values.width
+            if stated == nil && (values.flex != nil || bounded || scrolls || expands || values.scalesToFit) {
+                isFlexible[index] = true
+                flexible.append(index)
+            }
+            let natural = isVertical ? naturals[index].height : naturals[index].width
+            let ext = Extent.bounded(stated ?? natural, minimum: minVal, maximum: maxVal)
+            extents[index] = ext
+            let margin = values.margin
+            taken += ext + (isVertical ? margin.top + margin.bottom : margin.left + margin.right)
         }
-        let flexible = items.indices.filter { index in
-            let values = items[index].values
-            let stated = axis == .vertical ? values.height : values.width
-            let scrolls = values.scrollAxes == .both
-                || (axis == .vertical ? values.scrollAxes == .vertical : values.scrollAxes == .horizontal)
-            let expands = values.expandingAxes == .both
-                || (axis == .vertical ? values.expandingAxes == .vertical : values.expandingAxes == .horizontal)
-            let bounded = axis == .horizontal ? values.maximumWidth != nil : values.maximumHeight != nil
-            return items[index].isShown && stated == nil
-                && (values.flex != nil || bounded || scrolls || expands || values.scalesToFit)
+
+        if visibleCount > 1 {
+            taken += (spacing ?? automaticSpacing) * Double(visibleCount - 1)
         }
-        let flexibleIndices = Set(flexible)
-        var extents = items.indices.map { index -> Double in
-            guard items[index].isShown else { return 0 }
-            let values = items[index].values
-            let stated = axis == .vertical ? values.height : values.width
-            let natural = axis == .vertical ? naturals[index].height : naturals[index].width
-            return Extent.bounded(stated ?? natural, minimum: minima[index], maximum: maxima[index])
-        }
-        var taken = gaps(of: items, axis: axis, spacing: spacing).reduce(0, +)
-        for (item, extent) in zip(items, extents) where item.isShown {
-            let margin = item.values.margin
-            taken += extent + (axis == .vertical ? margin.top + margin.bottom : margin.left + margin.right)
-        }
-        let room = (axis == .vertical ? content.height : content.width) - taken
+        let room = (isVertical ? content.height : content.width) - taken
 
         // Each iteration either reaches the requested amount or removes at
         // least one child at its bound. A saturated child gives its unused
         // share to the remaining children in the same group.
         func distribute(_ indices: [Int], amount: Double, growing: Bool) -> Double {
-            func capacity(_ index: Int) -> Double {
+            guard !indices.isEmpty else { return amount }
+            @inline(__always) func capacity(_ index: Int) -> Double {
                 growing ? maxima[index] - extents[index] : extents[index] - minima[index]
             }
             var active = indices.filter { capacity($0) > 0 }
             var remaining = amount
             while remaining > 0, !active.isEmpty {
                 let share = remaining / Double(active.count)
-                let saturated = active.filter { capacity($0) <= share }
-                if saturated.isEmpty {
-                    for index in active { extents[index] += growing ? share : -share }
-                    return 0
-                }
-                for index in saturated {
+                var anySaturated = false
+                for index in active where capacity(index) <= share {
+                    anySaturated = true
                     remaining = max(0, remaining - capacity(index))
                     extents[index] = growing ? maxima[index] : minima[index]
+                }
+                if !anySaturated {
+                    for index in active { extents[index] += growing ? share : -share }
+                    return 0
                 }
                 active.removeAll { capacity($0) <= 0 }
             }
@@ -311,46 +344,74 @@
         // label accepts its ideal size first and returns the unused share to
         // longer siblings. Equal subtraction erases markers beside paragraphs.
         func compressIntrinsicRow(_ indices: [Int], amount: Double) -> Double {
-            let minimum = indices.reduce(0) { $0 + minima[$1] }
-            let total = indices.reduce(0) { $0 + extents[$1] }
+            guard !indices.isEmpty else { return amount }
+            var minimum = 0.0
+            var total = 0.0
+            for index in indices {
+                minimum += minima[index]
+                total += extents[index]
+            }
             var budget = max(minimum, total - amount)
             var active = indices
             while !active.isEmpty {
                 let share = budget / Double(active.count)
-                let constrained = active.filter { minima[$0] >= share }
-                let satisfied = constrained.isEmpty ? active.filter { extents[$0] <= share } : constrained
-                if satisfied.isEmpty {
+                var anyConstrained = false
+                for index in active where minima[index] >= share {
+                    anyConstrained = true
+                    break
+                }
+                var removedAny = false
+                var nextActive: [Int] = []
+                nextActive.reserveCapacity(active.count)
+                for index in active {
+                    let hit = anyConstrained ? (minima[index] >= share) : (extents[index] <= share)
+                    if hit {
+                        let extent = minima[index] >= share ? minima[index] : extents[index]
+                        extents[index] = extent
+                        budget -= extent
+                        removedAny = true
+                    } else {
+                        nextActive.append(index)
+                    }
+                }
+                if !removedAny {
                     for index in active { extents[index] = share }
                     break
                 }
-                for index in satisfied {
-                    let extent = minima[index] >= share ? minima[index] : extents[index]
-                    extents[index] = extent
-                    budget -= extent
-                }
-                let removed = Set(satisfied)
-                active.removeAll { removed.contains($0) }
+                active = nextActive
             }
-            return max(0, amount - (total - indices.reduce(0) { $0 + extents[$1] }))
+            var finalTotal = 0.0
+            for index in indices { finalTotal += extents[index] }
+            return max(0, amount - (total - finalTotal))
         }
 
         // Lower priorities give up room first. Within one priority, an input,
         // scroller or spacer accepts a smaller slot before an intrinsic button
         // or label does. Explicit sizes and all declared minima remain intact.
         if room < 0 {
-            let shown = items.indices.filter {
-                items[$0].isShown
-                    && (axis == .vertical ? items[$0].values.height == nil
-                                          : items[$0].values.width == nil)
+            var shown: [Int] = []
+            shown.reserveCapacity(visibleCount)
+            var firstPriority: Double?
+            var uniformPriority = true
+            for index in 0..<count where items[index].isShown {
+                if (isVertical ? items[index].values.height == nil : items[index].values.width == nil) {
+                    shown.append(index)
+                    let p = items[index].values.priority
+                    if let first = firstPriority {
+                        if p != first { uniformPriority = false }
+                    } else {
+                        firstPriority = p
+                    }
+                }
             }
-            if axis == .horizontal {
+            if !isVertical {
                 // A padded fixed frame can have no width on its outer node,
                 // yet still refuse a zero-width proposal. Respect that answer
                 // before priorities distribute the deficit. Otherwise an icon
                 // gets a zero slot while its fixed inner frame paints over the
                 // higher-priority text beside it. Only constrained rows need
                 // this probe; hosts cache it with their other size proposals.
-                for index in shown where !flexibleIndices.contains(index) && extents[index] > minima[index] {
+                for index in shown where !isFlexible[index] && extents[index] > minima[index] {
                     let minimum = items[index].size(offered: 0).width
                     if minimum.isFinite {
                         minima[index] = max(minima[index], min(extents[index], max(0, minimum)))
@@ -358,14 +419,17 @@
                 }
             }
             var deficit = -room
-            for priority in Set(shown.map { items[$0].values.priority }).sorted() {
-                guard deficit > 0 else { break }
-                let group = shown.filter { items[$0].values.priority == priority }
-                deficit = distribute(group.filter { flexibleIndices.contains($0) }, amount: deficit, growing: false)
-                let intrinsic = group.filter { !flexibleIndices.contains($0) }
-                if axis == .horizontal {
+            func processGroup(_ group: [Int]) {
+                var flexGroup: [Int] = []
+                var intrinsic: [Int] = []
+                for index in group {
+                    if isFlexible[index] { flexGroup.append(index) }
+                    else { intrinsic.append(index) }
+                }
+                deficit = distribute(flexGroup, amount: deficit, growing: false)
+                if !isVertical {
                     deficit = compressIntrinsicRow(intrinsic, amount: deficit)
-                } else if deficit > 0 {
+                } else if deficit > 0, !intrinsic.isEmpty {
                     let originalMinima = intrinsic.map { minima[$0] }
                     for index in intrinsic {
                         minima[index] = max(minima[index], min(extents[index], items[index].preferredMinimumHeight))
@@ -375,29 +439,42 @@
                     if deficit > 0 { deficit = distribute(intrinsic, amount: deficit, growing: false) }
                 }
             }
+            if uniformPriority {
+                processGroup(shown)
+            } else {
+                for priority in Set(shown.map { items[$0].values.priority }).sorted() {
+                    guard deficit > 0 else { break }
+                    processGroup(shown.filter { items[$0].values.priority == priority })
+                }
+            }
             return extents
         }
 
-        if room > 0 {
+        if room > 0, !flexible.isEmpty {
             // Filling peers share their combined horizontal allocation, not just
             // its surplus: an empty frame and a frame around a label can stand
             // in the same column. Keep each one's ideal size as a floor.
-            let fillers = axis == .horizontal && room.isFinite ? flexible.filter { index in
-                let values = items[index].values
-                return (values.expandingAxes == .horizontal || values.expandingAxes == .both)
-                    && values.flex == nil && values.scrollAxes != .horizontal && values.scrollAxes != .both
-                    && (values.maximumWidth == nil || values.maximumWidth == .infinity)
-            } : []
-            let floors = Dictionary(grouping: fillers.map { (index: $0, width: extents[$0]) }) {
-                items[$0.index].values.priority
+            var fillers: [(index: Int, width: Double)] = []
+            if !isVertical && room.isFinite && flexible.count > 1 {
+                for index in flexible {
+                    let values = items[index].values
+                    if (values.expandingAxes == .horizontal || values.expandingAxes == .both)
+                        && values.flex == nil && values.scrollAxes != .horizontal && values.scrollAxes != .both
+                        && (values.maximumWidth == nil || values.maximumWidth == .infinity) {
+                        fillers.append((index, extents[index]))
+                    }
+                }
             }
             _ = distribute(flexible, amount: room, growing: true)
-            for peers in floors.values where peers.count > 1 {
-                var budget = peers.reduce(0.0) { $0 + extents[$1.index] }
-                for (offset, floor) in peers.sorted(by: { $0.width > $1.width }).enumerated() {
-                    let width = max(floor.width, budget / Double(peers.count - offset))
-                    extents[floor.index] = width
-                    budget -= width
+            if fillers.count > 1 {
+                let floors = Dictionary(grouping: fillers) { items[$0.index].values.priority }
+                for peers in floors.values where peers.count > 1 {
+                    var budget = peers.reduce(0.0) { $0 + extents[$1.index] }
+                    for (offset, floor) in peers.sorted(by: { $0.width > $1.width }).enumerated() {
+                        let width = max(floor.width, budget / Double(peers.count - offset))
+                        extents[floor.index] = width
+                        budget -= width
+                    }
                 }
             }
         }

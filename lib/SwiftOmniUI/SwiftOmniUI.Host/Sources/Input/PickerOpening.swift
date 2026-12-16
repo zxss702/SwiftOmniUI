@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PickerOpening.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/6.
+//
 
 /// Who opened or closed what a picker shows - its list, its calendar, its clock - the same on every host: what the
 /// program asks for is heard by nobody, what the user does is, the closing of what the program opened included.

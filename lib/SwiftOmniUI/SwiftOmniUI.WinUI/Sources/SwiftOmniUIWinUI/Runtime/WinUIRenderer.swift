@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIRenderer.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -226,6 +231,7 @@ final class WinUIRenderer {
                                windowOf: { [roster] in roster.controller(of: $0)?.window })
         }
         runtime.tree.chromeMayChange = false
+        runtime.tree.windowSizingMayChange = false
     }
 
     /// Composes every window's chrome again from what it shows now.
@@ -270,7 +276,9 @@ extension WinUIRenderer: TurnPresenter {
         // Commit the logical open-window roster before closing native windows
         // or scheduling shutdown after the last one.
         if let text = scenes.changed(root: runtime.tree.root) { WinUIPersistence.writeScenes(text) }
-        if runtime.tree.chromeMayChange { showWindows() }
+        if runtime.tree.chromeMayChange || runtime.tree.windowSizingMayChange {
+            showWindows(keepingSizing: !runtime.tree.windowSizingMayChange)
+        }
         LazyCells.realizing = false
         if WinUIView.arranging == 0, WinUIView.measuring == 0 {
             // Native layout commits material geometry from its post-layout

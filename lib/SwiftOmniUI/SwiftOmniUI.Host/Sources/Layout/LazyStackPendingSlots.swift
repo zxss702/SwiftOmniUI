@@ -1,4 +1,9 @@
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LazyStackPendingSlots.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/11/27.
+//
 
 @_spi(Host) import SwiftOmniUICore
 

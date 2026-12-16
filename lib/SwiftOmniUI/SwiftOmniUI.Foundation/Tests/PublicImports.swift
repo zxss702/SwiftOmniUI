@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Pawe? Krzywdzi?ski and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  PublicImports.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/11/12.
+//
 
 // Do not import Foundation, XCTest, or the Host SPI here: the application facade
 // must supply these names on its own, on both Windows and Linux.

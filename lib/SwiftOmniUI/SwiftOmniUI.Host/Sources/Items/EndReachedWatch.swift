@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  EndReachedWatch.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/27.
+//  Update by 知阳 on 2026/10/30.
+//
 
 /// When a list says the user reached its end: as the last item in view comes within `within` of the last item -
 /// once, until the user scrolls away from the end or the list gains or loses items.

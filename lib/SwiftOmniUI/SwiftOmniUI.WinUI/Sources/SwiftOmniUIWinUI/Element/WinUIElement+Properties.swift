@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIElement+Properties.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -161,16 +166,19 @@ extension WinUIElement {
         var needsMeasureInvalidation = false
         let registeredPropsAffectSize = view.registeredPropertiesAffectSize
         let registeredLayoutProps = view.registeredLayoutProperties
+        let hasRegisteredLayoutProps = !registeredLayoutProps.isEmpty
+        let hasTaken = !taken.isEmpty
+        let allTaken = hasTaken && taken.count == changed.count
 
         for property in changed {
-            if !registeredLayoutChanged, registeredLayoutProps.contains(property) {
+            if hasRegisteredLayoutProps, !registeredLayoutChanged, registeredLayoutProps.contains(property) {
                 registeredLayoutChanged = true
             }
             let isArranged = MountedElement.arrangedProperties.contains(property)
             if !ownPlacementChanged, isArranged {
                 ownPlacementChanged = true
             }
-            let isTaken = taken.contains(property)
+            let isTaken = allTaken || (hasTaken && taken.contains(property))
             if !needsMeasureInvalidation,
                (registeredPropsAffectSize || !isTaken || isArranged),
                !MountedElement.unmeasuredProperties.contains(property) {

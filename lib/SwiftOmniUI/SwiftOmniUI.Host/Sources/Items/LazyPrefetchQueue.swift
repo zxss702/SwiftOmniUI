@@ -1,5 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  LazyPrefetchQueue.swift
+//  SwiftOmniUI
+//
+//  Created by 知阳 on 2026/10/14.
+//
 
 /// Optional lazy row work, after the frame's visible render. Work stays on the
 /// UI thread; a source, viewport or direction change replaces its owner's job.

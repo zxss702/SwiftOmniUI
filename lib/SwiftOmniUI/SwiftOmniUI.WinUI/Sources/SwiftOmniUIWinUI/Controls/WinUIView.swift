@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  WinUIView.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/25.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
@@ -1278,7 +1283,8 @@ class WinUIView {
     func frameReport(safeArea: @autoclosure () -> Rect, frame actualFrame: Rect? = nil,
                      cache: WinUIFrameReportCache? = nil, generation: UInt64 = 0,
                      layoutGeneration: UInt64? = nil) -> [Double] {
-        let inPopover = sourceElement?.enclosing(type: .popover) != nil
+        let inPopover = cache?.isInPopover(sourceElement, generation: generation, layoutGeneration: layoutGeneration)
+            ?? (sourceElement?.enclosing(type: .popover) != nil)
         let document = cache?.documentCoordinates(
             of: self, generation: generation, layoutGeneration: layoutGeneration, inPopover: inPopover)
         // A Flyout is hosted in a separate native visual tree. A document
@@ -1290,13 +1296,18 @@ class WinUIView {
         let actual = actualFrame ?? laidOutFrame
         frame.width = actual.width
         frame.height = actual.height
-        var numbers = MountedElement.frameNumbers(place: frame, corner: corner, safeArea: safe)
         if cache != nil {
             if let document {
-                numbers += [Double(document.document.number), document.offset.x, document.offset.y]
+                return [
+                    frame.x, frame.y, frame.width, frame.height,
+                    corner.x, corner.y,
+                    safe.x, safe.y, safe.width, safe.height,
+                    Double(document.document.number), document.offset.x, document.offset.y,
+                ]
             }
-            return numbers
+            return MountedElement.frameNumbers(place: frame, corner: corner, safeArea: safe)
         }
+        var numbers = MountedElement.frameNumbers(place: frame, corner: corner, safeArea: safe)
         // Document coordinates remove the shared scroll translation only. A
         // child's own drawing transform still belongs in its anchor's frame.
         guard drawing.isIdentity else { return numbers }
@@ -1594,7 +1605,7 @@ class WinUIView {
 
         self.hearing = hearing
         if isLayoutOnly && !hasNativeHandle {
-            nearestNativeHost?.invalidateArrange()
+            invalidateHostDisplayList()
             return
         }
         syncNativeHearing()
@@ -1976,6 +1987,7 @@ final class WinUIFrameReportCache {
     private var documentMatrices: [Int64: DocumentMatrix] = [:]
     private var transformedDocuments: Set<Int64> = []
     private var safeAreas: [UInt64: Rect] = [:]
+    private var popoverStates: [UInt64: Bool] = [:]
 
     private func resetIfNeeded(generation: UInt64, layoutGeneration: UInt64? = nil) {
         if let layoutGeneration, self.layoutGeneration != layoutGeneration {
@@ -1983,6 +1995,7 @@ final class WinUIFrameReportCache {
             popoverCoordinates.removeAll(keepingCapacity: true)
             unsupported.removeAll(keepingCapacity: true)
             safeAreas.removeAll(keepingCapacity: true)
+            popoverStates.removeAll(keepingCapacity: true)
             self.layoutGeneration = layoutGeneration
         }
         if layoutGeneration == nil, self.generation != generation {
@@ -1990,11 +2003,28 @@ final class WinUIFrameReportCache {
             popoverCoordinates.removeAll(keepingCapacity: true)
             unsupported.removeAll(keepingCapacity: true)
             safeAreas.removeAll(keepingCapacity: true)
+            popoverStates.removeAll(keepingCapacity: true)
         }
         guard self.generation != generation else { return }
         documentMatrices.removeAll(keepingCapacity: true)
         transformedDocuments.removeAll(keepingCapacity: true)
         self.generation = generation
+    }
+
+    func isInPopover(_ element: MountedElement?, generation: UInt64, layoutGeneration: UInt64?) -> Bool {
+        guard let element else { return false }
+        resetIfNeeded(generation: generation, layoutGeneration: layoutGeneration)
+        if let cached = popoverStates[element.mount] { return cached }
+        let result: Bool
+        if element.type == .popover {
+            result = true
+        } else if let parent = element.parent {
+            result = isInPopover(parent, generation: generation, layoutGeneration: layoutGeneration)
+        } else {
+            result = false
+        }
+        popoverStates[element.mount] = result
+        return result
     }
 
     func documentCoordinates(of view: WinUIView, generation: UInt64, layoutGeneration: UInt64?,

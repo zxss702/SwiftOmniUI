@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  DescribedMotion.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/15.
+//  Update by 知阳 on 2026/12/16.
+//
 
 @_spi(Host) import SwiftOmniUICore
 
@@ -64,21 +69,21 @@
 
     /// Includes completed values retained until a mount leaves. Static and
     /// settled mounts have no motion state to retarget, cancel, or query.
-    public func hasProperties(on mount: UInt64) -> Bool { keysByMount[mount] != nil }
+    public func hasProperties(on mount: UInt64) -> Bool { !keysByMount.isEmpty && keysByMount[mount] != nil }
 
     /// The value a transition draws, including a finished removal component
     /// held while the rest of that element's transition still runs.
     public func presentedValue(for key: DescribedKey) -> HostValue? {
         // Most properties read while realizing a lazy row belong to a static
         // mount. Its integer index rules out all three property-key lookups.
-        guard keysByMount[key.mount] != nil else { return nil }
+        guard !keysByMount.isEmpty, keysByMount[key.mount] != nil else { return nil }
         return transitions[key]?.presented ?? retainedTargets[key] ?? landingValues[key]
     }
 
     /// Fast scalar read avoiding `HostValue` reconstruction on every frame.
     @inline(__always)
     public func presentedNumber(for key: DescribedKey) -> Double? {
-        guard keysByMount[key.mount] != nil else { return nil }
+        guard !keysByMount.isEmpty, keysByMount[key.mount] != nil else { return nil }
         return presentedNumberUnchecked(for: key)
     }
 
@@ -116,7 +121,7 @@
         now: Double,
         reducesMotion: Bool
     ) -> Bool {
-        let hadMountKeys = keysByMount[key.mount] != nil
+        let hadMountKeys = !keysByMount.isEmpty && keysByMount[key.mount] != nil
         let retained = hadMountKeys ? retainedTargets.removeValue(forKey: key) : nil
         let landing = hadMountKeys ? landingValues.removeValue(forKey: key) : nil
         var source = standing ?? retained ?? landing

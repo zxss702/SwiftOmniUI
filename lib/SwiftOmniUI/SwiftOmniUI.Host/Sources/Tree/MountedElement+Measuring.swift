@@ -1,5 +1,10 @@
-// SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
-// SPDX-License-Identifier: Apache-2.0
+//
+//  MountedElement+Measuring.swift
+//  SwiftOmniUI
+//
+//  Created by Paweł Krzywdziński on 2026/9/26.
+//  Update by 知阳 on 2026/10/30.
+//
 
 @_spi(Host) import SwiftOmniUICore
 
@@ -13,7 +18,7 @@ extension MountedElement {
         .minimumWidth, .minimumHeight,
         .maximumWidth, .maximumHeight,
         .isVisible,
-        .isGeometryReader, .safeAreaInsetEdge, .ignoresSafeArea, Prop("safeAreaPadding"),
+        .isGeometryReader, .safeAreaInsetEdge, .ignoresSafeArea, .safeAreaPadding,
         .gridRow, .gridColumn, .gridRowSpan, .gridColumnSpan,
         .area,
     ]

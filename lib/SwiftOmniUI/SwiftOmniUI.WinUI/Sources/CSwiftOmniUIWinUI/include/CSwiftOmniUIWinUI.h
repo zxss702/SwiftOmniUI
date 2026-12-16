@@ -1526,6 +1526,9 @@ int32_t swiftomniui_winui_picture_probe(
 int64_t swiftomniui_winui_display_register_bitmap(uint8_t const *rgba, int32_t width, int32_t height);
 void swiftomniui_winui_display_unregister_bitmap(int64_t id);
 
+void swiftomniui_winui_perf_profile_set(bool enabled);
+void swiftomniui_winui_perf_profile_read(double *out8);
+
 #ifdef __cplusplus
 }
 #endif
