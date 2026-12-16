@@ -4,6 +4,21 @@
 // What a host holds (`RenderedNode`) and what it is told next (`HostPatch`).
 // Design: docs/design/core/identity-and-diffing.md#keys
 
+/// A background/overlay layer built synchronously from a sibling base child's
+/// folded preference for `box.key`, without an intermediate `@State` bounce.
+struct PreferenceLayerSpec {
+    let box: PreferenceKeyBox
+    let over: Bool
+    let build: (Any) -> Node
+}
+
+/// The active preference layer on a mounted `RenderedNode`, holding its latest
+/// folded preference value so `revisit` only rebuilds the layer when it moves.
+struct PreferenceLayerWatch {
+    var spec: PreferenceLayerSpec
+    var last: Any
+}
+
 /// An element's key, stable for as long as the element lives.
 ///
 /// `.auto` is a number the differ assigns and `.manual` is what the author
@@ -120,6 +135,7 @@ final class RenderedNode {
     /// Design: docs/design/core/invalidation.md#live-readers
     var reads: Set<ObjectIdentifier> {
         didSet {
+            guard reads != oldValue else { return }
             let added = reads.subtracting(oldValue)
             let removed = oldValue.subtracting(reads)
             if !added.isEmpty { Renderer.shared.reading(added) }
@@ -180,6 +196,15 @@ final class RenderedNode {
 
     var anchorBoxes: [AnchorBox] = [] {
         didSet {
+            guard !oldValue.isEmpty || !anchorBoxes.isEmpty else { return }
+            if oldValue.isEmpty && anchorBoxes.count == 1 {
+                Renderer.shared.index(self, adding: [anchorBoxes[0].identity], removing: [])
+                return
+            }
+            if anchorBoxes.isEmpty && oldValue.count == 1 {
+                Renderer.shared.index(self, adding: [], removing: [oldValue[0].identity])
+                return
+            }
             let before = Set(oldValue.map(\.identity))
             let after = Set(anchorBoxes.map(\.identity))
             Renderer.shared.index(self, adding: after.subtracting(before), removing: before.subtracting(after))
@@ -199,10 +224,14 @@ final class RenderedNode {
     /// them.
     var preferenceWatches: [PreferenceWatch] = []
 
+    /// Synchronous background/overlay preference layer attached to this element.
+    var preferenceLayer: PreferenceLayerWatch?
+
     /// A text's layout box as this element last held it, so a rebuilt text
     /// under it takes the last report over (`TextLayoutBox.inherit`).
     var textLayoutBox: TextLayoutBox? {
         didSet {
+            guard oldValue !== textLayoutBox else { return }
             let before = oldValue.map { Set([$0.preferenceIdentity]) } ?? []
             let after = textLayoutBox.map { Set([$0.preferenceIdentity]) } ?? []
             Renderer.shared.index(self, adding: after.subtracting(before), removing: before.subtracting(after))
@@ -213,6 +242,7 @@ final class RenderedNode {
     /// report checks before it asks for a render.
     func listens(to key: ObjectIdentifier) -> Bool {
         preferenceWatches.contains { $0.box.key == key }
+            || preferenceLayer?.spec.box.key == key
             || children.contains { $0.listens(to: key) }
     }
 

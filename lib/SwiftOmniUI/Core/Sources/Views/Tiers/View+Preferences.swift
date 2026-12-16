@@ -168,14 +168,11 @@ extension View {
     }
 }
 
-/// The composed view a `*PreferenceValue` modifier makes: the base wearing an
-/// observer that writes the folded answer into a state the layer reads, so
-/// the layer builds again whenever the answer moves - as `GeometryReader`
-/// rebuilds from its frame reports.
+/// The composed view a `*PreferenceValue` modifier makes: a `ZStack` whose
+/// layer is built synchronously from `base`'s folded preference for `K` in the
+/// same render pass, avoiding an initial `defaultValue` flash and extra async
+/// state-mutation render pass.
 private struct PreferenceBacked<K: PreferenceKey, Base: View, Content: View>: View, FragmentDistributionBarrier {
-    /// The last folded answer, `K.defaultValue` until the first fold lands.
-    @State private var value: K.Value
-
     /// The view the layer stands against.
     let base: Base
 
@@ -193,26 +190,43 @@ private struct PreferenceBacked<K: PreferenceKey, Base: View, Content: View>: Vi
         self.base = base
         self.over = over
         self.transform = transform
-        _value = State(wrappedValue: K.defaultValue)
     }
 
     var body: some View {
-        let heard = base.onPreferenceChange(K.self) { value = $0 }
-        return Layered(
-            base: heard,
-            layer: PreferenceLayer<K, Content>(value: $value, transform: transform),
-            alignment: .center,
-            over: over,
-            distributesFragments: false)
+        var baseNode = base.node
+        let baseId = baseNode.id
+        let baseKey = baseNode.key
+        baseNode.id = nil
+        baseNode.key = nil
+        if ObjectIdentifier(K.self) == ObjectIdentifier(Text.LayoutKey.self) {
+            baseNode.writeInherited(TextContract.reportsLayout, true)
+        }
+        let isOver = over
+        let build = transform
+        var wrapper = Node(contract: ZStackContract.self)
+        wrapper.wrapsFragmentChildren = true
+        wrapper.id = baseId
+        wrapper.key = baseKey
+        wrapper.children = [baseNode]
+        wrapper.preferenceLayer = PreferenceLayerSpec(
+            box: PreferenceKeyBox(K.self),
+            over: isOver
+        ) { raw in
+            var layerNode = build(raw as! K.Value).node
+            layerNode.props[.isLayoutDecoration] = true.propValue
+            if !isOver, Content.self == Color.self {
+                layerNode.props[.backgroundExtendsSafeArea] = true.propValue
+            }
+            if layerNode.props[.horizontalAlignment] == nil
+                && layerNode.props[.horizontalAlignmentDefault] == nil {
+                layerNode.props[.horizontalAlignmentDefault] = Alignment.center.horizontal.axis.propValue
+            }
+            if layerNode.props[.verticalAlignment] == nil
+                && layerNode.props[.verticalAlignmentDefault] == nil {
+                layerNode.props[.verticalAlignmentDefault] = Alignment.center.vertical.axis.propValue
+            }
+            return layerNode
+        }
+        return ModifiedContent(node: wrapper)
     }
-}
-
-/// A preference change invalidates the dependent layer, not the base that produced it.
-/// In particular, publishing a newly visible Text.Layout must not rebuild a lazy document's
-/// row source (and its Markdown bodies) just to update a selection overlay.
-private struct PreferenceLayer<K: PreferenceKey, Content: View>: View {
-    let value: Binding<K.Value>
-    let transform: (K.Value) -> Content
-
-    var body: some View { transform(value.wrappedValue) }
 }

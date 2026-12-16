@@ -118,6 +118,15 @@ extension Differ {
                 inherited.animation = pass.node.animation?.animation(for: .all, armed: pass.armed)?.resolved(against: animation)
                 transaction = inherited
             }
+            if let prefLayer = pass.node.rare?.preferenceLayer, pass.node.children.count == 1 {
+                let (reconciled, watch) = reconcilePreferenceLayerChildren(
+                    of: pass.previous, node: pass.node, spec: prefLayer, into: &pass.patch,
+                    sizesArrive: pass.node.childSizesArrive,
+                    wrapFragmentChildren: pass.node.wrapsFragmentChildren || pass.node.isFrameWrapper,
+                    hostClaimedIds: activeHostClaimed)
+                pass.preferenceLayer = watch
+                return reconciled
+            }
             return reconcileChildren(of: pass.previous, node: pass.node, into: &pass.patch,
                               sizesArrive: pass.node.type == .fragment ? sizesArrive : pass.node.childSizesArrive,
                               wrapFragmentChildren: pass.node.type == .fragment
@@ -411,49 +420,73 @@ extension Differ {
         }
 
         let lazySource = node.lazyWindow != nil ? node : nil
-        let materialize = { () -> Node in
-            let shallow = { () -> Node in
-                var made = node
-                made.materialize()
-                if made.type == .fragment, made.children.count > 1, made.lazyIdentity != nil,
-                   let row = made.props.removeValue(forKey: .lazyRowStack)?.numbers,
-                   let axis = row.first {
-                    let isHorizontal = axis == 1
-                    let align = row.count > 1 ? AxisAlignment(rawValue: Int32(row[1])) : nil
-                    made.type = isHorizontal ? .hStack : .vStack
-                    if let align {
-                        made.children = made.children.map { child in
-                            var child = child
-                            if isHorizontal {
-                                if child.props[.verticalAlignment] == nil {
-                                    child.write(ViewContract.verticalAlignment,
-                                                child.props[.maximumHeight]?.number == .infinity ? .fill : align)
-                                }
-                            } else if child.props[.horizontalAlignment] == nil {
-                                child.write(ViewContract.horizontalAlignment,
-                                            child.props[.maximumWidth]?.number == .infinity ? .fill : align)
-                            }
-                            return child
-                        }
-                    }
-                    if row.count > 2 { made.write(StackBaseContract.spacing, row[2]) }
-                }
-                return made
-            }
-
-            guard let within else { return shallow() }
-
-            return BuildScope.within(within, shallow)
-        }
-        // Each lazy row observes its own closure. Observing the complete
-        // materialization here would also subscribe the container to every
-        // row's models, keeping those subscriptions after the rows leave.
         if node.producer == nil && node.lazyProducer == nil {
-            node = materialize()
-        } else if lazySource?.lazyProducer != nil {
-            node = ReadScope.collect(into: &reads, materialize)
+            if node.type == .fragment, node.children.count > 1, node.lazyIdentity != nil,
+               let row = node.props.removeValue(forKey: .lazyRowStack)?.numbers,
+               let axis = row.first {
+                let isHorizontal = axis == 1
+                let align = row.count > 1 ? AxisAlignment(rawValue: Int32(row[1])) : nil
+                node.type = isHorizontal ? .hStack : .vStack
+                if let align {
+                    node.children = node.children.map { child in
+                        var child = child
+                        if isHorizontal {
+                            if child.props[.verticalAlignment] == nil {
+                                child.write(ViewContract.verticalAlignment,
+                                            child.props[.maximumHeight]?.number == .infinity ? .fill : align)
+                            }
+                        } else if child.props[.horizontalAlignment] == nil {
+                            child.write(ViewContract.horizontalAlignment,
+                                        child.props[.maximumWidth]?.number == .infinity ? .fill : align)
+                        }
+                        return child
+                    }
+                }
+                if row.count > 2 { node.write(StackBaseContract.spacing, row[2]) }
+            }
         } else {
-            node = ReadScope.observed(into: &reads, materialize)
+            let materialize = { () -> Node in
+                let shallow = { () -> Node in
+                    var made = node
+                    made.materialize()
+                    if made.type == .fragment, made.children.count > 1, made.lazyIdentity != nil,
+                       let row = made.props.removeValue(forKey: .lazyRowStack)?.numbers,
+                       let axis = row.first {
+                        let isHorizontal = axis == 1
+                        let align = row.count > 1 ? AxisAlignment(rawValue: Int32(row[1])) : nil
+                        made.type = isHorizontal ? .hStack : .vStack
+                        if let align {
+                            made.children = made.children.map { child in
+                                var child = child
+                                if isHorizontal {
+                                    if child.props[.verticalAlignment] == nil {
+                                        child.write(ViewContract.verticalAlignment,
+                                                    child.props[.maximumHeight]?.number == .infinity ? .fill : align)
+                                    }
+                                } else if child.props[.horizontalAlignment] == nil {
+                                    child.write(ViewContract.horizontalAlignment,
+                                                child.props[.maximumWidth]?.number == .infinity ? .fill : align)
+                                }
+                                return child
+                            }
+                        }
+                        if row.count > 2 { made.write(StackBaseContract.spacing, row[2]) }
+                    }
+                    return made
+                }
+
+                guard let within else { return shallow() }
+
+                return BuildScope.within(within, shallow)
+            }
+            // Each lazy row observes its own closure. Observing the complete
+            // materialization here would also subscribe the container to every
+            // row's models, keeping those subscriptions after the rows leave.
+            if lazySource?.lazyProducer != nil {
+                node = ReadScope.collect(into: &reads, materialize)
+            } else {
+                node = ReadScope.observed(into: &reads, materialize)
+            }
         }
 
         // An aim on the root of a composed view's content is the same element.
@@ -936,76 +969,6 @@ extension Differ {
         // `.transaction(_:)` rewrites over it.
         let transacting = plan?.transaction(under: transaction) ?? transaction
 
-        // A value gate rewrites this change's animation locally, including an
-        // explicit nil. Otherwise the write's transaction overrides the
-        // standing instruction without changing that instruction.
-        let animating = { (values: AnimationValues) -> Animation in
-            if transacting?.disablesAnimations == true { return .none }
-            if transacting?.isGeometryFeedback == true,
-               !values.isDisjoint(with: [.size, .place, .transform, .spacing]) { return .none }
-
-            let selected = plan?.animation(for: values, armed: armed) ?? .inherited
-            let resolved = selected.resolved(against: standing)
-
-            if !armed.isEmpty, !selected.isInherited { return resolved }
-            if let override = transacting?.animation, !resolved.isCustom { return override }
-
-            return resolved
-        }
-
-        // The standing instruction: what a change animates by where no write
-        // named one - gates and transactions do not rewrite it.
-        let travel = { (values: AnimationValues) in
-            (plan?.animation(for: values) ?? .inherited).resolved(against: standing)
-        }
-
-        // What values with no kind of their own animate at.
-        let travels = travel(.all)
-
-        // An element that places children or answered `.animation(_:)` for itself says how
-        // its children animate; `.inherited`, the default on both sides, is never said.
-        // Design: docs/design/core/identity-and-diffing.md#layout-animation
-        if NodeType.saysMotion.contains(node.type)
-            || plan?.base != nil {
-            let mine = node.type == .app
-                ? animation
-                : (plan?.animation(for: .place).map { $0.isInherited ? .inherited : $0 }
-                    ?? .inherited)
-
-            // Inherited until told otherwise; the application says its own once.
-            let was: Animation? = node.type == .app
-                ? (describeAll ? nil : previous?.animation)
-                : (describeAll ? .inherited : (previous?.animation ?? .inherited))
-
-            // Which parts of a child's place animate.
-            var lanes = AnimationLanes.all
-
-            if travel(.place).isNothing { lanes.subtract(.place) }
-            if travel(.width).isNothing { lanes.subtract(.width) }
-            if travel(.height).isNothing { lanes.subtract(.height) }
-
-            // A measured layout's children take their sizes at once.
-            if node.childSizesArrive { lanes.subtract([.width, .height]) }
-            let stood = describeAll ? AnimationLanes.all : (previous?.lanes ?? .all)
-
-            if was != mine || stood != lanes {
-                patch.animation = HostLayoutMotion(animation: mine, lanes: lanes)
-            }
-            if node.type != .app, transacting != nil || !armed.isEmpty {
-                // Resolve this write independently of the standing mask. An
-                // idle application's .none must not disable withAnimation.
-                var moving = AnimationLanes.all
-                if animating(.place).isNothing { moving.subtract(.place) }
-                if animating(.width).isNothing { moving.subtract(.width) }
-                if animating(.height).isNothing { moving.subtract(.height) }
-                if node.childSizesArrive { moving.subtract([.width, .height]) }
-                if transacting?.isGeometryFeedback == true { moving = [] }
-                patch.layoutTransition = HostLayoutMotion(
-                    animation: animating(.place), lanes: moving,
-                    followsPresentation: transacting?.isGeometryFeedback == true)
-            }
-        }
-
         // Nothing is cleared on an element described from scratch.
         patch.clearedProperties = replace ? [] : lost
 
@@ -1036,29 +999,106 @@ extension Differ {
             : reconcileTasks(nodeTasks ?? [], previous: previous?.tasks ?? [])
 
         // Every property when there is nothing to compare against, or on a resync.
-        let changed = previous.map { was in
-            node.props.filter { key, value in was.props[key] != value }
-        } ?? node.props
+        if describeAll || previous == nil {
+            patch.properties = node.props
+        } else if let was = previous {
+            patch.properties = node.props.filter { key, value in was.props[key] != value }
+        }
 
-        patch.properties = describeAll ? node.props : changed
+        // Fast path for brand-new un-animated nodes (e.g. newly materialized lazy rows):
+        // avoid allocating `animating`/`travel` closures and redundant lane math.
+        if previous == nil && plan == nil && standing.isNothing && transacting == nil && !describeAll {
+            if NodeType.saysMotion.contains(node.type) {
+                patch.animation = HostLayoutMotion(
+                    animation: node.type == .app ? standing : .inherited, lanes: [])
+            }
+        } else {
+            // A value gate rewrites this change's animation locally, including an
+            // explicit nil. Otherwise the write's transaction overrides the
+            // standing instruction without changing that instruction.
+            let animating = { (values: AnimationValues) -> Animation in
+                if transacting?.disablesAnimations == true { return .none }
+                if transacting?.isGeometryFeedback == true,
+                   !values.isDisjoint(with: [.size, .place, .transform, .spacing]) { return .none }
 
-        // A property that changed on a continuing element animates to its new value; a
-        // measured size arrives at once.
-        // Design: docs/design/core/identity-and-diffing.md#transitions
-        let measured = sizesArrive || node.reportsFrame
+                let selected = plan?.animation(for: values, armed: armed) ?? .inherited
+                let resolved = selected.resolved(against: standing)
 
-        if !describeAll, !replace, previous != nil,
-            plan != nil || !travels.isNothing || transacting != nil {
-            for (property, value) in patch.properties
-            where value.moves && property.facts.travels
-                && patch.transitions[property] == nil {
-                if measured, !property.facts.moves.isDisjoint(with: [.width, .height]) { continue }
+                if !armed.isEmpty, !selected.isInherited { return resolved }
+                if let override = transacting?.animation, !resolved.isCustom { return override }
 
-                let moves = animating(value.kind.union(property.facts.moves))
+                return resolved
+            }
 
-                if moves.isNothing { continue }
+            // The standing instruction: what a change animates by where no write
+            // named one - gates and transactions do not rewrite it.
+            let travel = { (values: AnimationValues) in
+                (plan?.animation(for: values) ?? .inherited).resolved(against: standing)
+            }
 
-                patch.transitions[property] = HostTransition(animation: moves)
+            // An element that places children or answered `.animation(_:)` for itself says how
+            // its children animate; `.inherited`, the default on both sides, is never said.
+            // Design: docs/design/core/identity-and-diffing.md#layout-animation
+            if NodeType.saysMotion.contains(node.type)
+                || plan?.base != nil {
+                let mine = node.type == .app
+                    ? animation
+                    : (plan?.animation(for: .place).map { $0.isInherited ? .inherited : $0 }
+                        ?? .inherited)
+
+                // Inherited until told otherwise; the application says its own once.
+                let was: Animation? = node.type == .app
+                    ? (describeAll ? nil : previous?.animation)
+                    : (describeAll ? .inherited : (previous?.animation ?? .inherited))
+
+                // Which parts of a child's place animate.
+                var lanes = AnimationLanes.all
+
+                if travel(.place).isNothing { lanes.subtract(.place) }
+                if travel(.width).isNothing { lanes.subtract(.width) }
+                if travel(.height).isNothing { lanes.subtract(.height) }
+
+                // A measured layout's children take their sizes at once.
+                if node.childSizesArrive { lanes.subtract([.width, .height]) }
+                let stood = describeAll ? AnimationLanes.all : (previous?.lanes ?? .all)
+
+                if was != mine || stood != lanes {
+                    patch.animation = HostLayoutMotion(animation: mine, lanes: lanes)
+                }
+                if node.type != .app, transacting != nil || !armed.isEmpty {
+                    // Resolve this write independently of the standing mask. An
+                    // idle application's .none must not disable withAnimation.
+                    var moving = AnimationLanes.all
+                    if animating(.place).isNothing { moving.subtract(.place) }
+                    if animating(.width).isNothing { moving.subtract(.width) }
+                    if animating(.height).isNothing { moving.subtract(.height) }
+                    if node.childSizesArrive { moving.subtract([.width, .height]) }
+                    if transacting?.isGeometryFeedback == true { moving = [] }
+                    patch.layoutTransition = HostLayoutMotion(
+                        animation: animating(.place), lanes: moving,
+                        followsPresentation: transacting?.isGeometryFeedback == true)
+                }
+            }
+
+            // A property that changed on a continuing element animates to its new value; a
+            // measured size arrives at once.
+            // Design: docs/design/core/identity-and-diffing.md#transitions
+            if !describeAll, !replace, previous != nil {
+                let travels = travel(.all)
+                if plan != nil || !travels.isNothing || transacting != nil {
+                    let measured = sizesArrive || node.reportsFrame
+                    for (property, value) in patch.properties
+                    where value.moves && property.facts.travels
+                        && patch.transitions[property] == nil {
+                        if measured, !property.facts.moves.isDisjoint(with: [.width, .height]) { continue }
+
+                        let moves = animating(value.kind.union(property.facts.moves))
+
+                        if moves.isNothing { continue }
+
+                        patch.transitions[property] = HostTransition(animation: moves)
+                    }
+                }
             }
         }
 
@@ -1117,7 +1157,7 @@ extension Differ {
 
                 // What `.inherited` means on this value can be answered only here; the answer
                 // stays on the state and is read at the crossing.
-                let mine = travel(key.facts.moves.union(registration.values))
+                let mine = (plan?.animation(for: key.facts.moves.union(registration.values)) ?? .inherited).resolved(against: standing)
 
                 state.inherited = mine
                 state.door = registration.kind
@@ -1288,8 +1328,9 @@ extension Differ {
             transforms: node.preferenceTransforms,
             children: children)
 
-        let preferenceWatches: [PreferenceWatch] = node.preferenceObservers.enumerated()
-            .map { index, observer in
+        let preferenceWatches: [PreferenceWatch] = node.preferenceObservers.isEmpty
+            ? []
+            : node.preferenceObservers.enumerated().map { index, observer in
                 let answer = folded[observer.box.key]?.value ?? observer.box.makeDefault()
 
                 if previous?.preferenceWatches.count == node.preferenceObservers.count,
@@ -1305,10 +1346,12 @@ extension Differ {
             }
 
         let sourceReads = reads
-        reads.formUnion(lazySource?.lazyRowReadings?.states ?? [])
+        if let rowStates = lazySource?.lazyRowReadings?.states, !rowStates.isEmpty {
+            reads.formUnion(rowStates)
+        }
         let drawingBodyReads = reads
-        reads.formUnion(pass.canvasReads)
-        reads.formUnion(pass.shapeReads)
+        if !pass.canvasReads.isEmpty { reads.formUnion(pass.canvasReads) }
+        if !pass.shapeReads.isEmpty { reads.formUnion(pass.shapeReads) }
         let result = RenderedNode(
             id: id,
             type: node.type,
@@ -1316,16 +1359,16 @@ extension Differ {
             events: pass.events,
             animation: patch.animation?.animation ?? previous?.animation ?? .inherited,
             lanes: patch.animation?.lanes ?? previous?.lanes ?? .all,
-            gates: node.animation?.gates.map(\.value) ?? [],
+            gates: (node.animation?.gates.isEmpty ?? true) ? [] : node.animation!.gates.map(\.value),
             key: key,
             views: views,
             placeholder: placeholder,
             view: within?.view,
             reads: reads,
             builds: builds,
-            provided: Array(scope.suffix(pushed)),
+            provided: pushed == 0 ? [] : Array(scope.suffix(pushed)),
             seen: seen,
-            watched: node.watches.map { $0.value },
+            watched: (node.rare?.watches.isEmpty ?? true) ? [] : node.watches.map { $0.value },
             engines: pass.engines,
             driven: pass.driven,
             readings: pass.readings,
@@ -1356,6 +1399,7 @@ extension Differ {
         result.preferenceTransforms = node.preferenceTransforms
         result.preferenceValues = folded
         result.preferenceWatches = preferenceWatches
+        result.preferenceLayer = pass.preferenceLayer
         result.textLayoutBox = node.textLayoutBox
         result.focusedValues = node.focusedValues
         result.sceneFocusedValues = node.sceneFocusedValues
@@ -1612,6 +1656,7 @@ private struct ElementPass {
     var events: [Event: Int] = [:]
     var driven: [Prop: StateEntry] = [:]
     var distributedWrappers: [(beforeView: Int, node: Node)] = []
+    var preferenceLayer: PreferenceLayerWatch?
 
     init(
         id: ElementId, rendered: RenderedNode?, node: Node, forced: Bool,

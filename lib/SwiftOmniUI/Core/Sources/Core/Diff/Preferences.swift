@@ -36,7 +36,7 @@ struct PreferenceKeyBox {
     }
 
     /// Equality across an existential; a value that cannot say is always different.
-    private static func equal(_ a: Any, _ b: Any) -> Bool {
+    static func equal(_ a: Any, _ b: Any) -> Bool {
         guard let a = a as? any Equatable else {
             return sameReference(a, b) ?? false
         }
@@ -117,6 +117,10 @@ extension Differ {
         transforms: [PreferenceTransform],
         children: [RenderedNode]
     ) -> [ObjectIdentifier: FoldedPreference] {
+        if seeds.isEmpty && transforms.isEmpty {
+            if children.isEmpty { return [:] }
+            if children.count == 1 { return children[0].preferenceValues }
+        }
         var folded: [ObjectIdentifier: FoldedPreference] = [:]
 
         for seed in seeds {
@@ -130,11 +134,13 @@ extension Differ {
         }
 
         for child in children {
+            let childPrefs = child.preferenceValues
+            guard !childPrefs.isEmpty else { continue }
             if folded.isEmpty {
-                folded = child.preferenceValues
+                folded = childPrefs
             } else {
-                for (key, answer) in child.preferenceValues {
-                    if var running = folded[key] {
+                for (key, answer) in childPrefs {
+                    if var running = folded.removeValue(forKey: key) {
                         answer.box.reduce(&running.value) { answer.value }
                         folded[key] = running
                     } else {

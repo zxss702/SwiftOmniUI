@@ -286,6 +286,7 @@ public struct Node {
         var tapGestures: [(count: Int, explicit: Bool, handler: EventHandler)] = []
         var preferenceObservers: [PreferenceObserver] = []
         var preferenceTransforms: [PreferenceTransform] = []
+        var preferenceLayer: PreferenceLayerSpec?
         var textRenderer: (any TextRenderer)?
         var textLayoutBox: TextLayoutBox?
         var customLayout: LayoutBox?
@@ -335,6 +336,7 @@ public struct Node {
             clone.tapGestures = tapGestures
             clone.preferenceObservers = preferenceObservers
             clone.preferenceTransforms = preferenceTransforms
+            clone.preferenceLayer = preferenceLayer
             clone.textRenderer = textRenderer
             clone.textLayoutBox = textLayoutBox
             clone.customLayout = customLayout
@@ -719,6 +721,11 @@ public struct Node {
         get { rare?.preferenceTransforms ?? [] }
         set { if !newValue.isEmpty || rare != nil { ensureRare().preferenceTransforms = newValue } }
         _modify { yield &ensureRare().preferenceTransforms }
+    }
+
+    var preferenceLayer: PreferenceLayerSpec? {
+        get { rare?.preferenceLayer }
+        set { if newValue != nil || rare != nil { ensureRare().preferenceLayer = newValue } }
     }
 
     var textRenderer: (any TextRenderer)? {

@@ -148,10 +148,16 @@ extension Node {
         }
     }
 
+    private static let shapeNodeTypes: Set<NodeType> = Set(
+        LibraryContracts.wornByType.compactMap { type, contracts in
+            contracts.contains(ObjectIdentifier(ShapeContract.self)) ? type : nil
+        }
+    )
+
     mutating func resolveShapeFill() {
-        guard LibraryContracts.wornByType[type]?.contains(ObjectIdentifier(ShapeContract.self)) == true else { return }
-        let paint: [Prop] = [.fill, .stroke, .strokeBorder]
-        guard paint.allSatisfy({ props[$0] == nil && driven[$0] == nil }) else { return }
+        guard Self.shapeNodeTypes.contains(type) else { return }
+        if props[.fill] != nil || props[.stroke] != nil || props[.strokeBorder] != nil { return }
+        if let d = rare?.driven, d[.fill] != nil || d[.stroke] != nil || d[.strokeBorder] != nil { return }
         let resolved = inheritedMembers[.fill]?.value ?? Brush.solidColor(.primary).propValue
         if strokeBorderUsesForeground {
             props[.strokeBorder] = resolved

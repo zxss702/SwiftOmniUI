@@ -333,6 +333,61 @@ final class Differ {
             rendered.children = reconcileChildren(
                 of: rendered, node: source, into: &patch, sizesArrive: rendered.sizesArrive,
                 keepingLazyRows: true)
+        } else if var layerWatch = rendered.preferenceLayer, rendered.children.count == 2 {
+            let baseIndex = layerWatch.spec.over ? 0 : 1
+            let layerIndex = layerWatch.spec.over ? 1 : 0
+            let (nextBase, basePatch) = revisit(rendered.children[baseIndex])
+            let answer = nextBase.preferenceValues[layerWatch.spec.box.key]?.value
+                ?? layerWatch.spec.box.makeDefault()
+            let nextLayer: RenderedNode
+            let layerPatch: HostPatch
+            if !layerWatch.spec.box.same(layerWatch.last, answer) {
+                layerWatch.last = answer
+                rendered.preferenceLayer = layerWatch
+                let nextLayerNode = layerWatch.spec.build(answer)
+                let prevLayer = rendered.children[layerIndex]
+                let layerMatch: RenderedNode? = {
+                    if let manual = nextLayerNode.id {
+                        return prevLayer.id == .manual(manual) ? prevLayer : nil
+                    }
+                    return prevLayer.id.isManual ? nil : prevLayer
+                }()
+                let layerId = layerMatch?.id ?? identity(for: nextLayerNode)
+                (nextLayer, layerPatch) = element(
+                    id: layerId, rendered: layerMatch, node: nextLayerNode,
+                    sizesArrive: rendered.childSizesArrive, wrapFragmentChildren: true)
+                nextLayer.authoredManualId = nextLayerNode.id
+                if layerMatch == nil { forget(prevLayer) }
+            } else {
+                (nextLayer, layerPatch) = revisit(rendered.children[layerIndex])
+            }
+            let children = layerWatch.spec.over ? [nextBase, nextLayer] : [nextLayer, nextBase]
+            let rawPatches = layerWatch.spec.over ? [basePatch, layerPatch] : [layerPatch, basePatch]
+            for (node, childPatch) in zip(children, rawPatches) {
+                if node.type == .fragment {
+                    let nested: [HostPatch] = switch childPatch.children {
+                    case .arranged(let list), .changed(let list): list
+                    case .unchanged: []
+                    }
+                    let byID = Dictionary(
+                        nested.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    addressed.append(contentsOf: flattened(of: node.children).map {
+                        byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
+                    })
+                } else {
+                    addressed.append(childPatch)
+                }
+            }
+            rendered.children = children
+
+            if addressed.map(\.id) != held {
+                patch.children = .arranged(addressed)
+            } else {
+                let changedChildren = addressed.filter { !$0.isEmpty }
+                if !changedChildren.isEmpty {
+                    patch.children = .changed(changedChildren)
+                }
+            }
         } else {
             var children: [RenderedNode] = []
             children.reserveCapacity(rendered.children.count)

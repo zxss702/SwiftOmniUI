@@ -31,6 +31,99 @@ extension Differ {
         return claimed
     }
 
+    /// Reconciles a synchronous preference-backed ZStack (`base` + derived `layer`):
+    /// `base` renders first so its folded preference value is fed directly to `spec.build`
+    /// in the same pass, avoiding a `@State` + async `onPreferenceChange` second render.
+    func reconcilePreferenceLayerChildren(
+        of previous: RenderedNode?,
+        node: Node,
+        spec: PreferenceLayerSpec,
+        into patch: inout HostPatch,
+        sizesArrive: Bool,
+        wrapFragmentChildren: Bool,
+        hostClaimedIds: HostClaimedIds?
+    ) -> ([RenderedNode], PreferenceLayerWatch) {
+        let prevChildren = previous?.children ?? []
+        let baseIndex = spec.over ? 0 : 1
+        let layerIndex = spec.over ? 1 : 0
+        let prevBase: RenderedNode? = prevChildren.count == 2 ? prevChildren[baseIndex] : nil
+        let prevLayer: RenderedNode? = prevChildren.count == 2 ? prevChildren[layerIndex] : nil
+
+        let baseNode = node.children[0]
+        let baseMatch: RenderedNode? = {
+            guard let prevBase else { return nil }
+            if let manual = baseNode.id {
+                return prevBase.id == .manual(manual) ? prevBase : nil
+            }
+            return prevBase.id.isManual ? nil : prevBase
+        }()
+        let baseId = baseMatch?.id ?? identity(for: baseNode)
+        let (renderedBase, basePatch) = element(
+            id: baseId, rendered: baseMatch, node: baseNode,
+            sizesArrive: sizesArrive, wrapFragmentChildren: wrapFragmentChildren,
+            hostClaimedIds: hostClaimedIds)
+        renderedBase.authoredManualId = baseNode.id
+
+        let answer = renderedBase.preferenceValues[spec.box.key]?.value ?? spec.box.makeDefault()
+        let layerNode = spec.build(answer)
+        let layerMatch: RenderedNode? = {
+            guard let prevLayer else { return nil }
+            if let manual = layerNode.id {
+                return prevLayer.id == .manual(manual) ? prevLayer : nil
+            }
+            return prevLayer.id.isManual ? nil : prevLayer
+        }()
+        var layerId = layerMatch?.id ?? identity(for: layerNode)
+        if layerId == renderedBase.id {
+            layerId = .auto(allocateElementId())
+        }
+        let (renderedLayer, layerPatch) = element(
+            id: layerId, rendered: layerMatch, node: layerNode,
+            sizesArrive: sizesArrive, wrapFragmentChildren: wrapFragmentChildren,
+            hostClaimedIds: hostClaimedIds)
+        renderedLayer.authoredManualId = layerNode.id
+
+        if !prevChildren.isEmpty {
+            let kept: Set<ElementId> = [renderedBase.id, renderedLayer.id]
+            for child in prevChildren where !kept.contains(child.id) {
+                forget(child)
+            }
+        }
+
+        let children = spec.over ? [renderedBase, renderedLayer] : [renderedLayer, renderedBase]
+        let rawPatches = spec.over ? [basePatch, layerPatch] : [layerPatch, basePatch]
+        var patches: [HostPatch] = []
+        patches.reserveCapacity(2)
+        for (child, childPatch) in zip(children, rawPatches) {
+            if child.type == .fragment {
+                switch childPatch.children {
+                case .arranged(let list):
+                    patches.append(contentsOf: list)
+                case .changed(let list):
+                    let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    patches.append(contentsOf: flattened(of: child.children).map {
+                        byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
+                    })
+                case .unchanged:
+                    patches.append(contentsOf: flattened(of: child.children).map {
+                        HostPatch(id: $0.id, type: $0.type)
+                    })
+                }
+            } else {
+                patches.append(childPatch)
+            }
+        }
+
+        if describeAll || !sameMountedIds(patches: patches, rendered: prevChildren) {
+            patch.children = .arranged(patches)
+        } else {
+            let changed = patches.filter { !$0.isEmpty }
+            patch.children = changed.isEmpty ? .unchanged : .changed(changed)
+        }
+
+        return (children, PreferenceLayerWatch(spec: spec, last: answer))
+    }
+
     /// Matches this render's children against the last one's and patches each. An
     /// unchanged key sequence sends only the children with something to say; a
     /// changed one sends the complete list in order.
