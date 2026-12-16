@@ -42,6 +42,7 @@ namespace {
         xaml::FrameworkElement control;
         xaml::Thickness outsets{};
         Size lastArranged{0, 0};
+        bool hasArranged = false;
         controls::Grid sharp{nullptr};
         controls::Border surface{nullptr};
         ViewportAcrylic material;
@@ -57,6 +58,8 @@ namespace {
             Children().Append(surface);
             Children().Append(sharp);
             Unloaded([this](auto const &, auto const &) {
+                hasArranged = false;
+                lastArranged = {0, 0};
                 material.requests.clear();
                 material.clear(sharp, surface);
             });
@@ -69,11 +72,11 @@ namespace {
             registerAcrylicScroller(control);
         }
         Size MeasureOverride(Size available) {
-            const float baseW = lastArranged.Width > 0 ? lastArranged.Width
+            const float baseW = hasArranged ? lastArranged.Width
                 : (std::isfinite(available.Width) ? available.Width : 0.0f);
-            const float baseH = lastArranged.Height > 0 ? lastArranged.Height
+            const float baseH = hasArranged ? lastArranged.Height
                 : (std::isfinite(available.Height) ? available.Height : 0.0f);
-            if (baseW > 0 && baseH > 0) {
+            if (hasArranged || (baseW > 0 && baseH > 0)) {
                 const Size room{
                     static_cast<float>(std::max(0.0, static_cast<double>(baseW) + outsets.Left + outsets.Right)),
                     static_cast<float>(std::max(0.0, static_cast<double>(baseH) + outsets.Top + outsets.Bottom))};
@@ -84,6 +87,7 @@ namespace {
             return {0, 0};
         }
         Size ArrangeOverride(Size final) {
+            hasArranged = true;
             lastArranged = final;
             const Size room{
                 static_cast<float>(std::max(0.0, static_cast<double>(final.Width) + outsets.Left + outsets.Right)),
