@@ -387,7 +387,7 @@ struct LazyHStackElement: StackBase {
                         return candidate
                     }
                     for id in changedIDs {
-                        names.append(intern(.row(id, occurrence: 0)) { String(describing: id) })
+                        names.append(intern(.row(id, occurrence: 0)) { String(describing: id.base) })
                     }
                     let next = HostLazySource(splicing: old, before: head..<oldEnd, inserting: names)
                     for identity in next.removed {
@@ -435,7 +435,7 @@ struct LazyHStackElement: StackBase {
                                 newLeadingCount = occurrence == 0 ? count + 1 : nil
                             }
                             occurrences[id] = occurrence + 1
-                            append(.row(id, occurrence: occurrence)) { String(describing: id) }
+                            append(.row(id, occurrence: occurrence)) { String(describing: id.base) }
                         } else {
                             if segmentIndex == 0 { newLeadingCount = nil }
                             let place = names.count

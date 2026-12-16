@@ -66,6 +66,8 @@ extension WinUIRegistrations {
             lazy.applies(boxMembers) { view, values in applyBox(view, values) }
             lazy.property(VisualElementContract.ignoresInput) { view, ignores in view.setIgnoresInput(ignores ?? false) }
             lazy.raises(LazyVStackContract.realizedChanged)
+            lazy.raises(LazyVStackContract.leadingItemChanged)
+            lazy.raises(LazyVStackContract.visibleItemsChanged)
         }
 
         registry.add(LazyHStackContract.self, madeByHost: WinUILazyStackView.self) { lazy in

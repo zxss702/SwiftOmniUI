@@ -971,4 +971,73 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             ]), [blue, red, blue], "Custom Path GPU clip must clip to diamond geometry")
         }
     }
+
+    /// Mirrors `AgentDialogueView`: a composed `ForEach` view with a custom
+    /// `Hashable & CustomStringConvertible` enum ID plus a trailing `Color.clear`
+    /// spacer inside `LazyVStack`. `onLazyVisibleItemsChange` must report unwrapped
+    /// public IDs (never `"AnyHashable(...)"` or `"0."`-prefixed internal tokens)
+    /// and update as the user scrolls from top to middle/bottom.
+    func testLazyVisibleItemsChangeUnwrapsScopedCustomIDsAndTracksBottomVisibleItem() throws {
+        try onUIThread {
+            enum RowID: Hashable, CustomStringConvertible, Sendable {
+                case turn(Int)
+                case snapshotRow(Int, Int)
+
+                var description: String {
+                    switch self {
+                    case .turn(let n): "turn-\(n)"
+                    case .snapshotRow(let n, let r): "turn-\(n)#r\(r)"
+                    }
+                }
+            }
+            struct Row: Identifiable {
+                let id: RowID
+                let title: String
+            }
+            struct ComposedList: View {
+                let rows: [Row]
+                var body: some View {
+                    ForEach(rows) { row in
+                        Text(row.title)
+                            .frame(height: 80, alignment: .leading)
+                    }
+                }
+            }
+
+            var rows: [Row] = []
+            for i in 0..<40 {
+                rows.append(Row(id: i % 3 == 1 ? .snapshotRow(i / 3, i) : .turn(i), title: "Row \(i)"))
+            }
+            final class ReportedHolder {
+                var value: [String] = []
+            }
+            let reported = ReportedHolder()
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 500, height: 320)) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ComposedList(rows: rows)
+                        Color.clear.frame(height: 128)
+                    }
+                    .onLazyVisibleItemsChange { ids in
+                        reported.value = ids
+                    }
+                }
+            }
+            host.settle { !reported.value.isEmpty }
+
+            let topIDs = reported.value
+            XCTAssertFalse(topIDs.isEmpty, "visible items must be reported on initial mount")
+            XCTAssertFalse(topIDs.contains { $0.contains("AnyHashable") },
+                           "visible IDs must never contain AnyHashable(...) wrapper: \(topIDs)")
+            XCTAssertEqual(topIDs.first, "turn-0", "first visible ID must be clean public ID without segment prefix: \(topIDs)")
+            XCTAssertTrue(topIDs.contains("turn-0#r1"), "snapshot row ID must be preserved cleanly: \(topIDs)")
+
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            scroll.scroller.move(to: Point(0, 1600))
+            host.settle { reported.value != topIDs && reported.value.contains { $0.hasPrefix("turn-2") } }
+            let midIDs = reported.value
+            XCTAssertFalse(midIDs.contains("turn-0"), "scrolled visible IDs must reflect the new viewport: \(midIDs)")
+            XCTAssertFalse(midIDs.contains { $0.contains("AnyHashable") }, "scrolled visible IDs must remain unwrapped: \(midIDs)")
+        }
+    }
 }

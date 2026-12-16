@@ -359,7 +359,7 @@ struct LazyKeyed: LazyRows {
 private struct ScopedLazyID: Hashable, CustomStringConvertible {
     let segment: String
     let value: AnyHashable
-    var description: String { "\(segment).\(value)" }
+    var description: String { "\(segment).\(String(describing: value.base))" }
 }
 
 /// A lazy row under one more path segment, as `LazyKeyed.lazyRow` wraps it.
