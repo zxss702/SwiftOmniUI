@@ -175,6 +175,10 @@
     )
     case pushClip(DisplayClipShape)
     case popClip
+    case pushOpacity(rect: Rect, opacity: Double)
+    case popOpacity
+    case pushTransform(centerX: Double, centerY: Double, scaleX: Double, scaleY: Double, rotation: Double)
+    case popTransform
 }
 
 @_spi(Host) public enum DisplayOp: Int32 {
@@ -186,6 +190,10 @@
     case text = 6
     case pushClip = 7
     case popClip = 8
+    case pushOpacity = 9
+    case popOpacity = 10
+    case pushTransform = 11
+    case popTransform = 12
 }
 
 @_spi(Host) public struct EncodedDisplayList: Equatable, Sendable {
@@ -384,6 +392,25 @@ extension DisplayList {
 
             case .popClip:
                 out.ints.append(DisplayOp.popClip.rawValue)
+
+            case .pushOpacity(let rect, let opacity):
+                out.ints.append(DisplayOp.pushOpacity.rawValue)
+                writeRect(rect)
+                out.doubles.append(opacity)
+
+            case .popOpacity:
+                out.ints.append(DisplayOp.popOpacity.rawValue)
+
+            case .pushTransform(let cx, let cy, let sx, let sy, let rotation):
+                out.ints.append(DisplayOp.pushTransform.rawValue)
+                out.doubles.append(cx)
+                out.doubles.append(cy)
+                out.doubles.append(sx)
+                out.doubles.append(sy)
+                out.doubles.append(rotation)
+
+            case .popTransform:
+                out.ints.append(DisplayOp.popTransform.rawValue)
             }
         }
 

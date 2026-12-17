@@ -166,6 +166,28 @@ enum GTKDisplayListRenderer {
                     gtk_snapshot_pop(snapshot)
                     clipDepth -= 1
                 }
+
+            case .pushOpacity(_, let opacity):
+                gtk_snapshot_push_opacity(snapshot, opacity)
+                clipDepth += 1
+
+            case .popOpacity:
+                if clipDepth > 0 {
+                    gtk_snapshot_pop(snapshot)
+                    clipDepth -= 1
+                }
+
+            case .pushTransform(let cx, let cy, let sx, let sy, let rotation):
+                gtk_snapshot_save(snapshot)
+                var center = graphene_point_t(x: Float(cx), y: Float(cy))
+                var negCenter = graphene_point_t(x: Float(-cx), y: Float(-cy))
+                gtk_snapshot_translate(snapshot, &center)
+                if rotation != 0 { gtk_snapshot_rotate(snapshot, Float(rotation)) }
+                if sx != 1 || sy != 1 { gtk_snapshot_scale(snapshot, Float(sx), Float(sy)) }
+                gtk_snapshot_translate(snapshot, &negCenter)
+
+            case .popTransform:
+                gtk_snapshot_restore(snapshot)
             }
         }
         while clipDepth > 0 {

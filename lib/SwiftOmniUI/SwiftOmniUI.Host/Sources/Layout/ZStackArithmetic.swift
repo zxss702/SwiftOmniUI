@@ -29,6 +29,20 @@
         return LayoutSize(width: padding.left + padding.right + width, height: padding.top + padding.bottom + height)
     }
 
+    /// Where one child stands in `room`, within `padding`; nil when hidden.
+    @MainActor
+    public static func place<Child: LayoutChild>(
+        of item: Child, in room: Rect, decorationRoom: Rect? = nil, padding: EdgeInsets, direction: LayoutDirection
+    ) -> Rect? {
+        guard item.isShown else { return nil }
+        let isDecoration = item.values.isLayoutDecoration
+        let box = isDecoration ? (decorationRoom ?? room) : room
+        let boxContent = box.inset(padding)
+        let area = rectangle(of: item.values.area, in: boxContent)
+        let placed = SingleChildArithmetic.place(of: item, in: area, padding: EdgeInsets(0), direction: .leftToRight)
+        return direction.places(placed, in: box)
+    }
+
     /// Where each child stands in `room`, within `padding`, in order; nil for a hidden one. Right to left,
     /// turned about the room's middle. When `decorationRoom` is provided, layout decorations stand in it instead.
     @MainActor

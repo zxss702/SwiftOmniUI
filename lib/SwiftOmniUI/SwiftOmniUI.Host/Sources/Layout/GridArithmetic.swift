@@ -24,6 +24,35 @@
         if items.count == 1, let item = items.first, item.values.isFrameContent {
             return SingleChildArithmetic.size(of: item, padding: padding, width: offered, height: height)
         }
+        if rows.isEmpty, columns.isEmpty, flow.isEmpty, items.count == 1, let item = items.first,
+           item.values.row == 0, item.values.column == 0,
+           item.values.rowSpan == 1, item.values.columnSpan == 1 {
+            let padH = padding.left + padding.right
+            let padV = padding.top + padding.bottom
+            guard item.isShown else { return LayoutSize(width: padH, height: padV) }
+            let values = item.values
+            let margin = values.margin
+            let marginH = margin.left + margin.right
+            let marginV = margin.top + margin.bottom
+            let expandsAcross = !values.isLayoutDecoration
+                && (values.flex != nil || values.expandingAxes == .horizontal || values.expandingAxes == .both)
+            if let offered, offered.isFinite {
+                let innerW = max(0, offered - padH)
+                if expandsAcross {
+                    let measured = item.size(offered: max(0, innerW - marginH))
+                    return LayoutSize(width: padH + innerW, height: padV + marginV + measured.height)
+                }
+                let natural = item.size(offered: nil)
+                let naturalCol = natural.width + marginH
+                if padH + naturalCol > offered {
+                    let wrapped = item.size(offered: max(0, innerW - marginH))
+                    return LayoutSize(width: padH + innerW, height: padV + marginV + wrapped.height)
+                }
+                return LayoutSize(width: padH + naturalCol, height: padV + marginV + natural.height)
+            }
+            let natural = item.size(offered: nil)
+            return LayoutSize(width: padH + marginH + natural.width, height: padV + marginV + natural.height)
+        }
         let flowing = !flow.isEmpty
         let flowColumns = flowing ? resolvedFlow(flow, width: offered, spacing: columnSpacing) : []
         let fixedCounts = flowing ? nil : counts(items, rows: rows, columns: columns)
@@ -72,7 +101,7 @@
         direction: LayoutDirection, flow: [GridItem] = []
     ) -> [Rect?] {
         if rows.isEmpty, columns.isEmpty, flow.isEmpty, items.count == 1, let item = items.first,
-           item.values.isFrameContent, item.values.row == 0, item.values.column == 0,
+           item.values.row == 0, item.values.column == 0,
            item.values.rowSpan == 1, item.values.columnSpan == 1 {
             return [item.isShown ? SingleChildArithmetic.place(of: item, in: bounds, padding: padding, direction: direction) : nil]
         }

@@ -81,6 +81,7 @@ import CRT
 
     /// The handlers of the events the tree listens to, by event.
     public private(set) var events: [Event: Int32] = [:]
+    public private(set) var eventsChanged = false
 
     /// How this element's children animate, as its patches said; nil while it says nothing.
     public var animation: HostLayoutMotion? { placementTransition ?? configuredAnimation }
@@ -148,6 +149,8 @@ import CRT
     private(set) weak var tree: MountedTree?
     private let insideLazyRun: Bool
     private let insideChromeSubtree: Bool
+    private var insideLayoutDecoration: Bool
+    private var hasChromeInSubtree = false
     private var cachedLayoutDirection: LayoutDirection = .leftToRight
     private var created = false
     private var pendingCreation = false
@@ -176,6 +179,7 @@ import CRT
         self.parent = parent
         self.insideLazyRun = parent.map { $0.insideLazyRun || $0.isLazyRun } ?? false
         self.insideChromeSubtree = (parent?.insideChromeSubtree == true) || Self.chromeSubtreeRoots.contains(patch.type)
+        self.insideLayoutDecoration = (parent?.insideLayoutDecoration == true) || patch.properties[.isLayoutDecoration]?.bool == true
         mount = tree.allocateMount()
         // Only mark the ancestor chain for `takeCreatedHandlers()` when this
         // element actually registers a `.created` handler.
@@ -202,7 +206,22 @@ import CRT
         native = tree.makeNative(self)
         tree.remember(self)
         tree.tally?.made += 1
+        if !insideLazyRun, !isLazyRun,
+           insideChromeSubtree || Self.chromeNodeTypes.contains(type)
+            || safeAreaInsetEdge != nil
+            || properties.keys.contains(where: { Self.chromeProperties.contains($0) }) {
+            markChromeInSubtree()
+            tree.chromeMayChange = true
+        }
         apply(patch)
+    }
+
+    private func markChromeInSubtree() {
+        var cursor: MountedElement? = self
+        while let each = cursor, !each.hasChromeInSubtree {
+            each.hasChromeInSubtree = true
+            cursor = each.parent
+        }
     }
 
     /// Whether this element is a lazy run, building its rows as its window asks.
@@ -215,6 +234,7 @@ import CRT
         guard let tree else { return }
         childOrderChanged = false
         childrenNeedArranging = false
+        eventsChanged = !described
         // A patch re-described a departing element: its removal turns around.
         if isDeparting { revive() }
 
@@ -276,6 +296,7 @@ import CRT
 
         if case .replace(let events) = patch.events {
             self.events = events
+            eventsChanged = true
         }
 
         if let animation = patch.animation {
@@ -328,12 +349,16 @@ import CRT
         if !insideLazyRun, !lazy {
             let arranged: Bool = { if case .arranged = patch.children { return true }; return false }()
             if arranged || !changed.isEmpty {
-                if !tree.chromeMayChange,
-                   arranged || insideChromeSubtree || Self.chromeNodeTypes.contains(type)
-                    || safeAreaInsetEdge != nil || !changed.isDisjoint(with: Self.chromeProperties) {
+                let touchesChrome = insideChromeSubtree || Self.chromeNodeTypes.contains(type)
+                    || safeAreaInsetEdge != nil
+                    || (!changed.isEmpty && !changed.isDisjoint(with: Self.chromeProperties))
+                if touchesChrome {
+                    markChromeInSubtree()
+                    tree.chromeMayChange = true
+                } else if arranged && hasChromeInSubtree {
                     tree.chromeMayChange = true
                 }
-                if !tree.windowSizingMayChange,
+                if !insideLayoutDecoration, !tree.windowSizingMayChange,
                    arranged || changed.contains(where: { !Self.unmeasuredProperties.contains($0) }) {
                     tree.windowSizingMayChange = true
                 }
@@ -615,6 +640,9 @@ import CRT
     public func leave() {
         departureArrangementPending = false
         if let tree {
+            if !insideLazyRun && !isLazyRun && hasChromeInSubtree {
+                tree.chromeMayChange = true
+            }
             tree.forget(self)
             tree.removeMotions(mount: mount)
         }

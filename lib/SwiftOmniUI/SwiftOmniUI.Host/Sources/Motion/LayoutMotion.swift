@@ -162,14 +162,28 @@ extension PlacedView {
             view.placedFrame = target
             return
         }
+        let existingIndex = seats.index(forKey: mount)
+        // Fast path for steady-state resize/scroll placement: one dictionary lookup,
+        // no animator halt or reducesMotion check when nothing is travelling.
+        if let idx = existingIndex {
+            let running = animator.isMoving ? animator.animation(for: .placed(mount)) : nil
+            if running == nil && arrangement.lanes.isEmpty {
+                seats.values[idx].view = view
+                seats.values[idx].target = target
+                seats.values[idx].standing = nil
+                view.travels(to: nil)
+                view.placedFrame = target
+                return
+            }
+        }
         // Joining rows (including a matched-geometry arrival) have no old
         // presentation in this viewport to compensate.
-        let anchorOffset = seats[mount] == nil ? Point.zero : anchorOffset
+        let anchorOffset = existingIndex == nil ? Point.zero : anchorOffset
 
         // A child with no seat yet is already where it belongs - unless a
         // `matchedGeometry` match left it a frame to fly from; one joining a
         // standing layout fades in.
-        if seats[mount] == nil {
+        if existingIndex == nil {
             seats[mount] = Seat(view: view, target: target)
             guard let arrivedFrom, !arrangement.lanes.isEmpty, Self.isReal(arrivedFrom) else {
                 view.placedFrame = target
@@ -188,7 +202,7 @@ extension PlacedView {
         seats[mount]?.view = view
         seats[mount]?.target = target
         let key = AnimationTarget.placed(mount)
-        var running = animator.animation(for: key)
+        var running = animator.isMoving ? animator.animation(for: key) : nil
         // A native resize normally places an already mounted child directly.
         // Only consult system animation settings or sample geometry for a journey.
         if (running == nil && arrangement.lanes.isEmpty) || reducesMotion() {

@@ -98,11 +98,21 @@
                 let margin = values.margin
                 let size: LayoutSize
                 if let widths {
-                    if let availableHeight {
+                    let targetW = widths[index]
+                    let isPureSpacer = values.flex != nil && values.width == nil && values.height == nil
+                        && ideal[index] == .zero && !values.scalesToFit
+                        && values.minimumHeight == nil && values.maximumHeight == nil
+                    if isPureSpacer {
+                        size = LayoutSize(width: targetW, height: 0)
+                    } else if targetW == ideal[index].width && !values.scalesToFit
+                                && values.expandingAxes == .neither && values.scrollAxes == .neither
+                                && (values.width == targetW || (values.width == nil && ideal[index].width > 0)) {
+                        size = ideal[index]
+                    } else if let availableHeight {
                         size = item.size(offered: ProposedViewSize(
-                            width: widths[index], height: max(0, availableHeight - margin.top - margin.bottom)))
+                            width: targetW, height: max(0, availableHeight - margin.top - margin.bottom)))
                     } else {
-                        size = item.size(offered: widths[index])
+                        size = item.size(offered: targetW)
                     }
                 } else {
                     size = ideal[index]
@@ -164,6 +174,15 @@
                 let values = item.values
                 let margin = values.margin
                 let slot = values.vertical
+                let isPureSpacer = values.flex != nil && values.width == nil && values.height == nil
+                    && naturals[index] == .zero && !values.scalesToFit
+                    && values.minimumHeight == nil && values.maximumHeight == nil
+                if isPureSpacer {
+                    continue
+                }
+                if slot != 4 && slot != 5 && values.height != nil {
+                    continue
+                }
                 naturals[index] = item.size(offered: ProposedViewSize(
                     width: extents[index], height: max(0, content.height - margin.top - margin.bottom)))
                 if slot == 4 || slot == 5 {
@@ -255,13 +274,131 @@
     ) -> [Double] {
         let count = items.count
         let isVertical = axis == .vertical
+        var extents = [Double](repeating: 0, count: count)
+        var visibleCount = 0
+        var taken = 0.0
+        var flexCount = 0
+        var singleFlexIndex = -1
+        var singleFlexMax = 0.0
+        var allFlexUnbounded = true
+        var allFlexFillers = !isVertical
+        var uniformFlexPriority = true
+        var firstFlexPriority = 0.0
+        var flexExtentSum = 0.0
+        var maxFlexFloor = 0.0
+
+        for index in 0..<count {
+            let item = items[index]
+            guard item.isShown else { continue }
+            visibleCount += 1
+            let values = item.values
+            let minimum = isVertical ? values.minimumHeight : values.minimumWidth
+            let minVal = max(max(0, minimum ?? 0), values.flex ?? 0)
+            let maximum = isVertical ? values.maximumHeight : values.maximumWidth
+            let scrolls = values.scrollAxes == .both
+                || (isVertical ? values.scrollAxes == .vertical : values.scrollAxes == .horizontal)
+            let expands = values.expandingAxes == .both
+                || (isVertical ? values.expandingAxes == .vertical : values.expandingAxes == .horizontal)
+            let bounded = isVertical ? values.maximumHeight != nil : values.maximumWidth != nil
+            let maxVal: Double
+            if crossFinite && values.scalesToFit
+                && values.flex == nil && !bounded && !scrolls && !expands {
+                let fitted: Double
+                if isVertical {
+                    fitted = naturals[index].height
+                } else {
+                    let margin = values.margin
+                    fitted = item.size(offered: ProposedViewSize(
+                        width: content.width, height: max(0, content.height - margin.top - margin.bottom))).width
+                }
+                maxVal = max(minVal, min(maximum ?? .greatestFiniteMagnitude, fitted))
+            } else {
+                maxVal = max(minVal, maximum ?? .greatestFiniteMagnitude)
+            }
+            let stated = isVertical ? values.height : values.width
+            let natural = isVertical ? naturals[index].height : naturals[index].width
+            let ext = Extent.bounded(stated ?? natural, minimum: minVal, maximum: maxVal)
+            if stated == nil && (values.flex != nil || bounded || scrolls || expands || values.scalesToFit) {
+                if flexCount == 0 {
+                    firstFlexPriority = values.priority
+                } else if values.priority != firstFlexPriority {
+                    uniformFlexPriority = false
+                }
+                flexCount += 1
+                singleFlexIndex = index
+                singleFlexMax = maxVal
+                flexExtentSum += ext
+                if ext > maxFlexFloor { maxFlexFloor = ext }
+                if maxVal < .greatestFiniteMagnitude {
+                    allFlexUnbounded = false
+                }
+                if allFlexFillers {
+                    let isFiller = (values.expandingAxes == .horizontal || values.expandingAxes == .both)
+                        && values.flex == nil && values.scrollAxes != .horizontal && values.scrollAxes != .both
+                        && (values.maximumWidth == nil || values.maximumWidth == .infinity)
+                    if !isFiller { allFlexFillers = false }
+                }
+            }
+            extents[index] = ext
+            let margin = values.margin
+            taken += ext + (isVertical ? margin.top + margin.bottom : margin.left + margin.right)
+        }
+
+        if visibleCount > 1 {
+            taken += (spacing ?? automaticSpacing) * Double(visibleCount - 1)
+        }
+        let room = (isVertical ? content.height : content.width) - taken
+
+        // Fast path: exact fit or surplus with no flexible children (common for VStack).
+        if room >= 0 && (room == 0 || flexCount == 0) {
+            return extents
+        }
+        // Fast path: surplus with a single flexible child (e.g. HStack with one Spacer).
+        if room > 0 && flexCount == 1 {
+            let grown = extents[singleFlexIndex] + room
+            extents[singleFlexIndex] = min(singleFlexMax, grown)
+            return extents
+        }
+        // Fast path: surplus shared across multiple unbounded flexible children.
+        if room > 0 && flexCount > 1 && allFlexUnbounded {
+            if isVertical {
+                let share = room / Double(flexCount)
+                for index in 0..<count {
+                    let item = items[index]
+                    guard item.isShown else { continue }
+                    let values = item.values
+                    guard values.height == nil else { continue }
+                    let bounded = values.maximumHeight != nil
+                    let scrolls = values.scrollAxes == .both || values.scrollAxes == .vertical
+                    let expands = values.expandingAxes == .both || values.expandingAxes == .vertical
+                    if values.flex != nil || bounded || scrolls || expands || values.scalesToFit {
+                        extents[index] += share
+                    }
+                }
+                return extents
+            }
+            if room.isFinite && allFlexFillers && uniformFlexPriority {
+                let equalWidth = (flexExtentSum + room) / Double(flexCount)
+                if maxFlexFloor <= equalWidth {
+                    for index in 0..<count {
+                        let item = items[index]
+                        guard item.isShown else { continue }
+                        let values = item.values
+                        guard values.width == nil else { continue }
+                        if values.expandingAxes == .horizontal || values.expandingAxes == .both {
+                            extents[index] = equalWidth
+                        }
+                    }
+                    return extents
+                }
+            }
+        }
+
         var minima = [Double](repeating: 0, count: count)
         var maxima = [Double](repeating: 0, count: count)
         var isFlexible = [Bool](repeating: false, count: count)
         var flexible: [Int] = []
-        var extents = [Double](repeating: 0, count: count)
-        var visibleCount = 0
-        var taken = 0.0
+        if flexCount > 0 { flexible.reserveCapacity(flexCount) }
 
         for index in 0..<count {
             let item = items[index]
@@ -294,23 +431,12 @@
             maxima[index] = maxVal
 
             guard item.isShown else { continue }
-            visibleCount += 1
             let stated = isVertical ? values.height : values.width
             if stated == nil && (values.flex != nil || bounded || scrolls || expands || values.scalesToFit) {
                 isFlexible[index] = true
                 flexible.append(index)
             }
-            let natural = isVertical ? naturals[index].height : naturals[index].width
-            let ext = Extent.bounded(stated ?? natural, minimum: minVal, maximum: maxVal)
-            extents[index] = ext
-            let margin = values.margin
-            taken += ext + (isVertical ? margin.top + margin.bottom : margin.left + margin.right)
         }
-
-        if visibleCount > 1 {
-            taken += (spacing ?? automaticSpacing) * Double(visibleCount - 1)
-        }
-        let room = (isVertical ? content.height : content.width) - taken
 
         // Each iteration either reaches the requested amount or removes at
         // least one child at its bound. A saturated child gives its unused

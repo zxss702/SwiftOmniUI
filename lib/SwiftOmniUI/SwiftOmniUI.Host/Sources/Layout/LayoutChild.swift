@@ -117,7 +117,11 @@
     /// Design: docs/design/host/layout.md#a-child-measured
     public func offer(_ width: Double?) -> Double? {
         if let stated = self.width { return boundedWidth(stated, available: isFrameContent ? nil : width) }
-        return [width, maximumWidth].compactMap { $0 }.min()
+        if let width {
+            if let maximumWidth { return min(width, maximumWidth) }
+            return width
+        }
+        return maximumWidth
     }
 
     /// A child's size from what it measured: a stated width or height before the measured one, each within its
@@ -332,7 +336,11 @@ extension LayoutChild {
 /// The sizes one view measured, by the width its parent offered, kept until something changes them.
 /// Design: docs/design/host/layout.md#measured-once
 @_spi(Host) @MainActor public final class MeasurementCache {
-    private var sizes: [(width: Double?, size: LayoutSize)] = []
+    /// Dedicated O(1) slots for invariant unconstrained (`nil`) and minimum (`0`)
+    /// probes so finite resize sweeps never evict them from the small width buffer.
+    private var nilWidth: LayoutSize?
+    private var zeroWidth: LayoutSize?
+    private var sizes: [(width: Double, size: LayoutSize)] = []
     /// Changes when a native or content update invalidates the cached sizes.
     public private(set) var revision = 0
 
@@ -340,25 +348,46 @@ extension LayoutChild {
     public init() {}
 
     public func cachedSize(offering width: Double?) -> LayoutSize? {
-        sizes.first { $0.width == width }?.size
+        guard let width else { return nilWidth }
+        if width == 0 { return zeroWidth }
+        for entry in sizes where entry.width == width { return entry.size }
+        return nil
     }
 
     /// The size measured for `width`, measuring only when none is kept.
     public func size(offering width: Double?, measure: () -> LayoutSize) -> LayoutSize {
-        if let kept = sizes.first(where: { $0.width == width }) { return kept.size }
+        if let width {
+            if width == 0 {
+                if let kept = zeroWidth { return kept }
+            } else {
+                for entry in sizes where entry.width == width { return entry.size }
+            }
+        } else if let kept = nilWidth {
+            return kept
+        }
 
         let startedAt = revision
         let measured = measure()
         // Native feedback can invalidate this cache during the query. Do not
         // retain a result produced from the previous layout revision.
         guard revision == startedAt else { return measured }
-        if sizes.count == Self.capacity { sizes.removeFirst() }
-        sizes.append((width, measured))
+        if let width {
+            if width == 0 {
+                zeroWidth = measured
+            } else {
+                if sizes.count == Self.capacity { sizes.removeFirst() }
+                sizes.append((width, measured))
+            }
+        } else {
+            nilWidth = measured
+        }
         return measured
     }
 
     /// Forgets every kept size.
     public func invalidate() {
+        nilWidth = nil
+        zeroWidth = nil
         sizes.removeAll(keepingCapacity: true)
         revision += 1
     }
@@ -367,14 +396,31 @@ extension LayoutChild {
     /// A changed answer invalidates speculative answers at other proposals.
     @discardableResult
     public func store(_ size: LayoutSize, offering width: Double?) -> Bool {
-        let changed = sizes.contains { $0.width == width && $0.size != size }
+        let changed: Bool
+        if let width {
+            if width == 0 {
+                changed = zeroWidth != nil && zeroWidth != size
+            } else {
+                changed = sizes.contains { $0.width == width && $0.size != size }
+            }
+        } else {
+            changed = nilWidth != nil && nilWidth != size
+        }
         if changed { invalidate() }
-        sizes.removeAll { $0.width == width }
-        if sizes.count == Self.capacity { sizes.removeFirst() }
-        sizes.append((width, size))
+        if let width {
+            if width == 0 {
+                zeroWidth = size
+            } else {
+                sizes.removeAll { $0.width == width }
+                if sizes.count == Self.capacity { sizes.removeFirst() }
+                sizes.append((width, size))
+            }
+        } else {
+            nilWidth = size
+        }
         return changed
     }
 
-    /// A parent offers a view one or two widths in a pass: its natural width and the width it lays it out in.
+    /// A parent offers a view one or two finite widths in a pass.
     private static let capacity = 4
 }
