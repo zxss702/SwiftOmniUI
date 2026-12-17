@@ -36,6 +36,10 @@ enum class Op : int32_t {
     Text = 6,
     PushClip = 7,
     PopClip = 8,
+    PushOpacity = 9,
+    PopOpacity = 10,
+    PushTransform = 11,
+    PopTransform = 12,
 };
 
 struct TextFormatKey {
@@ -177,6 +181,7 @@ struct GpuDevices {
     std::wstring defaultFamily;
     wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"";
     uint32_t generation = 0;
+    bool isWarp = false;
     std::unordered_map<std::wstring, winrt::com_ptr<ID2D1Bitmap1>> bitmaps;
     std::unordered_map<std::wstring, SvgEntry> svgs;
     std::unordered_map<SvgBitmapKey, winrt::com_ptr<ID2D1Bitmap1>, SvgBitmapKeyHash> svgBitmaps;
@@ -213,7 +218,10 @@ struct GpuDevices {
             return D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                      nullptr, 0, D3D11_SDK_VERSION, d3d.put(), nullptr, nullptr);
         };
-        if (FAILED(createD3D(D3D_DRIVER_TYPE_HARDWARE))) {
+        if (SUCCEEDED(createD3D(D3D_DRIVER_TYPE_HARDWARE))) {
+            isWarp = false;
+        } else {
+            isWarp = true;
             winrt::check_hresult(createD3D(D3D_DRIVER_TYPE_WARP));
         }
         if (auto mt = d3d.try_as<ID3D10Multithread>()) {
@@ -567,19 +575,25 @@ struct CachedTextLayoutEntry {
     winrt::com_ptr<IDWriteTextLayout> layout;
     uint32_t utf16Length = 0;
     uint32_t lineCount = 0;
+    uint32_t explicitBreaks = 0;
     double measuredW = 0.0;
     double measuredH = 0.0;
     float origMaxW = 0.0f;
+    float layoutWidth = 0.0f;
     float layoutHeight = 0.0f;
     float naturalSingleLineHeight = 0.0f;
+    float naturalBaseline = 0.0f;
     float appliedLineSpacing = 0.0f;
     std::vector<DWRITE_LINE_METRICS> lines;
     std::vector<BgHighlightRect> bgRects;
     std::vector<ColoredRangeSpec> coloredRanges;
     std::vector<InlineDrawItem> inlineDraws;
+    uint64_t ownColorHash = 0;
+    uint64_t appliedColorHash = 0;
     uint32_t appliedBrushOpacityQuant = UINT32_MAX;
     uint32_t brushDeviceGen = 0;
     bool isTrimmed = false;
+    bool hasPotentialColorGlyphs = false;
 };
 
 struct CachedHeadMiddleBase {
@@ -646,6 +660,47 @@ TextLayoutCacheStore &layoutCacheStore() {
     return store;
 }
 
+bool isColorOnlyShapingRuns(std::vector<CachedRunSpec> const &runs) {
+    if (runs.empty()) return false;
+    for (auto const &r : runs) {
+        if ((r.flags & ~1) != 0) return false;
+    }
+    return runs.size() > 1 || (runs[0].flags & 1) != 0;
+}
+
+TextLayoutKey makeNormalizedShapingKey(TextLayoutKey const &key) {
+    TextLayoutKey out = key;
+    out.maxWBits = 0;
+    out.maxHBits = 0;
+    if (isColorOnlyShapingRuns(key.runs)) {
+        std::wstring combined;
+        size_t totalLen = 0;
+        for (auto const &r : key.runs) totalLen += r.text.size();
+        combined.reserve(totalLen);
+        for (auto const &r : key.runs) combined += r.text;
+        out.runs.clear();
+        CachedRunSpec plain;
+        plain.text = std::move(combined);
+        out.runs.push_back(std::move(plain));
+    }
+    return out;
+}
+
+uint64_t hashColoredRanges(std::vector<ColoredRangeSpec> const &ranges) {
+    if (ranges.empty()) return 0;
+    uint64_t h = 14695981039346656037ull;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+    };
+    for (auto const &cr : ranges) {
+        mix(cr.range.startPosition);
+        mix(cr.range.length);
+        mix(cr.argb);
+    }
+    return h == 0 ? 1 : h;
+}
+
 std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, TextLayoutKey const &rawKey) {
     auto &store = layoutCacheStore();
     store.syncGeneration(dev.generation);
@@ -664,18 +719,19 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     bool isSymbol = (key.lineLimit == -2);
     bool isSingleLine = (key.lineLimit == 1 || isSymbol);
     bool customHeadOrMiddle = (key.lineLimit == 1 && !isSymbol && (key.truncation == 1 || key.truncation == 2) && maxW < 999999.0f);
+    bool useShapedCache = !isSymbol && !customHeadOrMiddle && key.vAlign == 0;
+    bool colorOnlyNormalized = useShapedCache && isColorOnlyShapingRuns(key.runs);
 
-    if (!isSymbol && !customHeadOrMiddle && key.vAlign == 0) {
-        TextLayoutKey contentKey = key;
-        contentKey.maxWBits = 0;
-        contentKey.maxHBits = 0;
+    if (useShapedCache) {
+        TextLayoutKey contentKey = makeNormalizedShapingKey(key);
         if (auto it = store.shapedLayouts.find(contentKey); it != store.shapedLayouts.end()) {
             auto &cand = it->second;
             if (cand && cand->layout) {
                 bool sameWidth = std::abs(cand->origMaxW - maxW) <= 0.01f;
-                bool singleLineFits = !cand->isTrimmed && key.alignment == 0 && cand->lineCount <= 1
-                    && cand->measuredW <= static_cast<double>(maxW) + 0.5;
-                if (sameWidth || singleLineFits) {
+                bool sameBreaksFit = !cand->isTrimmed && key.alignment == 0
+                    && cand->layoutWidth <= maxW
+                    && (cand->lineCount <= 1 + cand->explicitBreaks || maxW <= cand->origMaxW);
+                if (sameWidth || sameBreaksFit) {
                     return cand;
                 }
                 float candLineHeight = bitsToFloat(key.lineHeightBits);
@@ -693,8 +749,11 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                                     float single = cand->naturalSingleLineHeight > 0.0f
                                         ? cand->naturalSingleLineHeight
                                         : (m.height / static_cast<float>(m.lineCount));
+                                    float baseline = cand->naturalBaseline > 0.0f
+                                        ? cand->naturalBaseline
+                                        : (single * 0.8f);
                                     float advance = single + candLineSpacing;
-                                    cand->layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, advance, advance * 0.8f);
+                                    cand->layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, advance, baseline);
                                     cand->appliedLineSpacing = candLineSpacing;
                                 } else {
                                     cand->layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_DEFAULT, 0.0f, 0.0f);
@@ -704,10 +763,14 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                             }
                         }
                         if (metricsOk) {
-                            cand->layoutHeight = m.height;
+                            float trailingGap = (cand->appliedLineSpacing > 0.0f && m.lineCount > 1)
+                                ? cand->appliedLineSpacing : 0.0f;
+                            float effectiveH = std::max(0.0f, m.height - trailingGap);
+                            cand->layoutWidth = m.widthIncludingTrailingWhitespace;
+                            cand->layoutHeight = effectiveH;
                             cand->lineCount = m.lineCount;
                             double mw = std::ceil(m.widthIncludingTrailingWhitespace);
-                            double mh = std::ceil(m.height);
+                            double mh = std::ceil(effectiveH);
                             bool needLines = (key.lineLimit > 0 || isSingleLine);
                             cand->lines.clear();
                             bool trimmed = false;
@@ -725,6 +788,9 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                                 if (key.lineLimit > 0 && static_cast<int32_t>(cand->lines.size()) > key.lineLimit) {
                                     double hSum = 0.0;
                                     for (int32_t i = 0; i < key.lineLimit; ++i) hSum += cand->lines[static_cast<size_t>(i)].height;
+                                    if (cand->appliedLineSpacing > 0.0f) {
+                                        hSum = std::max(0.0, hSum - static_cast<double>(cand->appliedLineSpacing));
+                                    }
                                     mh = std::ceil(hSum);
                                 }
                                 for (auto const &ln : cand->lines) {
@@ -853,11 +919,13 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                         if (SUCCEEDED(truncLayout->GetMetrics(&tm))) {
                             truncEntry->utf16Length = static_cast<uint32_t>(truncText.size());
                             truncEntry->lineCount = tm.lineCount;
+                            truncEntry->layoutWidth = tm.widthIncludingTrailingWhitespace;
                             truncEntry->layoutHeight = tm.height;
                             truncEntry->measuredW = std::ceil(tm.widthIncludingTrailingWhitespace);
                             truncEntry->measuredH = std::ceil(tm.height);
                             truncEntry->origMaxW = maxW;
                             truncEntry->isTrimmed = true;
+                            truncEntry->ownColorHash = hashColoredRanges(truncEntry->coloredRanges);
                             UINT32 lc = 0;
                             truncLayout->GetLineMetrics(nullptr, 0, &lc);
                             if (lc > 0) {
@@ -885,12 +953,11 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         slKey.maxWBits = 0;
         if (auto it = store.singleLineLeading.find(slKey); it != store.singleLineLeading.end()) {
             auto const &cand = it->second;
-            if (cand->lineCount <= 1) {
-                if (cand->measuredW <= static_cast<double>(maxW) + 0.5) {
+            if (cand->lineCount <= 1 + cand->explicitBreaks) {
+                if (cand->layoutWidth <= maxW) {
                     return cand;
                 }
-            } else if (cand->measuredW <= static_cast<double>(maxW) + 0.5
-                       && maxW <= cand->origMaxW + 0.5f) {
+            } else if (cand->layoutWidth <= maxW && maxW <= cand->origMaxW) {
                 return cand;
             }
         }
@@ -945,6 +1012,19 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
 
     auto entry = std::make_shared<CachedTextLayoutEntry>();
     entry->utf16Length = static_cast<uint32_t>(fullText.size());
+    {
+        uint32_t explicitBreaks = 0;
+        for (size_t i = 0; i < fullText.size(); ++i) {
+            wchar_t ch = fullText[i];
+            if (ch == L'\n' || ch == L'\u2028' || ch == L'\u2029' || ch == L'\x0B' || ch == L'\x0C') {
+                ++explicitBreaks;
+            } else if (ch == L'\r') {
+                ++explicitBreaks;
+                if (i + 1 < fullText.size() && fullText[i + 1] == L'\n') ++i;
+            }
+        }
+        entry->explicitBreaks = explicitBreaks;
+    }
 
     for (auto const &span : spans) {
         if (span.length == 0) continue;
@@ -1051,10 +1131,21 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
             haveMetrics = true;
             if (metrics.lineCount > 0) {
                 entry->naturalSingleLineHeight = metrics.height / static_cast<float>(metrics.lineCount);
+                UINT32 naturalLc = 0;
+                layout->GetLineMetrics(nullptr, 0, &naturalLc);
+                if (naturalLc > 0) {
+                    std::vector<DWRITE_LINE_METRICS> naturalLines(naturalLc);
+                    if (SUCCEEDED(layout->GetLineMetrics(naturalLines.data(), naturalLc, &naturalLc)) && naturalLc > 0) {
+                        entry->naturalBaseline = naturalLines[0].baseline;
+                    }
+                }
+                if (entry->naturalBaseline <= 0.0f) {
+                    entry->naturalBaseline = entry->naturalSingleLineHeight * 0.8f;
+                }
             }
             if (metrics.lineCount > 1) {
                 float advance = entry->naturalSingleLineHeight + lineSpacing;
-                layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, advance, advance * 0.8f);
+                layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, advance, entry->naturalBaseline);
                 entry->appliedLineSpacing = lineSpacing;
                 haveMetrics = false;
             }
@@ -1210,10 +1301,14 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         }
     }
 
-    entry->layoutHeight = metrics.height;
+    float trailingGap = (entry->appliedLineSpacing > 0.0f && metrics.lineCount > 1)
+        ? entry->appliedLineSpacing : 0.0f;
+    float effectiveHeight = std::max(0.0f, metrics.height - trailingGap);
+    entry->layoutWidth = metrics.widthIncludingTrailingWhitespace;
+    entry->layoutHeight = effectiveHeight;
     entry->lineCount = metrics.lineCount;
     double measuredW = std::ceil(metrics.widthIncludingTrailingWhitespace);
-    double measuredH = std::ceil(metrics.height);
+    double measuredH = std::ceil(effectiveHeight);
 
     bool needEagerLines = (key.lineLimit > 0 || isSingleLine || !entry->inlineDraws.empty());
     if (needEagerLines) {
@@ -1234,6 +1329,9 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         for (int32_t i = 0; i < key.lineLimit; ++i) {
             hSum += entry->lines[static_cast<size_t>(i)].height;
         }
+        if (entry->appliedLineSpacing > 0.0f) {
+            hSum = std::max(0.0, hSum - static_cast<double>(entry->appliedLineSpacing));
+        }
         measuredH = std::ceil(hSum);
     }
     entry->measuredW = measuredW;
@@ -1251,8 +1349,10 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
             std::vector<DWRITE_HIT_TEST_METRICS> hits(hitCount);
             if (SUCCEEDED(layout->HitTestTextRange(span.start, span.length, 0.0f, 0.0f, hits.data(), hitCount, &hitCount))) {
                 for (UINT32 h = 0; h < hitCount; ++h) {
+                    float bgH = (entry->appliedLineSpacing > 0.0f && hits[h].height > entry->appliedLineSpacing + 1.0f)
+                        ? (hits[h].height - entry->appliedLineSpacing) : hits[h].height;
                     entry->bgRects.push_back(BgHighlightRect{
-                        D2D1::RectF(hits[h].left, hits[h].top, hits[h].left + hits[h].width, hits[h].top + hits[h].height),
+                        D2D1::RectF(hits[h].left, hits[h].top, hits[h].left + hits[h].width, hits[h].top + bgH),
                         spec.bg});
                 }
             }
@@ -1285,6 +1385,14 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     }
 
     entry->layout = std::move(layout);
+    bool potentialColor = false;
+    for (wchar_t ch : fullText) {
+        if (ch >= 0xD800 || (ch >= 0x2600 && ch <= 0x27BF) || ch == 0x200D || ch == 0xFE0F) {
+            potentialColor = true;
+            break;
+        }
+    }
+    entry->hasPotentialColorGlyphs = potentialColor;
 
     bool isTrimmed = wasCustomTruncated;
     for (auto const &ln : entry->lines) {
@@ -1320,14 +1428,16 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         return entry;
     }
 
-    if (!isSymbol && !customHeadOrMiddle && key.vAlign == 0 && entry->inlineDraws.empty() && entry->bgRects.empty()) {
+    if (colorOnlyNormalized) {
+        entry->coloredRanges.clear();
+    }
+    entry->ownColorHash = hashColoredRanges(entry->coloredRanges);
+
+    if (useShapedCache && entry->inlineDraws.empty() && entry->bgRects.empty()) {
         if (store.shapedLayouts.size() >= 2048) {
             store.shapedLayouts.clear();
         }
-        TextLayoutKey contentKey = key;
-        contentKey.maxWBits = 0;
-        contentKey.maxHBits = 0;
-        store.shapedLayouts.insert_or_assign(std::move(contentKey), entry);
+        store.shapedLayouts.insert_or_assign(makeNormalizedShapingKey(key), entry);
         return entry;
     }
 
@@ -1349,7 +1459,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         && measuredW <= static_cast<double>(maxW) + 0.5) {
         TextLayoutKey slKey = key;
         slKey.maxWBits = 0;
-        if (entry->lineCount <= 1) {
+        if (entry->lineCount <= 1 + entry->explicitBreaks) {
             store.singleLineLeading.insert_or_assign(std::move(slKey), entry);
         } else {
             store.singleLineLeading.try_emplace(std::move(slKey), entry);
@@ -1560,6 +1670,8 @@ int32_t fillSelectionRectsFromEntry(CachedTextLayoutEntry &entry, int32_t alignm
                 x = posMetrics.left;
             }
         }
+        float rectH = (entry.appliedLineSpacing > 0.0f && line.height > entry.appliedLineSpacing + 1.0f)
+            ? (line.height - entry.appliedLineSpacing) : line.height;
         UINT32 lineRemaining = line.length;
         while (lineRemaining > 0 && clusterIdx < clusterCount && outIdx < count) {
             auto const &cluster = clusters[clusterIdx++];
@@ -1569,7 +1681,7 @@ int32_t fillSelectionRectsFromEntry(CachedTextLayoutEntry &entry, int32_t alignm
                 rectsOut[outIdx * 4 + 0] = x + charW * static_cast<float>(j);
                 rectsOut[outIdx * 4 + 1] = lineY;
                 rectsOut[outIdx * 4 + 2] = charW;
-                rectsOut[outIdx * 4 + 3] = line.height;
+                rectsOut[outIdx * 4 + 3] = rectH;
                 ++outIdx;
             }
             x += cluster.width;
@@ -1667,9 +1779,11 @@ winrt::com_ptr<ID2D1PathGeometry> makePathGeometry(
 }
 
 struct ClipSpec {
-    int32_t kind = 0; // 0=rect, 1=roundedRect, 2=ellipse, 3=path
+    int32_t kind = 0; // 0=rect, 1=roundedRect, 2=ellipse, 3=path, 4=opacity, 5=transform2d
     D2D1_RECT_F rect{};
     float tl = 0.0f, tr = 0.0f, br = 0.0f, bl = 0.0f;
+    float opacity = 1.0f;
+    float centerX = 0.0f, centerY = 0.0f, scaleX = 1.0f, scaleY = 1.0f, rotation = 0.0f;
     bool evenOdd = false;
     size_t pathDoubleOffset = 0;
     size_t pathCount = 0;
@@ -1742,6 +1856,43 @@ bool pushD2DClip(ID2D1DeviceContext *dc, GpuDevices &dev, EncodedDisplayCommands
     return true;
 }
 
+struct ClipPushState {
+    uint8_t kind = 0; // 0=axisAlignedClip, 1=layer, 2=transform
+    D2D1_MATRIX_3X2_F savedTransform{};
+};
+
+D2D1::Matrix3x2F makeLocalTransform2D(ClipSpec const &spec) {
+    auto pt = D2D1::Point2F(spec.centerX, spec.centerY);
+    return D2D1::Matrix3x2F::Scale(spec.scaleX, spec.scaleY, pt)
+         * D2D1::Matrix3x2F::Rotation(spec.rotation, pt);
+}
+
+ClipPushState pushD2DState(ID2D1DeviceContext *dc, GpuDevices &dev, EncodedDisplayCommands const &cmd, ClipSpec const &spec) {
+    if (spec.kind == 4) {
+        dc->PushLayer(
+            D2D1::LayerParameters1(
+                D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                D2D1::IdentityMatrix(), std::clamp(spec.opacity, 0.0f, 1.0f)),
+            nullptr);
+        return ClipPushState{1, {}};
+    }
+    if (spec.kind == 5) {
+        ClipPushState st{};
+        st.kind = 2;
+        dc->GetTransform(&st.savedTransform);
+        dc->SetTransform(makeLocalTransform2D(spec) * st.savedTransform);
+        return st;
+    }
+    bool axisAligned = pushD2DClip(dc, dev, cmd, spec);
+    return ClipPushState{axisAligned ? uint8_t(0) : uint8_t(1), {}};
+}
+
+void popD2DState(ID2D1DeviceContext *dc, ClipPushState const &st) {
+    if (st.kind == 0) dc->PopAxisAlignedClip();
+    else if (st.kind == 1) dc->PopLayer();
+    else if (st.kind == 2) dc->SetTransform(st.savedTransform);
+}
+
 D2D1_CAP_STYLE mapCap(int32_t cap) {
     return cap == 1 ? D2D1_CAP_STYLE_ROUND : cap == 2 ? D2D1_CAP_STYLE_SQUARE : D2D1_CAP_STYLE_FLAT;
 }
@@ -1751,7 +1902,7 @@ D2D1_LINE_JOIN mapJoin(int32_t join) {
 }
 
 void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &brushPool,
-                      CmdReader &r, bool isDark, std::vector<bool> *clipStack) {
+                      CmdReader &r, bool isDark, std::vector<ClipPushState> *clipStack) {
     auto op = static_cast<Op>(r.nextInt());
     switch (op) {
     case Op::RoundedRect: {
@@ -2003,21 +2154,45 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
             if (!entry || !entry->layout) break;
 
             uint32_t opacityQuant = static_cast<uint32_t>(std::clamp(static_cast<int>(opacity * 65535.0f + 0.5f), 0, 65535));
-            if (!entry->coloredRanges.empty()
-                && (entry->appliedBrushOpacityQuant != opacityQuant || entry->brushDeviceGen != dev.generation)) {
-                for (auto const &cr : entry->coloredRanges) {
+            std::vector<ColoredRangeSpec> dynamicColorRanges;
+            std::vector<ColoredRangeSpec> const *activeColors = &entry->coloredRanges;
+            uint64_t desiredColorHash = entry->ownColorHash;
+            if (key.vAlign == 0 && !(key.lineLimit == 1 && (key.truncation == 1 || key.truncation == 2))
+                && isColorOnlyShapingRuns(key.runs)) {
+                uint32_t cursor = 0;
+                for (auto const &spec : key.runs) {
+                    uint32_t len = static_cast<uint32_t>(spec.text.size());
+                    if (len > 0 && (spec.flags & 1) != 0) {
+                        dynamicColorRanges.push_back(ColoredRangeSpec{DWRITE_TEXT_RANGE{cursor, len}, spec.color});
+                    }
+                    cursor += len;
+                }
+                activeColors = &dynamicColorRanges;
+                desiredColorHash = hashColoredRanges(dynamicColorRanges);
+            }
+            if (entry->appliedColorHash != desiredColorHash
+                || (!activeColors->empty()
+                    && (entry->appliedBrushOpacityQuant != opacityQuant || entry->brushDeviceGen != dev.generation))) {
+                if (entry->appliedColorHash != 0) {
+                    entry->layout->SetDrawingEffect(nullptr, DWRITE_TEXT_RANGE{0, entry->utf16Length});
+                }
+                for (auto const &cr : *activeColors) {
                     if (auto *b = brushPool.get(cr.argb, opacity)) {
                         entry->layout->SetDrawingEffect(b, cr.range);
                     }
                 }
+                entry->appliedColorHash = desiredColorHash;
                 entry->appliedBrushOpacityQuant = opacityQuant;
                 entry->brushDeviceGen = dev.generation;
             }
 
+            float rectW = rect.right - rect.left;
             float rectH = rect.bottom - rect.top;
             bool needsVertClip = (key.lineLimit > 0 || (rectH > 0.0f && rectH + 0.5f < entry->layoutHeight));
-            if (needsVertClip) {
-                dc->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            bool needsHorizClip = (rectW > 0.0f && rectW + 0.5f < entry->layoutWidth);
+            bool needsTextClip = needsVertClip || needsHorizClip;
+            if (needsTextClip) {
+                dc->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
             }
 
             for (auto const &bg : entry->bgRects) {
@@ -2028,8 +2203,9 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
             }
 
             if (auto *defaultBrush = brushPool.get(defaultColor, opacity)) {
-                dc->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), entry->layout.get(), defaultBrush,
-                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                auto drawOpts = D2D1_DRAW_TEXT_OPTIONS_NONE;
+                if (entry->hasPotentialColorGlyphs) drawOpts |= D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+                dc->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), entry->layout.get(), defaultBrush, drawOpts);
             }
 
             for (auto const &item : entry->inlineDraws) {
@@ -2079,7 +2255,7 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 }
             }
 
-            if (needsVertClip) {
+            if (needsTextClip) {
                 dc->PopAxisAlignedClip();
             }
             break;
@@ -2087,17 +2263,54 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
         case Op::PushClip: {
             auto spec = readClipSpec(r);
             if (clipStack && r.ok) {
-                bool axisAligned = pushD2DClip(dc, dev, r.cmd, spec);
-                clipStack->push_back(axisAligned);
+                clipStack->push_back(pushD2DState(dc, dev, r.cmd, spec));
             }
             break;
         }
         case Op::PopClip: {
             if (clipStack && !clipStack->empty()) {
-                bool axisAligned = clipStack->back();
+                auto st = clipStack->back();
                 clipStack->pop_back();
-                if (axisAligned) dc->PopAxisAlignedClip();
-                else dc->PopLayer();
+                popD2DState(dc, st);
+            }
+            break;
+        }
+        case Op::PushOpacity: {
+            ClipSpec spec{};
+            spec.kind = 4;
+            spec.rect = r.nextRect();
+            spec.opacity = static_cast<float>(r.nextDouble());
+            if (clipStack && r.ok) {
+                clipStack->push_back(pushD2DState(dc, dev, r.cmd, spec));
+            }
+            break;
+        }
+        case Op::PopOpacity: {
+            if (clipStack && !clipStack->empty()) {
+                auto st = clipStack->back();
+                clipStack->pop_back();
+                popD2DState(dc, st);
+            }
+            break;
+        }
+        case Op::PushTransform: {
+            ClipSpec spec{};
+            spec.kind = 5;
+            spec.centerX = static_cast<float>(r.nextDouble());
+            spec.centerY = static_cast<float>(r.nextDouble());
+            spec.scaleX = static_cast<float>(r.nextDouble());
+            spec.scaleY = static_cast<float>(r.nextDouble());
+            spec.rotation = static_cast<float>(r.nextDouble());
+            if (clipStack && r.ok) {
+                clipStack->push_back(pushD2DState(dc, dev, r.cmd, spec));
+            }
+            break;
+        }
+        case Op::PopTransform: {
+            if (clipStack && !clipStack->empty()) {
+                auto st = clipStack->back();
+                clipStack->pop_back();
+                popD2DState(dc, st);
             }
             break;
         }
@@ -2108,16 +2321,15 @@ void replayCommands(ID2D1DeviceContext *dc, EncodedDisplayCommands const &cmd, b
     auto &dev = gpu();
     SolidBrushPool brushPool{dc};
     CmdReader r{cmd, &brushPool};
-    std::vector<bool> clipStack;
+    std::vector<ClipPushState> clipStack;
 
     while (r.more()) {
         replayOneCommand(dc, dev, brushPool, r, isDark, &clipStack);
     }
     while (!clipStack.empty()) {
-        bool axisAligned = clipStack.back();
+        auto st = clipStack.back();
         clipStack.pop_back();
-        if (axisAligned) dc->PopAxisAlignedClip();
-        else dc->PopLayer();
+        popD2DState(dc, st);
     }
 }
 
@@ -2154,6 +2366,7 @@ struct IndexedClipNode {
     int32_t parent = -1;
     D2D1_RECT_F intersectedRect{};
     uint64_t chainHash = 0;
+    bool hasClipBounds = false;
 };
 
 struct IndexedDrawCmd {
@@ -2171,6 +2384,44 @@ D2D1_RECT_F expandRect(D2D1_RECT_F const &r, float pad) {
 D2D1_RECT_F intersectRect(D2D1_RECT_F const &a, D2D1_RECT_F const &b) {
     return D2D1::RectF(std::max(a.left, b.left), std::max(a.top, b.top),
                        std::min(a.right, b.right), std::min(a.bottom, b.bottom));
+}
+
+D2D1_RECT_F transformRect(D2D1_RECT_F const &r, D2D1::Matrix3x2F const &m) {
+    auto p0 = m.TransformPoint(D2D1::Point2F(r.left, r.top));
+    auto p1 = m.TransformPoint(D2D1::Point2F(r.right, r.top));
+    auto p2 = m.TransformPoint(D2D1::Point2F(r.left, r.bottom));
+    auto p3 = m.TransformPoint(D2D1::Point2F(r.right, r.bottom));
+    float minX = std::min(std::min(p0.x, p1.x), std::min(p2.x, p3.x));
+    float minY = std::min(std::min(p0.y, p1.y), std::min(p2.y, p3.y));
+    float maxX = std::max(std::max(p0.x, p1.x), std::max(p2.x, p3.x));
+    float maxY = std::max(std::max(p0.y, p1.y), std::max(p2.y, p3.y));
+    return D2D1::RectF(minX, minY, maxX, maxY);
+}
+
+/// 0 = strictly inside clip (no clip needed),
+/// 1 = disjoint from rounded corners (axis-aligned PushAxisAlignedClip is exact),
+/// 2 = overlaps curved corner / ellipse / path / opacity / transform (must preserve).
+int clipNeedForBounds(ClipSpec const &spec, D2D1_RECT_F const &b) {
+    if (spec.kind == 4 || spec.kind == 5) return 2;
+    auto const &r = spec.rect;
+    bool insideRect = (b.left >= r.left && b.top >= r.top && b.right <= r.right && b.bottom <= r.bottom);
+    if (spec.kind == 0) return insideRect ? 0 : 1;
+    if (spec.kind == 1) {
+        float maxR = std::max(0.0f, std::min((r.right - r.left) * 0.5f, (r.bottom - r.top) * 0.5f));
+        float tl = std::min(std::max(0.0f, spec.tl), maxR);
+        float tr = std::min(std::max(0.0f, spec.tr), maxR);
+        float br = std::min(std::max(0.0f, spec.br), maxR);
+        float bl = std::min(std::max(0.0f, spec.bl), maxR);
+        bool touchesTL = tl > 0.5f && (b.left < r.left + tl && b.top < r.top + tl && b.right > r.left && b.bottom > r.top);
+        bool touchesTR = tr > 0.5f && (b.right > r.right - tr && b.top < r.top + tr && b.left < r.right && b.bottom > r.top);
+        bool touchesBR = br > 0.5f && (b.right > r.right - br && b.bottom > r.bottom - br && b.left < r.right && b.top < r.bottom);
+        bool touchesBL = bl > 0.5f && (b.left < r.left + bl && b.bottom > r.bottom - bl && b.right > r.left && b.top < r.bottom);
+        if (!touchesTL && !touchesTR && !touchesBR && !touchesBL) {
+            return insideRect ? 0 : 1;
+        }
+        return 2;
+    }
+    return 2;
 }
 
 bool skipAndHashBrush(CmdReader &r, FnvHasher &hasher) {
@@ -2207,6 +2458,8 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
     out.reserve(cmd.ints.size() / 6 + 4);
     CmdReader r{cmd, nullptr};
     std::vector<int32_t> activeClips;
+    std::vector<D2D1::Matrix3x2F> transformStack;
+    D2D1::Matrix3x2F activeTransform = D2D1::Matrix3x2F::Identity();
 
     auto readHashedRect = [&](FnvHasher &hasher) -> D2D1_RECT_F {
         double x = r.nextDouble();
@@ -2224,18 +2477,82 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
         return D2D1::RectF(fx, fy, fx + fw, fy + fh);
     };
 
-    auto pushIndexed = [&](size_t iStart, size_t dStart, D2D1_RECT_F bounds, FnvHasher &hasher) {
+    auto pushIndexed = [&](size_t iStart, size_t dStart, D2D1_RECT_F bounds, D2D1_RECT_F tightBounds, FnvHasher &hasher) {
         if (!r.ok) return;
+        bool hasTransform = !transformStack.empty();
+        if (hasTransform) {
+            bounds = transformRect(bounds, activeTransform);
+        }
         int32_t clipChain = activeClips.empty() ? -1 : activeClips.back();
         if (clipChain >= 0) {
-            auto const &node = clipsOut[static_cast<size_t>(clipChain)];
-            // Skip a single axis-aligned rect clip when the command is strictly inside it.
-            if (node.parent < 0 && node.spec.kind == 0
-                && bounds.left >= node.spec.rect.left && bounds.top >= node.spec.rect.top
-                && bounds.right <= node.spec.rect.right && bounds.bottom <= node.spec.rect.bottom) {
-                clipChain = -1;
-            } else {
-                bounds = intersectRect(bounds, node.intersectedRect);
+            if (!hasTransform) {
+                // Check whether every clip in the active stack is redundant or
+                // reducible to an axis-aligned rect clip for this command's tight bounds,
+                // eliminating expensive Direct2D PushLayer off-screen render targets for
+                // padded cards, message bubbles, and code blocks with zero visual change.
+                bool allDrop = true;
+                bool anySimplify = false;
+                for (int32_t cIdx : activeClips) {
+                    int need = clipNeedForBounds(clipsOut[static_cast<size_t>(cIdx)].spec, tightBounds);
+                    if (need != 0) allDrop = false;
+                    if (need == 0 || (need == 1 && clipsOut[static_cast<size_t>(cIdx)].spec.kind != 0)) {
+                        anySimplify = true;
+                    }
+                }
+                if (allDrop) {
+                    clipChain = -1;
+                } else if (anySimplify) {
+                    auto const &topClip = clipsOut[static_cast<size_t>(clipChain)];
+                    D2D1_RECT_F clippedBounds = topClip.hasClipBounds
+                        ? intersectRect(bounds, topClip.intersectedRect) : bounds;
+                    int32_t simplifiedParent = -1;
+                    for (int32_t cIdx : activeClips) {
+                        auto const &orig = clipsOut[static_cast<size_t>(cIdx)];
+                        int need = clipNeedForBounds(orig.spec, tightBounds);
+                        if (need == 0) continue;
+                        bool parentHasClip = simplifiedParent >= 0
+                            && clipsOut[static_cast<size_t>(simplifiedParent)].hasClipBounds;
+                        if (need == 1 && orig.spec.kind != 0) {
+                            ClipSpec rectSpec{};
+                            rectSpec.kind = 0;
+                            rectSpec.rect = orig.spec.rect;
+                            D2D1_RECT_F inter = parentHasClip
+                                ? intersectRect(clipsOut[static_cast<size_t>(simplifiedParent)].intersectedRect, rectSpec.rect)
+                                : rectSpec.rect;
+                            FnvHasher ch;
+                            if (simplifiedParent >= 0) ch.addUInt64(clipsOut[static_cast<size_t>(simplifiedParent)].chainHash);
+                            ch.addInt(0);
+                            ch.addFloat(rectSpec.rect.left);
+                            ch.addFloat(rectSpec.rect.top);
+                            ch.addFloat(rectSpec.rect.right);
+                            ch.addFloat(rectSpec.rect.bottom);
+                            int32_t newIdx = static_cast<int32_t>(clipsOut.size());
+                            clipsOut.push_back(IndexedClipNode{rectSpec, simplifiedParent, inter, ch.h, true});
+                            simplifiedParent = newIdx;
+                        } else if (simplifiedParent == orig.parent) {
+                            simplifiedParent = cIdx;
+                        } else {
+                            bool nodeHasClip = (orig.spec.kind != 4 && orig.spec.kind != 5) || parentHasClip;
+                            D2D1_RECT_F inter = (orig.spec.kind == 4 || orig.spec.kind == 5)
+                                ? (parentHasClip ? clipsOut[static_cast<size_t>(simplifiedParent)].intersectedRect : D2D1_RECT_F{})
+                                : (parentHasClip
+                                    ? intersectRect(clipsOut[static_cast<size_t>(simplifiedParent)].intersectedRect, orig.spec.rect)
+                                    : orig.spec.rect);
+                            FnvHasher ch;
+                            if (simplifiedParent >= 0) ch.addUInt64(clipsOut[static_cast<size_t>(simplifiedParent)].chainHash);
+                            ch.addUInt64(orig.chainHash);
+                            int32_t newIdx = static_cast<int32_t>(clipsOut.size());
+                            clipsOut.push_back(IndexedClipNode{orig.spec, simplifiedParent, inter, ch.h, nodeHasClip});
+                            simplifiedParent = newIdx;
+                        }
+                    }
+                    clipChain = simplifiedParent;
+                    bounds = clippedBounds;
+                } else if (clipsOut[static_cast<size_t>(clipChain)].hasClipBounds) {
+                    bounds = intersectRect(bounds, clipsOut[static_cast<size_t>(clipChain)].intersectedRect);
+                }
+            } else if (clipsOut[static_cast<size_t>(clipChain)].hasClipBounds) {
+                bounds = intersectRect(bounds, clipsOut[static_cast<size_t>(clipChain)].intersectedRect);
             }
         }
         if (clipChain >= 0) {
@@ -2267,7 +2584,9 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
             bool hasFill = skipAndHashBrush(r, hasher);
             bool hasStroke = skipAndHashBrush(r, hasher);
             if (opacity <= 0.0 || (!hasFill && (!hasStroke || strokeW <= 0.0))) break;
-            pushIndexed(iStart, dStart, expandRect(rect, std::max(1.0f, static_cast<float>(strokeW))), hasher);
+            float strokePad = (hasStroke && strokeW > 0.0) ? static_cast<float>(strokeW) : 0.0f;
+            pushIndexed(iStart, dStart, expandRect(rect, std::max(1.0f, strokePad)),
+                        strokePad > 0.0f ? expandRect(rect, strokePad * 0.5f) : rect, hasher);
             break;
         }
         case Op::Ellipse: {
@@ -2279,7 +2598,9 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
             bool hasFill = skipAndHashBrush(r, hasher);
             bool hasStroke = skipAndHashBrush(r, hasher);
             if (opacity <= 0.0 || (!hasFill && (!hasStroke || strokeW <= 0.0))) break;
-            pushIndexed(iStart, dStart, expandRect(rect, std::max(1.0f, static_cast<float>(strokeW))), hasher);
+            float strokePad = (hasStroke && strokeW > 0.0) ? static_cast<float>(strokeW) : 0.0f;
+            pushIndexed(iStart, dStart, expandRect(rect, std::max(1.0f, strokePad)),
+                        strokePad > 0.0f ? expandRect(rect, strokePad * 0.5f) : rect, hasher);
             break;
         }
         case Op::Path: {
@@ -2344,7 +2665,8 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
                 }
             }
             float pad = std::max(2.0f, static_cast<float>(strokeW) * std::clamp(static_cast<float>(miter), 1.0f, 10.0f));
-            pushIndexed(iStart, dStart, D2D1::RectF(minX - pad, minY - pad, maxX + pad, maxY + pad), hasher);
+            auto pathBounds = D2D1::RectF(minX - pad, minY - pad, maxX + pad, maxY + pad);
+            pushIndexed(iStart, dStart, pathBounds, pathBounds, hasher);
             break;
         }
         case Op::Image: {
@@ -2360,7 +2682,7 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
             double opacity = r.nextDouble();
             hasher.addDouble(opacity);
             if (opacity <= 0.0) break;
-            pushIndexed(iStart, dStart, expandRect(rect, 1.0f), hasher);
+            pushIndexed(iStart, dStart, expandRect(rect, 1.0f), rect, hasher);
             break;
         }
         case Op::Symbol: {
@@ -2376,7 +2698,7 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
             hasher.addDouble(fontSize);
             hasher.addDouble(opacity);
             if (opacity <= 0.0) break;
-            pushIndexed(iStart, dStart, expandRect(rect, std::max(4.0f, static_cast<float>(fontSize) * 0.5f)), hasher);
+            pushIndexed(iStart, dStart, expandRect(rect, std::max(4.0f, static_cast<float>(fontSize) * 0.5f)), rect, hasher);
             break;
         }
         case Op::Text: {
@@ -2443,16 +2765,21 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
                 }
             }
             if (!nonEmpty || opacity <= 0.0) break;
-            pushIndexed(iStart, dStart, expandRect(rect, maxPad), hasher);
+            // Op::Text renders with D2D1_DRAW_TEXT_OPTIONS_CLIP, so plain text ink
+            // stays within `rect` unless inline/baseline-shifted objects extend it.
+            D2D1_RECT_F tightText = maxPad > 4.0f ? expandRect(rect, maxPad) : rect;
+            pushIndexed(iStart, dStart, expandRect(rect, maxPad), tightText, hasher);
             break;
         }
         case Op::PushClip: {
             auto spec = readClipSpec(r);
             if (!r.ok) break;
             int32_t parentIdx = activeClips.empty() ? -1 : activeClips.back();
-            D2D1_RECT_F intersected = parentIdx >= 0
-                ? intersectRect(clipsOut[static_cast<size_t>(parentIdx)].intersectedRect, spec.rect)
-                : spec.rect;
+            D2D1_RECT_F worldClip = transformStack.empty() ? spec.rect : transformRect(spec.rect, activeTransform);
+            bool parentHasClip = parentIdx >= 0 && clipsOut[static_cast<size_t>(parentIdx)].hasClipBounds;
+            D2D1_RECT_F intersected = parentHasClip
+                ? intersectRect(clipsOut[static_cast<size_t>(parentIdx)].intersectedRect, worldClip)
+                : worldClip;
             FnvHasher clipHash;
             if (parentIdx >= 0) clipHash.addUInt64(clipsOut[static_cast<size_t>(parentIdx)].chainHash);
             clipHash.addInt(spec.kind);
@@ -2475,12 +2802,71 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
                 }
             }
             int32_t nodeIdx = static_cast<int32_t>(clipsOut.size());
-            clipsOut.push_back(IndexedClipNode{spec, parentIdx, intersected, clipHash.h});
+            clipsOut.push_back(IndexedClipNode{spec, parentIdx, intersected, clipHash.h, true});
             activeClips.push_back(nodeIdx);
             break;
         }
         case Op::PopClip: {
             if (!activeClips.empty()) activeClips.pop_back();
+            break;
+        }
+        case Op::PushOpacity: {
+            ClipSpec spec{};
+            spec.kind = 4;
+            spec.rect = r.nextRect();
+            spec.opacity = static_cast<float>(r.nextDouble());
+            if (!r.ok) break;
+            int32_t parentIdx = activeClips.empty() ? -1 : activeClips.back();
+            bool parentHasClip = parentIdx >= 0 && clipsOut[static_cast<size_t>(parentIdx)].hasClipBounds;
+            D2D1_RECT_F intersected = parentHasClip
+                ? clipsOut[static_cast<size_t>(parentIdx)].intersectedRect : D2D1_RECT_F{};
+            FnvHasher clipHash;
+            if (parentIdx >= 0) clipHash.addUInt64(clipsOut[static_cast<size_t>(parentIdx)].chainHash);
+            clipHash.addInt(spec.kind);
+            clipHash.addFloat(spec.opacity);
+            int32_t nodeIdx = static_cast<int32_t>(clipsOut.size());
+            clipsOut.push_back(IndexedClipNode{spec, parentIdx, intersected, clipHash.h, parentHasClip});
+            activeClips.push_back(nodeIdx);
+            break;
+        }
+        case Op::PopOpacity: {
+            if (!activeClips.empty()) activeClips.pop_back();
+            break;
+        }
+        case Op::PushTransform: {
+            ClipSpec spec{};
+            spec.kind = 5;
+            spec.centerX = static_cast<float>(r.nextDouble());
+            spec.centerY = static_cast<float>(r.nextDouble());
+            spec.scaleX = static_cast<float>(r.nextDouble());
+            spec.scaleY = static_cast<float>(r.nextDouble());
+            spec.rotation = static_cast<float>(r.nextDouble());
+            if (!r.ok) break;
+            transformStack.push_back(activeTransform);
+            activeTransform = makeLocalTransform2D(spec) * activeTransform;
+            int32_t parentIdx = activeClips.empty() ? -1 : activeClips.back();
+            bool parentHasClip = parentIdx >= 0 && clipsOut[static_cast<size_t>(parentIdx)].hasClipBounds;
+            D2D1_RECT_F intersected = parentHasClip
+                ? clipsOut[static_cast<size_t>(parentIdx)].intersectedRect : D2D1_RECT_F{};
+            FnvHasher clipHash;
+            if (parentIdx >= 0) clipHash.addUInt64(clipsOut[static_cast<size_t>(parentIdx)].chainHash);
+            clipHash.addInt(spec.kind);
+            clipHash.addFloat(spec.centerX);
+            clipHash.addFloat(spec.centerY);
+            clipHash.addFloat(spec.scaleX);
+            clipHash.addFloat(spec.scaleY);
+            clipHash.addFloat(spec.rotation);
+            int32_t nodeIdx = static_cast<int32_t>(clipsOut.size());
+            clipsOut.push_back(IndexedClipNode{spec, parentIdx, intersected, clipHash.h, parentHasClip});
+            activeClips.push_back(nodeIdx);
+            break;
+        }
+        case Op::PopTransform: {
+            if (!activeClips.empty()) activeClips.pop_back();
+            if (!transformStack.empty()) {
+                activeTransform = transformStack.back();
+                transformStack.pop_back();
+            }
             break;
         }
         default:
@@ -2499,43 +2885,47 @@ void replayTileCommands(ID2D1DeviceContext *dc, EncodedDisplayCommands const &cm
     SolidBrushPool brushPool{dc};
     CmdReader r{cmd, &brushPool};
     int32_t currentClipChain = -1;
-    std::vector<bool> pushedAxisAligned;
-    std::vector<int32_t> chainScratch;
+    std::vector<int32_t> currentChain;
+    std::vector<ClipPushState> pushedStates;
+    std::vector<int32_t> targetChain;
 
-    auto popAllClips = [&]() {
-        while (!pushedAxisAligned.empty()) {
-            bool axisAligned = pushedAxisAligned.back();
-            pushedAxisAligned.pop_back();
-            if (axisAligned) dc->PopAxisAlignedClip();
-            else dc->PopLayer();
+    auto popDownTo = [&](size_t targetDepth) {
+        while (pushedStates.size() > targetDepth) {
+            popD2DState(dc, pushedStates.back());
+            pushedStates.pop_back();
+            currentChain.pop_back();
         }
-        currentClipChain = -1;
     };
 
     for (uint32_t idx : indices) {
         auto const &ic = indexed[idx];
         if (ic.clipChain != currentClipChain) {
-            popAllClips();
-            if (ic.clipChain >= 0) {
-                chainScratch.clear();
-                int32_t cursor = ic.clipChain;
-                while (cursor >= 0 && static_cast<size_t>(cursor) < clips.size()) {
-                    chainScratch.push_back(cursor);
-                    cursor = clips[static_cast<size_t>(cursor)].parent;
-                }
-                for (auto it = chainScratch.rbegin(); it != chainScratch.rend(); ++it) {
-                    bool axisAligned = pushD2DClip(dc, dev, cmd, clips[static_cast<size_t>(*it)].spec);
-                    pushedAxisAligned.push_back(axisAligned);
-                }
-                currentClipChain = ic.clipChain;
+            targetChain.clear();
+            int32_t cursor = ic.clipChain;
+            while (cursor >= 0 && static_cast<size_t>(cursor) < clips.size()) {
+                targetChain.push_back(cursor);
+                cursor = clips[static_cast<size_t>(cursor)].parent;
             }
+            std::reverse(targetChain.begin(), targetChain.end());
+            size_t lcp = 0;
+            size_t commonLimit = std::min(currentChain.size(), targetChain.size());
+            while (lcp < commonLimit && currentChain[lcp] == targetChain[lcp]) {
+                ++lcp;
+            }
+            popDownTo(lcp);
+            for (size_t k = lcp; k < targetChain.size(); ++k) {
+                int32_t nodeIdx = targetChain[k];
+                pushedStates.push_back(pushD2DState(dc, dev, cmd, clips[static_cast<size_t>(nodeIdx)].spec));
+                currentChain.push_back(nodeIdx);
+            }
+            currentClipChain = ic.clipChain;
         }
         r.i = ic.intOffset;
         r.d = ic.doubleOffset;
         r.ok = true;
         replayOneCommand(dc, dev, brushPool, r, isDark, nullptr);
     }
-    popAllClips();
+    popDownTo(0);
 }
 
 struct TileSlot {
@@ -2577,11 +2967,13 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     // Fill stretches the whole surface to the panel, this scales it back to
     // the surface's own physical extent.
     media::ScaleTransform brushScale{nullptr};
-    controls::Canvas tileContainer{nullptr};
+    controls::Panel tileContainer{nullptr};
     std::vector<TileSlot> tileSlots;
     xaml::FrameworkElement::Loaded_revoker loadedRevoker;
     xaml::FrameworkElement::Unloaded_revoker unloadedRevoker;
     xaml::FrameworkElement::ActualThemeChanged_revoker themeRevoker;
+    xaml::XamlRoot::Changed_revoker rootRevoker;
+    winrt::weak_ref<xaml::XamlRoot> subscribedRoot;
     media::CompositionTarget::Rendering_revoker renderRevoker;
     int32_t pixelW = 0;
     int32_t pixelH = 0;
@@ -2610,13 +3002,45 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         destroyed = true;
         queued = false;
         renderRevoker.revoke();
+        rootRevoker.revoke();
+        subscribedRoot = {};
         loadedRevoker.revoke();
         unloadedRevoker.revoke();
         themeRevoker.revoke();
     }
 
+    void subscribeRoot(controls::Panel const &owner) {
+        if (destroyed) return;
+        auto root = owner.XamlRoot();
+        if (!root) return;
+        if (subscribedRoot.get() == root && rootRevoker) return;
+        subscribedRoot = winrt::make_weak(root);
+        auto weak = winrt::make_weak(owner);
+        std::weak_ptr<Impl> weakSelf = shared_from_this();
+        rootRevoker = root.Changed(winrt::auto_revoke, [weakSelf, weak](xaml::XamlRoot const &sender, auto const &) {
+            auto self = weakSelf.lock();
+            if (!self || self->destroyed) return;
+            float nextScale = static_cast<float>(std::max(1.0, sender.RasterizationScale()));
+            if (std::abs(nextScale - self->scale) < 1e-4f) return;
+            if (auto strong = weak.get()) {
+                if (self->viewportTiled) {
+                    if (!self->indexedCommands.empty() && self->tileWidth > 0 && self->tileHeight > 0) {
+                        self->dirty = true;
+                        for (auto &s : self->tileSlots) s.paintedHash = 0;
+                        try { self->paintTiled(strong, false); } catch (...) {}
+                    }
+                } else if (!self->commands.ints.empty() && self->lastWidth > 0 && self->lastHeight > 0) {
+                    self->dirty = true;
+                    try { self->paint(strong, self->lastWidth, self->lastHeight); } catch (...) {}
+                }
+            }
+        });
+    }
+
     void subscribe(controls::Panel const &owner) {
-        if (subscribed || destroyed) return;
+        if (destroyed) return;
+        subscribeRoot(owner);
+        if (subscribed) return;
         subscribed = true;
         auto weak = winrt::make_weak(owner);
         std::weak_ptr<Impl> weakSelf = shared_from_this();
@@ -2624,6 +3048,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             auto self = weakSelf.lock();
             if (!self || self->destroyed) return;
             if (auto strong = weak.get()) {
+                self->subscribeRoot(strong);
                 if (self->viewportTiled) {
                     bool hasAnyActive = false;
                     for (auto const &s : self->tileSlots) {
@@ -2645,6 +3070,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (!self || self->destroyed) return;
             self->queued = false;
             self->renderRevoker.revoke();
+            self->rootRevoker.revoke();
+            self->subscribedRoot = {};
         });
         themeRevoker = owner.ActualThemeChanged(winrt::auto_revoke, [weakSelf, weak](auto const &, auto const &) {
             auto self = weakSelf.lock();
@@ -2710,11 +3137,14 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     void collapseAllTiles() {
         for (auto &slot : tileSlots) {
             slot.active = false;
+            slot.arrangedW = 0.0f;
+            slot.arrangedH = 0.0f;
             if (slot.visible && slot.border) {
                 slot.border.Opacity(0.0);
                 slot.visible = false;
             }
         }
+        tilesLayoutDirty = true;
     }
 
     void detachTileContainer(controls::Panel const &owner) {
@@ -2749,9 +3179,34 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         return fresh;
     }
 
+    struct TileHostPanel : controls::PanelT<TileHostPanel> {
+        explicit TileHostPanel(std::weak_ptr<Impl> owner) : owner(std::move(owner)) {}
+
+        winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size) {
+            return {0.0f, 0.0f};
+        }
+
+        winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
+            if (auto impl = owner.lock(); impl && !impl->destroyed) {
+                for (auto const &slot : impl->tileSlots) {
+                    if (!slot.border) continue;
+                    if (slot.active && slot.arrangedW > 0.0f && slot.arrangedH > 0.0f) {
+                        slot.border.Measure({slot.arrangedW, slot.arrangedH});
+                        slot.border.Arrange({slot.arrangedX, slot.arrangedY, slot.arrangedW, slot.arrangedH});
+                    } else {
+                        slot.border.Arrange({0.0f, 0.0f, 0.0f, 0.0f});
+                    }
+                }
+            }
+            return final;
+        }
+
+        std::weak_ptr<Impl> owner;
+    };
+
     void ensureTileContainerAttached(controls::Panel const &owner) {
         if (!tileContainer) {
-            tileContainer = controls::Canvas();
+            tileContainer = winrt::make<TileHostPanel>(shared_from_this()).as<controls::Panel>();
             tileContainer.IsHitTestVisible(false);
             tileContainer.UseLayoutRounding(false);
             tileContainer.HorizontalAlignment(xaml::HorizontalAlignment::Stretch);
@@ -2998,6 +3453,11 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (slotUsed[s]) continue;
             auto &slot = tileSlots[s];
             slot.active = false;
+            if (slot.arrangedW > 0.0f || slot.arrangedH > 0.0f) {
+                slot.arrangedW = 0.0f;
+                slot.arrangedH = 0.0f;
+                tilesLayoutDirty = true;
+            }
             if (slot.visible && slot.border) {
                 slot.border.Opacity(0.0);
                 slot.visible = false;
@@ -3063,12 +3523,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     if (dev.renderingParams) dc->SetTextRenderingParams(dev.renderingParams.get());
                     dc->SetTransform(D2D1::Matrix3x2F::Translation(offset.x / nextScale - nt.originX,
                                                                    offset.y / nextScale - nt.originY));
-                    dc->PushAxisAlignedClip(
-                        D2D1::RectF(nt.originX, nt.originY, nt.originX + nt.cellDipW, nt.originY + nt.cellDipH),
-                        D2D1_ANTIALIAS_MODE_ALIASED);
                     dc->Clear(D2D1::ColorF(0, 0, 0, 0));
                     replayTileCommands(dc.get(), commands, indexedCommands, indexedClips, nt.cmdIndices, isDark);
-                    dc->PopAxisAlignedClip();
                     dc = nullptr;
                     hr = native->EndDraw();
                     if (perfCounters.enabled) {
@@ -3134,14 +3590,6 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             bool rectChanged = (slot.arrangedX != nt.originX || slot.arrangedY != nt.originY
                                 || slot.arrangedW != nextW || slot.arrangedH != nextH);
             if (rectChanged) {
-                if (slot.arrangedW != nextW || std::isnan(slot.border.Width())) {
-                    slot.border.Width(nextW);
-                }
-                if (slot.arrangedH != nextH || std::isnan(slot.border.Height())) {
-                    slot.border.Height(nextH);
-                }
-                controls::Canvas::SetLeft(slot.border, nt.originX);
-                controls::Canvas::SetTop(slot.border, nt.originY);
                 slot.arrangedX = nt.originX;
                 slot.arrangedY = nt.originY;
                 slot.arrangedW = nextW;
@@ -3249,7 +3697,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         }
 
         std::vector<IndexedClipNode> curClips;
-        std::vector<IndexedDrawCmd> curIndexed;
+        std::vector<IndexedDrawCmd> curIndexed = buildIndexedCommands(commands, curClips);
         bool usePartialDirty = false;
         RECT partialRect{0, 0, nextW, nextH};
         std::vector<uint32_t> partialCmdIndices;
@@ -3259,7 +3707,6 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             && scale == nextScale && lastIsDark == isDark
             && nextW > 64 && nextH > 64;
         if (canTryPartial) {
-            curIndexed = buildIndexedCommands(commands, curClips);
             size_t prevN = lastPaintedIndexed.size();
             size_t curN = curIndexed.size();
             size_t prefix = 0;
@@ -3356,24 +3803,15 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 dc->SetTransform(D2D1::Matrix3x2F::Translation(
                     static_cast<float>(offset.x - update.left) / nextScale,
                     static_cast<float>(offset.y - update.top) / nextScale));
-                dc->PushAxisAlignedClip(
-                    D2D1::RectF(static_cast<float>(update.left) / nextScale,
-                                static_cast<float>(update.top) / nextScale,
-                                static_cast<float>(update.right) / nextScale,
-                                static_cast<float>(update.bottom) / nextScale),
-                    D2D1_ANTIALIAS_MODE_ALIASED);
                 dc->Clear(D2D1::ColorF(0, 0, 0, 0));
                 replayTileCommands(dc.get(), commands, curIndexed, curClips, partialCmdIndices, isDark);
-                dc->PopAxisAlignedClip();
             } else {
                 dc->SetTransform(D2D1::Matrix3x2F::Translation(offset.x / nextScale,
                                                                offset.y / nextScale));
-                dc->PushAxisAlignedClip(
-                    D2D1::RectF(0.0f, 0.0f, nextW / nextScale, nextH / nextScale),
-                    D2D1_ANTIALIAS_MODE_ALIASED);
                 dc->Clear(D2D1::ColorF(0, 0, 0, 0));
-                replayCommands(dc.get(), commands, isDark);
-                dc->PopAxisAlignedClip();
+                std::vector<uint32_t> allIndices(curIndexed.size());
+                for (uint32_t ci = 0; ci < static_cast<uint32_t>(curIndexed.size()); ++ci) allIndices[ci] = ci;
+                replayTileCommands(dc.get(), commands, curIndexed, curClips, allIndices, isDark);
             }
             dc = nullptr;
             hr = native->EndDraw();
@@ -3414,9 +3852,6 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             lastIsDark = isDark;
             dirty = false;
             if (nextW > 64 && nextH > 64) {
-                if (!canTryPartial) {
-                    curIndexed = buildIndexedCommands(commands, curClips);
-                }
                 lastPaintedIndexed = std::move(curIndexed);
                 hasPaintedSnapshot = true;
             } else {
@@ -3513,6 +3948,9 @@ void DisplayLayer::arrange(controls::Panel const &owner, float width, float heig
             if (impl->tileContainer) {
                 float cw = (std::isfinite(width) && width > 0.0f) ? width : 0.0f;
                 float ch = (std::isfinite(height) && height > 0.0f) ? height : 0.0f;
+                if (impl->tilesLayoutDirty) {
+                    impl->tileContainer.InvalidateArrange();
+                }
                 impl->tileContainer.Measure(winrt::Windows::Foundation::Size{cw, ch});
                 impl->tileContainer.Arrange(winrt::Windows::Foundation::Rect{0.0f, 0.0f, cw, ch});
                 impl->lastContainerW = cw;
@@ -3609,16 +4047,20 @@ static std::wstring utf8ToWstringFast(char const *utf8) {
 extern "C" void swiftomniui_winui_dwrite_measure(
     char const *utf8, char const *family, double fontSize, int32_t weight, bool italic,
     int32_t lineLimit, double lineSpacing, double lineHeight,
-    double maxWidth, double maxHeight, double *sizeOut
+    double maxWidth, double maxHeight, double *sizeOut, bool *unwrappedOut
 ) {
     try {
         if (!sizeOut) return;
         sizeOut[0] = 0;
         sizeOut[1] = 0;
+        if (unwrappedOut) *unwrappedOut = false;
         auto &dev = gpu();
         dev.ensure();
         auto wide = utf8ToWstringFast(utf8);
-        if (wide.empty()) return;
+        if (wide.empty()) {
+            if (unwrappedOut) *unwrappedOut = true;
+            return;
+        }
 
         TextLayoutKey key;
         key.defaultFamily = (family && *family) ? utf8ToWstringFast(family) : dev.defaultFamily;
@@ -3641,6 +4083,11 @@ extern "C" void swiftomniui_winui_dwrite_measure(
 
         auto entry = getOrCreateTextLayout(dev, key);
         if (!entry) return;
+        bool unwrapped = !entry->isTrimmed
+            && entry->lineCount <= 1 + entry->explicitBreaks
+            && (lineLimit <= 0 || static_cast<int32_t>(entry->lineCount) <= lineLimit)
+            && (!std::isfinite(maxWidth) || maxWidth <= 0 || entry->measuredW <= maxWidth);
+        if (unwrappedOut) *unwrappedOut = unwrapped;
         double measuredW = entry->measuredW;
         if (std::isfinite(maxWidth) && maxWidth > 0 && measuredW > maxWidth) {
             measuredW = maxWidth;
@@ -3656,12 +4103,13 @@ extern "C" void swiftomniui_winui_dwrite_measure_encoded(
     int32_t const *ints, int32_t intCount,
     double const *doubles, int32_t doubleCount,
     char const *const *strings, int32_t stringCount,
-    double maxWidth, double maxHeight, double *sizeOut
+    double maxWidth, double maxHeight, double *sizeOut, bool *unwrappedOut
 ) {
     try {
         if (!sizeOut) return;
         sizeOut[0] = 0;
         sizeOut[1] = 0;
+        if (unwrappedOut) *unwrappedOut = false;
         if (intCount <= 0 || !ints) return;
         auto &dev = gpu();
         dev.ensure();
@@ -3690,6 +4138,11 @@ extern "C" void swiftomniui_winui_dwrite_measure_encoded(
 
         auto entry = getOrCreateTextLayout(dev, key);
         if (!entry) return;
+        bool unwrapped = !entry->isTrimmed
+            && entry->lineCount <= 1 + entry->explicitBreaks
+            && (key.lineLimit <= 0 || static_cast<int32_t>(entry->lineCount) <= key.lineLimit)
+            && (!std::isfinite(maxWidth) || maxWidth <= 0 || entry->measuredW <= maxWidth);
+        if (unwrappedOut) *unwrappedOut = unwrapped;
         double measuredW = entry->measuredW;
         if (std::isfinite(maxWidth) && maxWidth > 0 && measuredW > maxWidth) {
             measuredW = maxWidth;

@@ -236,7 +236,10 @@ class WinUILazyView: WinUITravellingLayout {
     // Row invalidation names its work directly. A viewport pass must not
     // rediscover that work by polling every surviving row's revision.
     func rowMeasurementChanged(_ view: WinUIView) {
-        if let identity = identitiesByView[view.number] { measurementRows.insert(identity) }
+        if let identity = identitiesByView[view.number] {
+            measurementRows.insert(identity)
+            notifyEnclosingScrollViewSubtreeInvalidated()
+        }
     }
 
     func measureMountedRows() {
@@ -331,6 +334,7 @@ class WinUILazyView: WinUITravellingLayout {
     /// widest row the document was told about, and not the widest row now mounted.
     var acrossWidest = WinUILazyCrossExtents()
     var geometryChanged = false
+    var pendingArrangeForGeometry = false
     var measuredExtent = 0.0
     private var contentExtentRevision = 0
     override var parentMeasurementRevision: Int { contentExtentRevision }
@@ -516,6 +520,7 @@ class WinUILazyView: WinUITravellingLayout {
     }
 
     func setItems(_ items: [(identity: String, item: WinUILayoutItem)], contentChanged: Bool = false) {
+        notifyEnclosingScrollViewSubtreeInvalidated()
         let observer = WinUIElement.workObserver
         var stageStarted = observer == nil ? 0 : WinUIFrameClock.monotonic()
         func recordStage(_ name: String) {
@@ -612,11 +617,30 @@ class WinUILazyView: WinUITravellingLayout {
         // observe this revision only when this layout reports a new extent.
         contentExtentRevision &+= 1
         // Discard old arithmetic now; native requests already defer during layout.
+        // If the enclosing owner or scroll document is ALREADY inside its own
+        // real MeasureOverride (`isNativeMeasuring && queryingSize == 0`), it is
+        // about to return this exact new extent directly to XAML right now —
+        // do not queue a redundant post-pass `requestNativeMeasure()` that would
+        // force a second full XAML layout pass at the same width!
         let scroll = clip ?? declaredScroll
+        let owner = placingLayout ?? declaredScroll
+        // `ScrollDocument.MeasureOverride` computes its layout plan inside
+        // `Self.querySize`, so `queryingSize > 0` even during a real native
+        // MeasureOverride. `isNativeMeasuring` alone proves the owner/document
+        // is inside its real MeasureOverride and about to return this extent.
+        let documentIsMeasuring = scroll?.document.isNativeMeasuring == true
+        let ownerIsMeasuring = documentIsMeasuring || owner?.isNativeMeasuring == true
+            || (owner?.isLayoutOnly == true && owner?.nearestNativeHost?.isNativeMeasuring == true)
         ProgramWrite.perform {
             forgetMeasurements()
-            (placingLayout ?? declaredScroll)?.childExtentDidChange(self)
-            scroll?.invalidateContentExtent()
+            owner?.childExtentDidChange(self, skipNativeMeasureIfMeasuring: ownerIsMeasuring)
+            if let scroll {
+                if documentIsMeasuring {
+                    scroll.document.forgetMeasurements()
+                } else {
+                    scroll.invalidateContentExtent()
+                }
+            }
         }
     }
 
@@ -1487,9 +1511,12 @@ class WinUILazyView: WinUITravellingLayout {
         watchClip()
         if geometryChanged {
             geometryChanged = false
-            // The extent has its own coalesced upward report. A new
-            // visible range only dirties this panel.
-            invalidateArrange()
+            // Only dirty arrange if `arrange(in:)` has not already laid out
+            // these updated row geometries during the just-completed pass.
+            if pendingArrangeForGeometry {
+                pendingArrangeForGeometry = false
+                invalidateArrange()
+            }
         }
         // No clip to narrow by means all of it stands in view - a lazy
         // container outside any scroller builds every child.
@@ -1960,6 +1987,7 @@ class WinUILazyView: WinUITravellingLayout {
             place(item, at: proposal.place, arrivedFrom: arrivedFrom)
         }
         placeAnchorStandIn()
+        pendingArrangeForGeometry = false
         let wasAnimatingChanges = cells.animatesChanges
         cells.consumeAnimationChange()
         if wasAnimatingChanges || watching == nil || jumpViewport != nil
@@ -2247,6 +2275,7 @@ final class WinUILazyStackView: WinUILazyView {
                 let natural = acrossWidest.maximum ?? (cells.orderedIdentities.isEmpty ? 0 : 44)
                 if naturalAcross != natural {
                     geometryChanged = true
+                    pendingArrangeForGeometry = true
                     commitChangedContentExtent()
                 }
                 naturalAcross = natural
@@ -2255,6 +2284,7 @@ final class WinUILazyStackView: WinUILazyView {
             commitAnchor(extent: total)
             if cells.extents.revision != revision || total != measuredExtent {
                 geometryChanged = true
+                pendingArrangeForGeometry = true
                 forgetLayoutPlans()
                 if total != measuredExtent {
                     commitChangedContentExtent()
@@ -2425,6 +2455,7 @@ final class WinUILazyGridView: WinUILazyView {
                 // width that returns to a former one costs no native measure.
                 measureMountedRows()
                 geometryChanged = true
+                pendingArrangeForGeometry = true
                 forgetMeasurements()
             }
             var runExtents: [Int: Double] = [:]
@@ -2482,6 +2513,7 @@ final class WinUILazyGridView: WinUILazyView {
             commitAnchor(extent: total, perRun: perRun, grid: true)
             if cells.runs.revision != revision || total != measuredExtent {
                 geometryChanged = true
+                pendingArrangeForGeometry = true
                 forgetLayoutPlans()
                 if total != measuredExtent { commitChangedContentExtent() }
             }

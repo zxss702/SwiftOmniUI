@@ -116,12 +116,23 @@ final class WinUINavigationView: WinUILayoutView {
         activeItems.last.map { [$0.view] } ?? []
     }
 
+    override var contentSizeDependsOnHeight: Bool { true }
+
     override func contentSize(width: Double?) -> LayoutSize {
         Self.querySize { SingleChildArithmetic.size(of: activeItems.last, padding: EdgeInsets(0), width: width) }
     }
 
     override func contentSize(proposal: ProposedViewSize) -> LayoutSize {
         updateViewport(in: Rect(0, 0, proposal.width ?? 0, proposal.height ?? 0))
+        // Inside a native owner (e.g. SplitView or Window) with a finite proposal,
+        // `WinUILayoutView.measure` always returns the offered slot and
+        // `SwiftOmniUIPanel::MeasureOverride` immediately measures `navigationViewport`
+        // directly. Pre-probing the page's intrinsic size here would walk the entire
+        // detail subtree twice and populate child caches with pre-preparation extents.
+        if Self.queryingSize == 0, nativeLayoutOwner != nil || rootSafeAreaContext != nil,
+           let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite {
+            return LayoutSize(width: width, height: height)
+        }
         return contentSize(width: proposal.width)
     }
 

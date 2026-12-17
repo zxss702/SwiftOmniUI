@@ -168,7 +168,7 @@ namespace swiftomniui {
             for (auto const &child : Children()) child.Arrange({0, 0, final.Width, final.Height});
             return final;
         }
-        void refresh(bool afterLayout = false) {
+        void refresh(bool afterLayout = false, bool force = false) {
             if (committing) return;
             committing = true;
             double perfT0 = perfCounters.enabled ? perfNowMs() : 0.0;
@@ -210,7 +210,7 @@ namespace swiftomniui {
                         } else if (!isLayer(element) && controls::Grid::GetRow(element) < 3) append(element);
                     }
                     const uint64_t currentGen = acrylicMaterialGeneration();
-                    if (afterLayout && settled && lastMaterialGeneration == currentGen
+                    if (!force && settled && lastMaterialGeneration == currentGen
                         && gridSize == lastGridSize && chrome == lastChrome) {
                         bool columnSizeChanged = false;
                         for (size_t index = 0; index < columns.size(); ++index) {
@@ -257,12 +257,12 @@ namespace swiftomniui {
             committing = false;
         }
     };
-    inline void refreshWindowMaterial(controls::Grid const &grid) {
+    inline void refreshWindowMaterial(controls::Grid const &grid, bool force = false) {
         for (auto const &child : grid.Children()) {
             auto element = child.as<xaml::FrameworkElement>();
             if (winrt::unbox_value_or<winrt::hstring>(element.Tag(), L"") == L"chromeAcrylic") {
                 auto layer = winrt::get_self<ChromeAcrylic>(element.as<xaml::IFrameworkElementOverrides>());
-                if (element.IsLoaded()) layer->refresh();
+                if (element.IsLoaded()) layer->refresh(false, force);
                 return;
             }
         }

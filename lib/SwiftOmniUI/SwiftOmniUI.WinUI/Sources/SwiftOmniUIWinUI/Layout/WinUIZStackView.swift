@@ -26,6 +26,7 @@ class WinUIZStackView: WinUITravellingLayout {
         padding = EdgeInsets(0)
         insetContext = nil
         insetBase = nil
+        lastArrangedInsetBase = nil
         hasCustomZIndex = false
         onConsumeTransition = nil
         super.prepareForRecycle()
@@ -91,6 +92,42 @@ class WinUIZStackView: WinUITravellingLayout {
     /// Computed during arrangement; shared by placement and child reports.
     private var insetContext: SafeAreaContext?
     private weak var insetBase: WinUIView?
+    private var lastArrangedInsetBase: (
+        view: ObjectIdentifier,
+        place: Rect,
+        safeArea: SafeAreaContext,
+        rev: Int,
+        hier: Int,
+        subGen: Int,
+        docRev: Int
+    )?
+
+    private func canSkipCleanInsetScrollBase(_ scroll: WinUIScrollView, at place: Rect) -> Bool {
+        guard sourceElement?.safeAreaInsetEdge != nil,
+              scroll === insetBase,
+              scroll.hasNativeArrangement,
+              scroll.document.hasNativeArrangement,
+              !scroll.nativeMeasurePending,
+              !scroll.nativeArrangePending,
+              !scroll.document.nativeMeasurePending,
+              !scroll.document.nativeArrangePending,
+              !scroll.isTravellingViewport,
+              scroll.placed == place,
+              let last = lastArrangedInsetBase,
+              last.view == ObjectIdentifier(scroll),
+              last.place == place,
+              last.rev == scroll.measurementRevision,
+              last.hier == scroll.hierarchyRevision,
+              last.subGen == scroll.subtreeInvalidationGen,
+              last.docRev == scroll.document.measurementRevision else { return false }
+        let nextContext = context(for: scroll, at: place).ignoring(scroll.sourceElement?.ignoresSafeArea)
+        return last.safeArea == nextContext
+    }
+
+    override func shouldSkipPreparedChild(_ view: WinUIView, at place: Rect) -> Bool {
+        guard let scroll = view as? WinUIScrollView else { return false }
+        return canSkipCleanInsetScrollBase(scroll, at: place)
+    }
 
     /// The room inside the ZStack's own edge, in DIPs.
     var padding = EdgeInsets(0) {
@@ -102,6 +139,7 @@ class WinUIZStackView: WinUITravellingLayout {
     @discardableResult
     override func setItems(_ items: [WinUILayoutItem]) -> Bool {
         let changed = super.setItems(items)
+        if changed { lastArrangedInsetBase = nil }
         if !changed, safeAreaBackground != nil { holdChildren() }
         if !canHostFlattenedChildren {
             for item in items where item.view.isLayoutOnly && item.view is WinUILayoutView {
@@ -123,10 +161,12 @@ class WinUIZStackView: WinUITravellingLayout {
 
     override func contentSize(width: Double?) -> LayoutSize {
         Self.querySize {
-            let current = items.filter { !$0.departing }
-            if let edge = sourceElement?.safeAreaInsetEdge, current.count == 2 {
-                return SafeAreaArithmetic.size(base: current[0], bar: current[1], edge: edge,
-                                               spacing: sourceElement?.number(.spacing) ?? 0, width: width)
+            if let edge = sourceElement?.safeAreaInsetEdge {
+                let current = items.filter { !$0.departing }
+                if current.count == 2 {
+                    return SafeAreaArithmetic.size(base: current[0], bar: current[1], edge: edge,
+                                                   spacing: sourceElement?.number(.spacing) ?? 0, width: width)
+                }
             }
             return ZStackArithmetic.size(of: items, padding: padding, width: width)
         }
@@ -165,12 +205,12 @@ class WinUIZStackView: WinUITravellingLayout {
         return proposals
     }
 
-    private func decorationRoom(for item: WinUILayoutItem, in room: Rect) -> Rect? {
+    private func decorationRoom(for item: WinUILayoutItem, in room: Rect, context: SafeAreaContext? = nil) -> Rect? {
         if item.element?.bool(.backgroundExtendsSafeArea) == true {
-            return layoutSafeArea(in: room).bounds
+            return (context ?? layoutSafeArea(in: room)).bounds
         }
         guard item.values.isLayoutDecoration else { return nil }
-        let context = layoutSafeArea(in: room)
+        let context = context ?? layoutSafeArea(in: room)
         // A decoration that names no safe-area edge stands within the safe
         // allocation, as SwiftUI layers it: content it scrolls never reaches
         // under a bar it does not ignore.
@@ -189,20 +229,85 @@ class WinUIZStackView: WinUITravellingLayout {
     }
 
     private func placesWithDecorationSafeArea(in bounds: Rect) -> [Rect?] {
-        var places = ZStackArithmetic.places(of: items, in: bounds, padding: padding, direction: direction)
-        for index in items.indices {
-            guard let room = decorationRoom(for: items[index], in: bounds) else { continue }
-            places[index] = ZStackArithmetic.places(
-                of: [items[index]], in: bounds, decorationRoom: room,
-                padding: padding, direction: direction).first ?? places[index]
+        let hasDecorations = items.contains {
+            $0.values.isLayoutDecoration || $0.element?.bool(.backgroundExtendsSafeArea) == true
+        }
+        guard hasDecorations else {
+            return ZStackArithmetic.places(of: items, in: bounds, padding: padding, direction: direction)
+        }
+        let safeContext = layoutSafeArea(in: bounds)
+        if safeContext.safe == bounds && safeContext.bounds == bounds {
+            return ZStackArithmetic.places(of: items, in: bounds, padding: padding, direction: direction)
+        }
+        var places: [Rect?] = []
+        places.reserveCapacity(items.count)
+        for item in items {
+            if let room = decorationRoom(for: item, in: bounds, context: safeContext), room != bounds {
+                places.append(ZStackArithmetic.place(
+                    of: item, in: bounds, decorationRoom: room, padding: padding, direction: direction))
+            } else {
+                places.append(ZStackArithmetic.place(
+                    of: item, in: bounds, decorationRoom: nil, padding: padding, direction: direction))
+            }
         }
         return places
+    }
+
+    override func canArrangeFlattenedDirectly(in bounds: Rect) -> Bool {
+        sourceElement?.safeAreaInsetEdge == nil && safeAreaBackground == nil
+    }
+
+    override func arrangeFlattenedDirect(in bounds: Rect) {
+        beginArrangement(in: bounds)
+        for item in items where item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
+        let useAllocatedDecorations = bounds.width != allocatedBounds.width
+            || bounds.height != allocatedBounds.height
+        let computed = Self.querySize { placesWithDecorationSafeArea(in: bounds) }
+        for index in items.indices {
+            guard let raw = computed[index] else { continue }
+            let item = items[index]
+            let view = item.view
+            let proposedPlace = Self.nativeRect(raw)
+            let place: Rect
+            let room = useAllocatedDecorations ? allocatedBounds : bounds
+            if item.element?.bool(.backgroundExtendsSafeArea) == true
+                || (useAllocatedDecorations && item.values.isLayoutDecoration) {
+                place = ZStackArithmetic.place(
+                    of: item, in: room, decorationRoom: decorationRoom(for: item, in: room),
+                    padding: padding, direction: direction).map(Self.nativeRect) ?? proposedPlace
+            } else {
+                place = proposedPlace
+            }
+            let isAllocatedDecoration = useAllocatedDecorations && item.values.isLayoutDecoration
+            var targetPlace = place
+            var immediate: AnimationLanes = []
+            if followsBottomPlacement, !isAllocatedDecoration,
+               item.matchedGeometry == nil,
+               item.values.vertical != AxisAlignment.start.rawValue {
+                let roomBottom = bounds.height - padding.bottom - item.values.margin.bottom
+                if item.values.vertical == AxisAlignment.end.rawValue
+                    || (place.y + place.height) >= roomBottom - 0.5 {
+                    let top = padding.top + item.values.margin.top
+                    let bottom = max(top, allocatedBounds.height - padding.bottom - item.values.margin.bottom)
+                    view.placementBottom = bottom
+                    targetPlace.y = bottom - targetPlace.height
+                    immediate.insert(.y)
+                } else {
+                    view.placementBottom = nil
+                }
+            } else {
+                view.placementBottom = nil
+                if isAllocatedDecoration {
+                    immediate.formUnion([.x, .y])
+                }
+            }
+            self.place(item, at: targetPlace, immediateLanes: immediate)
+        }
     }
 
     override func arrange(in bounds: Rect) {
         beginArrangement(in: bounds)
         for item in items where item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
-        let byView = Dictionary(uniqueKeysWithValues: items.map { ($0.view.number, $0) })
         // Decorations draw over the current allocation, even through the
         // fractional tail of a spring after content has its destination room.
         let useAllocatedDecorations = bounds.width != allocatedBounds.width
@@ -230,14 +335,14 @@ class WinUIZStackView: WinUITravellingLayout {
                 background.layout(frame)
                 continue
             }
-            guard let view = proposal.view, let item = byView[view.number] else { continue }
+            guard let view = proposal.view, let item = items.first(where: { $0.view === view }) else { continue }
             let place: Rect
             let room = useAllocatedDecorations ? allocatedBounds : bounds
             if item.element?.bool(.backgroundExtendsSafeArea) == true
                 || (insetEdge == nil && useAllocatedDecorations && item.values.isLayoutDecoration) {
-                place = ZStackArithmetic.places(
-                    of: [item], in: room, decorationRoom: decorationRoom(for: item, in: room),
-                    padding: padding, direction: direction).first.flatMap { $0 } ?? proposal.place
+                place = ZStackArithmetic.place(
+                    of: item, in: room, decorationRoom: decorationRoom(for: item, in: room),
+                    padding: padding, direction: direction) ?? proposal.place
             } else {
                 // An inset bar's proposal already accounts for the inherited safe edge.
                 place = proposal.place
@@ -275,7 +380,34 @@ class WinUIZStackView: WinUITravellingLayout {
                         immediate.formUnion([.x, .y])
                     }
                 }
+                if let scroll = view as? WinUIScrollView, insetEdge != nil, view === insetBase,
+                   !(item.mount != 0 && places.layoutMotion?.isTravelling(mount: item.mount) == true),
+                   canSkipCleanInsetScrollBase(scroll, at: targetPlace) {
+                    // Always forward the unchanged slot to XAML's Arrange: it is an O(1)
+                    // no-op when the scroll subtree is natively clean, while ensuring any
+                    // XAML-internally-dirtied descendant (such as ScrollPresenter) still
+                    // completes its arrange pass.
+                    let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                    scroll.withNativeArrange {
+                        swiftomniui_winui_arrange(
+                            scroll.presentationHandle,
+                            targetPlace.x + hostOffset.x, targetPlace.y + hostOffset.y,
+                            targetPlace.width, targetPlace.height)
+                    }
+                    continue
+                }
                 self.place(item, at: targetPlace, immediateLanes: immediate)
+                if let scroll = view as? WinUIScrollView, insetEdge != nil, view === insetBase {
+                    let nextContext = context(for: scroll, at: targetPlace).ignoring(scroll.sourceElement?.ignoresSafeArea)
+                    lastArrangedInsetBase = (
+                        ObjectIdentifier(scroll),
+                        targetPlace,
+                        nextContext,
+                        scroll.measurementRevision,
+                        scroll.hierarchyRevision,
+                        scroll.subtreeInvalidationGen,
+                        scroll.document.measurementRevision)
+                }
                 if let edge = insetEdge, insetBase != nil, view !== insetBase, item.isShown {
                     let presented = view.placedFrame
                     let context = layoutSafeArea(in: bounds)
@@ -333,15 +465,17 @@ class WinUIZStackView: WinUITravellingLayout {
     private func childPlaces(in bounds: Rect) -> [Rect?] {
         insetContext = nil
         insetBase = nil
-        let current = items.filter { !$0.departing }
-        if let (base, bar, barPlace, next) = resolveInset(in: bounds, items: current) {
-            let basePlace = SafeAreaArithmetic.base(of: base, boundary: base.element?.preservesSafeAreaProposal == true,
-                                                   ignores: base.element?.ignoresSafeArea,
-                                                   in: next, direction: direction)
-            return items.map { item in
-                if item.view === base.view { return basePlace }
-                if item.view === bar.view, bar.isShown { return barPlace }
-                return nil
+        if sourceElement?.safeAreaInsetEdge != nil {
+            let current = items.filter { !$0.departing }
+            if let (base, bar, barPlace, next) = resolveInset(in: bounds, items: current) {
+                let basePlace = SafeAreaArithmetic.base(of: base, boundary: base.element?.preservesSafeAreaProposal == true,
+                                                       ignores: base.element?.ignoresSafeArea,
+                                                       in: next, direction: direction)
+                return items.map { item in
+                    if item.view === base.view { return basePlace }
+                    if item.view === bar.view, bar.isShown { return barPlace }
+                    return nil
+                }
             }
         }
         return placesWithDecorationSafeArea(in: bounds)

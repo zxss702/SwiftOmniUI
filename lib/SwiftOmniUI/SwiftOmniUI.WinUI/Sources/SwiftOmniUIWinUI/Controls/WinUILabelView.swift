@@ -31,10 +31,12 @@ final class WinUILabelView: WinUITextView {
     /// Cached encoded payload for multi-run DirectWrite measure/selection queries
     /// (maxWidth/maxHeight are passed separately on the FFI call).
     private var cachedMeasureEncoded: EncodedDisplayList?
-    /// Unwrapped single-line inner size measured via DirectWrite: invariant for any width >= unwrappedFit.width.
-    private var unwrappedFit: (width: Double, height: Double)?
-    /// Last wrapped DirectWrite measurement cache for repeated probes at the same width during resize.
-    private var lastWrappedMeasure: (width: Double, height: Double, size: LayoutSize)?
+    /// Unwrapped inner size measured via DirectWrite (zero soft wrapping, untrimmed):
+    /// invariant for any width >= unwrappedFit.width.
+    private var unwrappedFit: (width: Double, height: Double, singleLine: Bool)?
+    /// Last wrapped DirectWrite measurement cache with exact monotonic wrapping band
+    /// `[rawWidth, width]` for `lineLimit <= 0`.
+    private var lastWrappedMeasure: (width: Double, height: Double, rawWidth: Double, rawHeight: Double, size: LayoutSize)?
     /// Separate slot for zero-width minimum probes (e.g. WindowContentSizing / StackArithmetic)
     /// so probing at width 0 never evicts the active layout width measurement.
     private var lastZeroWidthMeasure: (height: Double, size: LayoutSize)?
@@ -132,7 +134,7 @@ final class WinUILabelView: WinUITextView {
             if innerW >= fit.width {
                 return LayoutSize(width: fit.width + padH, height: fit.height + padV)
             }
-            if singleLine {
+            if singleLine && fit.singleLine {
                 return LayoutSize(width: innerW + padH, height: fit.height + padV)
             }
         }
@@ -140,7 +142,13 @@ final class WinUILabelView: WinUITextView {
             if let cached = lastZeroWidthMeasure, cached.height == innerH {
                 return cached.size
             }
-        } else if let cached = lastWrappedMeasure, cached.width == innerW, cached.height == innerH {
+        } else if let cached = lastWrappedMeasure,
+                  (cached.width == innerW
+                   || (lineLimit <= 0 && cached.width.isFinite
+                       && cached.rawWidth <= cached.width
+                       && innerW >= cached.rawWidth && innerW <= cached.width)),
+                  (cached.height == innerH
+                   || (cached.height >= innerH && cached.rawHeight <= innerH + 0.5)) {
             return cached.size
         }
         let hasRuns = runs.map { !$0.isEmpty } ?? false
@@ -158,6 +166,7 @@ final class WinUILabelView: WinUITextView {
         let observe = WinUIElement.workObserver
         let measureStart = observe == nil ? 0 : WinUIFrameClock.monotonic()
         var size = [0.0, 0.0]
+        var unwrapped = false
         if useEncodedRuns {
             let encoded = cachedMeasureEncoded ?? {
                 let built = makeEncodedTextDisplayItem(
@@ -174,7 +183,7 @@ final class WinUILabelView: WinUITextView {
                                 ints.baseAddress, Int32(ints.count),
                                 doubles.baseAddress, Int32(doubles.count),
                                 strings, Int32(encoded.strings.count),
-                                queryW, innerH, &size)
+                                queryW, innerH, &size, &unwrapped)
                         }
                     }
                 }
@@ -185,23 +194,22 @@ final class WinUILabelView: WinUITextView {
                     swiftomniui_winui_dwrite_measure(
                         utf8, fam, fontSize, weight, italic,
                         lineLimit, look.lineSpacing, resolvedLineHeight,
-                        queryW, innerH, &size)
+                        queryW, innerH, &size, &unwrapped)
                 }
             }
         }
         if let observe {
             observe("dwrite-measure", .text, WinUIFrameClock.monotonic() - measureStart)
         }
-        if !hasNewline,
-           queryW == .infinity || (writtenLines.wraps && writtenLines.maxLines == 0 && size[0] < innerW - 1.0) {
-            unwrappedFit = (size[0], size[1])
+        if unwrapped && (!innerH.isFinite || size[1] <= innerH) {
+            unwrappedFit = (size[0], size[1], !hasNewline)
         }
         let clampedW = (innerW.isFinite && size[0] > innerW) ? innerW : size[0]
         let result = LayoutSize(width: clampedW + padH, height: size[1] + padV)
         if innerW == 0 {
             lastZeroWidthMeasure = (innerH, result)
         } else {
-            lastWrappedMeasure = (innerW, innerH, result)
+            lastWrappedMeasure = (innerW, innerH, size[0], size[1], result)
         }
         return result
     }
@@ -461,14 +469,15 @@ final class WinUILabelView: WinUITextView {
     }
 
     /// Runs of words shown in place of the label's own (`MountedElement.textRuns`), each in its own look over the
-    /// label's; nil shows its own words again.
-    func setRuns(_ runs: [TextRun]?) {
+    /// label's; nil shows its own words again. Returns `true` when the change may affect measured size.
+    @discardableResult
+    func setRuns(_ runs: [TextRun]?) -> Bool {
         if !isLayoutOnly, let runs, runs.contains(where: { $0.image != nil || ($0.look.baselineOffset ?? 0) != 0 }) {
             hasEverUsedRichText = true
         }
         invalidateCachedPlainText()
         let lookChanged = runsLook != look
-        guard self.runs != runs || (runs != nil && lookChanged) else { return }
+        guard self.runs != runs || (runs != nil && lookChanged) else { return false }
         releaseInlineBitmaps()
         let paintOnly = !lookChanged && Self.onlyRunPaintChanged(from: self.runs, to: runs)
         self.runs = runs
@@ -508,21 +517,25 @@ final class WinUILabelView: WinUITextView {
         runsLook = look
         hasStaleNativeText = false
         if isLayoutOnly, canDrawInDisplayList {
+            if paintOnly {
+                invalidateHostDisplayList()
+                return false
+            }
             discardMeasurementResults()
             invalidateMeasure()
             invalidateHostDisplayList()
-            return
+            return true
         }
         if isLayoutOnly { setLayoutOnly(false) }
         guard let runs else {
             super.setText(ownText)
             invalidateMeasure()
-            return
+            return true
         }
         if runs.isEmpty {
             super.setText("")
             invalidateMeasure()
-            return
+            return true
         }
         if runs.count == 1, let single = runs.first,
            single.image == nil,
@@ -539,7 +552,7 @@ final class WinUILabelView: WinUITextView {
            single.look.letterSpacing == 0 {
             super.setText(single.text)
             invalidateMeasure()
-            return
+            return !paintOnly
         }
 
         var repainted = false
@@ -641,6 +654,7 @@ final class WinUILabelView: WinUITextView {
             prepareTextLayout()
             invalidateMeasure()
         }
+        return !repainted
     }
 
     /// Native Run objects can retain their text layout when just their paint

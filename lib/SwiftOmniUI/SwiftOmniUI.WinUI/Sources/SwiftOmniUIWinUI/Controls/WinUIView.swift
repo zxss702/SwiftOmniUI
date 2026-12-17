@@ -73,8 +73,19 @@ class WinUIView {
             }
         }
     }
+    /// Number of views currently holding a non-nil `placementBottom`.
+    static var activePlacementBottomCount = 0
+
     /// A bottom-aligned placement derives its origin from its presented height.
-    var placementBottom: Double?
+    var placementBottom: Double? {
+        didSet {
+            if oldValue == nil && placementBottom != nil {
+                Self.activePlacementBottomCount += 1
+            } else if oldValue != nil && placementBottom == nil {
+                Self.activePlacementBottomCount -= 1
+            }
+        }
+    }
     /// Native controls own arbitrary SwiftUI label roots without placing them
     /// through a SOUI stack. Size corrections must cross that ownership edge.
     weak var nativeContentOwner: WinUIView? {
@@ -140,7 +151,9 @@ class WinUIView {
     /// Invalidates GPU display-list painting along the flattened ancestor chain so
     /// only the enclosing row invalidates its snapshot (instead of every row in the host).
     func invalidateHostDisplayList() {
-        if let parent = placingLayout {
+        if let layout = self as? WinUILayoutView {
+            layout.invalidateDisplayList()
+        } else if let parent = placingLayout {
             parent.invalidateDisplayList()
         } else {
             nearestNativeHost?.invalidateDisplayList()
@@ -166,6 +179,11 @@ class WinUIView {
             if let pendingMenu = flattenedContextMenu {
                 flattenedContextMenu = nil
                 setContextMenu(pendingMenu)
+            }
+            swiftomniui_winui_set_opacity(presentationHandle, writtenOpacity)
+            if writtenTransform != nil || !transform.isIdentity || placedDrawing != nil {
+                writtenTransform = nil
+                writeTransform()
             }
             syncNativeHearing()
         }
@@ -363,7 +381,7 @@ class WinUIView {
         if nativeContentOwner != nil || nativeLayoutOwner != nil || nativeSafeBarOwner != nil {
             ensureSizeChangedSubscribed()
         }
-        if isAttached, !isStrictlyInsideScroller {
+        if !isLayoutOnly, isAttached, !isStrictlyInsideScroller {
             swiftomniui_winui_material_mark_dirty()
         }
         discardMeasurementResults()
@@ -383,7 +401,7 @@ class WinUIView {
         var found = false
         var visited = 0
         while let view = current, visited < 64 {
-            if view is WinUIScrollView || view is WinUIItemsView {
+            if view is WinUIScrollView || view is WinUIScrollDocument || view is WinUIItemsView {
                 found = true
                 break
             }
@@ -469,7 +487,7 @@ class WinUIView {
     /// native layout pass must not force an intrinsic probe to replace a
     /// descendant's prepared allocation again.
     private var measuredSizes: [(width: Double?, height: Double?, size: LayoutSize, attached: Bool)] = []
-    private var nativeMeasurePending = false
+    private(set) var nativeMeasurePending = false
     /// Changes when properties or a native size change invalidate this view, not on a repeated Measure query.
     var measurementRevision = 0 {
         didSet { (placingLayout as? WinUILazyView)?.rowMeasurementChanged(self) }
@@ -559,6 +577,9 @@ class WinUIView {
     }
 
     isolated deinit {
+        if placementBottom != nil {
+            Self.activePlacementBottomCount -= 1
+        }
         Self.live.release(number)
         if let blurPresenter {
             swiftomniui_winui_blur_clear(blurPresenter)
@@ -585,9 +606,36 @@ class WinUIView {
             && opacity == 1 && placedOpacity == 1 && blur == 0 && transitionBlurReserve == 0
     }
 
+    /// Whether this view's drawing transform can be emitted directly into a
+    /// GPU `DisplayList` (2D scale/rotation only; translations stay native for
+    /// zero-repaint Composition animations, and 3D tips require native Projection).
+    var hasDisplayListCompatibleTransform: Bool {
+        placedDrawing == nil
+            && transform.translationX == 0 && transform.translationY == 0
+            && transform.rotationX == 0 && transform.rotationY == 0
+    }
+
+    /// Whether this view has a non-identity 2D scale/rotation transform.
+    var hasNonIdentity2DTransform: Bool {
+        transform.scaleX != 1 || transform.scaleY != 1 || transform.rotation != 0
+    }
+
+    /// Whether this view has effects (opacity, 2D scale/rotation) that a flattened
+    /// layout can draw on the host GPU DisplayLayer when it contains no native children.
+    var hasDisplayListFlattenableEffects: Bool {
+        hasDisplayListCompatibleTransform
+            && blurPresenter == nil && blur == 0 && transitionBlurReserve == 0 && !multiplyBlend
+    }
+
+    /// Whether this view needs GPU DisplayList wrappers (opacity or 2D transform)
+    /// that cannot apply to native XAML child controls lifted above the DisplayLayer.
+    var needsPureGpuSubtreeForFlattening: Bool {
+        effectiveOpacity < 1 || hasNonIdentity2DTransform
+    }
+
     /// Whether this view has no transform, blur, or multiply blend preventing GPU DisplayList rendering.
     var hasDisplayListCompatibleEffects: Bool {
-        transform == .identity && placedDrawing == nil && blurPresenter == nil
+        hasDisplayListCompatibleTransform && blurPresenter == nil
             && blur == 0 && transitionBlurReserve == 0 && !multiplyBlend
     }
 
@@ -609,7 +657,9 @@ class WinUIView {
     /// How opaque the view's own property draws it, with a placing layout's opacity over it; written only where
     /// it differs from what was.
     func setOpacity(_ opacity: Double) {
-        if opacity < 1, isLayoutOnly, self is WinUILayoutView { setLayoutOnly(false) }
+        if opacity < 1, isLayoutOnly, let layout = self as? WinUILayoutView, layout.hasNativeChildInSubtree {
+            setLayoutOnly(false)
+        }
         self.opacity = opacity
         let drawn = opacity * placedOpacity * controlStateOpacity
         guard drawn != writtenOpacity else { return }
@@ -782,9 +832,25 @@ class WinUIView {
 
     /// Moves, turns and scales the view where its layout put it, in DIPs and degrees.
     func setTransform(_ transform: HostDrawingTransform) {
-        if !transform.isIdentity, isLayoutOnly, self is WinUILayoutView { setLayoutOnly(false) }
+        if isLayoutOnly {
+            let compatible = placedDrawing == nil
+                && transform.translationX == 0 && transform.translationY == 0
+                && transform.rotationX == 0 && transform.rotationY == 0
+            let nonIdentity2D = transform.scaleX != 1 || transform.scaleY != 1 || transform.rotation != 0
+            let needsNative: Bool
+            if let layout = self as? WinUILayoutView {
+                needsNative = !compatible || (nonIdentity2D && layout.hasNativeChildInSubtree)
+            } else {
+                needsNative = !compatible
+            }
+            if needsNative { setLayoutOnly(false) }
+        }
         guard transform != self.transform else { return }
         self.transform = transform
+        if isLayoutOnly {
+            invalidateHostDisplayList()
+            return
+        }
         writeTransform()
         refreshNativeSafeBarDrawing()
         // A render transform changes only the pixels around an already laid
@@ -1094,17 +1160,21 @@ class WinUIView {
         if nativeSafeBarOwner == nil { placed = place }
         if Self.arranging > 0 {
             if nativeSafeBarOwner == nil, let placingLayout {
-                setLayoutContext(placingLayout.context(for: self, at: place)
-                    .ignoring(sourceElement?.ignoresSafeArea))
+                let childContext = placingLayout.context(for: self, at: place)
+                if childContext.bounds == childContext.layout,
+                   childContext.container == childContext.layout,
+                   childContext.keyboard == childContext.layout {
+                    setLayoutContext(childContext)
+                } else {
+                    setLayoutContext(childContext.ignoring(sourceElement?.ignoresSafeArea))
+                }
             }
             let hostOffset = (placingLayout?.isLayoutOnly == true)
                 ? placingLayout!.flattenedOriginInHost : Point(x: 0, y: 0)
             flattenedOriginInHost = Point(x: hostOffset.x + place.x, y: hostOffset.y + place.y)
             let room = wordsRoom ?? place
             // Complete placement input, preserving the native Measure result.
-            // Flattened layouts prepare their own plan inside `arrangeFlattened`,
-            // so skip the redundant pre-allocation pass for `isLayoutOnly` views.
-            // Flattened layouts prepare their plan inside `arrangeFlattened`;
+            // Flattened layouts prepare their own plan inside `arrangeFlattened`;
             // only native views need the pre-allocation pass here.
             if !isLayoutOnly {
                 prepareAllocation(in: Rect(0, 0, room.width, room.height))
@@ -1126,14 +1196,24 @@ class WinUIView {
                 if let layout = self as? WinUILayoutView {
                     layout.arrangeFlattened(in: Rect(x: 0, y: 0, width: room.width, height: room.height))
                 } else if drawsIntoHostDisplayList, WinUILayoutView.activeDisplayList != nil {
+                    let has2D = hasNonIdentity2DTransform
+                    if has2D {
+                        let cx = flattenedOriginInHost.x + drawing.pivotX * room.width
+                        let cy = flattenedOriginInHost.y + drawing.pivotY * room.height
+                        WinUILayoutView.activeDisplayList!.append(
+                            .pushTransform(centerX: cx, centerY: cy, scaleX: drawing.scaleX, scaleY: drawing.scaleY, rotation: drawing.rotation))
+                    }
                     emitDisplayItems(into: &WinUILayoutView.activeDisplayList!,
                                      origin: flattenedOriginInHost,
                                      size: LayoutSize(width: room.width, height: room.height))
+                    if has2D {
+                        WinUILayoutView.activeDisplayList!.append(.popTransform)
+                    }
                 }
                 return
             }
             WinUILayoutView.flattenedSawNativeDescendant = true
-           withNativeArrange {
+            withNativeArrange {
                 swiftomniui_winui_arrange(presentationHandle,
                                           place.x + hostOffset.x, place.y + hostOffset.y,
                                           room.width, room.height)
@@ -1161,8 +1241,8 @@ class WinUIView {
         let resized = committedFrame.map { $0.width != bounds.width || $0.height != bounds.height } ?? true
         committedFrame = bounds
         commitGeometry(in: bounds)
-        if resized, transform != .identity || placedDrawing != nil { writeTransform() }
-        if resized {
+        if resized, !isLayoutOnly, transform != .identity || placedDrawing != nil { writeTransform() }
+        if resized, !paintsBySize.isEmpty {
             for what in paintsBySize.keys.sorted() {
                 paintsBySize[what]?(LayoutSize(width: bounds.width, height: bounds.height))
             }
@@ -1359,6 +1439,12 @@ class WinUIView {
     }
 
     func isAttached(forLayoutGeneration generation: UInt64) -> Bool {
+        if isLayoutOnly {
+            guard !isDetached, (drawsIntoHostDisplayList || sourceElement?.readsOwnFrame == true) else {
+                return false
+            }
+            return nearestNativeHost?.isAttached(forLayoutGeneration: generation) ?? false
+        }
         if Self.measuring == 0, Self.arranging == 0, !isDetached,
            let cached = reportFrameCache,
            cached.layoutGeneration == generation,
@@ -1400,20 +1486,24 @@ class WinUIView {
     }
 
     var isAttached: Bool {
+        let inPass = Self.measuring > 0 || Self.arranging > 0
+        if inPass, let attachmentInPass, attachmentInPass.pass == Self.attachmentPass {
+            return attachmentInPass.attached
+        }
         if isLayoutOnly {
+            let attached: Bool
             if drawsIntoHostDisplayList || sourceElement?.readsOwnFrame == true {
-                return !isDetached && (nearestNativeHost?.isAttached ?? false)
+                attached = !isDetached && (nearestNativeHost?.isAttached ?? false)
+            } else {
+                attached = false
             }
-            return false
+            if inPass { attachmentInPass = (Self.attachmentPass, attached) }
+            return attached
         }
         // Native hierarchy mutations are deferred while a layout pass runs.
         // Every plan/dependency in that pass sees the same attachment; do not
         // repeat IsLoaded/XamlRoot COM queries for each nested preparation.
         // Outside layout, always ask XAML so Loaded/Unloaded stays observable.
-        let inPass = Self.measuring > 0 || Self.arranging > 0
-        if inPass, let attachmentInPass, attachmentInPass.pass == Self.attachmentPass {
-            return attachmentInPass.attached
-        }
         let attached = swiftomniui_winui_is_attached(handle)
         if inPass { attachmentInPass = (Self.attachmentPass, attached) }
         return attached
@@ -2087,6 +2177,32 @@ final class WinUIFrameReportCache {
         if unsupported.contains(view.number) { return nil }
         if let document = view as? WinUIScrollDocument {
             let result = Coordinates(document: document, offset: Point(0, 0))
+            coordinates[view.number] = result
+            return result
+        }
+        if view.isLayoutOnly {
+            var current: WinUIView? = view
+            var host: WinUILayoutView?
+            while let cursor = current {
+                guard cursor.drawing.isIdentity else {
+                    unsupported.insert(view.number)
+                    return nil
+                }
+                guard let parent = cursor.placingLayout else { break }
+                if !parent.isLayoutOnly {
+                    host = parent
+                    break
+                }
+                current = parent
+            }
+            guard let host, let above = read(host) else {
+                unsupported.insert(view.number)
+                return nil
+            }
+            let result = Coordinates(
+                document: above.document,
+                offset: Point(above.offset.x + view.flattenedOriginInHost.x,
+                              above.offset.y + view.flattenedOriginInHost.y))
             coordinates[view.number] = result
             return result
         }

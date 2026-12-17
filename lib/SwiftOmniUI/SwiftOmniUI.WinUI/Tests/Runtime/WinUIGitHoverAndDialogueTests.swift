@@ -6,6 +6,7 @@
 //
 
 import CSwiftOmniUIWinUI
+import Observation
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
 @testable import SwiftOmniUIWinUI
@@ -21,6 +22,11 @@ private extension WinUIView {
         let len = buffer.firstIndex(of: 0) ?? Int(n)
         return String(decoding: buffer[..<len], as: UTF8.self)
     }
+}
+
+@Observable
+private final class LineSpacingClipBox: @unchecked Sendable {
+    var step = 0
 }
 
 final class WinUIGitHoverAndDialogueTests: XCTestCase {
@@ -1047,12 +1053,9 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
 
     func testMarkdownWrappedParagraphWithLineSpacingDoesNotClipBottomLine() throws {
         try onUIThread {
-            @Observable final class Box {
-                var step = 0
-            }
-            let box = Box()
+            let box = LineSpacingClipBox()
             struct BubbleHost: View {
-                let box: Box
+                let box: LineSpacingClipBox
                 let p1a = "The worktree contains a very large set of changes, including widespread replacement of SPDX copyright and license headers, WinUI implementation changes, and a new untracked "
                 let p1b = "GlassEffect.swift"
                 let p1c = ". I couldn't safely separate and review these into atomic commits with the available Git tools; in particular, I also cannot read the untracked file's contents or safely split changes."
@@ -1062,13 +1065,13 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 12) {
                                 (box.step == 0
-                                    ? Text("The worktree contains")
+                                    ? (Text("The worktree contains ") + Text("initial").font(.system(.body, design: .monospaced)))
                                     : (Text(p1a) + Text(p1b).font(.system(.body, design: .monospaced)) + Text(p1c)))
                                     .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
-                                if box.step >= 1 {
-                                    Text(p2)
-                                        .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
-                                }
+                                (box.step == 0
+                                    ? (Text("The worktree remains ") + Text("unchanged.").bold())
+                                    : (Text(p2) + Text(" Thanks.").bold()))
+                                    .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
                             }
                             .padding(EdgeInsets(top: 10, leading: 16, bottom: 15, trailing: 16))
                             .background {
@@ -1091,6 +1094,10 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                 BubbleHost(box: box)
             }
             for _ in 0..<8 { host.step() }
+            let initialLabels = host.views(WinUILabelView.self)
+            XCTAssertEqual(initialLabels.count, 2)
+            let initialHeights = try initialLabels.map { try XCTUnwrap($0.placed).height }
+
             box.step = 1
             for _ in 0..<12 { host.step() }
             let labels = host.views(WinUILabelView.self)
@@ -1098,11 +1105,210 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             for (idx, label) in labels.enumerated() {
                 let placed = try XCTUnwrap(label.placed)
                 let remeasured = label.measure(width: placed.width, height: nil)
-                print("STEP1 LABEL[\(idx)] isLayoutOnly=\(label.isLayoutOnly) hasNative=\(label.hasNativeHandle) placed=\(placed) remeasured=\(remeasured)")
+                XCTAssertGreaterThan(
+                    placed.height, initialHeights[idx],
+                    "Streaming rich-text runs in Label[\(idx)] must grow placed height from \(initialHeights[idx])"
+                )
                 XCTAssertGreaterThanOrEqual(
                     placed.height + 0.5, remeasured.height,
                     "Label[\(idx)] placed height \(placed.height) < remeasured \(remeasured.height) at width \(placed.width)"
                 )
+            }
+        }
+    }
+
+    func testSidebarResizeWrapAndRestoreAndStreamingNeverClipLineSpacedMarkdown() throws {
+        try onUIThread {
+            let box = LineSpacingClipBox()
+            let p1Full = "我们已在 Markdown 的代码引用和对话引用中，为图标与文字加了一点间距，系统符号现在沿用文字的蓝色，文字和彩色文件图标保持原样。"
+            let p2Full = "我们也为图标和标题接入了同一个点击目标。点击文件引用会打开对应文件，点击对话引用会进入对应会话，跨项目对话会在所属项目窗口打开。复制时仍保留引用原文。"
+            let p3Full = "我们已通过 Swift 语法检查。运行 Markdown 测试时，SwiftOmniUI 依赖编译失败，尚未验证实际点击效果。"
+            let streamSteps = [
+                "正在分析变更",
+                "正在分析变更：当前工作区包含多个模块的修改",
+                "正在分析变更：当前工作区包含多个模块的修改，我们将按模块整理 commit 方案并逐项确认改动范围与测试覆盖情况。",
+                "正在分析变更：当前工作区包含多个模块的修改，我们将按模块整理 commit 方案并逐项确认改动范围与测试覆盖情况。另外检测到若干未跟踪文件，将在确认后再决定是否纳入本次提交记录中。",
+            ]
+
+            struct DialogueHost: View {
+                let box: LineSpacingClipBox
+                let p1: String
+                let p2: String
+                let p3: String
+                let streamSteps: [String]
+                @State private var visibility = NavigationSplitViewVisibility.all
+                var body: some View {
+                    NavigationSplitView(columnVisibility: $visibility) {
+                        VStack {
+                            Text("Sidebar")
+                        }
+                        .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 600)
+                    } detail: {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 12) {
+                                // Exact InlineContentView + MakeTextSelectable (GPU flattened multi-run Text)
+                                (Text(p1.prefix(12)).foregroundStyle(.black) + Text(p1.dropFirst(12)).foregroundStyle(.black))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.black)
+                                    .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id("gpu-p1")
+                                (Text(p2.prefix(12)).foregroundStyle(.black) + Text(p2.dropFirst(12)).foregroundStyle(.black))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.black)
+                                    .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id("gpu-p2")
+                                (Text(p3.prefix(12)).foregroundStyle(.black) + Text(p3.dropFirst(12)).foregroundStyle(.black))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.black)
+                                    .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id("gpu-p3")
+                                // Native XAML TextBlock (.textSelection(.enabled)) with .lineSpacing(12)
+                                Text(p1)
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.black)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id("xaml-p1")
+                                // Streaming row (GPU flattened multi-run)
+                                (Text(streamSteps[min(box.step, streamSteps.count - 1)].prefix(4)).foregroundStyle(.black)
+                                 + Text(streamSteps[min(box.step, streamSteps.count - 1)].dropFirst(4)).foregroundStyle(.black))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.black)
+                                    .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id("gpu-stream")
+                                // Streaming row (Native XAML TextBlock)
+                                Text(streamSteps[min(box.step, streamSteps.count - 1)])
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.black)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id("xaml-stream")
+                            }
+                            .background {
+                                GeometryReader { _ in Color.clear }
+                            }
+                            .padding(.all, 16)
+                            .padding(.horizontal, 16)
+                            .lineSpacing(12)
+                        }
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            Color.clear.frame(height: 60)
+                        }
+                    }
+                }
+            }
+
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1220, height: 700)) {
+                DialogueHost(box: box, p1: p1Full, p2: p2Full, p3: p3Full, streamSteps: streamSteps)
+            }
+            for _ in 0..<10 { host.step(); host.layOut() }
+
+            let split = try XCTUnwrap(host.views(WinUISplitView.self).first)
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+
+            @MainActor func verifyAllLabels(_ phase: String, expectSingleLineP1: Bool? = nil) throws {
+                XCTAssertEqual(
+                    scroll.document.allocatedBounds.width, scroll.allocatedBounds.width, accuracy: 1.0,
+                    "\(phase): ScrollDocument width \(scroll.document.allocatedBounds.width) drifted from ScrollView width \(scroll.allocatedBounds.width)"
+                )
+                let currentLabels = host.views(WinUILabelView.self).filter { $0.text != "Sidebar" }
+                XCTAssertEqual(currentLabels.count, 6, "\(phase): expected 6 labels")
+                for (idx, label) in currentLabels.enumerated() {
+                    let placed = try XCTUnwrap(label.placed, "\(phase) label[\(idx)] not placed")
+                    if let expectSingle = expectSingleLineP1, idx == 0 || idx == 3 {
+                        if expectSingle {
+                            XCTAssertLessThan(placed.height, 24.0, "\(phase) label[\(idx)] should unwrap to 1 line, got \(placed)")
+                            XCTAssertGreaterThan(placed.width, 860.0, "\(phase) label[\(idx)] should restore full 1-line width, got \(placed)")
+                        } else {
+                            XCTAssertGreaterThan(placed.height, 40.0, "\(phase) label[\(idx)] should wrap to >=2 lines, got \(placed)")
+                        }
+                    }
+                    if label.isLayoutOnly {
+                        let utf16Count = label.text.utf16.count
+                        var rects = [Double](repeating: 0, count: utf16Count * 4)
+                        let filled = label.fillZeroComSelectionRectangles(
+                            text: label.text, innerWidth: placed.width, innerHeight: placed.height,
+                            count: utf16Count, into: &rects)
+                        XCTAssertEqual(Int(filled), utf16Count, "\(phase) gpu label[\(idx)] selection geometry count")
+                        var maxBottom = 0.0
+                        var maxRight = 0.0
+                        for c in 0..<utf16Count {
+                            let x = rects[c * 4 + 0]
+                            let y = rects[c * 4 + 1]
+                            let w = rects[c * 4 + 2]
+                            let h = rects[c * 4 + 3]
+                            if h > 0 {
+                                maxRight = max(maxRight, x + w)
+                                maxBottom = max(maxBottom, y + h)
+                            }
+                        }
+                        XCTAssertLessThanOrEqual(
+                            maxBottom, placed.height + 1.5,
+                            "\(phase) GPU label[\(idx)] vertically clipped! maxBottom=\(maxBottom) > placed.height=\(placed.height) placed=\(placed)"
+                        )
+                        XCTAssertLessThanOrEqual(
+                            maxRight, placed.width + 1.5,
+                            "\(phase) GPU label[\(idx)] horizontally clipped! maxRight=\(maxRight) > placed.width=\(placed.width) placed=\(placed)"
+                        )
+                    } else {
+                        let utf16Count = label.text.utf16.count
+                        var rects = [Double](repeating: 0, count: utf16Count * 4)
+                        var isNative = false
+                        let filled = swiftomniui_winui_text_selection_geometry(
+                            label.handle, &rects, Int32(utf16Count), &isNative)
+                        XCTAssertEqual(Int(filled), utf16Count, "\(phase) xaml label[\(idx)] selection geometry count")
+                        var maxBottom = 0.0
+                        var maxRight = 0.0
+                        for c in 0..<utf16Count {
+                            let x = rects[c * 4 + 0]
+                            let y = rects[c * 4 + 1]
+                            let w = rects[c * 4 + 2]
+                            let h = rects[c * 4 + 3]
+                            if h > 0 {
+                                maxRight = max(maxRight, x + w)
+                                maxBottom = max(maxBottom, y + h)
+                            }
+                        }
+                        XCTAssertLessThanOrEqual(
+                            maxBottom, placed.height + 2.0,
+                            "\(phase) XAML label[\(idx)] vertically clipped! maxBottom=\(maxBottom) > placed.height=\(placed.height) placed=\(placed) desired=\(label.desiredSize)"
+                        )
+                        XCTAssertLessThanOrEqual(
+                            maxRight, placed.width + 2.0,
+                            "\(phase) XAML label[\(idx)] horizontally clipped! maxRight=\(maxRight) > placed.width=\(placed.width) placed=\(placed) desired=\(label.desiredSize)"
+                        )
+                    }
+                }
+            }
+
+            try verifyAllLabels("initial-wide(220)", expectSingleLineP1: true)
+
+            // Drag sidebar wider via native WinUISplitView resize so p1 wraps to 2 lines, then drag back to 220.
+            var currentSidebar = 220.0
+            let targets: [Double] = [260, 310, 360, 420, 480, 420, 360, 310, 260, 220]
+            for target in targets {
+                swiftomniui_winui_split_resize(split.sidebar.handle, target - currentSidebar)
+                currentSidebar = target
+                host.layOut()
+                WinUITestHost.pump(0.01)
+                host.layOut()
+                let expectSingle: Bool? = target == 220 ? true : (target >= 360 ? false : nil)
+                try verifyAllLabels("split=\(Int(target))", expectSingleLineP1: expectSingle)
+            }
+
+            // Stream text across 1 -> 2 -> 3 lines at fixed width.
+            for step in 1..<streamSteps.count {
+                box.step = step
+                for _ in 0..<6 {
+                    host.step()
+                    host.layOut()
+                    WinUITestHost.pump(0.01)
+                }
+                try verifyAllLabels("stream=\(step)", expectSingleLineP1: true)
             }
         }
     }

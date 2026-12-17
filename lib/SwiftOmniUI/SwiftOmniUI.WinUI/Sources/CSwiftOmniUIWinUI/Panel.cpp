@@ -40,13 +40,22 @@ namespace {
     // its viewport beyond the safe layout slot, as SOUI ScrollView does.
     struct HostedViewport : controls::PanelT<HostedViewport> {
         xaml::FrameworkElement control;
+        bool isScroller = false;
         xaml::Thickness outsets{};
         Size lastArranged{0, 0};
         bool hasArranged = false;
+        Size lastAvailable{0, 0};
+        bool hasAvailable = false;
+        bool arrangedSinceLastMeasure = false;
+        Size lastMeasuredRoom{-1, -1};
+        bool measuredInPass = false;
         controls::Grid sharp{nullptr};
         controls::Border surface{nullptr};
         ViewportAcrylic material;
-        explicit HostedViewport(xaml::FrameworkElement const &element) : control(element) {
+        explicit HostedViewport(xaml::FrameworkElement const &element)
+            : control(element),
+              isScroller(static_cast<bool>(element.try_as<controls::ScrollView>())
+                         || static_cast<bool>(element.try_as<controls::ScrollViewer>())) {
             UseLayoutRounding(false);
             Tag(winrt::box_value(L"acrylicViewport"));
             surface = controls::Border();
@@ -60,6 +69,11 @@ namespace {
             Unloaded([this](auto const &, auto const &) {
                 hasArranged = false;
                 lastArranged = {0, 0};
+                hasAvailable = false;
+                lastAvailable = {0, 0};
+                arrangedSinceLastMeasure = false;
+                lastMeasuredRoom = {-1, -1};
+                measuredInPass = false;
                 material.requests.clear();
                 material.clear(sharp, surface);
             });
@@ -72,10 +86,42 @@ namespace {
             registerAcrylicScroller(control);
         }
         Size MeasureOverride(Size available) {
-            const float baseW = hasArranged ? lastArranged.Width
-                : (std::isfinite(available.Width) ? available.Width : 0.0f);
-            const float baseH = hasArranged ? lastArranged.Height
-                : (std::isfinite(available.Height) ? available.Height : 0.0f);
+            float baseW = 0.0f;
+            float baseH = 0.0f;
+            if (isScroller) {
+                const bool finite = std::isfinite(available.Width) && std::isfinite(available.Height);
+                if (finite) {
+                    // During a travelling animation, the parent's Measure keeps proposing
+                    // the destination (`available == lastAvailable`) while Arrange supplies
+                    // the animated slot (`lastArranged`). Reusing `lastArranged` when the
+                    // destination proposal repeats after an Arrange at a different size
+                    // prevents oscillating between the two. During normal resize, Measure
+                    // prepares the new slot upfront so Arrange does not re-measure and
+                    // force a second XAML layout pass.
+                    if (hasArranged && hasAvailable && arrangedSinceLastMeasure
+                        && available.Width == lastAvailable.Width && available.Height == lastAvailable.Height
+                        && (lastArranged.Width != available.Width || lastArranged.Height != available.Height)) {
+                        baseW = lastArranged.Width;
+                        baseH = lastArranged.Height;
+                    } else {
+                        baseW = available.Width;
+                        baseH = available.Height;
+                    }
+                    lastAvailable = available;
+                    hasAvailable = true;
+                    arrangedSinceLastMeasure = false;
+                } else {
+                    baseW = hasArranged ? lastArranged.Width
+                        : (std::isfinite(available.Width) ? available.Width : 0.0f);
+                    baseH = hasArranged ? lastArranged.Height
+                        : (std::isfinite(available.Height) ? available.Height : 0.0f);
+                }
+            } else {
+                baseW = hasArranged ? lastArranged.Width
+                    : (std::isfinite(available.Width) ? available.Width : 0.0f);
+                baseH = hasArranged ? lastArranged.Height
+                    : (std::isfinite(available.Height) ? available.Height : 0.0f);
+            }
             if (hasArranged || (baseW > 0 && baseH > 0)) {
                 const Size room{
                     static_cast<float>(std::max(0.0, static_cast<double>(baseW) + outsets.Left + outsets.Right)),
@@ -83,20 +129,27 @@ namespace {
                 for (auto const &child : Children()) {
                     child.Measure(room);
                 }
+                lastMeasuredRoom = room;
+                measuredInPass = true;
             }
             return {0, 0};
         }
         Size ArrangeOverride(Size final) {
             hasArranged = true;
             lastArranged = final;
+            arrangedSinceLastMeasure = true;
             const Size room{
                 static_cast<float>(std::max(0.0, static_cast<double>(final.Width) + outsets.Left + outsets.Right)),
                 static_cast<float>(std::max(0.0, static_cast<double>(final.Height) + outsets.Top + outsets.Bottom))};
             const Rect frame{static_cast<float>(-outsets.Left), static_cast<float>(-outsets.Top), room.Width, room.Height};
+            const bool needsMeasure = !isScroller || !measuredInPass
+                || lastMeasuredRoom.Width != room.Width || lastMeasuredRoom.Height != room.Height;
+            measuredInPass = false;
             for (auto const &child : Children()) {
-                child.Measure(room);
+                if (needsMeasure) child.Measure(room);
                 child.Arrange(frame);
             }
+            if (needsMeasure) lastMeasuredRoom = room;
             if (sharp && !material.requests.empty()) {
                 try { material.paint(control, sharp, surface); }
                 catch (...) { report("resizing the scroll-edge blur"); }

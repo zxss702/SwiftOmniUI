@@ -1501,12 +1501,12 @@ void swiftomniui_winui_panel_clear_display_list(SwiftOmniUIObjectRef panel);
 void swiftomniui_winui_dwrite_measure(
     char const *utf8, char const *family, double fontSize, int32_t weight, bool italic,
     int32_t lineLimit, double lineSpacing, double lineHeight, double maxWidth, double maxHeight,
-    double *sizeOut);
+    double *sizeOut, bool *unwrappedOut);
 void swiftomniui_winui_dwrite_measure_encoded(
     int32_t const *ints, int32_t intCount,
     double const *doubles, int32_t doubleCount,
     char const *const *strings, int32_t stringCount,
-    double maxWidth, double maxHeight, double *sizeOut);
+    double maxWidth, double maxHeight, double *sizeOut, bool *unwrappedOut);
 
 /// DirectWrite per-UTF-16-code-unit hit-test rectangles for GPU-drawn selectable text (zero XAML COM objects).
 int32_t swiftomniui_winui_dwrite_selection_geometry(

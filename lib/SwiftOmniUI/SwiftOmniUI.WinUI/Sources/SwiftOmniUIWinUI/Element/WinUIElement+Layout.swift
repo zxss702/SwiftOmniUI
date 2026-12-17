@@ -35,6 +35,11 @@ extension WinUIElement {
     /// a label the runs of its spans.
     func arrangeChildren() {
         collectedLayoutItems()
+        guard let view else { return }
+        if let label = view as? WinUILabelView {
+            if element.children.isEmpty && !hasRuns { return }
+            return arrangeRuns(of: label)
+        }
         if let items = view as? WinUIItemsView { return items.childrenChanged() }
         if let lazy = view as? WinUILazyView {
             let contentChanged = lazy.cells.takeItems()
@@ -46,8 +51,8 @@ extension WinUIElement {
             }, contentChanged: contentChanged)
             return
         }
-        if let label = view as? WinUILabelView {
-            return arrangeRuns(of: label)
+        if !(view is WinUILayoutView) && !(view is WinUIButtonView) && !(view is WinUIMenuButtonView) {
+            return
         }
         if let layout = view as? WinUILayoutView,
            layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
@@ -104,12 +109,16 @@ extension WinUIElement {
         guard let runs = element.textRuns else {
             if hasRuns {
                 hasRuns = false
-                label.setRuns(nil)
+                if label.setRuns(nil) {
+                    invalidateMeasurements()
+                }
             }
             return
         }
         hasRuns = true
-        label.setRuns(runs)
+        if label.setRuns(runs) {
+            invalidateMeasurements()
+        }
     }
 
     /// What this element gives the layout it stands in: its view, or the first view of an element drawn by its parent.

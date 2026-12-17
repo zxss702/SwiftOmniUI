@@ -11,6 +11,7 @@
 #include "ChromeAcrylic.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -23,6 +24,7 @@
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.h>
+#include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
@@ -485,6 +487,9 @@ namespace {
         }
         showWindow(window, activate);
     }
+
+    std::unordered_map<HWND, std::array<double, 4>> windowLimits;
+    void applyWindowLimits(xaml::Window const &window, std::array<double, 4> const &limits, bool clampSize);
 }
 
 extern "C" int32_t swiftomniui_winui_begin_excluding_app_windows_from_capture() {
@@ -551,6 +556,51 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_window_make(int64_t number, bo
             [weakGrid = winrt::make_weak(grid), number](IInspectable const &, xaml::Input::KeyRoutedEventArgs const &args) {
                 if (auto grid = weakGrid.get()) dispatchWindowShortcut(grid, number, args);
             }));
+        struct ScaleWatch {
+            xaml::FrameworkElement::Loaded_revoker loaded;
+            xaml::XamlRoot::Changed_revoker rootChanged;
+            double lastScale = 0.0;
+        };
+        auto scaleWatch = std::make_shared<ScaleWatch>();
+        scaleWatch->loaded = grid.Loaded(winrt::auto_revoke, guarded("watching window DPI scale",
+            [weakWindow = winrt::make_weak(window), weakGrid = winrt::make_weak(grid), hwnd, scaleWatch](
+                IInspectable const &, xaml::RoutedEventArgs const &) {
+                auto grid = weakGrid.get();
+                auto root = grid ? grid.XamlRoot() : nullptr;
+                if (!root) return;
+                scaleWatch->lastScale = root.RasterizationScale();
+                scaleWatch->rootChanged = root.Changed(winrt::auto_revoke, guarded("updating window for DPI scale change",
+                    [weakWindow, weakGrid, hwnd, scaleWatch](xaml::XamlRoot const &sender, xaml::XamlRootChangedEventArgs const &) {
+                        double nextScale = sender.RasterizationScale();
+                        if (std::abs(nextScale - scaleWatch->lastScale) < 1e-4) return;
+                        scaleWatch->lastScale = nextScale;
+                        auto grid = weakGrid.get();
+                        if (!grid) return;
+                        auto apply = [weakWindow, weakGrid, hwnd]() {
+                            auto window = weakWindow.get();
+                            auto grid = weakGrid.get();
+                            if (!window || !grid) return;
+                            if (auto found = windowLimits.find(hwnd); found != windowLimits.end()) {
+                                applyWindowLimits(window, found->second, true);
+                            }
+                            refreshWindowMaterial(grid);
+                            grid.InvalidateMeasure();
+                            grid.InvalidateArrange();
+                            for (auto const &child : grid.Children()) {
+                                if (auto fe = child.try_as<xaml::FrameworkElement>()) {
+                                    fe.InvalidateMeasure();
+                                    fe.InvalidateArrange();
+                                }
+                            }
+                            grid.UpdateLayout();
+                        };
+                        if (auto dq = grid.DispatcherQueue()) {
+                            dq.TryEnqueue(guarded("applying window DPI scale update", apply));
+                        } else {
+                            apply();
+                        }
+                    }));
+            }));
         // The window's state is read at each of them: a minimized window is also told it lost its activation, and
         // one hidden - with the window it belongs to, or by its scene - stands off the screen as a minimized one.
         window.Activated(guarded("handling Activated",
@@ -575,12 +625,15 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_window_make(int64_t number, bo
                 if (!args.DidPresenterChange() && !args.DidSizeChange()) return;
                 if (minimized(sender)) callbacks.windowStateChanged(number, true, false);
             }));
-        window.Closed(guarded("handling Closed", [number, hwnd, weakGrid = winrt::make_weak(grid), layoutToken, shortcutToken](IInspectable const &, xaml::WindowEventArgs const &) {
+        window.Closed(guarded("handling Closed", [number, hwnd, weakGrid = winrt::make_weak(grid), layoutToken, shortcutToken, scaleWatch](IInspectable const &, xaml::WindowEventArgs const &) {
             // Invalidate the native peer before hiding or releasing it can deliver
             // another event. Swift defers the scene change until teardown returns.
             callbacks.windowClosed(number);
             if (auto startup = windowStartups.extract(hwnd)) startup.mapped()->cancel();
             firstShownWindows.erase(hwnd);
+            windowLimits.erase(hwnd);
+            scaleWatch->loaded.revoke();
+            scaleWatch->rootChanged.revoke();
             setScreenOverlayOrder(hwnd, false);
             if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
             if (auto grid = weakGrid.get()) {
@@ -668,7 +721,7 @@ extern "C" void swiftomniui_winui_material_present(void) {
     try {
         (void)takeAcrylicMaterialDirty();
         presentAcrylicScenes();
-        for (auto const &root : acrylicWindowRoots()) refreshWindowMaterial(root.as<controls::Grid>());
+        for (auto const &root : acrylicWindowRoots()) refreshWindowMaterial(root.as<controls::Grid>(), true);
     } catch (...) { report("presenting material with the host animation transaction"); }
 }
 
@@ -676,7 +729,7 @@ extern "C" void swiftomniui_winui_material_present_if_needed(void) {
     try {
         if (!takeAcrylicMaterialDirty()) return;
         presentAcrylicScenes();
-        for (auto const &root : acrylicWindowRoots()) refreshWindowMaterial(root.as<controls::Grid>());
+        for (auto const &root : acrylicWindowRoots()) refreshWindowMaterial(root.as<controls::Grid>(), false);
     } catch (...) { report("presenting material with the host animation transaction"); }
 }
 
@@ -1103,14 +1156,16 @@ extern "C" void swiftomniui_winui_window_set_anchor(SwiftOmniUIObjectRef handle,
     }
 }
 
-extern "C" void swiftomniui_winui_window_set_limits(SwiftOmniUIObjectRef handle, double const *limits) {
-    try {
-        auto window = borrow<xaml::Window>(handle);
-        auto presenter = window.AppWindow().Presenter().try_as<windowing::OverlappedPresenter>();
+namespace {
+    void applyWindowLimits(xaml::Window const &window, std::array<double, 4> const &limits, bool clampSize) {
+        auto app = window.AppWindow();
+        auto presenter = app.Presenter().try_as<windowing::OverlappedPresenter>();
         if (!presenter) return;
         auto pixels = scale(window);
-        auto outer = window.AppWindow().Size();
-        auto client = window.AppWindow().ClientSize();
+        auto outer = app.Size();
+        auto client = app.ClientSize();
+        auto borderW = outer.Width - client.Width;
+        auto borderH = outer.Height - client.Height;
         auto size = [&](double dips, int32_t border) -> winrt::Windows::Foundation::IReference<int32_t> {
             if (dips <= 0) return nullptr;
             return static_cast<int32_t>(std::lround(dips * pixels)) + border;
@@ -1119,16 +1174,35 @@ extern "C" void swiftomniui_winui_window_set_limits(SwiftOmniUIObjectRef handle,
                         winrt::Windows::Foundation::IReference<int32_t> const &b) {
             return (!a && !b) || (a && b && a.Value() == b.Value());
         };
-        auto minimumWidth = size(limits[0], outer.Width - client.Width);
-        auto minimumHeight = size(limits[1], outer.Height - client.Height);
-        auto maximumWidth = size(limits[2], outer.Width - client.Width);
-        auto maximumHeight = size(limits[3], outer.Height - client.Height);
+        auto minimumWidth = size(limits[0], borderW);
+        auto minimumHeight = size(limits[1], borderH);
+        auto maximumWidth = size(limits[2], borderW);
+        auto maximumHeight = size(limits[3], borderH);
         // Compare the actual pixel constraints, rather than caching DIPs in Swift:
         // moving between displays or changing the presenter can change their conversion.
         if (!equal(presenter.PreferredMinimumWidth(), minimumWidth)) presenter.PreferredMinimumWidth(minimumWidth);
         if (!equal(presenter.PreferredMinimumHeight(), minimumHeight)) presenter.PreferredMinimumHeight(minimumHeight);
         if (!equal(presenter.PreferredMaximumWidth(), maximumWidth)) presenter.PreferredMaximumWidth(maximumWidth);
         if (!equal(presenter.PreferredMaximumHeight(), maximumHeight)) presenter.PreferredMaximumHeight(maximumHeight);
+        if (clampSize) {
+            auto targetW = outer.Width;
+            auto targetH = outer.Height;
+            if (minimumWidth && targetW < minimumWidth.Value()) targetW = minimumWidth.Value();
+            if (maximumWidth && targetW > maximumWidth.Value()) targetW = maximumWidth.Value();
+            if (minimumHeight && targetH < minimumHeight.Value()) targetH = minimumHeight.Value();
+            if (maximumHeight && targetH > maximumHeight.Value()) targetH = maximumHeight.Value();
+            if (targetW != outer.Width || targetH != outer.Height) app.Resize({targetW, targetH});
+        }
+    }
+}
+
+extern "C" void swiftomniui_winui_window_set_limits(SwiftOmniUIObjectRef handle, double const *limits) {
+    try {
+        auto window = borrow<xaml::Window>(handle);
+        auto hwnd = reinterpret_cast<HWND>(window.AppWindow().Id().Value);
+        std::array<double, 4> stored{limits[0], limits[1], limits[2], limits[3]};
+        windowLimits[hwnd] = stored;
+        applyWindowLimits(window, stored, false);
     } catch (...) {
         report("bounding a window");
     }

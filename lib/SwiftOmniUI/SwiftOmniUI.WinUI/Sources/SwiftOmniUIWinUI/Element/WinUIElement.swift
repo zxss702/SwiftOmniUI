@@ -91,6 +91,7 @@ final class WinUIElement: NativeElement {
 
     /// Properties that can change whether a mounted view is eligible to stay flattened (`isLayoutOnly`).
     private static let flatteningSensitiveProperties: Set<Prop> = layoutFlatteningDisqualifiers.union([
+        .opacity, .scaleX, .scaleY, .rotation, .pivotX, .pivotY,
         .isVisible, .isEnabled, .allowDrop, .selectionActive, .blendMode,
         .safeAreaPadding, .safeAreaInsetEdge, .ignoresSafeArea,
         TextContract.textRenderer.token, TextContract.selectable.token,
@@ -294,13 +295,18 @@ final class WinUIElement: NativeElement {
         if let label = view as? WinUITextView, label.needsRecycleReset {
             label.finishReclaim(applied: changed, hasRuns: hasRuns)
         }
-        configureGestures()
+        if !wasDescribed || element.eventsChanged || changed.contains(.panTouchCount) {
+            configureGestures()
+        }
         let needsFlatteningUpdate = !wasDescribed
             || element.childrenChanged
+            || childFlatteningChanged
             || element.childOrderChanged
             || contextMenuChanged
             || element.isDeparting
+            || element.eventsChanged
             || !changed.isDisjoint(with: Self.flatteningSensitiveProperties)
+        childFlatteningChanged = false
         if needsFlatteningUpdate {
             updateSubtreeBlocksFlattening()
             if let path = view as? WinUIPathView {
@@ -351,10 +357,12 @@ final class WinUIElement: NativeElement {
                 label.onTextLayout = nil
             }
         }
-        if wasDescribed || element.handler(.isFocusedChanged) != nil {
-            view?.setFocusChanged(element.handler(.isFocusedChanged) == nil ? nil : { [weak self] focused in
-                self?.send(.isFocusedChanged, [.bool(focused)])
-            })
+        if !wasDescribed || element.eventsChanged {
+            if wasDescribed || element.handler(.isFocusedChanged) != nil {
+                view?.setFocusChanged(element.handler(.isFocusedChanged) == nil ? nil : { [weak self] focused in
+                    self?.send(.isFocusedChanged, [.bool(focused)])
+                })
+            }
         }
         configureLayoutMotion()
         let plainLayout = view is WinUIStackView || view is WinUIZStackView || view is WinUIGridView
@@ -381,7 +389,8 @@ final class WinUIElement: NativeElement {
             }
         }
         refreshContextMenu()
-        if let view, readsFrame || isFollowingFrame {
+        if let view, (!wasDescribed || element.eventsChanged || readsFrame != isFollowingFrame),
+           readsFrame || isFollowingFrame {
             if readsFrame { view.ensureSizeChangedSubscribed() }
             isFollowingFrame = readsFrame
             host?.runtime.frames.follow(self, order: view.number, reads: readsFrame)
@@ -461,6 +470,8 @@ final class WinUIElement: NativeElement {
         }
     }
 
+    private var childFlatteningChanged = false
+
     private func updateSubtreeBlocksFlattening() {
         var blocks = selfBlocksFlattening
         if !blocks {
@@ -471,7 +482,10 @@ final class WinUIElement: NativeElement {
                 }
             }
         }
-        subtreeBlocksFlattening = blocks
+        if blocks != subtreeBlocksFlattening {
+            subtreeBlocksFlattening = blocks
+            parent?.childFlatteningChanged = true
+        }
     }
 
     func resolvedFlatteningNativeHost(from parentLayout: WinUILayoutView) -> WinUILayoutView? {
@@ -512,8 +526,8 @@ final class WinUIElement: NativeElement {
               layout.nativeSafeBarOwner == nil,
               layout.rootSafeAreaContext == nil else { return false }
         guard layout.boxView == nil,
-              !((layout.box.clips || layout.hasPathClip) && layout.hasNativeChildInSubtree),
-              layout.isShown, layout.hasIdentityDrawing else { return false }
+              !((layout.box.clips || layout.hasPathClip || layout.needsPureGpuSubtreeForFlattening) && layout.hasNativeChildInSubtree),
+              layout.isShown, layout.hasDisplayListFlattenableEffects else { return false }
         if let zstack = parentLayout as? WinUIZStackView,
            let index = zstack.items.firstIndex(where: { $0.view === layout }), index > 0,
            zstack.items[..<index].contains(where: { !$0.view.isLayoutOnly }) {
@@ -540,19 +554,19 @@ final class WinUIElement: NativeElement {
 
     private static let layoutFlatteningDisqualifiers: Set<Prop> = {
         var set: Set<Prop> = [
-            .opacity, .blur, .shadow,
-            .hint, .pointerStyle, .matchedGeometry
+            .blur, .shadow,
+            .hint, .pointerStyle, .matchedGeometry,
+            .translationX, .translationY, .rotationX, .rotationY
         ]
-        set.formUnion(MountedElement.transformProperties)
         set.formUnion(MountedElement.accessibilityProperties)
         return set
     }()
 
     private static let leafFlatteningDisqualifiers: Set<Prop> = {
         var set: Set<Prop> = [
-            .blur, .shadow, .hint, .pointerStyle, .matchedGeometry
+            .blur, .shadow, .hint, .pointerStyle, .matchedGeometry,
+            .translationX, .translationY, .rotationX, .rotationY
         ]
-        set.formUnion(MountedElement.transformProperties)
         set.formUnion(MountedElement.accessibilityProperties)
         return set
     }()
@@ -740,18 +754,20 @@ final class WinUIElement: NativeElement {
             guard let resolved = host, resolved.canHostDisplayList, resolved.boxView == nil else { return false }
             nativeHost = resolved
         }
-        var branch: WinUIView = view
-        var cursor: WinUILayoutView? = parentLayout
-        while let current = cursor {
-            if let zstack = current as? WinUIZStackView,
-               let index = zstack.items.firstIndex(where: { $0.view === branch }), index > 0 {
-                if zstack.items[..<index].contains(where: { !$0.view.isLayoutOnly }) {
-                    return false
+        if parentLayout is WinUIZStackView || parentLayout !== nativeHost {
+            var branch: WinUIView = view
+            var cursor: WinUILayoutView? = parentLayout
+            while let current = cursor {
+                if let zstack = current as? WinUIZStackView,
+                   let index = zstack.items.firstIndex(where: { $0.view === branch }), index > 0 {
+                    if zstack.items[..<index].contains(where: { !$0.view.isLayoutOnly }) {
+                        return false
+                    }
                 }
+                if current === nativeHost { break }
+                branch = current
+                cursor = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
             }
-            if current === nativeHost { break }
-            branch = current
-            cursor = current.placingLayout ?? (current.sourceElement?.parent?.winUI.nearestView as? WinUILayoutView)
         }
         guard view.nativeContentOwner == nil,
               view.nativeLayoutOwner == nil,

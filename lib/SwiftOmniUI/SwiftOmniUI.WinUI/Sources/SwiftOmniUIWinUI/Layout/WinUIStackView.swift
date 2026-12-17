@@ -123,6 +123,40 @@ final class WinUIStackView: WinUITravellingLayout {
         }
     }
 
+    override func canArrangeFlattenedDirectly(in bounds: Rect) -> Bool { true }
+
+    override func arrangeFlattenedDirect(in bounds: Rect) {
+        beginArrangement(in: bounds)
+        let computed = Self.querySize {
+            StackArithmetic.places(of: items, axis: axis, spacing: spacing, padding: padding,
+                                   in: bounds, direction: direction)
+        }
+        for index in items.indices {
+            guard let raw = computed[index] else { continue }
+            let item = items[index]
+            var place = Self.nativeRect(raw)
+            var immediate: AnimationLanes = []
+            if axis == .horizontal, item.values.vertical == AxisAlignment.end.rawValue,
+               item.values.verticalGuide == nil, item.matchedGeometry == nil {
+                let top = padding.top + item.values.margin.top
+                let bottom = max(top, allocatedBounds.height - padding.bottom - item.values.margin.bottom)
+                place.y = bottom - place.height
+                item.view.placementBottom = bottom
+                immediate.insert(.y)
+            } else if axis == .vertical, followsBottomPlacement, item.matchedGeometry == nil,
+                      abs((place.y + place.height) - (bounds.height - padding.bottom - item.values.margin.bottom)) <= 0.5 {
+                let top = padding.top + item.values.margin.top
+                let bottom = max(top, allocatedBounds.height - padding.bottom - item.values.margin.bottom)
+                place.y = bottom - place.height
+                item.view.placementBottom = bottom
+                immediate.insert(.y)
+            } else {
+                item.view.placementBottom = nil
+            }
+            self.place(item, at: place, immediateLanes: immediate)
+        }
+    }
+
     override func arrange(in bounds: Rect) {
         beginArrangement(in: bounds)
         // nativeProposals preserves item order and only omits unplaced items.

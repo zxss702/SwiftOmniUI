@@ -61,6 +61,11 @@ final class WinUIScrollView: WinUILayoutView {
         axis == .vertical ? lazyPreparation.y : lazyPreparation.x
     }
 
+    /// Incremented whenever this scroll view or any descendant inside it is
+    /// invalidated, scrolled, or updated. Lets an enclosing `safeAreaInset`
+    /// ZStack verify in O(1) that a sibling bar update left this scroll subtree clean.
+    var subtreeInvalidationGen = 0
+
     let scroller = WinUIScrollerView()
     let document = WinUIScrollDocument()
 
@@ -137,11 +142,15 @@ final class WinUIScrollView: WinUILayoutView {
             changed = document.setItems(items)
             wrapper = nil
         }
-        if changed { invalidateMeasurements() }
+        if changed {
+            subtreeInvalidationGen &+= 1
+            invalidateMeasurements()
+        }
         return changed
     }
 
     override func forgetMeasurements() {
+        subtreeInvalidationGen &+= 1
         super.forgetMeasurements()
         document.forgetMeasurements()
         wrapper?.forgetMeasurements()
@@ -151,6 +160,7 @@ final class WinUIScrollView: WinUILayoutView {
     /// ScrollView's allocated frame. Make the native presenter read that extent
     /// again so its scroll range and thumb follow the same geometry as the rows.
     func invalidateContentExtent() {
+        subtreeInvalidationGen &+= 1
         document.invalidateOwnMeasurements()
     }
 
@@ -276,9 +286,24 @@ final class WinUIScrollView: WinUILayoutView {
         super.travels(to: destination)
     }
 
-    private(set) var isTravellingViewport = false
+    static var travellingViewportCount = 0
+
+    private(set) var isTravellingViewport = false {
+        didSet {
+            if isTravellingViewport != oldValue {
+                Self.travellingViewportCount += isTravellingViewport ? 1 : -1
+            }
+        }
+    }
+
+    isolated deinit {
+        if isTravellingViewport {
+            Self.travellingViewportCount -= 1
+        }
+    }
 
     override func safeAreaChanged() {
+        subtreeInvalidationGen &+= 1
         if let context = safeAreaContext { _ = resolve(in: context.layout) }
         super.safeAreaChanged()
     }
@@ -485,6 +510,7 @@ final class WinUIScrollView: WinUILayoutView {
     /// the display's next frame.
     private func scrolled(to standing: Point) {
         guard standing != offset else { return }
+        subtreeInvalidationGen &+= 1
         let previous = offset
         offset = standing
         for item in document.items {
@@ -652,6 +678,7 @@ final class WinUIScrollView: WinUILayoutView {
 
     override func detach() {
         detached = true
+        isTravellingViewport = false
         finishDefaultAnchor()
         stopWatchingPosition()
         finishReaderDestination()
@@ -837,6 +864,7 @@ final class WinUIScrollView: WinUILayoutView {
             return
         }
 
+        subtreeInvalidationGen &+= 1
         programTarget = kept
         scroller.move(to: kept)
         onGeometryChanged?()

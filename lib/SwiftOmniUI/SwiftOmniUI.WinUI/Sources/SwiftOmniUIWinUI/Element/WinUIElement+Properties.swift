@@ -150,8 +150,13 @@ extension WinUIElement {
     /// registration's first, then what every element takes.
     /// Design: docs/design/host/patches.md#program-write
     func applyProperties(changed: Set<Prop>, followingPresentation: Bool = false, wasDescribed: Bool = true) {
+        guard !changed.isEmpty else { return }
         guard let view else {
             if !changed.isDisjoint(with: MountedElement.arrangedProperties) { parent?.invalidateMeasurements() }
+            return
+        }
+        if changed.count == 1, changed.first == .opacity {
+            view.setOpacity(value(.opacity)?.number ?? 1)
             return
         }
 
@@ -225,8 +230,13 @@ extension WinUIElement {
         if let layers = view as? WinUIZStackView { _ = layers }
 
         if registeredLayoutChanged || needsMeasureInvalidation {
-            invalidateMeasurements(ownPlacementChanged: ownPlacementChanged,
-                                   followingPresentation: followingPresentation)
+            // During initial mount of a new subtree (cold load / lazy row scroll-in),
+            // children apply before their brand-new parent (`!parent.hasAppliedProperties`),
+            // which will collect all children and invalidate once in its own `applied()`.
+            if wasDescribed || parent?.hasAppliedProperties != false {
+                invalidateMeasurements(ownPlacementChanged: ownPlacementChanged,
+                                       followingPresentation: followingPresentation)
+            }
         }
     }
 
@@ -252,6 +262,11 @@ extension WinUIElement {
             // a row's content stops here. Never merge those two boundaries.
             if !(each.view is WinUILazyView), !followingPresentation,
                !WinUILayoutUpdates.visitLogicalAncestors(each) { break }
+            // A SplitView hosts its sidebar and detail columns in independent
+            // native slots whose pane widths never depend on a column's inner
+            // content. Stopping before invalidating the SplitView keeps a
+            // detail update (e.g. composer bar text) from re-laying out the sidebar.
+            if each.view is WinUISplitView, each !== self { break }
             invalidate(each.view)
             if each.element.isGeometryReader, each !== self || !ownPlacementChanged {
                 if each === self { return }

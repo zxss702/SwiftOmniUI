@@ -141,6 +141,55 @@ final class WinUIGridView: WinUITravellingLayout {
         return item
     }
 
+    override func canArrangeFlattenedDirectly(in bounds: Rect) -> Bool {
+        !usesSafeAreaForLayout
+    }
+
+    override func arrangeFlattenedDirect(in bounds: Rect) {
+        beginArrangement(in: bounds, dependentHeightOf: presentedHeightChild)
+        if items.count == 1, let item = items.first {
+            guard item.isShown else { return }
+            let rawPlace: Rect
+            if rows.isEmpty, columns.isEmpty, flowColumns.isEmpty,
+               item.values.row == 0, item.values.column == 0,
+               item.values.rowSpan == 1, item.values.columnSpan == 1 {
+                rawPlace = Self.querySize {
+                    SingleChildArithmetic.place(of: item, in: bounds, padding: padding, direction: direction)
+                }
+            } else {
+                guard let first = Self.querySize({ childPlaces(in: bounds) }).first, let rect = first else { return }
+                rawPlace = rect
+            }
+            var targetPlace = Self.nativeRect(rawPlace)
+            var immediate: AnimationLanes = []
+            if followsBottomPlacement, item.matchedGeometry == nil,
+               item.values.vertical != AxisAlignment.start.rawValue {
+                let extraBottom = sourceElement?.safeAreaPadding?.bottom ?? 0
+                let bottomInset = padding.bottom + extraBottom + item.values.margin.bottom
+                let roomBottom = bounds.height - bottomInset
+                if item.values.vertical == AxisAlignment.end.rawValue
+                    || (targetPlace.y + targetPlace.height) >= roomBottom - 0.5 {
+                    let top = padding.top + (sourceElement?.safeAreaPadding?.top ?? 0) + item.values.margin.top
+                    let bottom = max(top, allocatedBounds.height - bottomInset)
+                    item.view.placementBottom = bottom
+                    targetPlace.y = bottom - targetPlace.height
+                    immediate.insert(.y)
+                } else {
+                    item.view.placementBottom = nil
+                }
+            } else {
+                item.view.placementBottom = nil
+            }
+            place(item, at: targetPlace, immediateLanes: immediate)
+            return
+        }
+        let computed = Self.querySize { childPlaces(in: bounds) }
+        for index in items.indices {
+            guard let raw = computed[index] else { continue }
+            place(items[index], at: Self.nativeRect(raw))
+        }
+    }
+
     override func arrange(in bounds: Rect) {
         beginArrangement(in: bounds, dependentHeightOf: presentedHeightChild)
         if items.count == 1, let item = items.first {
@@ -184,19 +233,21 @@ final class WinUIGridView: WinUITravellingLayout {
     /// Preparation and arrangement must select the same native child proposals,
     /// including children of a reader whose size is independent of its content.
     private func childPlaces(in bounds: Rect) -> [Rect?] {
-        let context = layoutSafeArea(in: bounds)
-        if let element = sourceElement, element.isSafeAreaBoundary, let item = items.first(where: { !$0.departing }) {
-            let next = context.padding(SafeAreaArithmetic.physicalInsets(element.safeAreaPadding ?? EdgeInsets(0), direction: direction))
-            let place = SafeAreaArithmetic.base(of: item, boundary: item.element?.preservesSafeAreaProposal == true,
-                                               ignores: item.element?.ignoresSafeArea,
-                                               in: next, direction: direction)
-            return items.map { $0.view === item.view ? place : nil }
-        }
-        if let element = sourceElement, element.isGeometryReader {
-            let readerBounds = geometryReaderDestinationBounds(for: element, in: bounds)
-            let readerContext = readerBounds == bounds ? context : layoutSafeArea(in: readerBounds)
-            return GeometryReaderArithmetic.places(of: items, in: readerBounds, direction: direction, safeArea: readerContext) {
-                $0.element?.preservesSafeAreaProposal == true
+        if let element = sourceElement {
+            if element.isSafeAreaBoundary, let item = items.first(where: { !$0.departing }) {
+                let context = layoutSafeArea(in: bounds)
+                let next = context.padding(SafeAreaArithmetic.physicalInsets(element.safeAreaPadding ?? EdgeInsets(0), direction: direction))
+                let place = SafeAreaArithmetic.base(of: item, boundary: item.element?.preservesSafeAreaProposal == true,
+                                                   ignores: item.element?.ignoresSafeArea,
+                                                   in: next, direction: direction)
+                return items.map { $0.view === item.view ? place : nil }
+            }
+            if element.isGeometryReader {
+                let readerBounds = geometryReaderDestinationBounds(for: element, in: bounds)
+                let readerContext = layoutSafeArea(in: readerBounds)
+                return GeometryReaderArithmetic.places(of: items, in: readerBounds, direction: direction, safeArea: readerContext) {
+                    $0.element?.preservesSafeAreaProposal == true
+                }
             }
         }
         return GridArithmetic.places(
@@ -227,6 +278,12 @@ final class WinUIGridView: WinUITravellingLayout {
     }
 
     override func context(for child: WinUIView, at place: Rect) -> SafeAreaContext {
+        if let ctx = safeAreaContext,
+           ctx.bounds == ctx.layout, ctx.container == ctx.layout, ctx.keyboard == ctx.layout,
+           place.width > 0, place.height > 0,
+           sourceElement?.safeAreaPadding == nil {
+            return SafeAreaContext(bounds: Rect(0, 0, place.width, place.height), consumed: ctx.consumed)
+        }
         let context = layoutSafeArea(in: contextBounds)
             .padding(SafeAreaArithmetic.physicalInsets(sourceElement?.safeAreaPadding ?? EdgeInsets(0), direction: direction))
         return context.child(in: place, preservingOutsets: child.carriesSafeAreaOutsets)

@@ -32,7 +32,7 @@ class WinUILayoutView: WinUIView {
     private var nativePreparationDepth = 0
     private var hadSwiftAllocation = false
     private var hasNativeMeasurement = false
-    private var hasNativeArrangement = false
+    private(set) var hasNativeArrangement = false
 
     override var requiresNativeMeasureInvalidation: Bool {
         isLayoutOnly ? (nearestNativeHost?.requiresNativeMeasureInvalidation ?? false) : hasNativeMeasurement
@@ -546,6 +546,7 @@ class WinUILayoutView: WinUIView {
             }
             return
         }
+        if lastDisplayList == nil && nativeArrangePending { return }
         lastDisplayList = nil
         lastDisplayViewport = nil
         invalidateArrange()
@@ -681,7 +682,7 @@ class WinUILayoutView: WinUIView {
     func noteRecycledChildDetached() {
         hasDetachedRecycledChild = true
     }
-    private var nativeArrangePending = false
+    private(set) var nativeArrangePending = false
     private(set) var allocatedBounds = Rect(0, 0, 0, 0)
     private var preparingBounds: Rect?
     private(set) var measurementHeight: Double?
@@ -744,12 +745,22 @@ class WinUILayoutView: WinUIView {
     }
 
     /// Accepts a lazy child's measured extent publication and invalidates its place.
-    func childExtentDidChange(_ child: WinUILazyView) {
+    func childExtentDidChange(_ child: WinUILazyView, skipNativeMeasureIfMeasuring: Bool = false) {
         // This exact retained child already invalidates the parent explicitly.
         // An unrelated item refresh must not rediscover its old revision.
         if let index = items.firstIndex(where: { $0.view === child }),
            itemMeasurementRevisions.indices.contains(index) {
             itemMeasurementRevisions[index] = child.parentMeasurementRevision
+        }
+        let ancestorIsMeasuring = isNativeMeasuring
+            || (isLayoutOnly && (nearestNativeHost?.isNativeMeasuring == true || skipNativeMeasureIfMeasuring))
+        if skipNativeMeasureIfMeasuring && ancestorIsMeasuring {
+            measurementRevision &+= 1
+            forgetMeasurements()
+            if let parent = placingLayout, !(parent is WinUIScrollView) {
+                parent.childExtentDidChange(child, skipNativeMeasureIfMeasuring: true)
+            }
+            return
         }
         invalidateMeasurements()
     }
@@ -809,10 +820,10 @@ class WinUILayoutView: WinUIView {
             hasNativeChildInSubtree = next
             placingLayout?.refreshHasNativeChildInSubtree()
         }
-        // A GPU DisplayLayer sits behind native XAML children, so a clipped
-        // container that holds native descendants must materialize natively
-        // so Windows Composition clips those descendants as well.
-        if next, isLayoutOnly, (box.clips || hasPathClip),
+        // A GPU DisplayLayer sits behind native XAML children, so a clipped,
+        // dimmed, or 2D-transformed container that holds native descendants
+        // must materialize natively so Composition applies those effects to them.
+        if next, isLayoutOnly, (box.clips || hasPathClip || needsPureGpuSubtreeForFlattening),
            WinUIView.arranging == 0, WinUIView.measuring == 0 {
             setLayoutOnly(false)
         }
@@ -1071,6 +1082,27 @@ class WinUILayoutView: WinUIView {
         }
     }
 
+    /// Notifies any enclosing `WinUIScrollView` that a descendant layout was
+    /// invalidated, so `safeAreaInset` clean-base checks never skip a dirty scroll subtree.
+    func notifyEnclosingScrollViewSubtreeInvalidated() {
+        if let scroll = self as? WinUIScrollView {
+            scroll.subtreeInvalidationGen &+= 1
+            return
+        }
+        var cursor: WinUILayoutView? = self
+        while let current = cursor {
+            if let doc = current as? WinUIScrollDocument {
+                doc.scrollView?.subtreeInvalidationGen &+= 1
+                return
+            }
+            if let scroll = current as? WinUIScrollView {
+                scroll.subtreeInvalidationGen &+= 1
+                return
+            }
+            cursor = current.placingLayout
+        }
+    }
+
     /// Asks WinUI to arrange the children again: a place in the air lands in the pass it asks for.
     func invalidateArrange() {
         if isLayoutOnly {
@@ -1082,6 +1114,7 @@ class WinUILayoutView: WinUIView {
             }
             return
         }
+        notifyEnclosingScrollViewSubtreeInvalidated()
         // A new panel already owes XAML its first Arrange. Initial properties
         // and child attachment need no extra queued native invalidation per
         // wrapper in a lazy row. Once Arrange begins, writes can request the
@@ -1131,7 +1164,10 @@ class WinUILayoutView: WinUIView {
         (nativeSafeBarOwner as? WinUISafeAreaBarHost)?.invalidateOwnMeasurements()
         // Native page owners do not appear in placingLayout. Their placement
         // arithmetic must also refresh when a page's intrinsic size changes.
-        nativeLayoutOwner?.invalidateArrange()
+        // SplitView pane widths never depend on an inner column's content.
+        if let owner = nativeLayoutOwner, !(owner is WinUISplitView) {
+            owner.invalidateArrange()
+        }
     }
 
     /// Native TextBlock.Loaded may arrive for many labels in the same pass.
@@ -1360,7 +1396,7 @@ class WinUILayoutView: WinUIView {
     /// Computing descendants at a Double extent and then arranging their panel
     /// at its Float conversion can select different compression/wrapping and
     /// change a leaf's DesiredSize during every parent Arrange.
-    private static func nativeRect(_ rect: Rect) -> Rect {
+    static func nativeRect(_ rect: Rect) -> Rect {
         Rect(Double(Float(rect.x)), Double(Float(rect.y)),
              Double(Float(max(0, rect.width))), Double(Float(max(0, rect.height))))
     }
@@ -1518,10 +1554,19 @@ class WinUILayoutView: WinUIView {
             // Recompute before giving those child rectangles to Arrange.
             forgetMeasurements()
             prepareLayoutContent(in: bounds, measuringNative: preparation == .measure)
-            plan = completedLayoutPlan(in: bounds)
+            let nextPlan = completedLayoutPlan(in: bounds)
+            if before == WinUIView.nativeSizeRevision,
+               nextPlan.proposals.count == plan.proposals.count,
+               zip(nextPlan.proposals, plan.proposals).allSatisfy({ $0.view === $1.view && $0.place == $1.place }) {
+                return nextPlan
+            }
+            plan = nextPlan
         }
         return plan
     }
+
+    /// Whether `prepareChildren` can skip measuring an already-clean child at `place`.
+    func shouldSkipPreparedChild(_ view: WinUIView, at place: Rect) -> Bool { false }
 
     private func prepareChildren(_ plan: LayoutPlan, for preparation: Preparation) {
         let querying = Self.queryingSize
@@ -1543,6 +1588,13 @@ class WinUILayoutView: WinUIView {
             // A promoted bar remains an arithmetic dependency of its logical
             // page. Its actual XAML owner alone selects the native proposal.
             guard view.nativeSafeBarOwner == nil || view.nativeSafeBarOwner === self else { continue }
+            // Pure flattened subtrees have zero native XAML UIElements to prepare;
+            // `WinUIView.layout(_:)` sets their context and `arrangeFlattened`
+            // prepares their exact allocation plan directly during Arrange.
+            if view.isLayoutOnly {
+                guard let layout = view as? WinUILayoutView, layout.hasNativeChildInSubtree else { continue }
+            }
+            if shouldSkipPreparedChild(view, at: proposal.place) { continue }
             if view.nativeSafeBarOwner == nil {
                 view.setLayoutContext(context(for: view, at: proposal.place).ignoring(view.sourceElement?.ignoresSafeArea))
             }
@@ -1669,6 +1721,14 @@ class WinUILayoutView: WinUIView {
         }
     }
 
+    /// Whether this flattened (`isLayoutOnly`, no native descendants) layout can
+    /// place its children directly in `bounds` without allocating a `LayoutPlan`,
+    /// `[NativeProposal]`, or `[Dependency]` snapshot.
+    func canArrangeFlattenedDirectly(in bounds: Rect) -> Bool { false }
+
+    /// Direct placement for pure flattened containers when `canArrangeFlattenedDirectly` returns true.
+    func arrangeFlattenedDirect(in bounds: Rect) {}
+
     /// Arranges a flattened (`isLayoutOnly`) container directly inside its
     /// nearest native host's Arrange pass, without any XAML ArrangeOverride.
     func arrangeFlattened(in bounds: Rect) {
@@ -1701,13 +1761,35 @@ class WinUILayoutView: WinUIView {
                 activeLayoutPlan = previousPlan
                 isArrangingPresentation = false
             }
-            if hasNativeProposals {
+            let direct = !hasNativeChildInSubtree && canArrangeFlattenedDirectly(in: room)
+            if hasNativeProposals && !direct {
                 activeLayoutPlan = prepareLayoutPlan(in: room, for: .allocation)
                 lastSizingWidth = room.width
                 lastSizingHeight = room.height
                 hasSizing = true
             }
             let hostBounds = Rect(x: origin.x, y: origin.y, width: bounds.width, height: bounds.height)
+            let hasList = Self.activeDisplayList != nil
+            let effectiveAlpha = effectiveOpacity
+            let suppressedList: DisplayList?
+            if hasList && effectiveAlpha <= 0 {
+                suppressedList = Self.activeDisplayList
+                Self.activeDisplayList = nil
+            } else {
+                suppressedList = nil
+            }
+            let emitToList = Self.activeDisplayList != nil
+            let pushedTransform = emitToList && hasNonIdentity2DTransform
+            if pushedTransform {
+                let cx = hostBounds.x + drawing.pivotX * hostBounds.width
+                let cy = hostBounds.y + drawing.pivotY * hostBounds.height
+                Self.activeDisplayList!.append(
+                    .pushTransform(centerX: cx, centerY: cy, scaleX: drawing.scaleX, scaleY: drawing.scaleY, rotation: drawing.rotation))
+            }
+            let pushedOpacity = emitToList && effectiveAlpha < 1
+            if pushedOpacity {
+                Self.activeDisplayList!.append(.pushOpacity(rect: hostBounds, opacity: effectiveAlpha))
+            }
             // Emit the container's own box BEFORE pushing its clip: the box itself is
             // already drawn with its own rounded-rect outline, so it must not trigger
             // a redundant D2D PushLayer on its own corners.
@@ -1718,10 +1800,23 @@ class WinUILayoutView: WinUIView {
             if let clipShape {
                 Self.activeDisplayList!.append(.pushClip(clipShape))
             }
-            arrange(in: room)
+            if direct {
+                arrangeFlattenedDirect(in: room)
+            } else {
+                arrange(in: room)
+            }
             holdDeparting()
             if clipShape != nil {
                 Self.activeDisplayList!.append(.popClip)
+            }
+            if pushedOpacity {
+                Self.activeDisplayList!.append(.popOpacity)
+            }
+            if pushedTransform {
+                Self.activeDisplayList!.append(.popTransform)
+            }
+            if let suppressedList {
+                Self.activeDisplayList = suppressedList
             }
         }
         if canUseRowSnapshot {
@@ -1753,7 +1848,8 @@ class WinUILayoutView: WinUIView {
     }
 
     var receivesPresentedRoom: Bool {
-        placingLayout?.passesPresentedRoom == true || placingLayout?.receivesPresentedRoom == true
+        guard WinUIScrollView.travellingViewportCount > 0 else { return false }
+        return placingLayout?.passesPresentedRoom == true || placingLayout?.receivesPresentedRoom == true
     }
 
     var passesPresentedRoom: Bool { false }
@@ -1764,6 +1860,7 @@ class WinUILayoutView: WinUIView {
     var shouldArrangeInDestinationRoom: Bool { false }
 
     var followsBottomPlacement: Bool {
+        guard WinUIView.activePlacementBottomCount > 0 else { return false }
         var view: WinUIView? = self
         while let current = view {
             if current.placementBottom != nil { return true }
@@ -1773,6 +1870,9 @@ class WinUILayoutView: WinUIView {
     }
 
     func activeArrangementRoom(in bounds: Rect) -> Rect {
+        guard arrangementRoom != nil || (keepsDestinationWidth && nativeContentOwner is WinUIButtonView) else {
+            return bounds
+        }
         // A reader's closure lays out content from its allocated frame.
         // Giving its wrappers the destination first can clip the old content
         // before that frame arrives and updates the reader's drawing.
@@ -1893,6 +1993,13 @@ class WinUILayoutView: WinUIView {
     var usesSafeAreaForLayout: Bool { true }
 
     override func safeAreaChanged() {
+        if let ctx = safeAreaContext,
+           ctx.bounds == ctx.layout, ctx.container == ctx.layout, ctx.keyboard == ctx.layout,
+           let last = lastSafeAreaInput,
+           last.bounds == EdgeInsets(0), last.container == EdgeInsets(0), last.keyboard == EdgeInsets(0),
+           last.consumed == ctx.consumed {
+            return
+        }
         // Safe-area context is Swift layout input, invisible to XAML's cached
         // Arrange rectangle. A page swap can change it at the same size. Ask
         // this panel to propagate the new region even when no resize occurs.
@@ -1975,7 +2082,12 @@ class WinUILayoutView: WinUIView {
     /// Context inherited by a placed child. Special modifiers override this;
     /// ordinary overlays only inherit the region and reserve no space.
     func context(for child: WinUIView, at place: Rect) -> SafeAreaContext {
-        layoutSafeArea(in: contextBounds).child(
+        if let ctx = safeAreaContext,
+           ctx.bounds == ctx.layout, ctx.container == ctx.layout, ctx.keyboard == ctx.layout,
+           place.width > 0, place.height > 0 {
+            return SafeAreaContext(bounds: Rect(0, 0, place.width, place.height), consumed: ctx.consumed)
+        }
+        return layoutSafeArea(in: contextBounds).child(
             in: place, preservingOutsets: child.carriesSafeAreaOutsets)
     }
 

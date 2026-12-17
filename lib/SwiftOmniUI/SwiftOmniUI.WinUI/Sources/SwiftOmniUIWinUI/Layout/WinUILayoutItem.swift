@@ -53,8 +53,10 @@ struct WinUILayoutItem: LayoutChild {
         let height: Double?
         if let stated = values.height {
             height = values.boundedHeight(stated, available: values.isFrameContent ? nil : proposal.height)
+        } else if let ph = proposal.height {
+            height = values.maximumHeight.map { min(ph, $0) } ?? ph
         } else {
-            height = [proposal.height, values.maximumHeight].compactMap { $0 }.min()
+            height = values.maximumHeight
         }
         let offered = ProposedViewSize(width: offer, height: height)
         var measured: LayoutSize
