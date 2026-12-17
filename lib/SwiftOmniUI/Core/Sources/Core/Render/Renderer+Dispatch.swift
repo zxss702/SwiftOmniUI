@@ -25,6 +25,19 @@ extension Renderer {
         }
 
         // The differ holds these: a carried element still answers for its buttons.
+        if let sync = differ.syncHandler(handlerId) {
+            let previousDiffer = DispatchContext.differ
+            let previousEnv = DispatchContext.envValues
+            DispatchContext.differ = differ
+            DispatchContext.envValues = differ.handlerEnvironments[handlerId]
+            defer {
+                DispatchContext.differ = previousDiffer
+                DispatchContext.envValues = previousEnv
+            }
+            sync()
+            return true
+        }
+
         guard let handler = differ.handler(handlerId) else { return false }
 
         start(handler)

@@ -130,7 +130,7 @@ public struct LazyVGrid: View, FragmentDistributionBarrier {
                 cell.write(ViewContract.verticalAlignment, down)
             }
         }
-        element.node.addHandler(LazyVGridContract.realizedChanged.token) {
+        element.node.addSyncHandler(LazyVGridContract.realizedChanged.token) {
             guard let request = LazyWindowRequest.decode(
                 EventBuffer.current, by: LazyVGridContract.realizedChanged.name) else { return }
             if request.identities != held.wrappedValue { held.wrappedValue = request.identities }
@@ -234,7 +234,7 @@ public struct LazyHGrid: View, FragmentDistributionBarrier {
                 cell.write(ViewContract.horizontalAlignment, across)
             }
         }
-        element.node.addHandler(LazyHGridContract.realizedChanged.token) {
+        element.node.addSyncHandler(LazyHGridContract.realizedChanged.token) {
             guard let request = LazyWindowRequest.decode(
                 EventBuffer.current, by: LazyHGridContract.realizedChanged.name) else { return }
             if request.identities != held.wrappedValue { held.wrappedValue = request.identities }

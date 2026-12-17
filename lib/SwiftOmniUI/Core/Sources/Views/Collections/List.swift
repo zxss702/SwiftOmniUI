@@ -76,7 +76,7 @@ public struct List<Items: RandomAccessCollection, Id: Hashable>: View {
         element.node.producer = { source.children(realized: realized) }
         element.node.aim = aimed?.box
 
-        element.node.addHandler(ListContract.realizedChanged.token) {
+        element.node.addSyncHandler(ListContract.realizedChanged.token) {
             guard let identities = MemberValues.carried(
                 EventBuffer.current, by: ListContract.realizedChanged.name, as: [String].self),
                 identities != held.wrappedValue

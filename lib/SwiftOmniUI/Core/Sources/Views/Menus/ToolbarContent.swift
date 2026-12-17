@@ -49,12 +49,15 @@ extension ToolbarContent where Body == Never {
 
 extension ToolbarContent {
     /// The toolbar nodes this content stands for - a leaf's own item or spacer
-    /// node, a composition's body's nodes, spliced in where the content is
-    /// written so the differ keys every entry by where it stood.
+    /// node, or a composed content wrapped so its `@State` and `@Environment`
+    /// survive rebuilds the same way a composed `View` does.
     var toolbarNodes: [Node] {
         if let entry = self as? ToolbarEntry { return entry.toolbarNodes }
         guard Body.self != Never.self else { return [] }
-        return (body as? any ToolbarContent)?.toolbarNodes ?? []
+        let content = self
+        return [Node.composed(content, type: String(reflecting: Self.self), bodyType: Body.self) {
+            Node(type: .fragment, children: (content.body as? any ToolbarContent)?.toolbarNodes ?? [])
+        }]
     }
 }
 

@@ -862,6 +862,11 @@ extension Node {
                         node.addHandler(name, handler)
                     }
                 }
+                if !src.syncEvents.isEmpty {
+                    for (name, handler) in src.syncEvents.sorted(by: { $0.key < $1.key }) {
+                        node.addSyncHandler(name, handler)
+                    }
+                }
                 if !src.tapGestures.isEmpty {
                     node.mergeTapGestures(src.tapGestures)
                 }
@@ -907,6 +912,11 @@ extension Node {
                     for (name, handler) in src.events.sorted(by: { $0.key < $1.key }) {
                         if name == .tapGesture, !src.tapGestures.isEmpty { continue }
                         child.addHandler(name, handler)
+                    }
+                }
+                if !src.syncEvents.isEmpty {
+                    for (name, handler) in src.syncEvents.sorted(by: { $0.key < $1.key }) {
+                        child.addSyncHandler(name, handler)
                     }
                 }
                 if !src.tapGestures.isEmpty {
@@ -1054,6 +1064,11 @@ extension Node {
             for (name, handler) in src.events.sorted(by: { $0.key < $1.key }) {
                 if name == .tapGesture, !src.tapGestures.isEmpty { continue }
                 addHandler(name, handler)
+            }
+        }
+        if !src.syncEvents.isEmpty {
+            for (name, handler) in src.syncEvents.sorted(by: { $0.key < $1.key }) {
+                addSyncHandler(name, handler)
             }
         }
         if !src.tapGestures.isEmpty {

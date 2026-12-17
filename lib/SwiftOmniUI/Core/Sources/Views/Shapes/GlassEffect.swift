@@ -54,14 +54,16 @@ public struct Glass: Equatable, Sendable {
 }
 
 extension Glass {
-    // WinUI 3 Fluent control surface tokens (Light / Dark):
-    //   ControlFillColorDefault:  #B3FFFFFF (light) / #0FFFFFFF (dark)
-    //   ControlFillColorTertiary: #4DF9F9F9 (light) / #08FFFFFF (dark)
-    static let regularRestFill = Color(light: Color("#B3FFFFFF"), dark: Color("#0FFFFFFF"))
-    static let regularPressedFill = Color(light: Color("#4DF9F9F9"), dark: Color("#08FFFFFF"))
+    // Opaque WinUI 3 Fluent control surface tokens (Light / Dark), matching
+    // ControlSolidFillColorDefault / ControlFillColorDefault over Mica base so
+    // scrolling content behind floating controls never bleeds through:
+    //   Light: #FFFFFFFF (rest) / #FFF5F5F5 (pressed)
+    //   Dark:  #FF2D2D2D (rest) / #FF272727 (pressed)
+    static let regularRestFill = Color(light: Color("#FFFFFFFF"), dark: Color("#FF2D2D2D"))
+    static let regularPressedFill = Color(light: Color("#FFF5F5F5"), dark: Color("#FF272727"))
 
-    static let clearRestFill = Color(light: Color("#66FFFFFF"), dark: Color("#08FFFFFF"))
-    static let clearPressedFill = Color(light: Color("#33F9F9F9"), dark: Color("#05FFFFFF"))
+    static let clearRestFill = Color(light: Color("#FFF9F9F9"), dark: Color("#FF272727"))
+    static let clearPressedFill = Color(light: Color("#FFF0F0F0"), dark: Color("#FF232323"))
 
     // WinUI 3 ControlElevationBorderBrush:
     //   Light: #0F000000 top/body -> #29000000 bottom 1px shadow bevel

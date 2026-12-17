@@ -530,6 +530,27 @@ extension Differ {
             : []
         guard pass.node.fragmentContentIndex != nil || !seeded.isEmpty else { return }
 
+        // Fast zero-allocation check: when there are no seeded wrappers, walk down
+        // `fragmentContentIndex` without copying `Node`s, CoW-mutating `props`, or
+        // allocating `shells`. If the chain ends at a concrete non-fragment,
+        // non-stateful leaf (the common case for `.padding`, `.frame`, `.clipShape`),
+        // nothing needs distribution.
+        if seeded.isEmpty {
+            var probe = pass.node
+            var needsWork = false
+            while true {
+                if let index = probe.fragmentContentIndex, probe.children.indices.contains(index) {
+                    probe = probe.children[index]
+                    continue
+                }
+                if probe.type == .fragment || (probe.stateful != nil && !probe.stopsFragmentDistribution) {
+                    needsWork = true
+                }
+                break
+            }
+            if !needsWork { return }
+        }
+
         let savedEnv = envValues
         let savedPushed = pass.pushed
         let outerId = pass.authored.id
@@ -757,9 +778,8 @@ extension Differ {
             node.textLayoutBox = box
             let anchorBox = AnchorBox()
             node.anchorBoxes.append(anchorBox)
-            node.addHandler(.textFrameChanged) {
-                guard let numbers = MemberValues.carried(
-                    EventBuffer.current, by: "textFrameChanged", as: [Double].self),
+            node.addSyncHandler(.textFrameChanged) {
+                guard let numbers = EventBuffer.current.first?.numbers,
                     let report = FrameReport(numbers)
                 else { return }
                 if anchorBox.update(report) {
@@ -771,7 +791,7 @@ extension Differ {
                 box: PreferenceKeyBox(Text.LayoutKey.self), lazy: { [box, anchorBox] in
                     [Text.Layout(box: box, anchorBox: anchorBox)]
                 }))
-            node.addHandler(TextContract.textLayoutChanged.token) {
+            node.addSyncHandler(TextContract.textLayoutChanged.token) {
                 guard let report = EventBuffer.textLayout ?? MemberValues.carried(
                     EventBuffer.current, by: TextContract.textLayoutChanged.name,
                     as: TextLayoutReport.self)
@@ -786,7 +806,7 @@ extension Differ {
         // knows what the chain publishes now.
         if inFocusedScope {
             let store = focusStore
-            node.addHandler(.isFocusedChanged) {
+            node.addSyncHandler(.isFocusedChanged) {
                 store.focusChanged(id, within: EventBuffer.current.first?.bool ?? false)
             }
         }
@@ -1038,18 +1058,59 @@ extension Differ {
         // Handler ids are kept per event, assigned in name order.
         // Design: docs/design/core/identity-and-diffing.md#handlers-and-their-ids
         var events: [Event: Int] = [:]
-        if let nodeEvents = node.rare?.events, !nodeEvents.isEmpty {
-            events.reserveCapacity(nodeEvents.count)
-            if nodeEvents.count == 1, let (name, handler) = nodeEvents.first {
-                let handlerId = previous?.events[name] ?? allocateHandlerId()
-                events[name] = handlerId
-                handlers[handlerId] = handler
-                handlerEnvironments[handlerId] = envValues
-            } else {
+        let nodeEvents = node.rare?.events
+        let nodeSyncEvents = node.rare?.syncEvents
+        let asyncCount = nodeEvents?.count ?? 0
+        let syncCount = nodeSyncEvents?.count ?? 0
+        let totalEvents = asyncCount + syncCount
+        if totalEvents > 0 {
+            events.reserveCapacity(totalEvents)
+            if totalEvents == 1 {
+                if let (name, handler) = nodeEvents?.first {
+                    let handlerId = previous?.events[name] ?? allocateHandlerId()
+                    events[name] = handlerId
+                    handlers[handlerId] = handler
+                    syncHandlers.removeValue(forKey: handlerId)
+                    handlerEnvironments[handlerId] = envValues
+                } else if let (name, handler) = nodeSyncEvents?.first {
+                    let handlerId = previous?.events[name] ?? allocateHandlerId()
+                    events[name] = handlerId
+                    syncHandlers[handlerId] = handler
+                    handlers.removeValue(forKey: handlerId)
+                    handlerEnvironments[handlerId] = envValues
+                }
+            } else if syncCount == 0, let nodeEvents {
                 for (name, handler) in nodeEvents.sorted(by: { $0.key < $1.key }) {
                     let handlerId = previous?.events[name] ?? allocateHandlerId()
                     events[name] = handlerId
                     handlers[handlerId] = handler
+                    syncHandlers.removeValue(forKey: handlerId)
+                    handlerEnvironments[handlerId] = envValues
+                }
+            } else if asyncCount == 0, let nodeSyncEvents {
+                for (name, handler) in nodeSyncEvents.sorted(by: { $0.key < $1.key }) {
+                    let handlerId = previous?.events[name] ?? allocateHandlerId()
+                    events[name] = handlerId
+                    syncHandlers[handlerId] = handler
+                    handlers.removeValue(forKey: handlerId)
+                    handlerEnvironments[handlerId] = envValues
+                }
+            } else {
+                var allKeys: [Event] = []
+                allKeys.reserveCapacity(totalEvents)
+                if let nodeEvents { allKeys.append(contentsOf: nodeEvents.keys) }
+                if let nodeSyncEvents { allKeys.append(contentsOf: nodeSyncEvents.keys) }
+                allKeys.sort()
+                for name in allKeys {
+                    let handlerId = previous?.events[name] ?? allocateHandlerId()
+                    events[name] = handlerId
+                    if let handler = nodeEvents?[name] {
+                        handlers[handlerId] = handler
+                        syncHandlers.removeValue(forKey: handlerId)
+                    } else if let handler = nodeSyncEvents?[name] {
+                        syncHandlers[handlerId] = handler
+                        handlers.removeValue(forKey: handlerId)
+                    }
                     handlerEnvironments[handlerId] = envValues
                 }
             }
@@ -1059,6 +1120,7 @@ extension Differ {
             // An event this element no longer handles takes its id with it.
             for (name, handlerId) in previous.events where events[name] == nil {
                 handlers.removeValue(forKey: handlerId)
+                syncHandlers.removeValue(forKey: handlerId)
                 handlerEnvironments.removeValue(forKey: handlerId)
             }
         }
@@ -1113,20 +1175,36 @@ extension Differ {
         var patch = pass.patch
 
         if node.type == .fragment {
-            let result = RenderedNode(
-                id: id,
-                type: .fragment,
-                props: [:],
-                events: [:],
-                key: key,
-                views: views,
-                placeholder: placeholder,
-                view: within?.view,
-                reads: reads,
-                builds: builds,
-                provided: Array(scope.suffix(pushed)),
-                seen: seen,
-                children: children)
+            let result: RenderedNode
+            if let existing = previous {
+                existing.props = [:]
+                existing.events = [:]
+                existing.key = key
+                existing.views = views
+                existing.placeholder = placeholder
+                existing.view = within?.view
+                existing.reads = reads
+                existing.builds = builds
+                existing.provided = pushed == 0 ? [] : Array(scope.suffix(pushed))
+                existing.seen = seen
+                existing.children = children
+                result = existing
+            } else {
+                result = RenderedNode(
+                    id: id,
+                    type: .fragment,
+                    props: [:],
+                    events: [:],
+                    key: key,
+                    views: views,
+                    placeholder: placeholder,
+                    view: within?.view,
+                    reads: reads,
+                    builds: builds,
+                    provided: pushed == 0 ? [] : Array(scope.suffix(pushed)),
+                    seen: seen,
+                    children: children)
+            }
             result.environmentValues = node.environmentValues
             result.inputIsEnabled = inputIsEnabled
             result.lazyIdentity = node.lazyIdentity
@@ -1248,25 +1326,45 @@ extension Differ {
         let drawingBodyReads = reads
         if !pass.canvasReads.isEmpty { reads.formUnion(pass.canvasReads) }
         if !pass.shapeReads.isEmpty { reads.formUnion(pass.shapeReads) }
-        let result = RenderedNode(
-            id: id,
-            type: node.type,
-            props: node.props,
-            events: pass.events,
-            animation: patch.animation?.animation ?? previous?.animation ?? .inherited,
-            lanes: patch.animation?.lanes ?? previous?.lanes ?? .all,
-            gates: (node.animation?.gates.isEmpty ?? true) ? [] : node.animation!.gates.map(\.value),
-            key: key,
-            views: views,
-            placeholder: placeholder,
-            view: within?.view,
-            reads: reads,
-            builds: builds,
-            provided: pushed == 0 ? [] : Array(scope.suffix(pushed)),
-            seen: seen,
-            watched: (node.rare?.watches.isEmpty ?? true) ? [] : node.watches.map { $0.value },
-            children: children
-        )
+        let result: RenderedNode
+        if let existing = previous {
+            existing.props = node.props
+            existing.events = pass.events
+            existing.animation = patch.animation?.animation ?? existing.animation ?? .inherited
+            existing.lanes = patch.animation?.lanes ?? existing.lanes
+            existing.gates = (node.animation?.gates.isEmpty ?? true) ? [] : node.animation!.gates.map(\.value)
+            existing.key = key
+            existing.views = views
+            existing.placeholder = placeholder
+            existing.view = within?.view
+            existing.reads = reads
+            existing.builds = builds
+            existing.provided = pushed == 0 ? [] : Array(scope.suffix(pushed))
+            existing.seen = seen
+            existing.watched = (node.rare?.watches.isEmpty ?? true) ? [] : node.watches.map { $0.value }
+            existing.children = children
+            result = existing
+        } else {
+            result = RenderedNode(
+                id: id,
+                type: node.type,
+                props: node.props,
+                events: pass.events,
+                animation: patch.animation?.animation ?? .inherited,
+                lanes: patch.animation?.lanes ?? .all,
+                gates: (node.animation?.gates.isEmpty ?? true) ? [] : node.animation!.gates.map(\.value),
+                key: key,
+                views: views,
+                placeholder: placeholder,
+                view: within?.view,
+                reads: reads,
+                builds: builds,
+                provided: pushed == 0 ? [] : Array(scope.suffix(pushed)),
+                seen: seen,
+                watched: (node.rare?.watches.isEmpty ?? true) ? [] : node.watches.map { $0.value },
+                children: children
+            )
+        }
         result.environmentValues = node.environmentValues
         result.inputIsEnabled = inputIsEnabled
         result.placementPlan = node.animation
@@ -1298,18 +1396,20 @@ extension Differ {
         // What a host pulls mid-layout: the element's code objects by its id.
         // Replacing only a Layout value changes no serializable property or
         // child. Keep that update in the sparse patch so hosts take the new box.
-        if previous != nil,
-           !NodeCode.sameLayoutValues(codeObjects[id]?.values ?? [:], node.layoutValues),
+        let hasNodeCode = node.customLayout != nil || !node.layoutValues.isEmpty || node.canvas != nil || node.shapePath != nil
+        let existingCode = codeObjects.isEmpty ? nil : codeObjects[id]
+        if previous != nil, existingCode != nil || !node.layoutValues.isEmpty,
+           !NodeCode.sameLayoutValues(existingCode?.values ?? [:], node.layoutValues),
            let owner = customLayoutOwners.last {
             customLayoutsWithChangedValues.insert(owner)
         }
-        let childLayoutValuesChanged = customLayoutsWithChangedValues.remove(id) != nil
-        let layoutObjectChanged = previous != nil && node.customLayout !== codeObjects[id]?.layout
+        let childLayoutValuesChanged = !customLayoutsWithChangedValues.isEmpty && customLayoutsWithChangedValues.remove(id) != nil
+        let layoutObjectChanged = previous != nil && node.customLayout !== existingCode?.layout
         patch.customLayoutChanged = layoutObjectChanged || childLayoutValuesChanged
-        if node.customLayout != nil || !node.layoutValues.isEmpty || node.canvas != nil || node.shapePath != nil {
+        if hasNodeCode {
             codeObjects[id] = NodeCode(layout: node.customLayout, values: node.layoutValues, canvas: node.canvas,
                                        shapeOwner: node.shapePath == nil ? nil : result)
-        } else {
+        } else if existingCode != nil {
             codeObjects.removeValue(forKey: id)
         }
 
@@ -1397,7 +1497,7 @@ extension Differ {
             node.lazyGridSectionLayout == kept.lazyGridSectionLayout,
             node.animation == kept.animation,
             node.children.isEmpty, kept.children.isEmpty,
-            Set(node.events.keys) == Set(kept.events.keys),
+            node.sameEventKeys(as: kept),
             node.watches.count == kept.watches.count,
             node.created.count == kept.created.count,
             node.destroying.count == kept.destroying.count,
@@ -1444,9 +1544,18 @@ extension Differ {
         _ rendered: RenderedNode,
         written node: Node
     ) -> (node: RenderedNode, patch: HostPatch) {
-        for (name, handler) in node.events {
-            if let id = rendered.events[name] {
-                handlers[id] = handler
+        if let nodeEvents = node.rare?.events {
+            for (name, handler) in nodeEvents {
+                if let id = rendered.events[name] {
+                    handlers[id] = handler
+                }
+            }
+        }
+        if let nodeSyncEvents = node.rare?.syncEvents {
+            for (name, handler) in nodeSyncEvents {
+                if let id = rendered.events[name] {
+                    syncHandlers[id] = handler
+                }
             }
         }
 

@@ -101,6 +101,9 @@ final class Differ {
     /// Design: docs/design/core/identity-and-diffing.md#handlers-and-their-ids
     var handlers: [Int: EventHandler] = [:]
 
+    /// Synchronous engine event handlers invoked inline on the UI thread without a `Task`.
+    var syncHandlers: [Int: SyncEventHandler] = [:]
+
     /// The scene the walk is inside; `Scenes.building` follows it.
     var sceneRecord: SceneRecord? {
         didSet { Scenes.shared.building = sceneRecord }
@@ -470,16 +473,27 @@ final class Differ {
     /// The keyed environment each handler was registered under, by handler id.
     var handlerEnvironments: [Int: EnvironmentValues] = [:]
 
+    func syncHandler(_ id: Int) -> SyncEventHandler? {
+        syncHandlers[id]
+    }
+
     /// What an element's event runs - the handler knows its own differ and the
     /// keyed environment it was registered in.
     func handler(_ id: Int) -> EventHandler? {
-        guard let found = handlers[id] else { return nil }
-
+        if let found = handlers[id] {
+            return { [weak self] in
+                DispatchContext.differ = self
+                DispatchContext.envValues = self?.handlerEnvironments[id]
+                defer { DispatchContext.differ = nil; DispatchContext.envValues = nil }
+                try await found()
+            }
+        }
+        guard let sync = syncHandlers[id] else { return nil }
         return { [weak self] in
             DispatchContext.differ = self
             DispatchContext.envValues = self?.handlerEnvironments[id]
             defer { DispatchContext.differ = nil; DispatchContext.envValues = nil }
-            try await found()
+            sync()
         }
     }
 
@@ -553,6 +567,7 @@ final class Differ {
     func forget(_ node: RenderedNode) {
         for id in node.events.values {
             handlers.removeValue(forKey: id)
+            syncHandlers.removeValue(forKey: id)
             handlerEnvironments.removeValue(forKey: id)
         }
 

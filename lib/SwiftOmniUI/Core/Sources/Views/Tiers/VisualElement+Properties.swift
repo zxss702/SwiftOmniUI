@@ -35,6 +35,12 @@ extension Node {
         children[0].props[.verticalAlignmentDefault] = AxisAlignment.fill.propValue
     }
 
+    private static let liftedFrameProps: Set<Prop> = [
+        .gridRow, .gridColumn, .gridRowSpan, .gridColumnSpan, .area,
+        .flex, .layoutPriority, .horizontalGuide, .verticalGuide,
+        .horizontalAlignment, .verticalAlignment, .horizontalAlignmentDefault, .verticalAlignmentDefault,
+    ]
+
     /// A frame encloses the preceding view, keeping its own size and alignment.
     mutating func wrapPaddedFrame(
         alignment: Alignment = .center, fixesWidth: Bool = false, fixesHeight: Bool = false
@@ -49,10 +55,23 @@ extension Node {
         self = Node(contract: GridContract.self)
         isFrameWrapper = true
         fragmentContentIndex = 0
-        for property: Prop in [.gridRow, .gridColumn, .gridRowSpan, .gridColumnSpan, .area,
-            .flex, .layoutPriority, .horizontalGuide, .verticalGuide,
-            .horizontalAlignment, .verticalAlignment, .horizontalAlignmentDefault, .verticalAlignmentDefault] {
-            props[property] = content.props.removeValue(forKey: property)
+        if !content.props.isEmpty {
+            if content.props.count <= Self.liftedFrameProps.count {
+                var movedKeys: [Prop] = []
+                for (property, value) in content.props where Self.liftedFrameProps.contains(property) {
+                    props[property] = value
+                    movedKeys.append(property)
+                }
+                for property in movedKeys {
+                    content.props.removeValue(forKey: property)
+                }
+            } else {
+                for property in Self.liftedFrameProps {
+                    if let value = content.props.removeValue(forKey: property) {
+                        props[property] = value
+                    }
+                }
+            }
         }
         if fillsAcross && (boundedAcross || fixesWidth) {
             props.removeValue(forKey: .horizontalAlignment)

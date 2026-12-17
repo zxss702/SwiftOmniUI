@@ -178,34 +178,51 @@ public struct Color: Hashable, Sendable, HostRepresentable {
     /// shorthand, each digit standing for both of its pair; alpha comes first
     /// in four and eight digits.
     static func channels(of text: String) -> Rgba? {
-        var digits: [UInt8] = []
-        digits.reserveCapacity(8)
+        var packed: UInt32 = 0
+        var count = 0
+        var started = false
 
-        for scalar in text.unicodeScalars.dropFirst(text.hasPrefix("#") ? 1 : 0) {
-            guard let digit = digit(scalar), digits.count < 8 else { return nil }
-            digits.append(digit)
+        for byte in text.utf8 {
+            if !started {
+                started = true
+                if byte == 0x23 { continue } // '#'
+            }
+            let nibble: UInt32
+            switch byte {
+            case 0x30...0x39: nibble = UInt32(byte - 0x30)       // 0-9
+            case 0x61...0x66: nibble = UInt32(byte - 0x57)       // a-f
+            case 0x41...0x46: nibble = UInt32(byte - 0x37)       // A-F
+            default: return nil
+            }
+            if count >= 8 { return nil }
+            packed = (packed << 4) | nibble
+            count += 1
         }
 
-        switch digits.count {
+        switch count {
         case 3:
-            return Rgba(
-                red: digits[0] * 17, green: digits[1] * 17, blue: digits[2] * 17, alpha: 255)
+            let r = UInt8((packed >> 8) & 0xF) * 17
+            let g = UInt8((packed >> 4) & 0xF) * 17
+            let b = UInt8(packed & 0xF) * 17
+            return Rgba(red: r, green: g, blue: b, alpha: 255)
         case 4:
-            return Rgba(
-                red: digits[1] * 17, green: digits[2] * 17, blue: digits[3] * 17,
-                alpha: digits[0] * 17)
+            let a = UInt8((packed >> 12) & 0xF) * 17
+            let r = UInt8((packed >> 8) & 0xF) * 17
+            let g = UInt8((packed >> 4) & 0xF) * 17
+            let b = UInt8(packed & 0xF) * 17
+            return Rgba(red: r, green: g, blue: b, alpha: a)
         case 6:
             return Rgba(
-                red: byte(digits[0], digits[1]),
-                green: byte(digits[2], digits[3]),
-                blue: byte(digits[4], digits[5]),
+                red: UInt8((packed >> 16) & 0xFF),
+                green: UInt8((packed >> 8) & 0xFF),
+                blue: UInt8(packed & 0xFF),
                 alpha: 255)
         case 8:
             return Rgba(
-                red: byte(digits[2], digits[3]),
-                green: byte(digits[4], digits[5]),
-                blue: byte(digits[6], digits[7]),
-                alpha: byte(digits[0], digits[1]))
+                red: UInt8((packed >> 16) & 0xFF),
+                green: UInt8((packed >> 8) & 0xFF),
+                blue: UInt8(packed & 0xFF),
+                alpha: UInt8((packed >> 24) & 0xFF))
         default:
             return nil
         }

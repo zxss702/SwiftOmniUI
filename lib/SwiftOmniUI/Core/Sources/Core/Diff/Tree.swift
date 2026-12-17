@@ -143,9 +143,7 @@ final class RenderedNode {
             guard reads != oldValue else { return }
             let added = reads.subtracting(oldValue)
             let removed = oldValue.subtracting(reads)
-            if !added.isEmpty { Renderer.shared.reading(added) }
-            if !removed.isEmpty { Renderer.shared.unreading(removed) }
-            Renderer.shared.index(self, adding: added, removing: removed)
+            Renderer.shared.updateReader(self, adding: added, removing: removed)
         }
     }
 
@@ -202,6 +200,9 @@ final class RenderedNode {
     var anchorBoxes: [AnchorBox] = [] {
         didSet {
             guard !oldValue.isEmpty || !anchorBoxes.isEmpty else { return }
+            if oldValue.count == 1 && anchorBoxes.count == 1 && oldValue[0].identity == anchorBoxes[0].identity {
+                return
+            }
             if oldValue.isEmpty && anchorBoxes.count == 1 {
                 Renderer.shared.index(self, adding: [anchorBoxes[0].identity], removing: [])
                 return
@@ -212,6 +213,7 @@ final class RenderedNode {
             }
             let before = Set(oldValue.map(\.identity))
             let after = Set(anchorBoxes.map(\.identity))
+            if before == after { return }
             Renderer.shared.index(self, adding: after.subtracting(before), removing: before.subtracting(after))
         }
     }
@@ -237,9 +239,12 @@ final class RenderedNode {
     var textLayoutBox: TextLayoutBox? {
         didSet {
             guard oldValue !== textLayoutBox else { return }
-            let before = oldValue.map { Set([$0.preferenceIdentity]) } ?? []
-            let after = textLayoutBox.map { Set([$0.preferenceIdentity]) } ?? []
-            Renderer.shared.index(self, adding: after.subtracting(before), removing: before.subtracting(after))
+            let oldId = oldValue?.preferenceIdentity
+            let newId = textLayoutBox?.preferenceIdentity
+            guard oldId != newId else { return }
+            let before = oldId.map { Set([$0]) } ?? []
+            let after = newId.map { Set([$0]) } ?? []
+            Renderer.shared.index(self, adding: after, removing: before)
         }
     }
 
@@ -263,7 +268,11 @@ final class RenderedNode {
 
     /// The elements under it, in the order the host has them.
     var children: [RenderedNode] {
-        didSet { for child in children { child.parent = self } }
+        didSet {
+            for child in children where child.parent !== self {
+                child.parent = self
+            }
+        }
     }
 
     /// How its children were last told to animate; nil until said.

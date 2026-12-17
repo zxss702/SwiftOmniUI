@@ -107,7 +107,7 @@ public struct LazyVStack: View, FragmentDistributionBarrier {
                             child.props[.maximumWidth]?.number == .infinity ? .fill : axis)
             }
         }
-        element.node.addHandler(LazyVStackContract.realizedChanged.token) {
+        element.node.addSyncHandler(LazyVStackContract.realizedChanged.token) {
             guard let request = LazyWindowRequest.decode(
                 EventBuffer.current, by: LazyVStackContract.realizedChanged.name) else { return }
             if request.identities != held.wrappedValue { held.wrappedValue = request.identities }
@@ -183,7 +183,7 @@ public struct LazyHStack: View, FragmentDistributionBarrier {
                             child.props[.maximumHeight]?.number == .infinity ? .fill : axis)
             }
         }
-        element.node.addHandler(LazyHStackContract.realizedChanged.token) {
+        element.node.addSyncHandler(LazyHStackContract.realizedChanged.token) {
             guard let request = LazyWindowRequest.decode(
                 EventBuffer.current, by: LazyHStackContract.realizedChanged.name) else { return }
             if request.identities != held.wrappedValue { held.wrappedValue = request.identities }

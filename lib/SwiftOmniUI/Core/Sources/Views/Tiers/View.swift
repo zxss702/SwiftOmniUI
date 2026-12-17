@@ -176,6 +176,21 @@ extension View {
         }
     }
 
+    /// Hears one of this view's events synchronously on the UI thread without spawning a `Task`.
+    package func hearingSync<Owner: Contract, Value: HostRepresentable>(
+        _ event: ElementEvent<Owner, Value>,
+        _ handler: @escaping (Value) -> Void
+    ) -> ModifiedContent {
+        revised {
+            $0.addSyncHandler(event.token) {
+                guard let value = MemberValues.carried(
+                    EventBuffer.current, by: event.name, as: Value.self)
+                else { return }
+                handler(value)
+            }
+        }
+    }
+
     /// Hears one of this view's events that carries two values.
     package func hearing<Owner: Contract, First: HostRepresentable, Second: HostRepresentable>(
         _ event: ElementEvent<Owner, (First, Second)>,

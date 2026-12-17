@@ -49,6 +49,8 @@ extension Differ {
         hostClaimedIds: HostClaimedIds?
     ) -> ([RenderedNode], PreferenceLayerWatch) {
         let prevChildren = previous?.children ?? []
+        let prevMountedIds: [ElementId]? = prevChildren.contains(where: { $0.type == .fragment })
+            ? mountedIds(of: prevChildren) : nil
         let baseIndex = spec.over ? 0 : 1
         let layerIndex = spec.over ? 1 : 0
         let prevBase: RenderedNode? = prevChildren.count == 2 ? prevChildren[baseIndex] : nil
@@ -119,7 +121,9 @@ extension Differ {
             }
         }
 
-        if describeAll || !sameMountedIds(patches: patches, rendered: prevChildren) {
+        let idsMatch = prevMountedIds.map { sameMountedIds(patches: patches, ids: $0) }
+            ?? sameMountedIds(patches: patches, rendered: prevChildren)
+        if describeAll || !idsMatch {
             patch.children = .arranged(patches)
         } else {
             let changed = patches.filter { !$0.isEmpty }
@@ -147,6 +151,70 @@ extension Differ {
             return []
         }
 
+        // Zero-allocation fast path for single-child containers (every `.frame`,
+        // `ScrollView`, `Button`, `NavigationStack`, single-child wrapper).
+        if !keepingLazyRows && hostClaimedIds == nil && node.children.count == 1 && rendered.count <= 1 {
+            let childNode = node.children[0]
+            let prev = rendered.first
+            let prevMountedIds: [ElementId]? = prev?.type == .fragment ? mountedIds(of: rendered) : nil
+            let match: RenderedNode?
+            if let prev {
+                if let manual = childNode.id {
+                    let prevManual: String?
+                    if let raw = prev.authoredManualId { prevManual = raw }
+                    else if case .manual(let key) = prev.id { prevManual = key }
+                    else { prevManual = nil }
+                    match = prevManual == manual ? prev : nil
+                } else if let key = childNode.key {
+                    match = (!prev.id.isManual && prev.key == key) ? prev : nil
+                } else {
+                    match = (!prev.id.isManual && prev.key == nil) ? prev : nil
+                }
+            } else {
+                match = nil
+            }
+            let id = match?.id ?? identity(for: childNode)
+            let (child, childPatch) = element(
+                id: id, rendered: match, node: childNode,
+                sizesArrive: sizesArrive, wrapFragmentChildren: wrapFragmentChildren,
+                hostClaimedIds: nil)
+            child.authoredManualId = childNode.id
+            if let prev, match == nil {
+                forget(prev)
+            }
+            if child.type == .fragment {
+                let patches: [HostPatch]
+                switch childPatch.children {
+                case .arranged(let list):
+                    patches = list
+                case .changed(let list):
+                    let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    patches = flattened(of: child.children).map {
+                        byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
+                    }
+                case .unchanged:
+                    patches = flattened(of: child.children).map {
+                        HostPatch(id: $0.id, type: $0.type)
+                    }
+                }
+                let idsMatch = prevMountedIds.map { sameMountedIds(patches: patches, ids: $0) }
+                    ?? sameMountedIds(patches: patches, rendered: rendered)
+                if describeAll || !idsMatch {
+                    patch.children = .arranged(patches)
+                } else {
+                    let changed = patches.filter { !$0.isEmpty }
+                    patch.children = changed.isEmpty ? .unchanged : .changed(changed)
+                }
+            } else if describeAll || prev == nil || (prevMountedIds.map { !sameMountedIds(patches: [childPatch], ids: $0) } ?? (prev!.id != child.id)) {
+                patch.children = .arranged([childPatch])
+            } else {
+                patch.children = childPatch.isEmpty ? .unchanged : .changed([childPatch])
+            }
+            return [child]
+        }
+
+        let prevMountedIds: [ElementId]? = rendered.contains(where: { $0.type == .fragment })
+            ? mountedIds(of: rendered) : nil
         var hostClaimed: HostClaimedIds? = hostClaimedIds
         var byManualId: [String: RenderedNode] = [:]
         var byKey: [String: RenderedNode] = [:]
@@ -154,7 +222,7 @@ extension Differ {
         var unkeyed: [RenderedNode] = []
         let trackUsed = !rendered.isEmpty || node.children.count > 1 || hostClaimed != nil
         var used: Set<ElementId> = []
-        if trackUsed && !node.children.isEmpty { used.reserveCapacity(node.children.count) }
+        if trackUsed && !rendered.isEmpty && !node.children.isEmpty { used.reserveCapacity(node.children.count) }
 
         if !rendered.isEmpty {
             if keepingLazyRows { lazyRowsById.reserveCapacity(rendered.count) }
@@ -333,7 +401,9 @@ extension Differ {
         // arranges is the PATCH list: a fragment's children stand in it
         // directly, so the sequence to compare is the one the host was last
         // told, not the one `children` keeps (which holds the fragments).
-        if describeAll || !sameMountedIds(patches: patches, rendered: rendered) {
+        let idsMatch = prevMountedIds.map { sameMountedIds(patches: patches, ids: $0) }
+            ?? sameMountedIds(patches: patches, rendered: rendered)
+        if describeAll || !idsMatch {
             patch.children = .arranged(patches)
         } else {
             let changed = patches.filter { !$0.isEmpty }
@@ -341,6 +411,14 @@ extension Differ {
         }
 
         return children
+    }
+
+    private func sameMountedIds(patches: [HostPatch], ids: [ElementId]) -> Bool {
+        guard patches.count == ids.count else { return false }
+        for index in patches.indices where patches[index].id != ids[index] {
+            return false
+        }
+        return true
     }
 
     /// Allocation-free check of whether `patches.map(\.id) == mountedIds(of: rendered)`.

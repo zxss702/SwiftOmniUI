@@ -205,6 +205,10 @@ extension [PropValue] {
 /// turn. What it throws is reported to the host.
 public typealias EventHandler = nonisolated(nonsending) () async throws -> Void
 
+/// What an internal engine event that never suspends runs directly on the UI thread,
+/// without spawning a Swift Concurrency `Task` or draining the executor queue.
+typealias SyncEventHandler = () -> Void
+
 /// What an event that carries values runs - one parameter for each, in the order
 /// the event declares them. An event with nothing to say takes an `EventHandler`.
 ///
@@ -275,6 +279,7 @@ public struct Node {
         var lazyRows: HostLazySource?
         var lazyRequestGeneration: Int?
         var events: [Event: EventHandler] = [:]
+        var syncEvents: [Event: SyncEventHandler] = [:]
         var animation: AnimationPlan?
         var watches: [Watch] = []
         var created: [EventHandler] = []
@@ -320,6 +325,7 @@ public struct Node {
             clone.lazyRows = lazyRows
             clone.lazyRequestGeneration = lazyRequestGeneration
             clone.events = events
+            clone.syncEvents = syncEvents
             clone.animation = animation
             clone.watches = watches
             clone.created = created
@@ -522,6 +528,7 @@ public struct Node {
             let freshAnchorBoxes = fresh.anchorBoxes
             let freshSeeds = fresh.preferenceSeeds
             let freshEvents = fresh.events
+            let freshSyncEvents = fresh.syncEvents
             var merged = self
             merged.stateful = freshStateful
             merged.distributedClone = freshClone
@@ -529,6 +536,7 @@ public struct Node {
                 merged.anchorBoxes = freshAnchorBoxes
                 merged.preferenceSeeds = freshSeeds
                 merged.events = freshEvents
+                merged.syncEvents = freshSyncEvents
             }
             return merged
         }
@@ -616,13 +624,33 @@ public struct Node {
         _modify { yield &ensureRare().events }
     }
 
+    var syncEvents: [Event: SyncEventHandler] {
+        get { rare?.syncEvents ?? [:] }
+        set { if !newValue.isEmpty || rare != nil { ensureRare().syncEvents = newValue } }
+        _modify { yield &ensureRare().syncEvents }
+    }
+
+    func sameEventKeys(as other: Node) -> Bool {
+        func same<V>(_ a: [Event: V]?, _ b: [Event: V]?) -> Bool {
+            let countA = a?.count ?? 0
+            let countB = b?.count ?? 0
+            if countA != countB { return false }
+            if countA == 0 { return true }
+            guard let a, let b else { return false }
+            for key in a.keys where b[key] == nil { return false }
+            return true
+        }
+        return same(rare?.events, other.rare?.events) && same(rare?.syncEvents, other.rare?.syncEvents)
+    }
+
     /// Whether an external frame consumer requires the element's size to arrive.
     /// A GeometryReader instead consumes the current layout sample as input.
     var reportsFrame: Bool {
         guard let rare else { return false }
-        return rare.events[.frameChanged] != nil
+        return rare.events[.frameChanged] != nil || rare.syncEvents[.frameChanged] != nil
             || (props[.isGeometryReader]?.bool != true
-                && (rare.events[.namedFramesChanged] != nil || rare.events[.safeAreaInsetsChanged] != nil))
+                && (rare.events[.namedFramesChanged] != nil || rare.syncEvents[.namedFramesChanged] != nil
+                    || rare.events[.safeAreaInsetsChanged] != nil || rare.syncEvents[.safeAreaInsetsChanged] != nil))
     }
 
     /// Whether this layout's children take their sizes at once: it or one of them is
@@ -747,11 +775,37 @@ public struct Node {
     /// Design: docs/design/core/identity-and-diffing.md#handlers-and-their-ids
     mutating func addHandler(_ event: Event, _ handler: @escaping EventHandler) {
         let storage = ensureRare()
-        let existing = storage.events[event]
+        if let priorSync = storage.syncEvents.removeValue(forKey: event) {
+            storage.events[event] = {
+                priorSync()
+                try await handler()
+            }
+        } else if let existing = storage.events[event] {
+            storage.events[event] = {
+                try await existing()
+                try await handler()
+            }
+        } else {
+            storage.events[event] = handler
+        }
+    }
 
-        storage.events[event] = {
-            try await existing?()
-            try await handler()
+    /// Adds a synchronous non-throwing handler beside any the event already has.
+    /// Stays on the zero-Task direct dispatch path unless an async handler is also attached.
+    mutating func addSyncHandler(_ event: Event, _ handler: @escaping SyncEventHandler) {
+        let storage = ensureRare()
+        if let existingAsync = storage.events[event] {
+            storage.events[event] = {
+                try await existingAsync()
+                handler()
+            }
+        } else if let existingSync = storage.syncEvents[event] {
+            storage.syncEvents[event] = {
+                existingSync()
+                handler()
+            }
+        } else {
+            storage.syncEvents[event] = handler
         }
     }
 

@@ -11,6 +11,7 @@
 // Design: docs/design/core/concurrency.md#mainactor-on-every-platform
 
 import Dispatch
+import Synchronization
 #if canImport(Android)
 import Android
 #elseif canImport(Glibc)
@@ -21,7 +22,7 @@ import WinSDK
 @_spi(ExperimentalCustomExecutors) import _Concurrency
 
 /// Which thread this is, as a number to compare - spelled per platform.
-private func currentThread() -> UInt64 {
+func currentThread() -> UInt64 {
     #if canImport(WinSDK)
     UInt64(GetCurrentThreadId())
     #else
@@ -57,6 +58,7 @@ final class UIThreadExecutor: SerialExecutor, @unchecked Sendable {
 
     private var postTurn: (@Sendable () -> Void)?
     private var turnAsked = false
+    private let turnAskedAtomic = Atomic<Bool>(false)
 
     /// Whether a drain is posted to the platform's main queue and has not run - for
     /// processes where something turns that queue.
@@ -73,7 +75,7 @@ final class UIThreadExecutor: SerialExecutor, @unchecked Sendable {
     /// The thread the last drain ran on - the UI thread, and this executor's
     /// isolation.
     /// Design: docs/design/core/concurrency.md#isolation-checks
-    private var uiThread = currentThread()
+    private let uiThread = Atomic<UInt64>(currentThread())
 
     /// Takes a job and posts a host turn from the calling thread. Callbacks run
     /// outside the queue lock and only schedule work on the host's UI thread.
@@ -106,15 +108,18 @@ final class UIThreadExecutor: SerialExecutor, @unchecked Sendable {
         guarded.withLock {
             postTurn = post
             turnAsked = false
+            turnAskedAtomic.store(false, ordering: .relaxed)
         }
         askForTurn()
     }
 
     /// Coalesces jobs, state writes and acts until the host begins a drain.
     func askForTurn() {
+        if turnAskedAtomic.load(ordering: .relaxed) { return }
         let post: (@Sendable () -> Void)? = guarded.withLock {
             guard !turnAsked, let postTurn else { return nil }
             turnAsked = true
+            turnAskedAtomic.store(true, ordering: .relaxed)
             return postTurn
         }
         post?()
@@ -139,7 +144,8 @@ final class UIThreadExecutor: SerialExecutor, @unchecked Sendable {
             guard !draining else { return false }
             draining = true
             turnAsked = false
-            uiThread = currentThread()
+            turnAskedAtomic.store(false, ordering: .relaxed)
+            uiThread.store(currentThread(), ordering: .relaxed)
             return true
         }
 
@@ -191,9 +197,7 @@ final class UIThreadExecutor: SerialExecutor, @unchecked Sendable {
     /// Whether the calling thread is this executor's isolation - the UI thread. The
     /// runtime's default answer would stop the process.
     func isIsolatingCurrentContext() -> Bool? {
-        let thread = currentThread()
-
-        return guarded.withLock { thread == uiThread }
+        currentThread() == uiThread.load(ordering: .relaxed)
     }
 
     /// The same question, where the runtime wants a stop rather than an answer.

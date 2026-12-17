@@ -114,7 +114,7 @@ extension View {
     ) -> ModifiedContent {
         let last = LastGeometry<T>()
 
-        nonisolated(nonsending) func report() async throws {
+        func report() {
             guard var report = last.report else { return }
             report.named = last.named
             report.reportedInsets = last.insets
@@ -124,16 +124,16 @@ extension View {
             action(value)
         }
 
-        return hearing(ViewContract.frameChanged) { numbers in
+        return hearingSync(ViewContract.frameChanged) { numbers in
             guard let arrived = FrameReport(numbers) else { return }
             last.report = arrived
-            try await report()
+            report()
         }
-        .hearing(ViewContract.namedFramesChanged) { frames in
+        .hearingSync(ViewContract.namedFramesChanged) { frames in
             last.named = frames
-            try await report()
+            report()
         }
-        .hearing(ViewContract.safeAreaInsetsChanged) { insets in
+        .hearingSync(ViewContract.safeAreaInsetsChanged) { insets in
             last.insets = insets
             // The host follows this environment with the matching frame,
             // even when only the insets changed. Transform one coherent pair.
@@ -297,7 +297,7 @@ public struct GeometryReader: View, DistributableView {
         container.node.props[.isGeometryReader] = true.propValue
         return container
         .flex(0)
-        .hearing(ViewContract.namedFramesChanged) { frames in
+        .hearingSync(ViewContract.namedFramesChanged) { frames in
             guard frames != _named.storage.value else { return }
             if !_named.storage.readAtBuild {
                 _named.storage.value = frames
@@ -307,7 +307,7 @@ public struct GeometryReader: View, DistributableView {
             transaction.isGeometryFeedback = true
             withTransaction(transaction) { self.named = frames }
         }
-        .hearing(ViewContract.safeAreaInsetsChanged) { insets in
+        .hearingSync(ViewContract.safeAreaInsetsChanged) { insets in
             guard insets != _insets.storage.value else { return }
             if !_insets.storage.readAtBuild {
                 _insets.storage.value = insets
@@ -317,7 +317,7 @@ public struct GeometryReader: View, DistributableView {
             transaction.isGeometryFeedback = true
             withTransaction(transaction) { self.insets = insets }
         }
-        .hearing(ViewContract.layoutFrameChanged) { numbers in
+        .hearingSync(ViewContract.layoutFrameChanged) { numbers in
             guard let report = FrameReport(numbers) else { return }
             let nextSize = Size(report.frame.width, report.frame.height)
             let sizeChanged = _size.storage.value != nextSize

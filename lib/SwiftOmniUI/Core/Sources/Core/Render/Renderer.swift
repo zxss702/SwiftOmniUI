@@ -244,7 +244,7 @@ public final class Renderer: @unchecked Sendable {
         let asked: Bool = guarded.withLock {
             guard rendering || readers[id] != nil else {
                 refusedWrites += 1
-                observations[id] = nil
+                observations.removeValue(forKey: id)?.disarm()
                 return false
             }
 
@@ -296,7 +296,7 @@ public final class Renderer: @unchecked Sendable {
                 readers[id] = count > 1 ? count - 1 : nil
 
                 // Nobody reads it now: an observation token's hold ends with it.
-                if count == 1 { observations[id] = nil }
+                if count == 1 { observations.removeValue(forKey: id)?.disarm() }
             }
         }
     }
@@ -342,6 +342,30 @@ public final class Renderer: @unchecked Sendable {
         }
     }
 
+    /// Updates a live node's reader counts and index entries in a single lock hold.
+    func updateReader(
+        _ node: RenderedNode,
+        adding: Set<ObjectIdentifier>,
+        removing: Set<ObjectIdentifier>
+    ) {
+        guard !adding.isEmpty || !removing.isEmpty else { return }
+        let key = ObjectIdentifier(node)
+        guarded.withLock {
+            for state in removing {
+                if let count = readers[state] {
+                    readers[state] = count > 1 ? count - 1 : nil
+                    if count == 1 { observations.removeValue(forKey: state)?.disarm() }
+                }
+                readingNodes[state]?[key] = nil
+                if readingNodes[state]?.isEmpty == true { readingNodes[state] = nil }
+            }
+            for state in adding {
+                readers[state, default: 0] += 1
+                readingNodes[state, default: [:]][key] = WeakReader(node: node)
+            }
+        }
+    }
+
     /// Unregisters a departing node's reads and preference indices in a single lock hold.
     func detachReader(
         _ node: RenderedNode,
@@ -363,7 +387,7 @@ public final class Renderer: @unchecked Sendable {
             for state in states {
                 if let count = readers[state] {
                     readers[state] = count > 1 ? count - 1 : nil
-                    if count == 1 { observations[state] = nil }
+                    if count == 1 { observations.removeValue(forKey: state)?.disarm() }
                 }
                 readingNodes[state]?[key] = nil
                 if readingNodes[state]?.isEmpty == true { readingNodes[state] = nil }

@@ -184,8 +184,9 @@ private struct Composed: ToolbarContent {
             Composed()
         }))
 
-        XCTAssertEqual(items.children.map { $0.type }, ["ToolbarItem", "ToolbarSpacer"])
-        XCTAssertEqual(items.children[0].props["placement"],
+        let entries = items.children.flatMap(\.asChildren)
+        XCTAssertEqual(entries.map { $0.type }, ["ToolbarItem", "ToolbarSpacer"])
+        XCTAssertEqual(entries[0].props["placement"],
                        .enumeration(ToolbarItemPlacement.primaryAction.rawValue))
     }
 

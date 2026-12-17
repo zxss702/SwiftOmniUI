@@ -127,6 +127,10 @@ extension Differ {
         if seeds.isEmpty && transforms.isEmpty {
             if children.isEmpty { return [:] }
             if children.count == 1 { return children[0].preferenceValues }
+            if children.count == 2 {
+                if children[0].preferenceValues.isEmpty { return children[1].preferenceValues }
+                if children[1].preferenceValues.isEmpty { return children[0].preferenceValues }
+            }
         }
         var folded: [ObjectIdentifier: FoldedPreference] = [:]
 
