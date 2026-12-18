@@ -6,6 +6,22 @@
 //  Update by 知阳 on 2026/12/16.
 //
 
+extension InlinePropMap {
+    mutating func write<Owner: Contract, Held: HostRepresentable>(
+        _ property: ElementProperty<Owner, Held>,
+        _ value: Held
+    ) {
+        self[property.token] = value.propValue
+    }
+
+    mutating func describe<Owner: Contract, Held: HostRepresentable>(
+        _ property: ElementProperty<Owner, Held>,
+        _ value: Held?
+    ) {
+        self[property.token] = value?.propValue
+    }
+}
+
 extension [Prop: PropValue] {
     /// Writes one member's value into this map - a node's properties, or what
     /// a session keeps for the node it describes.
