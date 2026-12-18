@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <deque>
 #include <exception>
 #include <io.h>
@@ -83,7 +84,12 @@ namespace swiftomniui {
         lifecycle::AppInstance instance{nullptr};
         winrt::event_token activationListener{};
         std::mutex activationLock;
-        std::deque<winrt::agile_ref<lifecycle::AppActivationArguments>> pendingActivations;
+        struct PendingActivation {
+            winrt::agile_ref<lifecycle::AppActivationArguments> arguments;
+            uint64_t correlation;
+        };
+        std::deque<PendingActivation> pendingActivations;
+        uint64_t nextActivationCorrelation = 0;
         bool activationReady = false;
         bool shuttingDown = false;
         bool windowsAlive = false;
@@ -102,12 +108,25 @@ namespace swiftomniui {
             return "file:///" + winrt::to_string(text);
         }
 
-        /// Reports each URL an activation carries - the files it names, the link it followed.
-        void reportActivation(lifecycle::AppActivationArguments const &args) {
+        void traceActivation(char const *stage, lifecycle::ExtendedActivationKind kind, char const *outcome,
+                             uint64_t correlation, HRESULT hresult = S_OK) {
+            if (!callbacks.activationTrace) return;
+            char line[256];
+            auto written = std::snprintf(line, sizeof(line),
+                "activation stage=%s kind=%u outcome=%s correlation=%llu hresult=0x%08X",
+                stage, static_cast<unsigned>(kind), outcome,
+                static_cast<unsigned long long>(correlation), static_cast<unsigned>(hresult));
+            if (written <= 0 || static_cast<size_t>(written) >= sizeof(line)) return;
+            try { callbacks.activationTrace(line); } catch (...) {}
+        }
+
+        void reportActivation(lifecycle::AppActivationArguments const &args, uint64_t correlation) {
+            auto kind = args.Kind();
+            traceActivation("dispatch", kind, "begin", correlation);
             try {
-                if (args.Kind() == lifecycle::ExtendedActivationKind::Launch) {
+                if (kind == lifecycle::ExtendedActivationKind::Launch) {
                     if (callbacks.activated) callbacks.activated();
-                } else if (args.Kind() == lifecycle::ExtendedActivationKind::File && callbacks.urlOpened) {
+                } else if (kind == lifecycle::ExtendedActivationKind::File && callbacks.urlOpened) {
                     if (auto files = args.Data().try_as<activation::IFileActivatedEventArgs>()) {
                         for (auto const &item : files.Files()) {
                             if (auto storage = item.try_as<winrt::Windows::Storage::IStorageItem>()) {
@@ -116,38 +135,48 @@ namespace swiftomniui {
                             }
                         }
                     }
-                } else if (args.Kind() == lifecycle::ExtendedActivationKind::Protocol && callbacks.urlOpened) {
+                } else if (kind == lifecycle::ExtendedActivationKind::Protocol && callbacks.urlOpened) {
                     if (auto link = args.Data().try_as<activation::IProtocolActivatedEventArgs>()) {
                         callbacks.urlOpened(winrt::to_string(link.Uri().RawUri().c_str()).c_str());
                     }
                 }
+                traceActivation("dispatch", kind, "success", correlation);
             } catch (...) {
+                auto hresult = winrt::to_hresult();
+                traceActivation("dispatch", kind, "failure", correlation, hresult);
                 report("reporting an activation");
             }
-        }
-
-        /// Activation can arrive on an AppLifecycle worker before XAML or the Swift application is ready.
+        }        /// Activation can arrive on an AppLifecycle worker before XAML or the Swift application is ready.
         /// Drain its agile arguments only on the dispatcher, after the primary application's first render.
         void drainActivations() {
-            std::deque<winrt::agile_ref<lifecycle::AppActivationArguments>> waiting;
+            std::deque<PendingActivation> waiting;
             {
                 std::lock_guard lock(activationLock);
                 if (!activationReady || shuttingDown) return;
                 waiting.swap(pendingActivations);
             }
-            for (auto const &args : waiting) reportActivation(args.get());
+            for (auto const &pending : waiting) reportActivation(pending.arguments.get(), pending.correlation);
             swiftomniui_winui_keep_scene_alive(windowsAlive);
         }
 
         void receiveActivation(lifecycle::AppActivationArguments const &args) {
             winrt::Microsoft::UI::Dispatching::DispatcherQueue dispatcher{nullptr};
+            uint64_t correlation = 0;
+            auto kind = args.Kind();
             {
                 std::lock_guard lock(activationLock);
                 if (shuttingDown) return;
-                pendingActivations.emplace_back(args);
+                correlation = ++nextActivationCorrelation;
+                pendingActivations.push_back({winrt::agile_ref<lifecycle::AppActivationArguments>(args), correlation});
                 if (activationReady) dispatcher = queue;
             }
-            if (dispatcher) dispatcher.TryEnqueue(guarded("handling application activation", [] { drainActivations(); }));
+            traceActivation("received", kind, "success", correlation);
+            if (dispatcher) {
+                traceActivation("queued", kind, "success", correlation);
+                dispatcher.TryEnqueue(guarded("handling application activation", [] { drainActivations(); }));
+            } else {
+                traceActivation("queued", kind, "waiting", correlation);
+            }
         }
 
         struct RedirectionWait {
@@ -159,6 +188,7 @@ namespace swiftomniui {
         /// AppLifecycle redirects asynchronously. Dispatch COM messages while waiting, and also observe the
         /// destination process: it may exit after we found its key but before it acknowledges the request.
         bool redirectActivation(lifecycle::AppInstance const &target, lifecycle::AppActivationArguments const &args) {
+            traceActivation("redirect", args.Kind(), "begin", 0);
             winrt::handle process{OpenProcess(SYNCHRONIZE, FALSE, target.ProcessId())};
             if (!process) {
                 if (GetLastError() == ERROR_INVALID_PARAMETER) return false;
@@ -211,7 +241,8 @@ namespace swiftomniui {
                 if (target.IsCurrent()) return true;
                 AllowSetForegroundWindow(target.ProcessId());
                 try {
-                    if (!redirectActivation(target, args)) continue;
+                    if (!redirectActivation(target, args)) { traceActivation("redirect", args.Kind(), "retry", 0); continue; }
+                    traceActivation("redirect", args.Kind(), "success", 0);
                 } catch (...) {
                     auto replacement = lifecycle::AppInstance::FindOrRegisterForKey(key);
                     if (!replacement) continue;

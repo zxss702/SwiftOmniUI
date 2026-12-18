@@ -27,12 +27,17 @@ import CSwiftOmniUIWinUI
 /// where it belongs.
 public enum SwiftOmniUIWinUI {
     nonisolated(unsafe) private static var initialization: (@MainActor @Sendable () -> Void)?
+    nonisolated(unsafe) fileprivate static var activationTrace: (@Sendable (String) -> Void)?
 
     /// Runs after the native entry has selected this process as the primary instance.
     @MainActor static func initializeApplication() {
         let initialize = initialization
         initialization = nil
         initialize?()
+    }
+
+    static func traceActivation(_ line: String) {
+        activationTrace?(line)
     }
 
     /// Keeps this process's windows out of screen capture while the application captures the desktop.
@@ -57,10 +62,15 @@ public enum SwiftOmniUIWinUI {
     /// - Returns: the process's exit code - 0, or the failure WinUI started with.
     @discardableResult
     public static func run(
-        applicationID: String? = nil, initializing initialize: @escaping @MainActor @Sendable () -> Void = {}
+        applicationID: String? = nil, activationTrace: (@Sendable (String) -> Void)? = nil,
+        initializing initialize: @escaping @MainActor @Sendable () -> Void = {}
     ) -> Int32 {
         initialization = initialize
-        defer { initialization = nil }
+        Self.activationTrace = activationTrace
+        defer {
+            initialization = nil
+            Self.activationTrace = nil
+        }
         PicturePixels.read = { name in
             let files = PictureArithmetic.files(for: name)
             var size = [Int32](repeating: 0, count: 2)
@@ -315,6 +325,10 @@ enum WinUICallbacks {
                 MainActor.assumeIsolated {
                     WinUIRenderer.shared?.handleStandardShortcut(window: window, command: command) ?? false
                 }
+            },
+            activationTrace: { line in
+                guard let line else { return }
+                SwiftOmniUIWinUI.activationTrace?(String(cString: line))
             })
     }
 }

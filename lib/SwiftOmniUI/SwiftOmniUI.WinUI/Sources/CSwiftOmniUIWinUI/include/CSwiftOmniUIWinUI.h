@@ -250,6 +250,10 @@ typedef struct {
     /// Built-in macOS-anchored standard window/app shortcut (StandardShortcut rawValue),
     /// invoked only when no view button or menu command claimed the key.
     bool (*windowShortcut)(int64_t window, int32_t command);
+
+    /// A diagnostic line for activation: stage, kind, outcome, correlation and HRESULT are already redacted by WinUI;
+    /// it never contains a URI, path or token. May be called from the activation worker or UI thread.
+    void (*activationTrace)(char const *line);
 } SwiftOmniUIWinUICallbacks;
 
 /// What the environment is, in groups, each read at once.
