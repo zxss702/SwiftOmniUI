@@ -283,14 +283,11 @@
                      prefetch: Bool = false, demand: Range<Double>? = nil, unknownRuns: Int = 1,
                      retaining: Range<Double>? = nil, includesNeighbours: Bool = true,
                      measureFromEnd: Bool = false, visibleSpan: Range<Double>? = nil) {
-        let identities = orderedIdentities
+        var identities = orderedIdentities
         let perRun = max(1, perRun)
         let prefetch = prefetch && includesNeighbours
         lastPerRun = perRun
-        if grid { runs.group(perRun: perRun, items: identities.count) }
-        let revision = grid ? runs.revision : extents.revision
         let realize = realize ?? span
-        let keeping = keeping.filter { position(of: $0) != nil }
         let reportSpan = visibleSpan ?? span
         if !grid, let element, let runtime {
             if element.handler(LazyVStackContract.leadingItemChanged.token) != nil {
@@ -301,6 +298,7 @@
                 if reportedLeadingItems != items {
                     reportedLeadingItems = items
                     element.send(LazyVStackContract.leadingItemChanged.token, [.strings(items)], in: runtime)
+                    identities = orderedIdentities
                 }
             }
             if element.handler(LazyVStackContract.visibleItemsChanged.token) != nil {
@@ -314,9 +312,13 @@
                 if reportedVisibleItems != items {
                     reportedVisibleItems = items
                     element.send(LazyVStackContract.visibleItemsChanged.token, [.strings(items)], in: runtime)
+                    identities = orderedIdentities
                 }
             }
         }
+        if grid { runs.group(perRun: perRun, items: identities.count) }
+        let revision = grid ? runs.revision : extents.revision
+        let keeping = keeping.filter { position(of: $0) != nil }
         guard window?.span != span || window?.revision != revision || window?.perRun != perRun
             || window?.realize != realize || needsMeasurement || retained != keeping
             || windowIncludesNeighbours != includesNeighbours
@@ -448,7 +450,9 @@
                 prefetchPlan = (demand ?? span, realize, perRun, grid)
             } else { cancelPrefetch(invalidate: false) }
         } else { cancelPrefetch(invalidate: false) }
-        let within = lower < upper && !wanted.isEmpty ? lower..<upper : 0..<0
+        let clampedLower = max(0, min(lower, identities.count))
+        let clampedUpper = max(clampedLower, min(upper, identities.count))
+        let within = clampedLower < clampedUpper && !wanted.isEmpty ? clampedLower..<clampedUpper : 0..<0
         if let previous = insertionPredecessor, !within.isEmpty {
             for identity in identities[within] where previous.position(of: identity) == nil {
                 inserting.insert(identity)
