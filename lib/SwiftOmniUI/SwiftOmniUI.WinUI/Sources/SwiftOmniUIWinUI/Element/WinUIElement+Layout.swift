@@ -58,6 +58,29 @@ extension WinUIElement {
            layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
                || layout is WinUIScrollView {
             layout.direction = element.layoutDirection
+            if !element.flatLeafSlots.isEmpty,
+               element.slot != .none,
+               let arena = element.slotArena,
+               (layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView) {
+                let childSlots = arena.children[Int(element.slot)]
+                let mounted = element.arrangedChildren
+                var bySlot: [SlotId: MountedElement] = Dictionary(minimumCapacity: mounted.count)
+                for m in mounted where m.slot != .none { bySlot[m.slot] = m }
+                var items: [WinUILayoutItem] = []
+                items.reserveCapacity(childSlots.count)
+                for cs in childSlots {
+                    if element.flatLeafSlots.contains(cs) {
+                        items.append(WinUILayoutItem(flatSlot: cs, arena: arena, parentType: element.type))
+                    } else if let child = bySlot[cs], let item = child.winUI.layoutItem {
+                        items.append(item)
+                    }
+                }
+                for m in mounted where m.slot == .none || !childSlots.contains(m.slot) {
+                    if let item = m.winUI.layoutItem { items.append(item) }
+                }
+                layout.setItems(items)
+                return
+            }
             let source = element.arrangedChildren
             var items: [WinUILayoutItem] = []
             items.reserveCapacity(source.count)

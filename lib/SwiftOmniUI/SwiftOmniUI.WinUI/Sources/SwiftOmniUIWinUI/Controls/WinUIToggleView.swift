@@ -15,6 +15,7 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/controls.md#on-or-off
 @MainActor
 class WinUIToggleView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     override var takesDirection: Bool { true }
 
     /// What the control does when the user turns it.

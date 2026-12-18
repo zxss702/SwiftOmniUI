@@ -8,6 +8,7 @@
 
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
+import CSwiftOmniUIWinUI
 
 /// The element's part in its layout's animation: fading in as it joins, and a change of visibility crossed,
 /// both by the host layer's rule.
@@ -62,6 +63,132 @@ extension WinUIElement {
             (self?.layoutParent?.view as? WinUITravellingLayout)?.places.patchArrived()
             self?.layoutParent?.arrangeChildren()
         }
+    }
+
+    /// Fast check for whether `property` can run natively on DirectComposition's DWM thread.
+    func prefersCompositorAnimation(for property: Prop, animation: Animation) -> Bool {
+        guard let view, !view.isLayoutOnly, !element.readsOwnFrame,
+              swiftomniui_winui_animations_enabled(),
+              host?.frameClock.isLive == true,
+              !animation.isCustom, animation.millis > 0 else {
+            return false
+        }
+        switch property {
+        case .opacity, .translationX, .translationY, .scale, .scaleX, .scaleY, .rotation:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func startCompositorAnimation(
+        property: Prop,
+        standing: HostValue?,
+        target: HostValue?,
+        animation: Animation
+    ) -> Bool {
+        let started = tryAnimateOnCompositor(property: property, from: standing, to: target, animation: animation)
+        if started { hasActiveCompositorAnimation = true }
+        return started
+    }
+
+    /// Offloads compositor-safe visual/transform animations directly to DirectComposition's
+    /// independent DWM thread when running on a live display clock (skipping per-frame
+    /// Swift DisplayCycle wakeups). TestClock remains on deterministic synchronous sampling.
+    ///
+    /// Because `WinUIView.writeTransform()` already commits the target transform to XAML
+    /// `RenderTransform` (`CompositeTransform`), DirectComposition `Translation`, `Scale`, and
+    /// `RotationAngleInDegrees` animate **relative deltas** that settle cleanly to identity
+    /// (`{0,0,0}`, `{1,1,1}`, `0`), preventing double-application with `RenderTransform`.
+    @discardableResult
+    func tryAnimateOnCompositor(
+        property: Prop,
+        from standing: HostValue?,
+        to target: HostValue?,
+        animation: Animation
+    ) -> Bool {
+        guard let view, !view.isLayoutOnly, !element.readsOwnFrame,
+              swiftomniui_winui_animations_enabled(),
+              host?.frameClock.isLive == true,
+              !animation.isCustom, animation.millis > 0 else {
+            return false
+        }
+        let handle = view.presentationHandle
+        let size = view.laidOutFrame
+        let centerX = element.drawingTransform.pivotX * size.width
+        let centerY = element.drawingTransform.pivotY * size.height
+        let curveCode: Int32 = switch animation.curve {
+        case .linear: 0
+        case .sineIn, .cubicIn: 1
+        case .sineOut, .cubicOut: 2
+        default: 3
+        }
+        let durationMs = Double(animation.millis)
+        let isSpring = animation.law == .spring
+        let damping = max(0.05, animation.factor > 0 ? animation.factor : 0.85)
+
+        switch property {
+        case .opacity:
+            let fromVal = standing?.number ?? view.opacity
+            let toVal = target?.number ?? 1.0
+            if abs(fromVal - toVal) < 1e-4 { return true }
+            if isSpring {
+                swiftomniui_winui_compositor_spring_opacity(handle, fromVal, toVal, damping, durationMs)
+            } else {
+                swiftomniui_winui_compositor_animate_opacity(handle, fromVal, toVal, durationMs, curveCode)
+            }
+            return true
+        case .translationX, .translationY:
+            let cur = element.drawingTransform
+            let fromX = property == .translationX ? (standing?.number ?? 0) : cur.translationX
+            let fromY = property == .translationY ? (standing?.number ?? 0) : cur.translationY
+            let toX = property == .translationX ? (target?.number ?? 0) : cur.translationX
+            let toY = property == .translationY ? (target?.number ?? 0) : cur.translationY
+            let deltaX = fromX - toX
+            let deltaY = fromY - toY
+            if abs(deltaX) < 1e-3 && abs(deltaY) < 1e-3 { return true }
+            if isSpring {
+                swiftomniui_winui_compositor_spring_translation(handle, deltaX, deltaY, 0, 0, damping, durationMs)
+            } else {
+                swiftomniui_winui_compositor_animate_translation(handle, deltaX, deltaY, 0, 0, durationMs, curveCode)
+            }
+            return true
+        case .scale, .scaleX, .scaleY:
+            let cur = element.drawingTransform
+            let fromX = (property == .scale || property == .scaleX) ? (standing?.number ?? 1) : cur.scaleX
+            let fromY = (property == .scale || property == .scaleY) ? (standing?.number ?? 1) : cur.scaleY
+            let toX = (property == .scale || property == .scaleX) ? (target?.number ?? 1) : cur.scaleX
+            let toY = (property == .scale || property == .scaleY) ? (target?.number ?? 1) : cur.scaleY
+            guard abs(toX) > 1e-4, abs(toY) > 1e-4 else { return false }
+            let ratioX = fromX / toX
+            let ratioY = fromY / toY
+            if abs(ratioX - 1) < 1e-4 && abs(ratioY - 1) < 1e-4 { return true }
+            if isSpring {
+                swiftomniui_winui_compositor_spring_scale(handle, ratioX, ratioY, 1, 1, centerX, centerY, damping, durationMs)
+            } else {
+                swiftomniui_winui_compositor_animate_scale(handle, ratioX, ratioY, 1, 1, centerX, centerY, durationMs, curveCode)
+            }
+            return true
+        case .rotation:
+            let fromDeg = standing?.number ?? 0
+            let toDeg = target?.number ?? 0
+            let deltaDeg = fromDeg - toDeg
+            if abs(deltaDeg) < 1e-3 { return true }
+            if isSpring {
+                swiftomniui_winui_compositor_spring_rotation(handle, deltaDeg, 0, centerX, centerY, damping, durationMs)
+            } else {
+                swiftomniui_winui_compositor_animate_rotation(handle, deltaDeg, 0, centerX, centerY, durationMs, curveCode)
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    func stopCompositorAnimations() {
+        hasActiveCompositorAnimation = false
+        guard let view, !view.isLayoutOnly else { return }
+        swiftomniui_winui_compositor_stop_animations(view.presentationHandle)
     }
 }
 

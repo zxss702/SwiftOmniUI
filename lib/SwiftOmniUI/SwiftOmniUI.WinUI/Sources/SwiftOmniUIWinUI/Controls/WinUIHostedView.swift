@@ -14,6 +14,7 @@ import CSwiftOmniUIWinUI
 /// to the control's element: placed, sized and shown like any other, the control held while its element lives.
 @MainActor
 final class WinUIHostedView<Control: WinUIControl>: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     /// The application's control.
     let control: Control
     private struct ViewportGeometry: Equatable {

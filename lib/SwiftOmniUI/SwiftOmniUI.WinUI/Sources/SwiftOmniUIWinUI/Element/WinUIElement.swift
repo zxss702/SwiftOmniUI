@@ -30,6 +30,7 @@ final class WinUIElement: NativeElement {
     var hadContextMenu = false
     var contextMenuChanged = false
     var scrollGeometryReportPending = false
+    var hasActiveCompositorAnimation = false
     var lastReportedLayoutGen: UInt64 = .max
     private var isFollowingFrame = false
     private var subtreeBlocksFlattening = false
@@ -49,6 +50,17 @@ final class WinUIElement: NativeElement {
         let value = type == .popover || (parent?.isInPopover ?? false)
         cachedInPopover = value
         return value
+    }
+
+    var isInPopupOrChrome: Bool {
+        if isInContextMenu || isInPopover { return true }
+        switch type {
+        case .titleBar, .toolbarItems, .toolbarItem, .toolbarSpacer, .titleView,
+             .leadingContent, .trailingContent, .menuBar, .menu, .menuItem, .modalStack:
+            return true
+        default:
+            return parent?.isInPopupOrChrome ?? false
+        }
     }
 
     var owningWindow: WinUIWindow? {
@@ -105,7 +117,7 @@ final class WinUIElement: NativeElement {
         // Size samples own dimensions. Structural layout can move the same
         // branch independently, so it must retain its placement journey.
         var lanes: AnimationLanes = []
-        for property in properties where layoutInputs.contains(property) {
+        for property in properties where property.compactFlags.contains(.layoutInput) {
             switch property {
             case .height, .minimumHeight, .maximumHeight: lanes.insert(.height)
             default: lanes.formUnion([.width, .height])
@@ -256,6 +268,368 @@ final class WinUIElement: NativeElement {
             || TransitionSurface.presents(property, on: type)
     }
 
+    private static let nonPageTypes: Set<NodeType> = [
+        .text, .image, .rectangle, .ellipse, .path, .divider,
+        .vStack, .hStack, .zStack, .grid, .button, .lazyVStack, .lazyHStack,
+        .lazyVGrid, .lazyHGrid, .scrollView, .slider, .textField, .textEditor,
+    ]
+
+    private static let typesWithoutDrawnChildren: Set<NodeType> = [
+        .image, .rectangle, .ellipse, .path, .divider,
+        .vStack, .hStack, .zStack, .grid, .button, .lazyVStack, .lazyHStack,
+        .lazyVGrid, .lazyHGrid, .scrollView, .page, .navigationStack, .navigationSplitView,
+        .slider, .textField, .textEditor,
+    ]
+
+    func appliedInitial(for element: MountedElement) {
+        defer { hasAppliedProperties = true }
+        var started = Self.workObserver == nil ? 0 : WinUIFrameClock.monotonic()
+        if let parent, !parent.hasAppliedProperties, ProgramWrite.isWriting {
+            cachedLayoutValues = nil
+            parent.layoutItemsDirty = true
+            parent.cachedLayoutValues = nil
+        } else {
+            layoutItemChanged()
+        }
+        if let observe = Self.workObserver {
+            observe("derive", type, WinUIFrameClock.monotonic() - started)
+            started = WinUIFrameClock.monotonic()
+        }
+        applyPropertiesInitial()
+        if let observe = Self.workObserver {
+            observe("properties", type, WinUIFrameClock.monotonic() - started)
+            started = WinUIFrameClock.monotonic()
+        }
+        defer { Self.workObserver?("applied", type, WinUIFrameClock.monotonic() - started) }
+        if element.properties[.hiddenSafeBarBackground] != nil { refreshSafeBarBackgrounds() }
+        if !element.children.isEmpty, !Self.typesWithoutDrawnChildren.contains(type), let view, let host {
+            element.applyDrawnChildren(to: view, through: WinUIRegistrations.registry, in: host.runtime)
+        }
+        if let label = view as? WinUITextView, label.needsRecycleReset {
+            label.finishReclaim(applied: Set(element.properties.keys), hasRuns: hasRuns)
+        }
+        if !element.events.isEmpty || element.properties[.panTouchCount] != nil || element.properties[.tapCount] != nil {
+            configureGestures()
+        }
+        childFlatteningChanged = false
+        updateFlatteningAfterApply()
+        if let label = view as? WinUITextView,
+           element.properties[TextContract.reportsLayout.token]?.bool == true,
+           label.onTextLayout == nil {
+            label.onTextLayout = { [weak self] report in
+                guard let self, let host = self.host else { return }
+                self.element.reportTextLayout(report, in: host.runtime)
+            }
+        }
+        if element.handler(.isFocusedChanged) != nil {
+            view?.setFocusChanged { [weak self] focused in
+                self?.send(.isFocusedChanged, [.bool(focused)])
+            }
+        }
+        if view is WinUILayoutView {
+            configureLayoutMotion()
+        }
+        arrangeChildren()
+        if !Self.nonPageTypes.contains(type) {
+            arrangePages(changed: Set(element.properties.keys))
+        }
+        if element.properties[.preferredColumnWidth] != nil || (element.childrenChanged && parent?.type == .navigationSplitView),
+           let split = element.parent?.enclosing(type: .navigationSplitView)?.winUI {
+            split.arrangeChildren()
+        }
+        if element.insideContextMenu {
+            var declared = element.enclosing(type: .contextMenu)
+            while let owner = declared?.parent?.winUI {
+                owner.contextMenuChanged = true
+                declared = owner.element.parent?.enclosing(type: .contextMenu)
+            }
+        }
+        if contextMenuChanged || hadContextMenu {
+            refreshContextMenu()
+        }
+        if let view, readsFrame {
+            view.ensureSizeChangedSubscribed()
+            isFollowingFrame = true
+            host?.runtime.frames.follow(self, order: view.number, reads: true)
+        }
+    }
+
+    private func updateFlatteningAfterApply() {
+        updateSubtreeBlocksFlattening()
+        if let path = view as? WinUIPathView {
+            let container = parent?.nearestView
+            let arithmeticParent = container is WinUIStackView || container is WinUIGridView || container is WinUIZStackView
+            let emptySpace = arithmeticParent && type == .rectangle && element.value(.flex) != nil && !path.drawsInk
+                && element.events.isEmpty && !element.readsOwnFrame && element.children.isEmpty
+                && element.value(.hint) == nil && element.value(.pointerStyle) == nil
+                && MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
+                && path.nativeContentOwner == nil && path.nativeLayoutOwner == nil && path.nativeSafeBarOwner == nil
+            let gpuDrawn = path.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(path)
+            path.setLayoutOnly(emptySpace || gpuDrawn)
+        } else if let divider = view as? WinUIDividerView {
+            divider.setLayoutOnly(canDrawLeafIntoHostDisplayList(divider))
+        } else if let image = view as? WinUIImageView {
+            image.setLayoutOnly(image.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(image))
+        } else if let label = view as? WinUILabelView {
+            let hasCustomTextBoundary = element.value(TextContract.textRenderer.token) != nil
+                || element.value(TextContract.selectable.token)?.bool == true
+            label.setLayoutOnly(!hasCustomTextBoundary
+                                && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
+        } else if let layout = view as? WinUILayoutView,
+                  !(layout is WinUIMaskedView),
+                  (layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
+                  || layout is WinUIPlainButtonView) {
+            let followsScroll = element.value(GridContract.scrollHeader.token) != nil
+                || element.value(GridContract.scrollRuler.token) != nil
+                || element.value(GridContract.scrollBootstrap.token) != nil
+            layout.setLayoutOnly(!followsScroll && canFlattenLayout(layout))
+        }
+    }
+
+    private static let pureFrameLayoutProps: Set<Prop> = [
+        .width, .height, .minimumWidth, .maximumWidth, .minimumHeight, .maximumHeight,
+        .padding, .horizontalAlignment, .verticalAlignment, .layoutPriority,
+    ]
+
+    /// Direct flat `SlotArena` delta application for WinUI — avoids `Set<Prop>`, dictionary
+    /// lookups, and `Registry.apply` on initial mount and hot transform/visual/layout updates.
+    func appliedSlot(dirty: SlotDirtyMask, in arena: SlotArena, for element: MountedElement, wasDescribed: Bool) {
+        if !wasDescribed {
+            appliedInitial(for: element)
+            return
+        }
+
+        let slot = element.slot
+        guard slot != .none else {
+            applied(changed: [], wasDescribed: true)
+            return
+        }
+
+        // Fast path 1: Parent notified only because a direct child changed (no own dirty props).
+        if dirty.isEmpty {
+            defer { hasAppliedProperties = true }
+            if element.childOrderChanged {
+                layoutItemChanged()
+            }
+            if !element.children.isEmpty, !Self.typesWithoutDrawnChildren.contains(type), let view, let host {
+                element.applyDrawnChildren(to: view, through: WinUIRegistrations.registry, in: host.runtime)
+            }
+            if element.childrenChanged || childFlatteningChanged || element.childOrderChanged {
+                childFlatteningChanged = false
+                updateFlatteningAfterApply()
+            }
+            if view is WinUILayoutView {
+                configureLayoutMotion()
+            }
+            let plainLayout = view is WinUIStackView || view is WinUIZStackView || view is WinUIGridView
+                || view is WinUILazyView || view is WinUIScrollView || view is WinUISingleChildView
+            if !plainLayout || layoutItemsDirty || element.childOrderChanged || element.childrenNeedArranging {
+                arrangeChildren()
+            } else if let lazy = view as? WinUILazyView {
+                lazy.refreshContent()
+            }
+            if !Self.nonPageTypes.contains(type) {
+                arrangePages(changed: [])
+            }
+            if element.childrenChanged && parent?.type == .navigationSplitView,
+               let split = element.parent?.enclosing(type: .navigationSplitView)?.winUI {
+                split.arrangeChildren()
+            }
+            if element.insideContextMenu {
+                var declared = element.enclosing(type: .contextMenu)
+                while let owner = declared?.parent?.winUI {
+                    owner.contextMenuChanged = true
+                    declared = owner.element.parent?.enclosing(type: .contextMenu)
+                }
+            }
+            if contextMenuChanged || hadContextMenu {
+                refreshContextMenu()
+            }
+            return
+        }
+
+        let i = Int(slot)
+        let added = arena.deltaChangedProps[i]
+        let cleared = arena.deltaClearedProps[i]
+        let noStructuralChange = !element.eventsChanged && !element.childrenChanged
+            && !element.childOrderChanged && !element.childrenNeedArranging && !childFlatteningChanged
+            && !element.insideContextMenu && !contextMenuChanged && !hadContextMenu
+            && Self.nonPageTypes.contains(type)
+
+        // Fast path 2: Pure transform update (e.g. `.offset(...)`, `.scaleEffect(...)`, `.rotationEffect(...)`).
+        if noStructuralChange,
+           dirty.isSubset(of: [.transform, .cleared]),
+           dirty.contains(.transform),
+           let view {
+            view.setTransform(element.drawingTransform)
+            if view.isLayoutOnly { updateFlatteningAfterApply() }
+            hasAppliedProperties = true
+            return
+        }
+
+        // Fast path 3: Pure layout-frame update (e.g. `.frame(width:height:)`, `.padding(...)`).
+        if noStructuralChange,
+           dirty.isSubset(of: [.layout, .measured, .arranged, .cleared]),
+           dirty.contains(.layout),
+           view != nil,
+           added.allSatisfy({ $0.compactFlags.contains(.pureFrameLayout) }),
+           cleared.allSatisfy({ $0.compactFlags.contains(.pureFrameLayout) }) {
+            var presentedLanes: AnimationLanes = []
+            if host?.runtime.animator.isMoving == true {
+                for property in added {
+                    if host?.runtime.animator.animation(
+                        for: .described(DescribedKey(mount: element.mount, property: property))) != nil {
+                        switch property {
+                        case .height, .minimumHeight, .maximumHeight: presentedLanes.insert(.height)
+                        default: presentedLanes.formUnion([.width, .height])
+                        }
+                    }
+                }
+            }
+            layoutItemChanged(presentedLanes: presentedLanes)
+            invalidateMeasurements(ownPlacementChanged: true, followingPresentation: false)
+            hasAppliedProperties = true
+            return
+        }
+
+        // Fast path 4: Pure visual-only update on stacks, zstacks, shapes, or labels
+        // using 1-instruction deltaVisualBits bitmask (zero array/Set hashing).
+        if noStructuralChange,
+           dirty.isSubset(of: [.visual, .cleared, .chrome]),
+           dirty.contains(.visual),
+           let view {
+            let vs = arena.visual[i]
+            let vBits = arena.deltaVisualBits[i]
+            let stackAllowed: UInt32 = CompactVisualSlot.bitOpacity | CompactVisualSlot.bitBackground
+                | CompactVisualSlot.bitStroke | CompactVisualSlot.bitStrokeWidth
+                | CompactVisualSlot.bitShape | CompactVisualSlot.bitClipsContent
+                | CompactVisualSlot.bitIgnoresInput | CompactVisualSlot.bitIsEnabled | CompactVisualSlot.bitBlur
+            let labelAllowed: UInt32 = CompactVisualSlot.bitOpacity | CompactVisualSlot.bitForegroundStyle
+                | CompactVisualSlot.bitIgnoresInput | CompactVisualSlot.bitIsEnabled
+            let shapeAllowed: UInt32 = CompactVisualSlot.bitOpacity | CompactVisualSlot.bitFill
+                | CompactVisualSlot.bitStroke | CompactVisualSlot.bitStrokeWidth
+                | CompactVisualSlot.bitCornerRadius | CompactVisualSlot.bitIgnoresInput | CompactVisualSlot.bitIsEnabled
+            if let layout = view as? WinUILayoutView,
+               (type == .vStack || type == .hStack || type == .zStack || type == .grid),
+               vBits != 0, (vBits & ~stackAllowed) == 0 {
+                var flattenDirty = false
+                if (vBits & CompactVisualSlot.bitOpacity) != 0 {
+                    layout.setOpacity(element.number(.opacity) ?? vs.opacity)
+                    if layout.isLayoutOnly && layout.hasNativeChildInSubtree { flattenDirty = true }
+                }
+                if (vBits & CompactVisualSlot.bitBackground) != 0 {
+                    layout.setBackground(vs.background)
+                    if !layout.isLayoutOnly {
+                        flattenDirty = true
+                    } else if case .material = HostBrush(vs.background) {
+                        flattenDirty = true
+                    }
+                }
+                let outlineBits = CompactVisualSlot.bitStroke | CompactVisualSlot.bitStrokeWidth
+                    | CompactVisualSlot.bitShape | CompactVisualSlot.bitClipsContent
+                if (vBits & outlineBits) != 0 {
+                    layout.setOutline(
+                        stroke: vs.stroke,
+                        width: vs.has(CompactVisualSlot.bitStrokeWidth) ? vs.strokeWidth : nil,
+                        shape: vs.shape,
+                        clips: vs.clipsContent)
+                    if !layout.isLayoutOnly || (vBits & (CompactVisualSlot.bitClipsContent | CompactVisualSlot.bitShape)) != 0 {
+                        flattenDirty = true
+                    }
+                }
+                if (vBits & CompactVisualSlot.bitIgnoresInput) != 0 {
+                    layout.setIgnoresInput(vs.ignoresInput)
+                }
+                if (vBits & CompactVisualSlot.bitIsEnabled) != 0 {
+                    layout.setEnabled(vs.isEnabled)
+                    flattenDirty = true
+                }
+                if (vBits & CompactVisualSlot.bitBlur) != 0 {
+                    layout.setBlur(element.number(.blur) ?? vs.blur)
+                    flattenDirty = true
+                }
+                if flattenDirty { updateFlatteningAfterApply() }
+                hasAppliedProperties = true
+                return
+            } else if let label = view as? WinUILabelView, type == .text,
+                      vBits != 0, (vBits & ~labelAllowed) == 0 {
+                var flattenDirty = false
+                if (vBits & CompactVisualSlot.bitOpacity) != 0 {
+                    label.setOpacity(element.number(.opacity) ?? vs.opacity)
+                    if label.isLayoutOnly { flattenDirty = true }
+                }
+                if (vBits & CompactVisualSlot.bitForegroundStyle) != 0 {
+                    label.setForeground(vs.foregroundStyle)
+                }
+                if (vBits & CompactVisualSlot.bitIgnoresInput) != 0 {
+                    label.setIgnoresInput(vs.ignoresInput)
+                }
+                if (vBits & CompactVisualSlot.bitIsEnabled) != 0 {
+                    label.setEnabled(vs.isEnabled)
+                    flattenDirty = true
+                }
+                if flattenDirty { updateFlatteningAfterApply() }
+                hasAppliedProperties = true
+                return
+            } else if let path = view as? WinUIPathView, (type == .rectangle || type == .ellipse),
+                      vBits != 0, (vBits & ~shapeAllowed) == 0 {
+                var flattenDirty = false
+                if (vBits & CompactVisualSlot.bitOpacity) != 0 {
+                    path.setOpacity(element.number(.opacity) ?? vs.opacity)
+                    if path.isLayoutOnly { flattenDirty = true }
+                }
+                let paintDirty = (vBits & (CompactVisualSlot.bitFill | CompactVisualSlot.bitStroke | CompactVisualSlot.bitStrokeWidth)) != 0
+                if paintDirty { flattenDirty = true }
+                let radiusDirty = (vBits & CompactVisualSlot.bitCornerRadius) != 0
+                if (vBits & CompactVisualSlot.bitIgnoresInput) != 0 {
+                    path.setIgnoresInput(vs.ignoresInput)
+                }
+                if (vBits & CompactVisualSlot.bitIsEnabled) != 0 {
+                    path.setEnabled(vs.isEnabled)
+                    flattenDirty = true
+                }
+                if paintDirty {
+                    let props = arena.props[i]
+                    let strokeVal = vs.stroke
+                    let strokeWidth: Double? = vs.has(CompactVisualSlot.bitStrokeWidth) ? vs.strokeWidth : nil
+                    let width = strokeWidth ?? 1
+                    let dashInPath = props[ShapeContract.strokeDashInPathUnits.token]?.bool == true
+                    let phaseInPath = props[ShapeContract.strokePhaseInPathUnits.token]?.bool == true
+                    let rawDashes = props[.strokeDashPattern]?.numbers ?? []
+                    let dashes = dashInPath ? rawDashes.map { $0 / max(0.000001, width) } : rawDashes
+                    let dashOffset = (props[.strokeDashOffset]?.number ?? 0) / (phaseInPath ? max(0.000001, width) : 1)
+                    let cap = props[.strokeLineCap].flatMap { LineCap(propValue: $0) } ?? .flat
+                    let join = props[.strokeLineJoin].flatMap { LineJoin(propValue: $0) } ?? .miter
+                    let miter = props[.strokeMiterLimit]?.number ?? 10
+                    path.paint(
+                        fill: WinUIBrush(vs.fill),
+                        stroke: WinUIBrush(strokeVal),
+                        width: width,
+                        outline: BoxArithmetic.outlineWidth(stroke: strokeVal, width: strokeWidth),
+                        dashes: dashes,
+                        dashOffset: dashOffset,
+                        cap: cap,
+                        join: join,
+                        miter: miter)
+                }
+                if radiusDirty && type == .rectangle {
+                    let renderTransform = arena.props[i][.renderTransform]?.values?.compactMap(\.number)
+                    let radius = vs.cornerRadius.flatMap { CornerRadius(propValue: $0) }
+                    path.draw(.rectangle(BoxArithmetic.clockwise(radius), transform: renderTransform))
+                }
+                if flattenDirty { updateFlatteningAfterApply() }
+                hasAppliedProperties = true
+                return
+            }
+        }
+
+        // General path: build minimal changed Set<Prop> from delta arrays.
+        var changed = Set<Prop>(minimumCapacity: added.count + cleared.count)
+        for p in added { changed.insert(p) }
+        for p in cleared { changed.insert(p) }
+        applied(changed: changed, wasDescribed: true)
+    }
+
     func applied(changed: Set<Prop>, wasDescribed: Bool) {
         defer { hasAppliedProperties = true }
         var started = Self.workObserver == nil ? 0 : WinUIFrameClock.monotonic()
@@ -265,7 +639,7 @@ final class WinUIElement: NativeElement {
             // inputs can affect both axes.
             var presented: Set<Prop> = []
             if host?.runtime.animator.isMoving == true {
-                for property in changed where Self.layoutInputs.contains(property) {
+                for property in changed where property.compactFlags.contains(.layoutInput) {
                     guard host?.runtime.animator.animation(
                         for: .described(DescribedKey(mount: element.mount, property: property))) != nil else { continue }
                     presented.insert(property)
@@ -289,7 +663,7 @@ final class WinUIElement: NativeElement {
         }
         defer { Self.workObserver?("applied", type, WinUIFrameClock.monotonic() - started) }
         if changed.contains(.hiddenSafeBarBackground) { refreshSafeBarBackgrounds() }
-        if !element.children.isEmpty, let view, let host {
+        if !element.children.isEmpty, !Self.typesWithoutDrawnChildren.contains(type), let view, let host {
             element.applyDrawnChildren(to: view, through: WinUIRegistrations.registry, in: host.runtime)
         }
         if let label = view as? WinUITextView, label.needsRecycleReset {
@@ -305,44 +679,10 @@ final class WinUIElement: NativeElement {
             || contextMenuChanged
             || element.isDeparting
             || element.eventsChanged
-            || !changed.isDisjoint(with: Self.flatteningSensitiveProperties)
+            || changed.contains(where: { $0.compactFlags.contains(.flatteningSensitive) })
         childFlatteningChanged = false
         if needsFlatteningUpdate {
-            updateSubtreeBlocksFlattening()
-            if let path = view as? WinUIPathView {
-                // Empty Spacers and pure visual shapes draw on their enclosing local
-                // host panel's GPU DisplayLayer with zero XAML PathPanel COM objects.
-                let container = parent?.nearestView
-                let arithmeticParent = container is WinUIStackView || container is WinUIGridView || container is WinUIZStackView
-                let emptySpace = arithmeticParent && type == .rectangle && element.value(.flex) != nil && !path.drawsInk
-                    && element.events.isEmpty && !element.readsOwnFrame && element.children.isEmpty
-                    && element.value(.hint) == nil && element.value(.pointerStyle) == nil
-                    && MountedElement.accessibilityProperties.allSatisfy { element.value($0) == nil }
-                    && path.nativeContentOwner == nil && path.nativeLayoutOwner == nil && path.nativeSafeBarOwner == nil
-                let gpuDrawn = path.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(path)
-                path.setLayoutOnly(emptySpace || gpuDrawn)
-            } else if let divider = view as? WinUIDividerView {
-                divider.setLayoutOnly(canDrawLeafIntoHostDisplayList(divider))
-            } else if let image = view as? WinUIImageView {
-                image.setLayoutOnly(image.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(image))
-            } else if let label = view as? WinUILabelView {
-                let hasCustomTextBoundary = element.value(TextContract.textRenderer.token) != nil
-                    || element.value(TextContract.selectable.token)?.bool == true
-                label.setLayoutOnly(!hasCustomTextBoundary
-                                    && label.canDrawInDisplayList && canDrawLeafIntoHostDisplayList(label))
-            } else if let layout = view as? WinUILayoutView,
-                      !(layout is WinUIMaskedView),
-                      (layout is WinUIStackView || layout is WinUIGridView || layout is WinUIZStackView
-                      || layout is WinUIPlainButtonView) {
-                // Pure arithmetic containers and plain GPU buttons with no own
-                // drawing, clipping, group visual effects, or unroutable input stay
-                // detached from XAML; their display items and pointer/tap hit rects
-                // are hosted by the nearest native host panel.
-                let followsScroll = element.value(GridContract.scrollHeader.token) != nil
-                    || element.value(GridContract.scrollRuler.token) != nil
-                    || element.value(GridContract.scrollBootstrap.token) != nil
-                layout.setLayoutOnly(!followsScroll && canFlattenLayout(layout))
-            }
+            updateFlatteningAfterApply()
         }
         if let label = view as? WinUITextView, !wasDescribed || changed.contains(TextContract.reportsLayout.token) {
             let reportsLayout = element.value(TextContract.reportsLayout.token)?.bool == true
@@ -364,7 +704,9 @@ final class WinUIElement: NativeElement {
                 })
             }
         }
-        configureLayoutMotion()
+        if view is WinUILayoutView {
+            configureLayoutMotion()
+        }
         let plainLayout = view is WinUIStackView || view is WinUIZStackView || view is WinUIGridView
             || view is WinUILazyView || view is WinUIScrollView || view is WinUISingleChildView
         if !plainLayout || !wasDescribed || layoutItemsDirty || element.childOrderChanged
@@ -376,19 +718,23 @@ final class WinUIElement: NativeElement {
             // without changing the parent's list of layout items.
             lazy.refreshContent()
         }
-        arrangePages(changed: changed)
+        if !Self.nonPageTypes.contains(type) {
+            arrangePages(changed: changed)
+        }
         if changed.contains(.preferredColumnWidth) || (element.childrenChanged && parent?.type == .navigationSplitView),
            let split = element.parent?.enclosing(type: .navigationSplitView)?.winUI {
             split.arrangeChildren()
         }
-        if isInContextMenu {
+        if element.insideContextMenu {
             var declared = element.enclosing(type: .contextMenu)
             while let owner = declared?.parent?.winUI {
                 owner.contextMenuChanged = true
                 declared = owner.element.parent?.enclosing(type: .contextMenu)
             }
         }
-        refreshContextMenu()
+        if contextMenuChanged || hadContextMenu {
+            refreshContextMenu()
+        }
         if let view, (!wasDescribed || element.eventsChanged || readsFrame != isFollowingFrame),
            readsFrame || isFollowingFrame {
             if readsFrame { view.ensureSizeChangedSubscribed() }
@@ -543,7 +889,7 @@ final class WinUIElement: NativeElement {
               !element.isDeparting,
               !element.isSafeAreaBoundary,
               !hasLayoutFlatteningDisqualifyingProperties(rejectDisabled: layout is WinUIPlainButtonView),
-              !layout.items.contains(where: \.departing) else { return false }
+              !layout.items.contains(where: { $0.departing || $0.matchedGeometry != nil }) else { return false }
         if case .manual = element.id, !allowsManualIdFlattening(in: parentLayout) { return false }
         return true
     }
@@ -796,6 +1142,17 @@ final class WinUIElement: NativeElement {
         navigation.cancelDeparture(of: view)
     }
 
+    func flatLeafSlotChanged(_ slot: SlotId, dirty: SlotDirtyMask, in arena: SlotArena) {
+        guard let layout = view as? WinUILayoutView else { return }
+        if dirty.contains(.measured) || dirty.contains(.layout) || dirty.contains(.text) {
+            arrangeChildren()
+        } else {
+            // Pure visual/transform update on a bypassed flat leaf: refresh item revision & repaint DisplayList.
+            arrangeChildren()
+            layout.invalidateDisplayList()
+        }
+    }
+
     private static let customChromeProps: Set<Prop> = MountedElement.accessibilityProperties
         .union([.hint, .pointerStyle, .allowDrop])
 
@@ -808,6 +1165,9 @@ final class WinUIElement: NativeElement {
         hasLeftTree = true
         lastReportedLayoutGen = .max
         if let view {
+            if hasActiveCompositorAnimation {
+                stopCompositorAnimations()
+            }
             if isFollowingFrame {
                 isFollowingFrame = false
                 host?.runtime.frames.follow(self, order: view.number, reads: false)

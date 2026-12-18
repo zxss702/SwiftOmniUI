@@ -15,8 +15,28 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/pages.md#the-windows-chrome
 @MainActor
 final class WinUIWindow {
+    private struct WeakWindow { weak var window: WinUIWindow? }
+    private static var nextRootHostId: Int64 = -1000
+    private static var rootHostWindows: [Int64: WeakWindow] = [:]
+
+    /// Dispatches `SwiftOmniUIRootHost::ArrangeOverride` directly into `WinUILayoutEngine`.
+    static func arrangeRootHost(number: Int64, width: Double, height: Double) -> Bool {
+        guard number <= -1000, let window = rootHostWindows[number]?.window, !window.isClosed else {
+            return false
+        }
+        if let layout = window.content as? WinUILayoutView {
+            WinUILayoutEngine.shared.runRootPass(root: layout, width: width, height: height, window: window)
+            return true
+        }
+        return false
+    }
+
     /// The window, held until this is released.
     let handle: SwiftOmniUIObjectRef
+
+    /// Single-canvas RootHost + Platform View batch overlay layer mounted in the window's content row.
+    let rootHost: SwiftOmniUIObjectRef
+    private let rootHostNumber: Int64
 
     /// The title last given; nil before the first.
     private var title: String??
@@ -65,6 +85,11 @@ final class WinUIWindow {
 
     init(transparent: Bool = false) {
         handle = swiftomniui_winui_window_make(titleBar.number, transparent)!
+        let rhNum = Self.nextRootHostId
+        Self.nextRootHostId -= 1
+        rootHostNumber = rhNum
+        rootHost = swiftomniui_winui_root_host_make(rhNum)!
+        Self.rootHostWindows[rhNum] = WeakWindow(window: self)
         titleBarStands = !transparent
         if titleBarStands { swiftomniui_winui_window_set_chrome(handle, titleBar.handle, nil, nil) }
         let rows: [WinUIView] = [titleBar, menuBar, tabRow]
@@ -74,9 +99,11 @@ final class WinUIWindow {
     }
 
     isolated deinit {
+        Self.rootHostWindows.removeValue(forKey: rootHostNumber)
         recyclePool.drain()
         if !isClosed { swiftomniui_winui_window_set_safe_area_bars(handle, nil, 0) }
         for host in safeBars { host.releaseBar() }
+        swiftomniui_winui_release(rootHost)
         swiftomniui_winui_release(handle)
     }
 
@@ -281,7 +308,9 @@ final class WinUIWindow {
             return SafeAreaContext(bounds: Rect(bounds.x, bounds.y - top, bounds.width, bounds.height + top),
                                    layout: bounds, container: bounds)
         }
-        swiftomniui_winui_window_set_content(handle, view?.presentationHandle)
+        swiftomniui_winui_root_host_set_content(rootHost, view?.presentationHandle)
+        swiftomniui_winui_window_set_content(handle, view != nil ? rootHost : nil)
+        WinUILayoutEngine.shared.beginPass()
         if changed { view?.safeAreaChanged() }
         if present { activateFirstTime() }
     }

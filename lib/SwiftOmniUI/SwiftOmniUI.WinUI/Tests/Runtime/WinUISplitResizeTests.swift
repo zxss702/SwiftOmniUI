@@ -126,4 +126,64 @@ final class WinUISplitResizeTests: XCTestCase {
             }
         }
     }
+
+    func testFastSidebarResizeHasZeroTopBlurRemnant() throws {
+        try onUIThread {
+            let columns = State(wrappedValue: NavigationSplitViewVisibility.all)
+            let host = WinUIRenderer.running(room: LayoutSize(width: 1200, height: 760)) {
+                NavigationSplitView(columnVisibility: columns.projectedValue) {
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(0..<40) { idx in
+                                Text("Sidebar Row \(idx)").frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
+                            }
+                        }.padding(.horizontal, 12)
+                    }
+                    .id("sidebarScroll")
+                    .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 520)
+                } detail: {
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(0..<40) { idx in
+                                Text("Detail Row \(idx) " + String(repeating: "Content ", count: 6))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(12)
+                                    .background(Color.blue.opacity(0.12))
+                            }
+                        }.padding(12)
+                    }
+                    .id("detailScroll")
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        HStack {
+                            Text("Header Bar").padding(10)
+                            Spacer()
+                        }
+                        .frame(height: 44)
+                        .background(.bar)
+                    }
+                }
+            }
+            for _ in 0..<8 { host.step() }
+            let split = try XCTUnwrap(host.views(WinUISplitView.self).first)
+            let sidebarScroll = try XCTUnwrap(host.view(id: .manual("sidebarScroll")))
+            let detailScroll = try XCTUnwrap(host.view(id: .manual("detailScroll")))
+            // Rapidly widen and shrink sidebar across multiple steps (reproducing fast drag).
+            var currentWidth = 260.0
+            let targets = [340.0, 440.0, 500.0, 380.0, 260.0, 210.0, 480.0, 260.0]
+            for target in targets {
+                swiftomniui_winui_split_resize(split.sidebar.handle, target - currentWidth)
+                currentWidth = target
+                host.layOut()
+                let sidebarFrame = sidebarScroll.laidOutFrame
+                let detailFrame = detailScroll.laidOutFrame
+                XCTAssertEqual(sidebarFrame.width, target, accuracy: 2.0,
+                               "sidebar slot must immediately match resized width")
+                XCTAssertEqual(detailFrame.width, split.laidOutFrame.width - target, accuracy: 2.0,
+                               "detail slot must immediately fill remaining width without overlap or gap")
+                // Verify sidebar and detail never overlap horizontally (which caused top acrylic bleed).
+                XCTAssertGreaterThanOrEqual(detailScroll.origin.x + 0.5, sidebarScroll.origin.x + sidebarFrame.width - 1.0,
+                                            "detail slot must stay clipped outside sidebar slot")
+            }
+        }
+    }
 }

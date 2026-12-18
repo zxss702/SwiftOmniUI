@@ -24,6 +24,7 @@ final class WinUIRenderer {
     let frameReportCache = WinUIFrameReportCache()
     private var committingLayout = false
     private var consecutiveLayoutCommits = 0
+    private var lastCommittedLayoutPassGen: UInt64 = 0
 
     /// Whether the user asked for less animation: every animation arrives at once.
     private let reducesMotion: () -> Bool
@@ -75,6 +76,7 @@ final class WinUIRenderer {
         self.reducesMotion = reducesMotion
         runtime.displayCycle.presenter = self
         runtime.pump.presenter = self
+        runtime.tree.supportsFlatSlotLeaves = true
     }
 
     /// WinUI stands on this thread: the first drain makes it MainActor's, then the host starts.
@@ -253,9 +255,15 @@ final class WinUIRenderer {
     /// layout pass can still precede paint (matching GTK's frame-clock layout hook).
     func commitSettledLayout() {
         guard !committingLayout, WinUIView.arranging == 0, WinUIView.measuring == 0 else { return }
+        WinUILayoutEngine.shared.flushDirtyRoots()
         WinUIDoorbell.commitInitialLayout()
         guard runtime.frames.hasPendingReports else {
             consecutiveLayoutCommits = 0
+            lastCommittedLayoutPassGen = WinUILayoutEngine.shared.passGeneration
+            return
+        }
+        let currentGen = WinUILayoutEngine.shared.passGeneration
+        if currentGen == lastCommittedLayoutPassGen && consecutiveLayoutCommits == 0 {
             return
         }
         guard consecutiveLayoutCommits < 8 else { return }
@@ -266,6 +274,7 @@ final class WinUIRenderer {
         runtime.frames.commitLayout()
         if runtime.intake.baseline == baseline {
             consecutiveLayoutCommits = 0
+            lastCommittedLayoutPassGen = WinUILayoutEngine.shared.passGeneration
         }
     }
 }
@@ -281,6 +290,10 @@ extension WinUIRenderer: TurnPresenter {
         }
         LazyCells.realizing = false
         if WinUIView.arranging == 0, WinUIView.measuring == 0 {
+            WinUILayoutEngine.shared.flushDirtyRoots()
+            if let rootHost = window?.rootHost {
+                WinUILayoutEngine.shared.commitPlatformViews(to: rootHost)
+            }
             // Native layout commits material geometry from its post-layout
             // callback. The render transaction only needs to publish a
             // changed material state, otherwise a single animation frame
@@ -321,6 +334,7 @@ extension WinUIRenderer: FramePresenter {
         // Material and redirected controls commit the same sampled frame,
         // including the structural sample after a removal completes.
         if WinUIView.arranging == 0, WinUIView.measuring == 0 {
+            WinUILayoutEngine.shared.flushDirtyRoots()
             swiftomniui_winui_material_present_if_needed()
         }
     }

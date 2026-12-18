@@ -123,8 +123,14 @@ enum WinUICallbacks {
             },
             arrange: { view, width, height in
                 MainActor.assumeIsolated {
+                    if WinUIWindow.arrangeRootHost(number: view, width: width, height: height) {
+                        WinUIRenderer.shared?.runtime.frames.laidOut()
+                        return
+                    }
                     if let layout = WinUIView.find(view) as? WinUILayoutView {
-                        layout.arrange(width: width, height: height)
+                        if !WinUILayoutEngine.shared.consumeArrangedInCurrentPass(layout.number, width: width, height: height) {
+                            layout.arrange(width: width, height: height)
+                        }
                     } else {
                         WinUIView.find(view)?.commitNativeAllocation(width: width, height: height)
                     }
@@ -174,6 +180,7 @@ enum WinUICallbacks {
             },
             scrolling: { view, x, y, fx, fy in
                 MainActor.assumeIsolated {
+                    WinUILayoutEngine.shared.invalidateWindowOrigins()
                     guard let scroller = WinUIView.find(view) as? WinUIScrollerView else { return }
                     scroller.nextOffset = Point(x: x, y: y)
                     scroller.finalOffset = Point(x: fx, y: fy)
@@ -195,6 +202,7 @@ enum WinUICallbacks {
             },
             scrolled: { view, x, y in
                 MainActor.assumeIsolated {
+                    WinUILayoutEngine.shared.invalidateWindowOrigins()
                     guard let scroller = WinUIView.find(view) as? WinUIScrollerView else { return }
                     scroller.nextOffset = nil
                     scroller.finalOffset = nil

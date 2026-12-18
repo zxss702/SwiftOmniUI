@@ -35,7 +35,7 @@ class WinUIZStackView: WinUITravellingLayout {
     override func layoutOnlyChanged() {
         super.layoutOnlyChanged()
         if !canHostFlattenedChildren {
-            for item in items where item.view.isLayoutOnly && item.view is WinUILayoutView {
+            for item in items where !item.isFlatSlot && item.view.isLayoutOnly && item.view is WinUILayoutView {
                 item.view.setLayoutOnly(false)
             }
         }
@@ -84,7 +84,7 @@ class WinUIZStackView: WinUITravellingLayout {
         return zip(items, places).compactMap { item, place -> Double? in
             guard let place, item.isShown, !item.departing else { return nil }
             let baseline = item.values.verticalGuide.flatMap { $0.slot == 4 ? $0.offset : nil }
-                ?? item.view.firstTextBaseline(in: LayoutSize(width: place.width, height: place.height))
+                ?? item.firstBaseline(in: LayoutSize(width: place.width, height: place.height))
             return baseline.map { place.y + $0 }
         }.min()
     }
@@ -142,7 +142,7 @@ class WinUIZStackView: WinUITravellingLayout {
         if changed { lastArrangedInsetBase = nil }
         if !changed, safeAreaBackground != nil { holdChildren() }
         if !canHostFlattenedChildren {
-            for item in items where item.view.isLayoutOnly && item.view is WinUILayoutView {
+            for item in items where !item.isFlatSlot && item.view.isLayoutOnly && item.view is WinUILayoutView {
                 item.view.setLayoutOnly(false)
             }
         }
@@ -259,15 +259,22 @@ class WinUIZStackView: WinUITravellingLayout {
 
     override func arrangeFlattenedDirect(in bounds: Rect) {
         beginArrangement(in: bounds)
-        for item in items where item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
+        for item in items where !item.isFlatSlot && item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
         let useAllocatedDecorations = bounds.width != allocatedBounds.width
             || bounds.height != allocatedBounds.height
         let computed = Self.querySize { placesWithDecorationSafeArea(in: bounds) }
         for index in items.indices {
             guard let raw = computed[index] else { continue }
             let item = items[index]
-            let view = item.view
             let proposedPlace = Self.nativeRect(raw)
+            if item.isFlatSlot {
+                if WinUILayoutView.activeDisplayList != nil {
+                    let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                    item.emitFlatSlot(at: proposedPlace, hostOffset: hostOffset, into: &WinUILayoutView.activeDisplayList!)
+                }
+                continue
+            }
+            let view = item.view
             let place: Rect
             let room = useAllocatedDecorations ? allocatedBounds : bounds
             if item.element?.bool(.backgroundExtendsSafeArea) == true
@@ -307,7 +314,7 @@ class WinUIZStackView: WinUITravellingLayout {
 
     override func arrange(in bounds: Rect) {
         beginArrangement(in: bounds)
-        for item in items where item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
+        for item in items where !item.isFlatSlot && item.view.nativeSafeBarOwner == nil { item.view.setPlacedDrawing(nil, opacity: 1) }
         // Decorations draw over the current allocation, even through the
         // fractional tail of a spring after content has its destination room.
         let useAllocatedDecorations = bounds.width != allocatedBounds.width
@@ -324,6 +331,7 @@ class WinUIZStackView: WinUITravellingLayout {
            baseIndex < barIndex {
             proposals.swapAt(baseIndex, barIndex)
         }
+        var nextFlatCursor = items.startIndex
         for proposal in proposals {
             if let background = safeAreaBackground, proposal.view === background {
                 background.setPlacedDrawing(nil, opacity: 1)
@@ -335,7 +343,21 @@ class WinUIZStackView: WinUITravellingLayout {
                 background.layout(frame)
                 continue
             }
-            guard let view = proposal.view, let item = items.first(where: { $0.view === view }) else { continue }
+            guard let view = proposal.view else { continue }
+            let item: WinUILayoutItem
+            if view === WinUIFlatSlotSentinel.shared {
+                while nextFlatCursor < items.endIndex, !items[nextFlatCursor].isFlatSlot { nextFlatCursor += 1 }
+                guard nextFlatCursor < items.endIndex else { continue }
+                item = items[nextFlatCursor]
+                nextFlatCursor += 1
+                if WinUILayoutView.activeDisplayList != nil {
+                    let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                    item.emitFlatSlot(at: proposal.place, hostOffset: hostOffset, into: &WinUILayoutView.activeDisplayList!)
+                }
+                continue
+            }
+            guard let matched = items.first(where: { !$0.isFlatSlot && $0.view === view }) else { continue }
+            item = matched
             let place: Rect
             let room = useAllocatedDecorations ? allocatedBounds : bounds
             if item.element?.bool(.backgroundExtendsSafeArea) == true

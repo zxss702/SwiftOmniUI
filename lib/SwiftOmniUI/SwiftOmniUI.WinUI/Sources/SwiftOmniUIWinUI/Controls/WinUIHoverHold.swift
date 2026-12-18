@@ -213,9 +213,14 @@ enum WinUIPassiveHover {
     static func pointerMoved(to point: Point, inWindow windowNumber: Int64) {
         guard !entries.isEmpty else { return }
         var dead: [ObjectIdentifier] = []
-        for (id, entry) in entries {
+        let snapshot = Array(entries)
+        for (id, entry) in snapshot {
             guard let view = entry.view, !view.isDetached, !view.isPooled else {
                 dead.append(id)
+                continue
+            }
+            if view.sourceElement?.isDeparting == true {
+                entry.hovered = false
                 continue
             }
             if let owner = view.sourceElement?.winUI.owningWindow, owner.number != windowNumber {
@@ -251,9 +256,14 @@ enum WinUIPassiveHover {
     static func pointerExited(window windowNumber: Int64) {
         guard !entries.isEmpty else { return }
         var dead: [ObjectIdentifier] = []
-        for (id, entry) in entries {
+        let snapshot = Array(entries)
+        for (id, entry) in snapshot {
             guard let view = entry.view, !view.isDetached, !view.isPooled else {
                 dead.append(id)
+                continue
+            }
+            if view.sourceElement?.isDeparting == true {
+                entry.hovered = false
                 continue
             }
             if let owner = view.sourceElement?.winUI.owningWindow, owner.number != windowNumber {

@@ -48,6 +48,15 @@ enum WinUILazyPrefetch {
         private var observed: (offset: Double, time: Double)?
         private var direction: Double = 0
 
+        /// Translates all stored offset samples by `delta` when layout anchoring shifts
+        /// document coordinates under an active scroll, so velocity & direction never invert.
+        mutating func shift(by delta: Double) {
+            guard delta != 0 else { return }
+            if let l = latest { latest = (l.offset + delta, l.time) }
+            if let p = preceding { preceding = (p.offset + delta, p.time) }
+            if let o = observed { observed = (o.offset + delta, o.time) }
+        }
+
         mutating func observe(offset: Double, time: Double, refreshInterval: Double)
             -> (velocity: Double, interval: Double, acceleration: Double)? {
             guard let latest else {

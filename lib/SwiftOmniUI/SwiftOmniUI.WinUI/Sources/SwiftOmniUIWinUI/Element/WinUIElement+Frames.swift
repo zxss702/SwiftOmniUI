@@ -33,6 +33,7 @@ extension WinUIElement: FrameReporter {
     var reportsOnScroll: Bool {
         guard let host, lastReportedLayoutGen == host.runtime.frames.layoutGeneration else { return true }
         guard isPassiveDocumentReporter else { return true }
+        if let view, view.isInsideNestedScrollDocument { return true }
         return !element.hasReportedDocumentFrame
     }
 

@@ -13,6 +13,7 @@ import CSwiftOmniUIWinUI
 /// An ActivityIndicator: WinUI's `ProgressRing`, turning while its work runs.
 @MainActor
 final class WinUIActivityIndicatorView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     private var diameter = 24.0
     private var linear = false
 

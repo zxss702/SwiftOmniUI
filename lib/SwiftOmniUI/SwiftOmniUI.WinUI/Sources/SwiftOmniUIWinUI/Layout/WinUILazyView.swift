@@ -90,7 +90,10 @@ class WinUILazyView: WinUITravellingLayout {
         var w = content.width
         var h = content.height
         if let live = liveViewport, live.width > 0, live.height > 0 {
-            let paintMargin = (motionDirection != nil || jumpViewport != nil) ? 384.0 : 128.0
+            let axisExtent = axis == .vertical ? live.height : live.width
+            let paintMargin = (motionDirection != nil || jumpViewport != nil)
+                ? max(768.0, axisExtent * 1.25)
+                : max(512.0, axisExtent * 0.75)
             if axis == .vertical {
                 let minY = max(content.y, (live.y - paintMargin).rounded(.down))
                 let maxY = min(content.y + content.height, (live.y + live.height + paintMargin).rounded(.up))
@@ -131,7 +134,8 @@ class WinUILazyView: WinUITravellingLayout {
         guard hasNativeDisplayList,
               let content = lastMountedGPUContentBounds,
               let current = lastDisplayViewport else { return }
-        let margin = 64.0
+        let axisExtent = axis == .vertical ? liveViewport.height : liveViewport.width
+        let margin = max(256.0, axisExtent * 0.4)
         let needsShiftY = (liveViewport.y - current.y < margin && current.y > content.y + 0.5)
             || ((current.y + current.height) - (liveViewport.y + liveViewport.height) < margin
                 && current.y + current.height < content.y + content.height - 0.5)
@@ -843,8 +847,8 @@ class WinUILazyView: WinUITravellingLayout {
         let viewportLength = axis == .vertical ? target.height : target.width
         if motionDirection != nil {
             let frameSpan = max(displayInterval, min(preparationDuration, 48.0))
-            let desiredStep = max(abs(scrollVelocity) * frameSpan * 2.0, 220.0)
-            cells.prefetchStepDistance = min(desiredStep, max(min(viewportLength * 0.75, 560.0), 220.0))
+            let desiredStep = max(abs(scrollVelocity) * frameSpan * 3.0, 480.0)
+            cells.prefetchStepDistance = min(desiredStep, max(min(viewportLength * 2.5, 1920.0), 480.0))
         } else if placedFirstWindow, initialStackEdge == nil, viewportLength > 0 {
             cells.prefetchStepDistance = min(viewportLength * 0.35, 280.0)
         } else {
@@ -1152,8 +1156,8 @@ class WinUILazyView: WinUITravellingLayout {
         let leadInterval = displayInterval
         let readiness = preparationDuration > 0 ? preparationDuration : (watching?.preparationTime(on: axis) ?? 0)
         // Cap readiness so one slow frame cannot trigger a runaway multi-screen
-        // synchronous burst that stalls the UI thread while DirectComposition scrolls ahead.
-        let boundedReadiness = min(readiness, 64.0)
+        // synchronous burst, while still covering genuinely heavy rows (tables/Markdown).
+        let boundedReadiness = min(readiness, 160.0)
         // currentNativeViewport() already applies the live compositor lead, so
         // observationLead is 0 here to avoid double-counting.
         return WinUILazyPrefetch.distance(
@@ -1174,9 +1178,9 @@ class WinUILazyView: WinUITravellingLayout {
         guard scrollVelocity != 0, let direction = motionDirection,
               let targetRealize = realize ?? realizationSpan(in: rect) else { return visible }
         let room = axis == .vertical ? rect.height : rect.width
-        let frameSpan = max(displayInterval, min(preparationDuration, 48.0))
-        let immediateLead = abs(scrollVelocity) * (frameSpan * 1.25)
-        let step = min(max(immediateLead, min(room * 0.2, 140.0)), min(room * 0.5, 360.0))
+        let frameSpan = max(displayInterval, min(preparationDuration, 96.0))
+        let immediateLead = abs(scrollVelocity) * (frameSpan * 1.5)
+        let step = min(max(immediateLead, min(room * 0.35, 220.0)), min(room * 1.25, 760.0))
         guard step > 0 else { return visible }
         if direction == .plus {
             return visible.lowerBound..<min(targetRealize.upperBound, visible.upperBound + step)
@@ -1689,8 +1693,8 @@ class WinUILazyView: WinUITravellingLayout {
         let viewportLength = axis == .vertical ? rect.height : rect.width
         if motionDirection != nil {
             let frameSpan = max(displayInterval, min(preparationDuration, 48.0))
-            let desiredStep = max(abs(scrollVelocity) * frameSpan * 2.0, 220.0)
-            cells.prefetchStepDistance = min(desiredStep, max(min(viewportLength * 0.75, 560.0), 220.0))
+            let desiredStep = max(abs(scrollVelocity) * frameSpan * 3.0, 480.0)
+            cells.prefetchStepDistance = min(desiredStep, max(min(viewportLength * 2.5, 1920.0), 480.0))
         } else if placedFirstWindow, initialStackEdge == nil, viewportLength > 0 {
             cells.prefetchStepDistance = min(viewportLength * 0.35, 280.0)
         } else {
@@ -1704,10 +1708,14 @@ class WinUILazyView: WinUITravellingLayout {
             pendingScrollTarget = nil
             prepareFor(target)
         }
-        // On a CompositionTarget.Rendering frame tick or initial viewport ready
-        // outside XAML layout, realize incoming rows synchronously for this frame
-        // instead of deferring another frame through the dispatcher queue.
-        if (onFrame || !placedFirstWindow), WinUIView.arranging == 0, WinUIView.measuring == 0, !inViewportChange {
+        // On a CompositionTarget.Rendering frame tick, initial viewport ready, or
+        // whenever a fast compositor-thread scroll exposes unbuilt visible rows,
+        // realize incoming rows synchronously on this frame so the viewport never flashes white.
+        let visibleStart = axis == .vertical ? rect.y : rect.x
+        let visibleEnd = visibleStart + (axis == .vertical ? rect.height : rect.width)
+        let hasUnbuiltVisible = visibleEnd > visibleStart && !hasBuiltVisibleWindow(in: visibleStart..<visibleEnd)
+        if (onFrame || !placedFirstWindow || hasUnbuiltVisible),
+           WinUIView.arranging == 0, WinUIView.measuring == 0, !inViewportChange {
             runRetell(knownViewport: rect)
         } else {
             retell()
@@ -1950,7 +1958,12 @@ class WinUILazyView: WinUITravellingLayout {
         }
         let wasPlacedFirstWindow = placedFirstWindow
         if let firstSpan, !firstSpan.isEmpty { placedFirstWindow = true }
-        if !wasPlacedFirstWindow && placedFirstWindow { retell() }
+        if !wasPlacedFirstWindow && placedFirstWindow {
+            retell()
+            if let scroll = watching {
+                WinUIDoorbell.afterPass { [weak scroll] in scroll?.lazyInitialWindowPlaced() }
+            }
+        }
         onConsumeTransition?()
         let motion = takeArrivalMotion()
         if cells.animatesChanges, let motion { places.animation = motion }
@@ -1969,6 +1982,15 @@ class WinUILazyView: WinUITravellingLayout {
                      presentedItems: takePresentedItems())
         pendingDepartingShift = Point(axis == .horizontal ? cells.anchorShift : 0,
                                       axis == .vertical ? cells.anchorShift : 0)
+        // Snapshot the nominated anchor row's previous origin (both flattened and native)
+        // so we can report its exact displacement to DirectScrollPanel on this same Arrange pass
+        // and shift velocity samples so upward scrolling never inverts prefetch direction.
+        var anchorBefore: (identity: String, origin: Point)?
+        if watching != nil, initialStackEdge == nil, jumpViewport == nil, readerTarget == nil,
+           let anchorID = viewportAnchor, let anchorItem = mounted[anchorID],
+           !anchorItem.departing, let oldFrame = anchorItem.view.placed {
+            anchorBefore = (anchorID, Point(x: oldFrame.x, y: oldFrame.y))
+        }
         let grid = self is WinUILazyGridView
         let perRun = cells.window?.perRun ?? 1
         for proposal in preparedLayoutPlan(in: bounds) {
@@ -1985,6 +2007,16 @@ class WinUILazyView: WinUITravellingLayout {
                 arrivedFrom = origin
             }
             place(item, at: proposal.place, arrivedFrom: arrivedFrom)
+        }
+        if let before = anchorBefore, let scroll = watching,
+           let anchorItem = mounted[before.identity], !anchorItem.departing,
+           let newFrame = anchorItem.view.placed {
+            let dx = axis == .horizontal ? (newFrame.x - before.origin.x) : 0
+            let dy = axis == .vertical ? (newFrame.y - before.origin.y) : 0
+            if abs(dx) > 0.1 || abs(dy) > 0.1 {
+                swiftomniui_winui_scroller_compensate_anchor(scroll.scroller.handle, dx, dy)
+                scroll.shiftMotionSamples(dx: dx, dy: dy)
+            }
         }
         placeAnchorStandIn()
         pendingArrangeForGeometry = false

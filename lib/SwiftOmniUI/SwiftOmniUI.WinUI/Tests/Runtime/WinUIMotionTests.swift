@@ -186,8 +186,14 @@ final class WinUIMotionTests: XCTestCase {
 
             for index in [1, 0, 1] {
                 let start = clock.now
-                let button = try XCTUnwrap(host.view(id: .manual("caption-tab-\(index)")) as? WinUIButtonView)
-                button.invoke()
+                let buttonView = try XCTUnwrap(host.view(id: .manual("caption-tab-\(index)")))
+                if let nativeButton = buttonView as? WinUIButtonView {
+                    nativeButton.invoke()
+                } else if let plainButton = buttonView as? WinUIPlainButtonView {
+                    plainButton.invoke()
+                } else {
+                    XCTFail("Expected WinUIButtonView or WinUIPlainButtonView, got \(type(of: buttonView))")
+                }
                 host.step()
                 let label = try XCTUnwrap(host.views(WinUILabelView.self).first { $0.text == captions[index] })
                 let identity = label.handle
@@ -228,9 +234,15 @@ final class WinUIMotionTests: XCTestCase {
             XCTAssertEqual(element.value(.background), Color.black.propValue)
             XCTAssertFalse(host.runtime.animator.isMoving)
             XCTAssertEqual(row.measurementRevision, revision)
-            let box = try XCTUnwrap(row.boxView)
-            row.heard(.pointer(.pointerEntered, .zero))
-            XCTAssertTrue(row.boxView === box, "an unchanged brush preserves its native shape")
+            if let box = row.boxView {
+                row.heard(.pointer(.pointerEntered, .zero))
+                XCTAssertTrue(row.boxView === box, "an unchanged brush preserves its native shape")
+            } else {
+                // Non-root boxes paint directly on the panel's GPU DisplayLayer without a WinUIShapeView COM control.
+                row.heard(.pointer(.pointerEntered, .zero))
+                XCTAssertNil(row.boxView)
+                XCTAssertEqual(row.measurementRevision, revision)
+            }
             row.heard(.pointer(.pointerExited, .zero))
             XCTAssertEqual(element.value(.background), Color.clear.propValue)
             XCTAssertFalse(host.runtime.animator.isMoving)
@@ -360,7 +372,7 @@ final class WinUIMotionTests: XCTestCase {
                         .offset(x: moved.wrappedValue ? 50 : 0)
                     Button("Move") { moved.wrappedValue = true }
                 }
-                .frame(width: 100)
+                .frame(width: 100, alignment: .leading)
                 .horizontalAlignment(.start)
                 .verticalAlignment(.start)
                 .id("cut-page")
@@ -371,6 +383,189 @@ final class WinUIMotionTests: XCTestCase {
             try XCTUnwrap(host.views(WinUIButtonView.self).first).invoke()
             host.settle { page.pixels(at: [(70, 35)]) == [0xFFFF_0000] }
             XCTAssertEqual(page.pixels(at: [(20, 35), (70, 35)]), [0, 0xFFFF_0000])
+        }
+    }
+
+    func testBottomSafeAreaInsetTransitionRemovesCleanly() throws {
+        try onUIThread {
+            struct ActionBar: View {
+                let active: Bool
+                let tick: Int
+                var body: some View {
+                    if active {
+                        HStack {
+                            HStack(spacing: 6) {
+                                ForEach(0..<3, id: \.self) { index in
+                                    Circle()
+                                        .fill(Color.black)
+                                        .opacity(index == tick % 3 ? 1.0 : 0.3)
+                                        .frame(width: 7, height: 7)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 32)
+                        .padding(.horizontal, 16)
+                        .geometryGroup()
+                        .transition(.blur.combined(with: .offset(y: 200)).animation(.snappy))
+                    }
+                }
+            }
+
+            let active = State(wrappedValue: false)
+            let tick = State(wrappedValue: 0)
+            let host = WinUIRenderer.running {
+                HStack {
+                    Color.white
+                }
+                .frame(width: 400, height: 300)
+                .safeAreaInset(edge: VerticalEdge.bottom) {
+                    ActionBar(active: active.wrappedValue, tick: tick.wrappedValue)
+                }
+                .safeAreaInset(edge: VerticalEdge.bottom, spacing: 0) {
+                    Color.gray.frame(height: 56)
+                }
+                .hiddenSafeBarBackground(true)
+                .id("inset-root")
+            }
+            host.settle { true }
+            active.wrappedValue = true
+            host.settle {
+                host.views(WinUIStackView.self).contains { $0.laidOutFrame.width > 10 && $0.laidOutFrame.width < 100 && $0.laidOutFrame.height < 20 }
+            }
+            let dotsBefore = try XCTUnwrap(host.views(WinUIStackView.self).first { $0.laidOutFrame.width > 10 && $0.laidOutFrame.width < 100 && $0.laidOutFrame.height < 20 })
+            XCTAssertLessThan(dotsBefore.origin.x, 40, "dotsBefore should be leading-aligned, got \(dotsBefore.origin) frame=\(dotsBefore.laidOutFrame)")
+            for t in 1...4 {
+                tick.wrappedValue = t
+                host.settle { true }
+            }
+            active.wrappedValue = false
+            host.settle {
+                !host.views(WinUIStackView.self).contains { $0.laidOutFrame.width > 10 && $0.laidOutFrame.width < 100 && $0.laidOutFrame.height < 20 }
+            }
+            let remaining = host.views(WinUIStackView.self).filter { $0.laidOutFrame.width > 10 && $0.laidOutFrame.width < 100 && $0.laidOutFrame.height < 20 }
+            let diag = remaining.map { v -> String in
+                var chain: [String] = []
+                var el = v.sourceElement
+                while let e = el {
+                    chain.append("\(e.type)(dep=\(e.isDeparting),slot=\(e.slot),op=\(e.winUI.view?.opacity ?? -1),blur=\(e.winUI.view?.blur ?? -1),ty=\(e.winUI.view?.drawnTransform.translationY ?? -1),tr=\(e.transition != nil),f=\(e.winUI.view?.laidOutFrame ?? Rect(0,0,0,0)))")
+                    el = e.parent
+                }
+                return "[\(v.origin) held=\(host.frameClock.held) descActive=\(host.runtime.tree.describedMotion.isActive) animMoving=\(host.runtime.animator.isMoving) chain=\(chain.joined(separator: " -> "))]"
+            }
+            XCTAssertTrue(remaining.isEmpty, "typing indicator should be removed after transition lands, got \(diag)")
+        }
+    }
+
+    func testDialogueCommandDotsHoverDoesNotHang() throws {
+        try onUIThread {
+            struct DotsOverlay: View {
+                let events: [Int]
+                @State var onHover = false
+                var body: some View {
+                    GeometryReader { geometry in
+                        if onHover {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 12) {
+                                    ForEach(events, id: \.self) { i in
+                                        VStack(alignment: .leading) {
+                                            Text("Event message \(i)")
+                                                .lineLimit(4)
+                                                .bold()
+                                            Text("2026-12-18 10:00")
+                                                .font(.footnote)
+                                        }
+                                        .padding(.all, 8)
+                                        .frame(width: 256, alignment: .leading)
+                                        .background {
+                                            RoundedRectangle(cornerRadius: 16)
+                                                .stroke(lineWidth: 0.5)
+                                                .foregroundStyle(Color.gray)
+                                        }
+                                        .background {
+                                            RoundedRectangle(cornerRadius: 16)
+                                                .foregroundStyle(Color.white)
+                                        }
+                                        .onHover { _ in }
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                                .onHover { bool in
+                                    if !bool {
+                                        withAnimation(.snappy.speed(2)) {
+                                            onHover = false
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+                            }
+                            .scrollIndicators(.hidden)
+                            .defaultScrollAnchor(.bottom)
+                            .transition(.move(edge: .leading).combined(with: .blur))
+                        } else {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    ForEach(events, id: \.self) { _ in
+                                        Circle()
+                                            .frame(width: 7, height: 7)
+                                            .foregroundStyle(Color.black.opacity(0.4))
+                                    }
+                                }
+                                .onHover { bool in
+                                    if bool {
+                                        withAnimation(.snappy.speed(2)) {
+                                            onHover = true
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+                                .padding(.horizontal, 4)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .scrollIndicators(.hidden)
+                            .defaultScrollAnchor(.bottom)
+                            .transition(.move(edge: .leading).combined(with: .blur))
+                        }
+                    }
+                    .frame(width: onHover ? 304 : 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onHover { bool in
+                        if !bool {
+                            withAnimation(.snappy.speed(2)) {
+                                onHover = false
+                            }
+                        }
+                    }
+                }
+            }
+
+            let host = WinUIRenderer.running {
+                Color.white
+                    .frame(width: 600, height: 400)
+                    .overlay {
+                        DotsOverlay(events: Array(0..<8))
+                            .clipped()
+                    }
+            }
+            host.settle { !host.views(WinUILazyStackView.self).isEmpty }
+            let dotsStack = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            // Trigger hover enter on dots
+            dotsStack.heard(.pointer(.pointerEntered, Point(x: 4, y: 10)))
+            let winNum = try XCTUnwrap(dotsStack.sourceElement?.winUI.owningWindow?.number)
+            for i in 0..<10 {
+                WinUIPassiveHover.pointerMoved(to: Point(x: 10 + Double(i % 2), y: 200), inWindow: winNum)
+                host.step()
+            }
+            host.settle { host.views(WinUILabelView.self).contains { $0.text.hasPrefix("Event message") } }
+            XCTAssertTrue(host.views(WinUILabelView.self).contains { $0.text.hasPrefix("Event message") },
+                          "expanded dialogue command cards should appear on hover without hanging")
+            // Now move pointer outside to (400, 200) -> should collapse back cleanly
+            WinUIPassiveHover.pointerMoved(to: Point(x: 400, y: 200), inWindow: winNum)
+            host.settle { !host.views(WinUILabelView.self).contains { $0.text.hasPrefix("Event message") } }
+            XCTAssertFalse(host.views(WinUILabelView.self).contains { $0.text.hasPrefix("Event message") },
+                           "expanded dialogue command cards should collapse when pointer exits")
+            XCTAssertFalse(host.views(WinUILazyStackView.self).isEmpty)
         }
     }
 }

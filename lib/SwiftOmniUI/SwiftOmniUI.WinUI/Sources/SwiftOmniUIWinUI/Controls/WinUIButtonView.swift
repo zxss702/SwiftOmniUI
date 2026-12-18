@@ -13,6 +13,7 @@ import CSwiftOmniUIWinUI
 /// A WinUI `Button`: its caption, its look, whether it takes a press, and the click it raises.
 @MainActor
 final class WinUIButtonView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     override var takesDirection: Bool { true }
 
     private var hasViewLabel = false
@@ -106,7 +107,6 @@ final class WinUIButtonView: WinUIView {
         swiftomniui_winui_button_on_loaded(handle, number) { number in
             MainActor.assumeIsolated {
                 guard let button = WinUIView.find(number) as? WinUIButtonView,
-                      button.hasViewLabel,
                       !button.attachmentMeasurePending else { return }
                 button.attachmentMeasurePending = true
                 WinUIButtonView.loadedButtons.append(button)
@@ -119,10 +119,10 @@ final class WinUIButtonView: WinUIView {
                     var changed: [WinUIView] = []
                     for button in buttons {
                         button.attachmentMeasurePending = false
-                        guard !button.isDetached, button.isAttached, button.hasViewLabel else { continue }
-                        // The platform template can add size after the custom
-                        // face's first proposal outside the live XAML tree.
-                        if button.refreshMeasurementsAfterAttachment() {
+                        guard !button.isDetached, button.isAttached else { continue }
+                        // The platform template can add size on Loaded even after
+                        // the button was already parented in the visual tree.
+                        if button.refreshMeasurementsAfterAttachment(includingAttached: true) {
                             changed.append(button)
                         }
                     }
@@ -147,6 +147,7 @@ final class WinUIButtonView: WinUIView {
     init(toolbar: Bool = false) {
         super.init { number in toolbar ? swiftomniui_winui_toolbar_button_make(number) : swiftomniui_winui_button_make(number) }
         isToolbarControl = toolbar
+        if !toolbar { ensureLoadedSubscribed() }
     }
 
     /// The caption.

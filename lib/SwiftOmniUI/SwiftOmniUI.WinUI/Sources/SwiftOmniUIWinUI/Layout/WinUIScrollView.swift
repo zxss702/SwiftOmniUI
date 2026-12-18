@@ -106,6 +106,14 @@ final class WinUIScrollView: WinUILayoutView {
     private var pendingInsets: EdgeInsets?
     private var commitPending = false
     private var detached = false
+    private struct WeakTiledPanel { weak var panel: WinUILayoutView? }
+    private var viewportTiledPanels: [WeakTiledPanel] = []
+
+    func registerViewportTiledPanel(_ panel: WinUILayoutView) {
+        if viewportTiledPanels.contains(where: { $0.panel === panel }) { return }
+        viewportTiledPanels.removeAll { $0.panel == nil }
+        viewportTiledPanels.append(WeakTiledPanel(panel: panel))
+    }
 
     private var bars = (vertical: ScrollIndicatorVisibility.automatic, horizontal: ScrollIndicatorVisibility.automatic)
 
@@ -343,6 +351,8 @@ final class WinUIScrollView: WinUILayoutView {
                 self.pendingInsets = nil
                 self.document.padding = SafeAreaArithmetic.physicalInsets(self.writtenPadding, direction: self.direction) + insets
                 self.scroller.insetScrollbars(insets)
+                self.resolvePositionRequest()
+                self.resolveDefaultAnchor()
             }
         }
         return viewport
@@ -391,6 +401,10 @@ final class WinUIScrollView: WinUILayoutView {
     /// their region. Descendants receive a consumed context, independent of
     /// the document's moving origin and of any enclosing scroller.
     override func arrange(in bounds: Rect) {
+        let engine = WinUILayoutEngine.shared
+        let prevScroll = engine.insideScrollSurface
+        engine.insideScrollSurface = true
+        defer { engine.insideScrollSurface = prevScroll }
         for proposal in preparedLayoutPlan(in: bounds) { proposal.view?.layout(proposal.place) }
         guard document.padding == document.layoutPadding else { return }
         if let target = writtenOffset.laidOutNow() {
@@ -399,23 +413,53 @@ final class WinUIScrollView: WinUILayoutView {
         }
     }
 
-    /// The allocation can occur before ScrollPresenter publishes its range.
+    /// Wakes pending initial-edge or default-anchor resolution once a nested
+    /// lazy stack finishes placing its initial window (event-driven, no busy spin).
+    func lazyInitialWindowPlaced() {
+        guard !detached else { return }
+        if watchingPosition { resolvePositionRequest() }
+        if waitingForDefaultAnchor { resolveDefaultAnchor() }
+    }
+
+    /// The allocation can occur before the scroller publishes its range.
     /// Use its existing extent/layout notification before consuming the anchor.
     /// Keep the document covered until the first native jump lands.
     private func resolveDefaultAnchor() {
         guard waitingForDefaultAnchor, !detached, !held,
               document.padding == document.layoutPadding else { return }
         guard let defaultAnchor else { finishDefaultAnchor(); return }
+        if case .notReady = scroller.viewport(of: document) { return }
         var place = [0.0, 0.0]
         var ready: Int32 = 0
         swiftomniui_winui_scroller_place_for(
             scroller.handle, document.handle, defaultAnchor.x, defaultAnchor.y, &ready, &place)
         guard ready != 0 else { return }
         let standing = scroller.standing
+        if let room = scroller.placed, room.width > 0, room.height > 0 {
+            let content = document.contentSize(width: room.width)
+            if defaultAnchor.y >= 0.99, content.height <= room.height + 0.5, standing.reach.y <= 0.5 {
+                finishDefaultAnchor()
+                return
+            }
+            if defaultAnchor.y >= 0.99, abs(max(0, content.height - room.height) - standing.reach.y) > 0.5 {
+                return
+            }
+        }
         let target = ScrollArithmetic.kept(Point(x: place[0], y: place[1]), reach: standing.reach)
-        if !ScrollArithmetic.differs(target, standing.offset) {
+        let needsMove = ScrollArithmetic.differs(target, standing.offset)
+        let directStack = document.items.first.flatMap { item in
+            item.isShown ? item.view as? WinUILazyStackView : nil
+        }
+        let lazyReady = !swiftomniui_winui_scroller_jump_pending(scroller.handle)
+            && (directStack?.isInitialWindowPlaced(in: self, beforeMoving: needsMove) ?? true)
+            && scroller.ears.allSatisfy { ear in
+                guard let stack = ear.owner as? WinUILazyStackView, stack !== directStack else { return true }
+                return stack.isInitialWindowPlaced(in: self, beforeMoving: needsMove)
+            }
+        guard lazyReady else { return }
+        if !needsMove {
             finishDefaultAnchor()
-        } else if !swiftomniui_winui_scroller_jump_pending(scroller.handle) {
+        } else if programTarget != target || !swiftomniui_winui_scroller_jump_pending(scroller.handle) {
             move(to: target)
         }
     }
@@ -448,6 +492,11 @@ final class WinUIScrollView: WinUILayoutView {
             }
             if let room = scroller.placed, room.width > 0, room.height > 0 {
                 let content = document.contentSize(width: room.width)
+                if edge == .bottom, content.height <= room.height + 0.5, standing.reach.y <= 0.5 {
+                    positionRequest = nil
+                    revealInitialEdge()
+                    return
+                }
                 if edge == .bottom, abs(max(0, content.height - room.height) - standing.reach.y) > 0.5 {
                     return
                 }
@@ -510,6 +559,7 @@ final class WinUIScrollView: WinUILayoutView {
     /// the display's next frame.
     private func scrolled(to standing: Point) {
         guard standing != offset else { return }
+        WinUILayoutView.clearActiveFlattenedHover()
         subtreeInvalidationGen &+= 1
         let previous = offset
         offset = standing
@@ -517,6 +567,19 @@ final class WinUIScrollView: WinUILayoutView {
             if let panel = item.view as? WinUILayoutView, panel.lastDisplayViewport != nil {
                 panel.updateScrollDisplayViewport(in: self)
             }
+        }
+        if !viewportTiledPanels.isEmpty {
+            var hasDead = false
+            for entry in viewportTiledPanels {
+                if let panel = entry.panel {
+                    if panel.lastDisplayViewport != nil {
+                        panel.updateScrollDisplayViewport(in: self)
+                    }
+                } else {
+                    hasDead = true
+                }
+            }
+            if hasDead { viewportTiledPanels.removeAll { $0.panel == nil } }
         }
         onGeometryChanged?()
         if waitingForInitialEdge { schedulePositionResolution() }
@@ -572,10 +635,8 @@ final class WinUIScrollView: WinUILayoutView {
             lazyMotionStart = (scroller.standing.offset, WinUIFrameClock.monotonic())
         } else {
             lazyMotionStart = nil
-            movement.holdEnded(rests: false)
-            if !movement.wantsFrames {
-                scheduleDeferredScrollFlush()
-            }
+            movement.holdEnded(rests: true)
+            scheduleDeferredScrollFlush()
         }
         for ear in scroller.ears { ear.moved() }
     }
@@ -586,6 +647,16 @@ final class WinUIScrollView: WinUILayoutView {
     /// Whether the user holds the scroller: a live scroll the compositor sweeps
     /// under its own power, ahead of this thread's notices.
     var held: Bool { movement.holding }
+
+    /// Shifts active motion velocity samples when scroll anchoring displaces
+    /// document coordinates during live scrolling so prefetch direction stays intact.
+    func shiftMotionSamples(dx: Double, dy: Double) {
+        if dx != 0 { horizontalSamples.shift(by: dx) }
+        if dy != 0 { verticalSamples.shift(by: dy) }
+        if let start = lazyMotionStart {
+            lazyMotionStart = (Point(start.offset.x + dx, start.offset.y + dy), start.time)
+        }
+    }
 
     /// Every lazy descendant follows one physical movement. A newly created
     /// nested panel can use its scroller's existing samples immediately.

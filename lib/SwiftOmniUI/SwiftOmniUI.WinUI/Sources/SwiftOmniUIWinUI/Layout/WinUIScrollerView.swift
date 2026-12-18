@@ -107,6 +107,7 @@ final class WinUIScrollerView: WinUIView {
     /// Each ear hears the landing first, so a lazy run can realize its window
     /// before the compositor shows the new offset.
     func move(to target: Point) {
+        WinUILayoutEngine.shared.invalidateWindowOrigins()
         for ear in ears { ear.announce?(target) }
         swiftomniui_winui_scroller_move(handle, target.x, target.y, false)
     }

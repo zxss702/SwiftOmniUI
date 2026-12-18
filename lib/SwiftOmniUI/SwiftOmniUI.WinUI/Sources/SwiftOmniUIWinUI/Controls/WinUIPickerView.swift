@@ -14,6 +14,7 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/controls.md#a-picker
 @MainActor
 final class WinUIPickerView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     override var takesDirection: Bool { true }
 
     /// What the picker does as the user chooses, opens its list and closes it.

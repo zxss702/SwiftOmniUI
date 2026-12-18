@@ -12,6 +12,7 @@ import CSwiftOmniUIWinUI
 /// through the relay.
 @MainActor
 class WinUIValueView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     override var takesDirection: Bool { true }
 
     /// What the control does when its value moves, handed the value it stands at.

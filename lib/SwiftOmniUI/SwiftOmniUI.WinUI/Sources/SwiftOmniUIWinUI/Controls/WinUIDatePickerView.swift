@@ -15,6 +15,7 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/controls.md#a-day-and-a-time
 @MainActor
 final class WinUIDatePickerView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     override var takesDirection: Bool { true }
 
     /// What the picker does as the user picks a day, opens the calendar and closes it.

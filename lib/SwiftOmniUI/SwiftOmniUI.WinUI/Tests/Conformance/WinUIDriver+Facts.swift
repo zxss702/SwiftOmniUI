@@ -55,6 +55,9 @@ extension WinUIDriver {
     }
 
     func buttonChrome(of button: MountedElement) throws -> (fill: Bool, outline: Bool)? {
+        if (button.native as? WinUIElement)?.view is WinUIPlainButtonView {
+            return (false, false)
+        }
         guard let view = (button.native as? WinUIElement)?.view as? WinUIButtonView else {
             throw DriverCannot("find the native Button for its chrome")
         }

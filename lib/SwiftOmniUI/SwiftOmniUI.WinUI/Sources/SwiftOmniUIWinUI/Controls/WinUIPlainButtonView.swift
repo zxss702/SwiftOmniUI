@@ -32,6 +32,10 @@ final class WinUIPlainButtonView: WinUISingleChildView {
     override var allowsHearingOnRecycle: Bool { true }
     override var canRecycle: Bool { isLayoutOnly ? canRecycleBase : super.canRecycle }
 
+    func invoke() {
+        handleInput(.tap(run: 1))
+    }
+
     func handleInput(_ heard: HeardInput) {
         guard enabled else { return }
         switch heard {

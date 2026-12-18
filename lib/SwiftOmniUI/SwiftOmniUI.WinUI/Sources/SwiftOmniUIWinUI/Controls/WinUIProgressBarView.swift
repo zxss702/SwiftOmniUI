@@ -13,6 +13,7 @@ import CSwiftOmniUIWinUI
 /// A ProgressBar: WinUI's `ProgressBar`, how far along from 0 to 1.
 @MainActor
 final class WinUIProgressBarView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     override var takesDirection: Bool { true }
     private var circular = false
 

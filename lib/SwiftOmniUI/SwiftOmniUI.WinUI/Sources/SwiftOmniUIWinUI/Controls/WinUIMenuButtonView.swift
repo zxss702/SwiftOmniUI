@@ -14,6 +14,7 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/pages.md#menus
 @MainActor
 final class WinUIMenuButtonView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     /// A control: it lays its face and chevron out in the element's direction.
     override var takesDirection: Bool { true }
 

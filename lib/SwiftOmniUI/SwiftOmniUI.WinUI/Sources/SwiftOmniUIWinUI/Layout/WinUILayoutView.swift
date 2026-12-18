@@ -84,13 +84,14 @@ class WinUILayoutView: WinUIView {
             revision = view.parentMeasurementRevision
             hierarchy = view.hierarchyRevision
             context = view.layoutContextRevision
-            attached = view.isAttached
+            attached = view.isLayoutOnly ? true : view.isAttached
         }
 
         var isCurrent: Bool {
             guard let view, !view.isDetached, !view.isPooled else { return false }
+            let nowAttached = view.isLayoutOnly ? true : view.isAttached
             return revision == view.parentMeasurementRevision && hierarchy == view.hierarchyRevision
-                && context == view.layoutContextRevision && attached == view.isAttached
+                && context == view.layoutContextRevision && attached == nowAttached
         }
     }
 
@@ -330,34 +331,115 @@ class WinUILayoutView: WinUIView {
     /// when `usesViewportDisplayList == true`.
     func displayListViewport(in bounds: Rect) -> Rect? { nil }
 
+    /// Collects all enclosing `WinUIScrollView`s (innermost to outermost) so a panel
+    /// inside nested scrollers (e.g. a horizontal Markdown table inside a vertical
+    /// document ScrollView) clips its tiled GPU viewport along every scrollable axis.
+    private var enclosingScrollViews: [WinUIScrollView] {
+        var result: [WinUIScrollView] = []
+        var cursor: WinUIView? = placingLayout
+        while let current = cursor {
+            if let doc = current as? WinUIScrollDocument, let scroll = doc.scrollView {
+                result.append(scroll)
+                cursor = scroll.placingLayout
+            } else {
+                cursor = current.placingLayout
+            }
+        }
+        return result
+    }
+
+    /// Computes this panel's origin in an enclosing `WinUIScrollDocument`'s coordinate space,
+    /// accounting for any intermediate nested scrollers' offsets.
+    private func originInScrollDocument(of targetScroll: WinUIScrollView) -> Point {
+        var ox = 0.0, oy = 0.0
+        var cursor: WinUIView? = self
+        while let v = cursor, v !== targetScroll.document {
+            if let doc = v as? WinUIScrollDocument, let inner = doc.scrollView {
+                let innerOffset = inner.scroller.standing.offset
+                ox -= innerOffset.x
+                oy -= innerOffset.y
+                if let p = inner.placed {
+                    ox += p.x
+                    oy += p.y
+                }
+                cursor = inner.placingLayout
+            } else {
+                if let p = v.placed {
+                    ox += p.x
+                    oy += p.y
+                }
+                cursor = v.placingLayout
+            }
+        }
+        return Point(x: ox, y: oy)
+    }
+
     /// Computes the visible viewport window (in local coordinates, with overscan)
-    /// when this panel is a tall/wide content root inside a `WinUIScrollDocument`,
-    /// enabling viewport-tiled GPU painting so offscreen rows are neither allocated
-    /// nor repainted during cold load, resize, or state updates.
-    func scrollDisplayViewport(in bounds: Rect, scroll: WinUIScrollView) -> Rect? {
-        guard bounds.width > 0, bounds.height > 0 else { return nil }
-        let vp = scroll.scroller.placed ?? scroll.laidOutFrame
-        guard vp.width > 0, vp.height > 0 else { return nil }
-        let overflowsY = bounds.height > max(vp.height + 128, 768)
-        let overflowsX = bounds.width > max(vp.width + 128, 1024)
-        guard lastDisplayViewport != nil || overflowsY || overflowsX else { return nil }
-        let origin = placed ?? Rect(0, 0, bounds.width, bounds.height)
-        let offset = scroll.scroller.standing.offset
-        let overscanX: Double = overflowsX ? 128 : 0
-        let overscanY: Double = overflowsY ? 128 : 0
-        let minX = max(0, (offset.x - origin.x - overscanX).rounded(.down))
-        let minY = max(0, (offset.y - origin.y - overscanY).rounded(.down))
-        let maxX = min(bounds.width, (offset.x - origin.x + vp.width + overscanX).rounded(.up))
-        let maxY = min(bounds.height, (offset.y - origin.y + vp.height + overscanY).rounded(.up))
-        let width = max(1, maxX - minX)
-        let height = max(1, maxY - minY)
-        return Rect(x: minX, y: minY, width: width, height: height)
+    /// across all enclosing `WinUIScrollView`s, enabling viewport-tiled GPU painting
+    /// so offscreen rows and tall nested tables are neither allocated nor repainted
+    /// (and never hit the 4096px single-surface cap).
+    func scrollDisplayViewport(in bounds: Rect, scrolls: [WinUIScrollView]) -> Rect? {
+        guard bounds.width > 0, bounds.height > 0, !scrolls.isEmpty else { return nil }
+        var anyOverflow = lastDisplayViewport != nil
+        var minX = 0.0, minY = 0.0
+        var maxX = bounds.width, maxY = bounds.height
+        var validCount = 0
+        for scroll in scrolls {
+            let vp = scroll.laidOutFrame.width > 0 && scroll.laidOutFrame.height > 0
+                ? scroll.laidOutFrame
+                : (scroll.scroller.placed ?? scroll.laidOutFrame)
+            guard vp.width > 0, vp.height > 0 else { continue }
+            validCount += 1
+            let overflowsY = bounds.height > max(vp.height + 128, 768)
+            let overflowsX = bounds.width > max(vp.width + 128, 1024)
+            if overflowsY || overflowsX { anyOverflow = true }
+            let origin = originInScrollDocument(of: scroll)
+            let offset = scroll.scroller.standing.offset
+            let overscanX: Double = overflowsX ? (scroll.held ? max(768.0, vp.width * 1.5) : max(384.0, vp.width * 0.6)) : 0
+            let overscanY: Double = overflowsY ? (scroll.held ? max(768.0, vp.height * 1.5) : max(384.0, vp.height * 0.6)) : 0
+            if overflowsX {
+                let rawMinX = (offset.x - origin.x - overscanX).rounded(.down)
+                let rawMaxX = (offset.x - origin.x + vp.width + overscanX).rounded(.up)
+                if rawMaxX <= 0 {
+                    // Pre-mounted ahead of viewport: pre-paint the leading edge so entering never flashes blank.
+                    maxX = min(maxX, min(bounds.width, (vp.width + overscanX).rounded(.up)))
+                } else if rawMinX >= bounds.width {
+                    // Pre-mounted behind viewport: pre-paint the trailing edge.
+                    minX = max(minX, max(0, (bounds.width - vp.width - overscanX).rounded(.down)))
+                } else {
+                    minX = max(minX, rawMinX)
+                    maxX = min(maxX, rawMaxX)
+                }
+            }
+            if overflowsY {
+                let rawMinY = (offset.y - origin.y - overscanY).rounded(.down)
+                let rawMaxY = (offset.y - origin.y + vp.height + overscanY).rounded(.up)
+                if rawMaxY <= 0 {
+                    // Pre-mounted below viewport: pre-paint the top edge so scrolling down into a tall table never flashes inkless.
+                    maxY = min(maxY, min(bounds.height, (vp.height + overscanY).rounded(.up)))
+                } else if rawMinY >= bounds.height {
+                    // Pre-mounted above viewport: pre-paint the bottom edge so scrolling up into a tall table never flashes inkless.
+                    minY = max(minY, max(0, (bounds.height - vp.height - overscanY).rounded(.down)))
+                } else {
+                    minY = max(minY, rawMinY)
+                    maxY = min(maxY, rawMaxY)
+                }
+            }
+        }
+        guard validCount > 0, anyOverflow else { return nil }
+        let clampedMinX = max(0, min(bounds.width - 1, minX))
+        let clampedMinY = max(0, min(bounds.height - 1, minY))
+        let clampedMaxX = max(clampedMinX + 1, min(bounds.width, maxX))
+        let clampedMaxY = max(clampedMinY + 1, min(bounds.height, maxY))
+        return Rect(x: clampedMinX, y: clampedMinY,
+                    width: clampedMaxX - clampedMinX, height: clampedMaxY - clampedMinY)
     }
 
     /// Updates the tiled GPU viewport window on scroll without re-arranging or re-encoding the DisplayList.
     func updateScrollDisplayViewport(in scroll: WinUIScrollView) {
         guard !isLayoutOnly, hasNativeDisplayList, lastDisplayViewport != nil, !usesViewportDisplayList else { return }
-        guard let viewport = scrollDisplayViewport(in: allocatedBounds, scroll: scroll),
+        let scrolls = enclosingScrollViews
+        guard let viewport = scrollDisplayViewport(in: allocatedBounds, scrolls: scrolls),
               viewport != lastDisplayViewport else { return }
         lastDisplayViewport = viewport
         swiftomniui_winui_panel_update_viewport_display_window(
@@ -444,12 +526,35 @@ class WinUILayoutView: WinUIView {
         super.heard(heard)
     }
 
+    private static weak var activeFlattenedHoverHost: WinUILayoutView?
+
+    static func clearActiveFlattenedHover() {
+        activeFlattenedHoverHost?.clearFlattenedHover()
+        activeFlattenedHoverHost = nil
+    }
+
+    func clearFlattenedHover() {
+        guard !hoveredFlattenedTargets.isEmpty else { return }
+        let prev = hoveredFlattenedTargets
+        hoveredFlattenedTargets.removeAll(keepingCapacity: true)
+        let exitPt = lastFlattenedPointerPoint ?? Point(x: -1, y: -1)
+        for view in prev.values where !view.isDetached && !view.isPooled && view.isLayoutOnly {
+            view.heard(.pointer(.pointerExited, exitPt))
+        }
+    }
+
     @discardableResult
     private func routeFlattenedInput(_ heard: HeardInput) -> Bool {
         switch heard {
         case .pointer(let event, let point):
             if event != .pointerExited {
                 lastFlattenedPointerPoint = point
+                if Self.activeFlattenedHoverHost !== self {
+                    Self.activeFlattenedHoverHost?.clearFlattenedHover()
+                    Self.activeFlattenedHoverHost = self
+                }
+            } else if Self.activeFlattenedHoverHost === self {
+                Self.activeFlattenedHoverHost = nil
             }
             switch event {
             case .pointerEntered, .pointerMoved:
@@ -716,19 +821,22 @@ class WinUILayoutView: WinUIView {
             && zip(items, self.items).allSatisfy { $0.arranges(like: $1) }
         if sameArrangement,
            items.count == itemMeasurementRevisions.count,
-           zip(items, itemMeasurementRevisions).allSatisfy({ $0.view.parentMeasurementRevision == $1 }) {
+           zip(items, itemMeasurementRevisions).allSatisfy({
+               ($0.isFlatSlot ? Int($0.flatRevision) : $0.view.parentMeasurementRevision) == $1
+           }) {
             return false
         }
 
         if !sameArrangement, !self.items.isEmpty {
-            let surviving = Set(items.map { ObjectIdentifier($0.view) })
-            for previous in self.items where !surviving.contains(ObjectIdentifier(previous.view))
+            let surviving = Set(items.compactMap { $0.isFlatSlot ? nil : ObjectIdentifier($0.view) })
+            for previous in self.items where !previous.isFlatSlot
+                && !surviving.contains(ObjectIdentifier(previous.view))
                 && previous.view.placingLayout === self {
                 previous.view.placingLayout = nil
             }
         }
         self.items = items
-        for item in items where item.view.placingLayout !== self {
+        for item in items where !item.isFlatSlot && item.view.placingLayout !== self {
             item.view.placingLayout = self
         }
         if isLayoutOnly, items.contains(where: \.departing) { setLayoutOnly(false) }
@@ -739,7 +847,7 @@ class WinUILayoutView: WinUIView {
                 holdChildren()
             }
         }
-        itemMeasurementRevisions = items.map { $0.view.parentMeasurementRevision }
+        itemMeasurementRevisions = items.map { $0.isFlatSlot ? Int($0.flatRevision) : $0.view.parentMeasurementRevision }
         invalidateMeasurements()
         return true
     }
@@ -772,7 +880,7 @@ class WinUILayoutView: WinUIView {
 
     /// The views the panel holds, in the order it draws them: every child's, unless a layout shows fewer.
     func heldViews() -> [WinUIView] {
-        items.map(\.view)
+        items.compactMap { $0.isFlatSlot ? nil : $0.view }
     }
 
     override func layoutOnlyChanged() {
@@ -795,6 +903,9 @@ class WinUILayoutView: WinUIView {
                 }
             }
         } else {
+            hasNativeArrangement = false
+            lastDisplayList = nil
+            lastDisplayViewport = nil
             holdChildren()
             if clipCommands != nil {
                 syncNativePathClip()
@@ -804,6 +915,10 @@ class WinUILayoutView: WinUIView {
                     writeCut(width: allocatedBounds.width, height: allocatedBounds.height)
                 }
             }
+            if hasNativeHandle {
+                swiftomniui_winui_invalidate_measure(layoutHandle)
+                swiftomniui_winui_invalidate_arrange(layoutHandle)
+            }
         }
     }
 
@@ -811,6 +926,7 @@ class WinUILayoutView: WinUIView {
 
     func refreshHasNativeChildInSubtree() {
         let next = items.contains { item in
+            guard !item.isFlatSlot else { return false }
             let v = item.view
             guard !v.isDetached, !v.isPooled else { return false }
             if !v.isLayoutOnly { return true }
@@ -833,7 +949,7 @@ class WinUILayoutView: WinUIView {
     /// of layout-only containers into the same native host.
     func collectNativeViews(from proposed: [WinUIView], owner: WinUILayoutView, into result: inout [WinUIView]) {
         for view in proposed {
-            guard !view.isDetached, !view.isPooled else { continue }
+            guard !view.isDetached, !view.isPooled, !view.isHostedInRootOverlay else { continue }
             guard allowsNativeSafeBars || view.nativeSafeBarOwner == nil else { continue }
             if !view.isLayoutOnly {
                 if !(owner.allowsNativeSafeBars && view.nativeSafeBarOwner === owner),
@@ -850,9 +966,9 @@ class WinUILayoutView: WinUIView {
     /// Allocation-free walk over `items` for flattened layouts (avoids allocating
     /// a temporary `[WinUIView]` via `heldViews()` on every nested HStack/VStack/Grid).
     func collectNativeViewsFromItems(owner: WinUILayoutView, into result: inout [WinUIView]) {
-        for item in items {
+        for item in items where !item.isFlatSlot {
             let view = item.view
-            guard !view.isDetached, !view.isPooled else { continue }
+            guard !view.isDetached, !view.isPooled, !view.isHostedInRootOverlay else { continue }
             guard allowsNativeSafeBars || view.nativeSafeBarOwner == nil else { continue }
             if !view.isLayoutOnly {
                 if !(owner.allowsNativeSafeBars && view.nativeSafeBarOwner === owner),
@@ -1059,7 +1175,7 @@ class WinUILayoutView: WinUIView {
                 lastDisplayViewport = nil
                 swiftomniui_winui_panel_clear_display_list(handle)
             }
-            for item in items where item.view.isLayoutOnly {
+            for item in items where !item.isFlatSlot && item.view.isLayoutOnly {
                 item.view.setLayoutOnly(false)
             }
         }
@@ -1103,7 +1219,31 @@ class WinUILayoutView: WinUIView {
         }
     }
 
+    /// Resolves the window's root `WinUILayoutView` when it is live and driven by `WinUILayoutEngine`.
+    private var enclosingEngineRoot: WinUILayoutView? {
+        var cursor: WinUILayoutView? = self
+        while let current = cursor {
+            if let next = (current as? WinUIScrollDocument)?.scrollView
+                ?? current.placingLayout
+                ?? current.nativeLayoutOwner {
+                cursor = next
+                continue
+            }
+            if current.nativeContentOwner != nil { return nil }
+            guard current.hasNativeArrangement,
+                  current.allocatedBounds.width > 0, current.allocatedBounds.height > 0,
+                  let win = current.sourceElement?.winUI.owningWindow,
+                  win.content === current else {
+                return nil
+            }
+            return current
+        }
+        return nil
+    }
+
     /// Asks WinUI to arrange the children again: a place in the air lands in the pass it asks for.
+    /// Once the window root is driven by `WinUILayoutEngine`, routes directly to pure-memory layout
+    /// instead of waking XAML's `InvalidateArrange` / `UpdateLayout` loop.
     func invalidateArrange() {
         if isLayoutOnly {
             localPaintGeneration &+= 1
@@ -1132,19 +1272,43 @@ class WinUILayoutView: WinUIView {
             return
         }
         nativeArrangePending = false
+        if !(self is WinUIScrollDocument), isBoundedSubtreeRoot, !hasNativeChildInSubtree {
+            WinUILayoutEngine.shared.markDirty(self)
+            return
+        }
         swiftomniui_winui_invalidate_arrange(layoutHandle)
     }
 
-    /// Forgets the kept sizes and asks WinUI to measure again.
-    func invalidateMeasurements() {
+    /// Whether this native layout has fixed outer dimensions so descendant measurement
+    /// changes cannot alter its own outer size (allowing dirty-bit boundary pruning).
+    private var isBoundedSubtreeRoot: Bool {
+        guard !isLayoutOnly, hasNativeArrangement,
+              allocatedBounds.width > 0, allocatedBounds.height > 0,
+              !(self is WinUIScrollDocument),
+              let element = sourceElement else {
+            return false
+        }
+        let lv = element.layoutValues
+        return lv.width != nil && lv.height != nil
+    }
+
+    /// Forgets the kept sizes and queues a pure-memory `WinUILayoutEngine` pass at fixed-bounds
+    /// pure-GPU roots (bypassing upward XAML `InvalidateMeasure` cascades).
+    func invalidateMeasurements(fromDescendant: Bool = false, allowEnginePrune: Bool = true) {
         guard WinUILayoutUpdates.visitNativeAncestors(self) else { return }
+        if allowEnginePrune, fromDescendant && isBoundedSubtreeRoot && !hasNativeChildInSubtree {
+            forgetMeasurements()
+            measured = nil
+            WinUILayoutEngine.shared.markDirty(self)
+            return
+        }
         invalidateOwnMeasurements()
         if self is WinUILazyView { return }
         if let parent = (self as? WinUIScrollDocument)?.scrollView ?? placingLayout {
-            parent.invalidateMeasurements()
+            parent.invalidateMeasurements(fromDescendant: true, allowEnginePrune: allowEnginePrune)
         } else if let owner = nativeContentOwner {
             owner.invalidateMeasure()
-            owner.placingLayout?.invalidateMeasurements()
+            owner.placingLayout?.invalidateMeasurements(fromDescendant: true, allowEnginePrune: allowEnginePrune)
         }
     }
 
@@ -1644,6 +1808,9 @@ class WinUILayoutView: WinUIView {
     /// Answers WinUI's arrange: places the box and every child in `width` by `height` DIPs, inside the pass.
     func arrange(width: Double, height: Double) {
         guard !isDetached, !isPooled else { return }
+        if WinUIView.arranging == 0 {
+            WinUILayoutEngine.shared.beginPass()
+        }
         hasNativeArrangement = true
         let bounds = Self.nativeRect(Rect(0, 0, width, height))
         let nativeRoomChanged = !isNativeArranging && placingLayout == nil
@@ -1690,6 +1857,24 @@ class WinUILayoutView: WinUIView {
             holdDeparting()
             if let targets = Self.activeHitTargets {
                 flattenedHitTargets = targets
+                if !hoveredFlattenedTargets.isEmpty {
+                    let pt = lastFlattenedPointerPoint
+                    var stillInside: Set<ObjectIdentifier> = []
+                    if let pt {
+                        for target in targets where target.hearing.contains(.pointer) && target.contains(pt) {
+                            if let v = target.view, !v.isDetached, !v.isPooled, v.isLayoutOnly {
+                                stillInside.insert(ObjectIdentifier(v))
+                            }
+                        }
+                    }
+                    let exitPt = pt ?? Point(x: -1, y: -1)
+                    for (id, prev) in hoveredFlattenedTargets where !stillInside.contains(id) {
+                        hoveredFlattenedTargets.removeValue(forKey: id)
+                        if !prev.isDetached, !prev.isPooled, prev.isLayoutOnly {
+                            prev.heard(.pointer(.pointerExited, exitPt))
+                        }
+                    }
+                }
                 var needed: Hearing = []
                 var needsContextMenu = false
                 for target in targets {
@@ -1711,11 +1896,14 @@ class WinUILayoutView: WinUIView {
             if let list = Self.activeDisplayList {
                 if usesViewportDisplayList {
                     commitViewportDisplayList(list, viewport: displayListViewport(in: bounds))
-                } else if let scroll = (placingLayout as? WinUIScrollDocument)?.scrollView,
-                          let viewport = scrollDisplayViewport(in: bounds, scroll: scroll) {
-                    commitViewportDisplayList(list, viewport: viewport)
                 } else {
-                    commitDisplayList(list)
+                    let scrolls = enclosingScrollViews
+                    if !scrolls.isEmpty, let viewport = scrollDisplayViewport(in: bounds, scrolls: scrolls) {
+                        for scroll in scrolls { scroll.registerViewportTiledPanel(self) }
+                        commitViewportDisplayList(list, viewport: viewport)
+                    } else {
+                        commitDisplayList(list)
+                    }
                 }
             }
         }
@@ -1800,10 +1988,33 @@ class WinUILayoutView: WinUIView {
             if let clipShape {
                 Self.activeDisplayList!.append(.pushClip(clipShape))
             }
+            let engine = WinUILayoutEngine.shared
+            let prevClip = engine.currentWindowClip
+            let prevOpacity = engine.currentOpacity
+            if engine.runningPass {
+                if box.clips {
+                    let ownClip = Rect(
+                        x: engine.currentWindowOrigin.x + hostBounds.x,
+                        y: engine.currentWindowOrigin.y + hostBounds.y,
+                        width: hostBounds.width,
+                        height: hostBounds.height)
+                    engine.currentWindowClip = prevClip.map { a in
+                        let x0 = max(a.x, ownClip.x), y0 = max(a.y, ownClip.y)
+                        let x1 = min(a.x + a.width, ownClip.x + ownClip.width)
+                        let y1 = min(a.y + a.height, ownClip.y + ownClip.height)
+                        return Rect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
+                    } ?? ownClip
+                }
+                engine.currentOpacity = prevOpacity * opacity * placedOpacity
+            }
             if direct {
                 arrangeFlattenedDirect(in: room)
             } else {
                 arrange(in: room)
+            }
+            if engine.runningPass {
+                engine.currentWindowClip = prevClip
+                engine.currentOpacity = prevOpacity
             }
             holdDeparting()
             if clipShape != nil {

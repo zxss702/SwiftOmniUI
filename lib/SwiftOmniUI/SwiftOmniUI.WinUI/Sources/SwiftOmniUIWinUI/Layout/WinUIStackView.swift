@@ -135,6 +135,13 @@ final class WinUIStackView: WinUITravellingLayout {
             guard let raw = computed[index] else { continue }
             let item = items[index]
             var place = Self.nativeRect(raw)
+            if item.isFlatSlot {
+                if WinUILayoutView.activeDisplayList != nil {
+                    let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                    item.emitFlatSlot(at: place, hostOffset: hostOffset, into: &WinUILayoutView.activeDisplayList!)
+                }
+                continue
+            }
             var immediate: AnimationLanes = []
             if axis == .horizontal, item.values.vertical == AxisAlignment.end.rawValue,
                item.values.verticalGuide == nil, item.matchedGeometry == nil {
@@ -169,6 +176,14 @@ final class WinUIStackView: WinUITravellingLayout {
             guard index < items.endIndex else { break }
             let item = items[index]
             var place = proposal.place
+            if item.isFlatSlot {
+                if WinUILayoutView.activeDisplayList != nil {
+                    let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                    item.emitFlatSlot(at: place, hostOffset: hostOffset, into: &WinUILayoutView.activeDisplayList!)
+                }
+                index += 1
+                continue
+            }
             var immediate: AnimationLanes = []
             if axis == .horizontal, item.values.vertical == AxisAlignment.end.rawValue,
                item.values.verticalGuide == nil, item.matchedGeometry == nil {

@@ -15,6 +15,7 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/controls.md#a-field-and-its-words
 @MainActor
 class WinUIInputView: WinUIView {
+    override var isPlatformViewOverlay: Bool { true }
     override var takesDirection: Bool { true }
 
     /// What the view does when the user changes its words, handed all of them.

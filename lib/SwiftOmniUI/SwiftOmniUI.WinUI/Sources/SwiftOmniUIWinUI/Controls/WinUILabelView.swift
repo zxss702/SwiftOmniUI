@@ -100,22 +100,31 @@ final class WinUILabelView: WinUITextView {
         isLayoutOnly && canDrawInDisplayList
     }
 
+    private var syncingMaterializedHandle = false
+
+    override func didMaterializeNativeHandle() {
+        let wasSyncing = syncingMaterializedHandle
+        syncingMaterializedHandle = true
+        defer { syncingMaterializedHandle = wasSyncing }
+        syncBaseTextPropertiesToNative()
+        if let bg = writtenBackground {
+            writtenBackground = nil
+            setBackground(bg)
+        }
+        if writtenVerticalAlignment != .start {
+            swiftomniui_winui_text_set_vertical(handle, writtenVerticalAlignment.rawValue)
+        }
+        if let currentRuns = runs {
+            runs = nil
+            setRuns(currentRuns)
+        } else {
+            super.setText(ownText)
+        }
+    }
+
     override func layoutOnlyChanged() {
         if !isLayoutOnly {
-            syncBaseTextPropertiesToNative()
-            if let bg = writtenBackground {
-                writtenBackground = nil
-                setBackground(bg)
-            }
-            if writtenVerticalAlignment != .start {
-                swiftomniui_winui_text_set_vertical(handle, writtenVerticalAlignment.rawValue)
-            }
-            if let currentRuns = runs {
-                runs = nil
-                setRuns(currentRuns)
-            } else {
-                super.setText(ownText)
-            }
+            didMaterializeNativeHandle()
         }
     }
 
@@ -516,7 +525,7 @@ final class WinUILabelView: WinUITextView {
         invalidateTextLayout()
         runsLook = look
         hasStaleNativeText = false
-        if isLayoutOnly, canDrawInDisplayList {
+        if !syncingMaterializedHandle, isLayoutOnly, canDrawInDisplayList {
             if paintOnly {
                 invalidateHostDisplayList()
                 return false
@@ -526,7 +535,7 @@ final class WinUILabelView: WinUITextView {
             invalidateHostDisplayList()
             return true
         }
-        if isLayoutOnly { setLayoutOnly(false) }
+        if !syncingMaterializedHandle, isLayoutOnly { setLayoutOnly(false) }
         guard let runs else {
             super.setText(ownText)
             invalidateMeasure()

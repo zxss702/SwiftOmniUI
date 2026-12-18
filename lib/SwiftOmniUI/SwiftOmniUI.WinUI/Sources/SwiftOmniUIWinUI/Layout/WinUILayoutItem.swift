@@ -12,8 +12,47 @@
 /// One child as its WinUI layout places it: its view, and what the layout reads of it.
 @MainActor
 struct WinUILayoutItem: LayoutChild {
-    /// The child's view.
+    /// The child's view (`WinUIFlatSlotSentinel.shared` when `flatSlot != .none`).
     let view: WinUIView
+
+    /// Direct `SlotArena` handle for zero-object flat visual leaves (`.none` for mounted views).
+    var flatSlot: SlotId = .none
+    weak var flatArena: SlotArena?
+    var flatRevision: UInt32 = 0
+
+    @inline(__always)
+    var isFlatSlot: Bool { flatSlot != .none && flatArena != nil }
+
+    init(
+        view: WinUIView,
+        values: LayoutValues = LayoutValues(),
+        isShown: Bool = true
+    ) {
+        self.view = view
+        self.values = values
+        self.isShown = isShown
+    }
+
+    init(flatSlot: SlotId, arena: SlotArena, parentType: NodeType) {
+        let i = Int(flatSlot)
+        let vs = arena.visual[i]
+        self.view = WinUIFlatSlotSentinel.shared
+        self.flatSlot = flatSlot
+        self.flatArena = arena
+        self.flatRevision = arena.slotRevision[i]
+        self.values = SlotDirectRenderer.layoutValues(for: flatSlot, in: arena, parentType: parentType)
+        self.isShown = !vs.has(CompactVisualSlot.bitIsVisible) || vs.isVisible
+    }
+
+    func emitFlatSlot(at place: Rect, hostOffset: Point, into list: inout DisplayList) {
+        guard isShown, let arena = flatArena, flatSlot != .none else { return }
+        SlotDirectRenderer.emit(
+            slot: flatSlot,
+            in: arena,
+            origin: Point(x: hostOffset.x + place.x, y: hostOffset.y + place.y),
+            size: LayoutSize(width: place.width, height: place.height),
+            into: &list)
+    }
 
     /// What the layout reads of the child.
     var values = LayoutValues()
@@ -60,7 +99,9 @@ struct WinUILayoutItem: LayoutChild {
         }
         let offered = ProposedViewSize(width: offer, height: height)
         var measured: LayoutSize
-        if let layout = view as? WinUILayoutView {
+        if isFlatSlot, let arena = flatArena {
+            measured = SlotDirectRenderer.measure(slot: flatSlot, in: arena, proposal: offered)
+        } else if let layout = view as? WinUILayoutView {
             measured = height == nil ? layout.naturalSize(width: offer) : layout.naturalSize(proposal: offered)
             // Pure flattened subtrees have zero native XAML UIElements to prepare;
             // arrangeFlattened prepares their exact allocation plan directly.
@@ -82,11 +123,18 @@ struct WinUILayoutItem: LayoutChild {
     }
 
     func firstBaseline(in size: LayoutSize) -> Double? {
-        view.firstTextBaseline(in: size)
+        if isFlatSlot, let arena = flatArena {
+            return SlotDirectRenderer.firstBaseline(slot: flatSlot, in: arena, in: size)
+        }
+        return view.firstTextBaseline(in: size)
     }
 
     /// Whether a parent would place this item as it places `other`.
     func arranges(like other: WinUILayoutItem) -> Bool {
-        view === other.view && values == other.values && isShown == other.isShown && departing == other.departing
+        if isFlatSlot || other.isFlatSlot {
+            return flatSlot == other.flatSlot && flatRevision == other.flatRevision
+                && values == other.values && isShown == other.isShown && departing == other.departing
+        }
+        return view === other.view && values == other.values && isShown == other.isShown && departing == other.departing
     }
 }

@@ -146,6 +146,374 @@ extension WinUIElement {
             && !NodeType.viewlessTypes.contains(type) && !NodeType.pageTypes.contains(type) && type != .overlay
     }
 
+    /// Zero-Set<Prop> initial mount property application: bypasses Registry closure lookup
+    /// and `Set<Prop>` allocations for the dominant built-in element types.
+    func applyPropertiesInitial() {
+        let props = element.properties
+        guard !props.isEmpty else { return }
+        guard let view else {
+            if props.keys.contains(where: { MountedElement.arrangedProperties.contains($0) }) {
+                parent?.invalidateMeasurements()
+            }
+            return
+        }
+        switch type {
+        case .vStack, .hStack:
+            if let stack = view as? WinUIStackView {
+                applyStackOrZStackInitial(props: props, layout: stack, stack: stack)
+                return
+            }
+        case .zStack:
+            if let zstack = view as? WinUIZStackView {
+                applyStackOrZStackInitial(props: props, layout: zstack, stack: nil)
+                return
+            }
+        case .text:
+            if let label = view as? WinUILabelView {
+                applyLabelInitial(props: props, label: label)
+                return
+            }
+        case .rectangle:
+            if let path = view as? WinUIPathView {
+                applyShapeInitial(props: props, path: path, isEllipse: false)
+                return
+            }
+        case .ellipse:
+            if let path = view as? WinUIPathView {
+                applyShapeInitial(props: props, path: path, isEllipse: true)
+                return
+            }
+        default:
+            break
+        }
+        applyProperties(changed: Set(props.keys), wasDescribed: false)
+    }
+
+    private func applyShapeInitial(props: InlinePropMap, path: WinUIPathView, isEllipse: Bool) {
+        var hasShapeProp = false
+        var transformChanged = false
+        var accessibilityChanged = false
+        var ownPlacementChanged = false
+        var needsMeasureInvalidation = false
+        var selectionChanged = false
+
+        for (property, val) in props {
+            switch property {
+            case .fill, .stroke, .strokeWidth, .strokeDashPattern, .strokeDashOffset,
+                 .strokeLineCap, .strokeLineJoin, .strokeMiterLimit, .aspect,
+                 .renderTransform, .fillRule,
+                 ShapeContract.strokeDashInPathUnits.token, ShapeContract.strokePhaseInPathUnits.token:
+                hasShapeProp = true
+            case .cornerRadius where !isEllipse:
+                hasShapeProp = true
+            case .allowDrop:
+                path.setFileDrop(val.bool == true)
+            case .opacity:
+                path.setOpacity(val.number ?? 1)
+            case .blur:
+                path.setBlur(val.number ?? 0)
+            case .blendMode:
+                path.setMultiplyBlend(val.enumeration == BlendMode.multiply.rawValue)
+            case .isEnabled:
+                path.setEnabled(val.bool ?? true)
+            case .isVisible:
+                path.setShown(isShown)
+                needsMeasureInvalidation = true
+            case .ignoresInput:
+                path.setIgnoresInput(val.bool == true)
+            case .selectionActive, .selectionDragPoint:
+                selectionChanged = true
+            case .pointerStyle:
+                swiftomniui_winui_set_pointer_style(path.handle, val.enumeration ?? -1)
+            case .hint:
+                if let hint = element.value(.hint)?.string {
+                    hint.withCString { swiftomniui_winui_set_tooltip(path.handle, $0) }
+                }
+            default:
+                if MountedElement.arrangedProperties.contains(property) {
+                    ownPlacementChanged = true
+                    needsMeasureInvalidation = true
+                } else if MountedElement.transformProperties.contains(property) {
+                    transformChanged = true
+                } else if MountedElement.accessibilityProperties.contains(property) {
+                    accessibilityChanged = true
+                } else if !MountedElement.unmeasuredProperties.contains(property) {
+                    needsMeasureInvalidation = true
+                }
+            }
+        }
+        if hasShapeProp {
+            let strokeVal = props[.stroke]
+            let strokeWidth = props[.strokeWidth]?.number
+            let width = strokeWidth ?? 1
+            let dashInPath = props[ShapeContract.strokeDashInPathUnits.token]?.bool == true
+            let phaseInPath = props[ShapeContract.strokePhaseInPathUnits.token]?.bool == true
+            let rawDashes = props[.strokeDashPattern]?.numbers ?? []
+            let dashes = dashInPath ? rawDashes.map { $0 / max(0.000001, width) } : rawDashes
+            let dashOffset = (props[.strokeDashOffset]?.number ?? 0) / (phaseInPath ? max(0.000001, width) : 1)
+            let cap = props[.strokeLineCap].flatMap { LineCap(propValue: $0) } ?? .flat
+            let join = props[.strokeLineJoin].flatMap { LineJoin(propValue: $0) } ?? .miter
+            let miter = props[.strokeMiterLimit]?.number ?? 10
+            path.paint(
+                fill: WinUIBrush(props[.fill]),
+                stroke: WinUIBrush(strokeVal),
+                width: width,
+                outline: BoxArithmetic.outlineWidth(stroke: strokeVal, width: strokeWidth),
+                dashes: dashes,
+                dashOffset: dashOffset,
+                cap: cap,
+                join: join,
+                miter: miter)
+            let renderTransform = props[.renderTransform]?.values?.compactMap(\.number)
+            if isEllipse {
+                path.draw(.ellipse(transform: renderTransform))
+            } else {
+                let radius = props[.cornerRadius].flatMap { CornerRadius(propValue: $0) }
+                path.draw(.rectangle(BoxArithmetic.clockwise(radius), transform: renderTransform))
+            }
+        }
+        if selectionChanged {
+            path.updateSelectionInteraction(
+                active: props[.selectionActive]?.bool ?? false,
+                point: props[.selectionDragPoint]?.numbers ?? [],
+                send: { [weak self] event, values in self?.send(event, values) })
+        }
+        if transformChanged { path.setTransform(element.drawingTransform) }
+        if accessibilityChanged { path.setAccessibility(element.accessibilityWords) }
+        if needsMeasureInvalidation, parent?.hasAppliedProperties != false {
+            invalidateMeasurements(ownPlacementChanged: ownPlacementChanged, followingPresentation: false)
+        }
+    }
+
+    private func applyStackOrZStackInitial(
+        props: InlinePropMap, layout: WinUILayoutView, stack: WinUIStackView?
+    ) {
+        var hasBoxFill = false
+        var hasBoxOutline = false
+        var hasClipPath = false
+        var transformChanged = false
+        var accessibilityChanged = false
+        var ownPlacementChanged = false
+        var needsMeasureInvalidation = false
+        var selectionChanged = false
+        var spacingVal: Double?
+        var paddingVal: EdgeInsets?
+
+        for (property, val) in props {
+            switch property {
+            case .spacing:
+                spacingVal = val.number
+                needsMeasureInvalidation = true
+            case .contentPadding:
+                paddingVal = EdgeInsets(propValue: val)
+                needsMeasureInvalidation = true
+            case .background:
+                hasBoxFill = true
+            case .stroke, .strokeWidth, .shape, .clipsContent:
+                hasBoxOutline = true
+            case LayoutContract.clipPath.token, LayoutContract.clipFillRule.token:
+                hasClipPath = true
+            case .ignoresInput:
+                layout.setIgnoresInput(val.bool == true)
+            case .allowDrop:
+                layout.setFileDrop(val.bool == true)
+            case .opacity:
+                layout.setOpacity(val.number ?? 1)
+            case .blur:
+                layout.setBlur(val.number ?? 0)
+            case .blendMode:
+                layout.setMultiplyBlend(val.enumeration == BlendMode.multiply.rawValue)
+            case .isEnabled:
+                layout.setEnabled(val.bool ?? true)
+            case .isVisible:
+                layout.setShown(isShown)
+                needsMeasureInvalidation = true
+            case .selectionActive, .selectionDragPoint:
+                selectionChanged = true
+            case .pointerStyle:
+                swiftomniui_winui_set_pointer_style(layout.handle, val.enumeration ?? -1)
+            case .hint:
+                if let hint = element.value(.hint)?.string {
+                    hint.withCString { swiftomniui_winui_set_tooltip(layout.handle, $0) }
+                }
+            default:
+                if MountedElement.arrangedProperties.contains(property) {
+                    ownPlacementChanged = true
+                    needsMeasureInvalidation = true
+                } else if MountedElement.transformProperties.contains(property) {
+                    transformChanged = true
+                } else if MountedElement.accessibilityProperties.contains(property) {
+                    accessibilityChanged = true
+                } else if !MountedElement.unmeasuredProperties.contains(property) {
+                    needsMeasureInvalidation = true
+                }
+            }
+        }
+        if let stack {
+            if let spacingVal { stack.spacing = spacingVal }
+            if let paddingVal { stack.padding = paddingVal }
+        } else if let zstack = layout as? WinUIZStackView, let paddingVal {
+            zstack.padding = paddingVal
+        }
+        if hasClipPath {
+            let evenOdd = (props[LayoutContract.clipFillRule.token]?.enumeration.flatMap(FillRule.init(rawValue:)) ?? .nonzero) == .evenOdd
+            layout.setPathClip(props[LayoutContract.clipPath.token]?.numbers, evenOdd: evenOdd)
+        }
+        if hasBoxFill || hasBoxOutline {
+            layout.setBox(
+                fill: hasBoxFill ? props[.background] : nil,
+                fillChanged: hasBoxFill,
+                stroke: hasBoxOutline ? props[.stroke] : nil,
+                width: hasBoxOutline ? props[.strokeWidth]?.number : nil,
+                shape: hasBoxOutline ? props[.shape] : nil,
+                clips: hasBoxOutline ? (props[.clipsContent]?.bool ?? false) : false,
+                outlineChanged: hasBoxOutline)
+        }
+        if selectionChanged {
+            layout.updateSelectionInteraction(
+                active: props[.selectionActive]?.bool ?? false,
+                point: props[.selectionDragPoint]?.numbers ?? [],
+                send: { [weak self] event, values in self?.send(event, values) })
+        }
+        if transformChanged { layout.setTransform(element.drawingTransform) }
+        if accessibilityChanged { layout.setAccessibility(element.accessibilityWords) }
+        if needsMeasureInvalidation, parent?.hasAppliedProperties != false {
+            invalidateMeasurements(ownPlacementChanged: ownPlacementChanged, followingPresentation: false)
+        }
+    }
+
+    private func applyLabelInitial(props: InlinePropMap, label: WinUILabelView) {
+        var rawText: String?
+        var hasTextKey = false
+        var textCaseVal: TextCase?
+        var fontChanged = false
+        var look = TextLook()
+        var hasLines = false
+        var lineBreakVal: LineBreak = .wordWrap
+        var lineLimitVal: Int?
+        var transformChanged = false
+        var accessibilityChanged = false
+        var ownPlacementChanged = false
+        var needsMeasureInvalidation = false
+        var selectionChanged = false
+
+        for (property, val) in props {
+            switch property {
+            case .text:
+                rawText = val.string
+                needsMeasureInvalidation = true
+            case .textKey:
+                hasTextKey = true
+                needsMeasureInvalidation = true
+            case .textCase:
+                textCaseVal = TextCase(propValue: val)
+                needsMeasureInvalidation = true
+            case .fontSize:
+                look.size = val.number; fontChanged = true; needsMeasureInvalidation = true
+            case .fontAttributes:
+                look.attributes = FontAttributes(propValue: val) ?? .none; fontChanged = true; needsMeasureInvalidation = true
+            case .fontFamily:
+                look.family = Name(propValue: val)?.text; fontChanged = true; needsMeasureInvalidation = true
+            case .fontTextStyle:
+                look.textStyle = FontTextStyle(propValue: val); fontChanged = true; needsMeasureInvalidation = true
+            case .fontWeight:
+                look.weight = Font.Weight(propValue: val)?.value; fontChanged = true; needsMeasureInvalidation = true
+            case .fontDesign:
+                look.design = FontDesign(propValue: val); fontChanged = true; needsMeasureInvalidation = true
+            case .foregroundStyle:
+                look.color = val
+                label.setForeground(val)
+            case .contentPadding:
+                label.setPadding(EdgeInsets(propValue: val))
+                needsMeasureInvalidation = true
+            case .selectable:
+                label.setSelectable(val.bool ?? false)
+            case .lineBreak:
+                lineBreakVal = LineBreak(propValue: val) ?? .wordWrap
+                hasLines = true; needsMeasureInvalidation = true
+            case .lineLimit:
+                lineLimitVal = val.int
+                hasLines = true; needsMeasureInvalidation = true
+            case .multilineTextAlignment:
+                label.setAlignment(horizontal: TextAlignment(propValue: val) ?? .start)
+            case .verticalTextAlignment:
+                label.setVerticalAlignment(TextAlignment(propValue: val) ?? .start)
+            case .horizontalContentAlignment:
+                if let a = AxisAlignment(propValue: val) {
+                    label.setAlignment(horizontal: TextAlignment(rawValue: a.rawValue) ?? .center)
+                }
+            case .verticalContentAlignment:
+                if let a = AxisAlignment(propValue: val) {
+                    label.setVerticalAlignment(TextAlignment(rawValue: a.rawValue) ?? .center)
+                }
+            case .background:
+                label.setBackground(val)
+            case .characterSpacing:
+                label.setLetterSpacing(val.number ?? 0); needsMeasureInvalidation = true
+            case .lineHeight:
+                label.setLineHeight(val.number); needsMeasureInvalidation = true
+            case .lineSpacing:
+                label.setLineSpacing(val.number ?? 0); needsMeasureInvalidation = true
+            case .textDecorations:
+                label.setDecorations(TextDecorations(propValue: val))
+            case .allowDrop:
+                label.setFileDrop(val.bool == true)
+            case .opacity:
+                label.setOpacity(val.number ?? 1)
+            case .blur:
+                label.setBlur(val.number ?? 0)
+            case .blendMode:
+                label.setMultiplyBlend(val.enumeration == BlendMode.multiply.rawValue)
+            case .isEnabled:
+                label.setEnabled(val.bool ?? true)
+            case .isVisible:
+                label.setShown(isShown); needsMeasureInvalidation = true
+            case .ignoresInput:
+                label.setIgnoresInput(val.bool == true)
+            case .selectionActive, .selectionDragPoint:
+                selectionChanged = true
+            case .pointerStyle:
+                swiftomniui_winui_set_pointer_style(label.handle, val.enumeration ?? -1)
+            case .hint:
+                if let hint = element.value(.hint)?.string {
+                    hint.withCString { swiftomniui_winui_set_tooltip(label.handle, $0) }
+                }
+            default:
+                if MountedElement.arrangedProperties.contains(property) {
+                    ownPlacementChanged = true
+                    needsMeasureInvalidation = true
+                } else if MountedElement.transformProperties.contains(property) {
+                    transformChanged = true
+                } else if MountedElement.accessibilityProperties.contains(property) {
+                    accessibilityChanged = true
+                } else if !MountedElement.unmeasuredProperties.contains(property) {
+                    needsMeasureInvalidation = true
+                }
+            }
+        }
+        if hasTextKey || rawText != nil || textCaseVal != nil {
+            let text = hasTextKey ? (element.string(.text) ?? "") : (rawText ?? "")
+            label.setText(textCaseVal?.applied(to: text) ?? text)
+        }
+        if fontChanged {
+            label.setTextFont(look)
+        }
+        if hasLines {
+            label.setLines(breaking: lineBreakVal, maximum: lineLimitVal)
+        }
+        if selectionChanged {
+            label.updateSelectionInteraction(
+                active: props[.selectionActive]?.bool ?? false,
+                point: props[.selectionDragPoint]?.numbers ?? [],
+                send: { [weak self] event, values in self?.send(event, values) })
+        }
+        if transformChanged { label.setTransform(element.drawingTransform) }
+        if accessibilityChanged { label.setAccessibility(element.accessibilityWords) }
+        if needsMeasureInvalidation, parent?.hasAppliedProperties != false {
+            invalidateMeasurements(ownPlacementChanged: ownPlacementChanged, followingPresentation: false)
+        }
+    }
+
     /// Puts the changed properties on the element - a patch's or a frame's, the program's write either way: its
     /// registration's first, then what every element takes.
     /// Design: docs/design/host/patches.md#program-write

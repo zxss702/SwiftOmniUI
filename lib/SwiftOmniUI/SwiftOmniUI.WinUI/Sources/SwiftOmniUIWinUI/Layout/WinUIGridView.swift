@@ -161,6 +161,13 @@ final class WinUIGridView: WinUITravellingLayout {
                 rawPlace = rect
             }
             var targetPlace = Self.nativeRect(rawPlace)
+            if item.isFlatSlot {
+                if WinUILayoutView.activeDisplayList != nil {
+                    let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                    item.emitFlatSlot(at: targetPlace, hostOffset: hostOffset, into: &WinUILayoutView.activeDisplayList!)
+                }
+                return
+            }
             var immediate: AnimationLanes = []
             if followsBottomPlacement, item.matchedGeometry == nil,
                item.values.vertical != AxisAlignment.start.rawValue {
@@ -186,7 +193,16 @@ final class WinUIGridView: WinUITravellingLayout {
         let computed = Self.querySize { childPlaces(in: bounds) }
         for index in items.indices {
             guard let raw = computed[index] else { continue }
-            place(items[index], at: Self.nativeRect(raw))
+            let item = items[index]
+            let target = Self.nativeRect(raw)
+            if item.isFlatSlot {
+                if WinUILayoutView.activeDisplayList != nil {
+                    let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                    item.emitFlatSlot(at: target, hostOffset: hostOffset, into: &WinUILayoutView.activeDisplayList!)
+                }
+                continue
+            }
+            place(item, at: target)
         }
     }
 
@@ -195,6 +211,13 @@ final class WinUIGridView: WinUITravellingLayout {
         if items.count == 1, let item = items.first {
             for proposal in preparedLayoutPlan(in: bounds) where proposal.view === item.view {
                 var targetPlace = proposal.place
+                if item.isFlatSlot {
+                    if WinUILayoutView.activeDisplayList != nil {
+                        let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                        item.emitFlatSlot(at: targetPlace, hostOffset: hostOffset, into: &WinUILayoutView.activeDisplayList!)
+                    }
+                    return
+                }
                 var immediate: AnimationLanes = []
                 if followsBottomPlacement, item.matchedGeometry == nil,
                    item.values.vertical != AxisAlignment.start.rawValue {
@@ -225,7 +248,15 @@ final class WinUIGridView: WinUITravellingLayout {
             guard let view = proposal.view else { continue }
             while index < items.endIndex, items[index].view !== view { index += 1 }
             guard index < items.endIndex else { break }
-            place(items[index], at: proposal.place)
+            let item = items[index]
+            if item.isFlatSlot {
+                if WinUILayoutView.activeDisplayList != nil {
+                    let hostOffset = isLayoutOnly ? flattenedOriginInHost : Point(x: 0, y: 0)
+                    item.emitFlatSlot(at: proposal.place, hostOffset: hostOffset, into: &WinUILayoutView.activeDisplayList!)
+                }
+            } else {
+                place(item, at: proposal.place)
+            }
             index += 1
         }
     }
