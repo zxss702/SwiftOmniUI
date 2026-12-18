@@ -1784,7 +1784,9 @@ final class WinUILayoutMotionTests: XCTestCase {
                     if !host.frameClock.held { settled += 1 } else { settled = 0 }
                     if settled >= 10 { break }
                 }
-                XCTAssertFalse(host.frameClock.held, "\(label) animation did not settle")
+                XCTAssertFalse(
+                    host.frameClock.held,
+                    "\(label) animation did not settle (moving=\(host.runtime.animator.isMoving) frames=\(host.runtime.frames.wantsFrames) doorbell=\(WinUIDoorbell.hasPendingWork) last=\(frames.suffix(2)))")
                 for f in frames {
                     XCTAssertEqual(f.teY - f.boxY, 12.0, accuracy: 0.5, "\(label) teY lost top padding: \(f)")
                     XCTAssertEqual(f.boxH - f.teH, 24.0, accuracy: 1.5, "\(label) teH decoupled from boxH: \(f)")

@@ -175,6 +175,7 @@ extension WinUIRenderer {
 
     /// Runs WinUI's layout pass over the shown tree now.
     func layOut() {
+        WinUILayoutEngine.shared.flushDirtyRoots()
         let root = window?.content ?? WinUITestHost.window.content
         if let root { swiftomniui_winui_update_layout(root.handle) }
     }

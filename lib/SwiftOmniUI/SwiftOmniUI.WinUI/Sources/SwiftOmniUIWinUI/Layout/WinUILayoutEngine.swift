@@ -242,6 +242,7 @@ final class WinUILayoutEngine {
     /// bounded subtree's natural size actually changed.
     func flushDirtyRoots() {
         guard !runningPass, !dirtyRoots.isEmpty else { return }
+        flushScheduled = false
         let pending = Array(dirtyRoots.values)
         dirtyRoots.removeAll(keepingCapacity: true)
         var didRunAny = false
