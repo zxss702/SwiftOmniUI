@@ -343,5 +343,8 @@ extension WinUIRenderer: FramePresenter {
 
     func renderIfNeeded() {
         if runtime.core.needsRender { runtime.pump.turn() }
+        if WinUIView.arranging == 0, WinUIView.measuring == 0 {
+            WinUILayoutEngine.shared.flushDirtyRoots()
+        }
     }
 }
