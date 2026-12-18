@@ -79,14 +79,18 @@ final class RenderedNode {
     /// marks it consumed expire without a sweep. `0` means never marked.
     /// Design: docs/design/core/incremental-invalidation.md
     var dirtyEpoch = 0
-    /// Who this element is. Fixed for as long as it stays in the tree.
-    let id: ElementId
+    /// Who this element is. Fixed for as long as it stays in the tree (mutable only for pool reuse).
+    var id: ElementId
+    var isPooled = false
+
+    /// Dense slot index in `Differ.arena` (`.none` for transparent `.fragment` nodes).
+    var slot: SlotId = .none
 
     /// The kind of control the host made; a change of it replaces the element.
     var type: NodeType
 
     /// Every property the host has been told about, as it was told.
-    var props: [Prop: PropValue]
+    var props: InlinePropMap
 
     /// Event token to the handler id the host quotes back, kept for as long as the
     /// element handles that event.
@@ -293,7 +297,7 @@ final class RenderedNode {
     init(
         id: ElementId,
         type: NodeType,
-        props: [Prop: PropValue],
+        props: InlinePropMap,
         events: [Event: Int],
         animation: Animation? = nil,
         lanes: AnimationLanes = .all,
@@ -343,7 +347,9 @@ final class RenderedNode {
         Renderer.shared.nodeBorn()
     }
 
-    deinit {
+    /// Resets and detaches this node for zero-allocation pool reuse in `Differ`.
+    func prepareForPool() {
+        guard !isPooled else { return }
         if !reads.isEmpty || textLayoutBox != nil || !anchorBoxes.isEmpty {
             Renderer.shared.detachReader(
                 self,
@@ -351,8 +357,120 @@ final class RenderedNode {
                 textPreference: textLayoutBox?.preferenceIdentity,
                 anchorPreferences: anchorBoxes.isEmpty ? [] : anchorBoxes.map(\.identity))
         }
-
+        isPooled = true
+        parent = nil
+        dirtyEpoch = 0
+        slot = .none
+        props = [:]
+        events = [:]
+        key = nil
+        authoredManualId = nil
+        lazyIdentity = nil
+        lazyRequestGeneration = nil
+        canvas = nil
+        shapePath = nil
+        shapeSize = nil
+        shapeReads = []
+        canvasReads = []
+        drawingBodyReads = []
+        views = []
+        placeholder = nil
+        view = nil
+        reads = []
+        builds = 0
+        provided = []
+        seen = .empty
+        watched = []
+        children = []
+        destroying = []
+        tasks = []
+        session = nil
+        environmentValues = EnvironmentValues()
+        inputIsEnabled = true
+        lazySource = nil
+        lazySourceReads = []
+        preferenceSeeds = []
+        anchorBoxes = []
+        preferenceTransforms = []
+        preferenceValues = [:]
+        preferenceWatches = []
+        preferenceLayer = nil
+        textLayoutBox = nil
+        focusedValues = FocusedValues()
+        sceneFocusedValues = FocusedValues()
+        sizesArrive = false
+        wrapFragmentChildren = false
+        distributedWrappers = []
+        animation = nil
+        lanes = .all
+        placementPlan = nil
+        childSizesArrive = false
+        gates = []
         Renderer.shared.nodeGone()
+    }
+
+    /// Revives a pooled `RenderedNode` in place with zero heap allocation.
+    func revive(
+        id: ElementId,
+        type: NodeType,
+        props: InlinePropMap,
+        events: [Event: Int],
+        animation: Animation? = nil,
+        lanes: AnimationLanes = .all,
+        gates: [AnyEquatableValue] = [],
+        key: String? = nil,
+        views: [(
+            type: String,
+            boxes: [(path: String, box: StateBox)],
+            inputs: [(path: String, input: Input)],
+            placeholder: Node,
+            reads: Set<ObjectIdentifier>)] = [],
+        placeholder: Node? = nil,
+        view: String? = nil,
+        reads: Set<ObjectIdentifier> = [],
+        builds: Int = 1,
+        provided: [(key: ObjectIdentifier, object: AnyObject)] = [],
+        seen: ScopeSnapshot = .empty,
+        watched: [Any] = [],
+        children: [RenderedNode]
+    ) {
+        self.isPooled = false
+        self.id = id
+        self.type = type
+        self.props = props
+        self.events = events
+        self.animation = animation
+        self.lanes = lanes
+        self.gates = gates
+        self.key = key
+        self.views = views
+        self.placeholder = placeholder
+        self.view = view
+        self.reads = reads
+        self.builds = builds
+        self.provided = provided
+        self.seen = seen
+        self.watched = watched
+        self.children = children
+        for child in children { child.parent = self }
+        if !reads.isEmpty {
+            Renderer.shared.attachReader(self, reading: reads)
+        }
+        Renderer.shared.nodeBorn()
+    }
+
+    deinit {
+        if !isPooled {
+            if !reads.isEmpty || textLayoutBox != nil || !anchorBoxes.isEmpty {
+                Renderer.shared.detachReader(
+                    self,
+                    reading: reads,
+                    textPreference: textLayoutBox?.preferenceIdentity,
+                    anchorPreferences: anchorBoxes.isEmpty ? [] : anchorBoxes.map(\.identity))
+            }
+
+            Renderer.shared.nodeGone()
+        }
     }
 }
 

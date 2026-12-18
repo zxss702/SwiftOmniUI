@@ -25,7 +25,7 @@ extension Differ {
         wrapFragmentChildren: Bool = false,
         from start: Int = 0,
         hostClaimedIds: HostClaimedIds? = nil
-    ) -> (node: RenderedNode, patch: HostPatch) {
+    ) -> DiffResult {
         var pass = ElementPass(
             id: id, rendered: rendered, node: node, forced: forced,
             sizesArrive: sizesArrive, wrapFragmentChildren: wrapFragmentChildren, start: start)
@@ -64,7 +64,6 @@ extension Differ {
                 }
                 if let rendered, rendered.type != .fragment { forget(rendered) }
                 pass.previous = rendered?.type == .fragment ? rendered : nil
-                pass.patch = HostPatch(id: id, type: .fragment)
             }
         } else {
             prepareElement(&pass)
@@ -74,7 +73,7 @@ extension Differ {
         } else {
             nil
         }
-        let children = withCustomLayoutOwner(pass.node.type == .customLayout ? id : nil) {
+        let childrenResult: ChildrenDiffResult = withCustomLayoutOwner(pass.node.type == .customLayout ? id : nil) {
             // A value gate changes this subtree's transaction for this update,
             // including descendants whose own dimensions changed.
             let outside = transaction
@@ -87,21 +86,21 @@ extension Differ {
             }
             if let prefLayer = pass.node.rare?.preferenceLayer, pass.node.children.count == 1 {
                 let (reconciled, watch) = reconcilePreferenceLayerChildren(
-                    of: pass.previous, node: pass.node, spec: prefLayer, into: &pass.patch,
+                    of: pass.previous, node: pass.node, spec: prefLayer,
                     sizesArrive: pass.node.childSizesArrive,
                     wrapFragmentChildren: pass.node.wrapsFragmentChildren || pass.node.isFrameWrapper,
                     hostClaimedIds: activeHostClaimed)
                 pass.preferenceLayer = watch
                 return reconciled
             }
-            return reconcileChildren(of: pass.previous, node: pass.node, into: &pass.patch,
+            return reconcileChildren(of: pass.previous, node: pass.node,
                               sizesArrive: pass.node.type == .fragment ? sizesArrive : pass.node.childSizesArrive,
                               wrapFragmentChildren: pass.node.type == .fragment
                                   ? pass.wrapFragmentChildren
                                   : (pass.node.wrapsFragmentChildren || pass.node.isFrameWrapper),
                               hostClaimedIds: activeHostClaimed)
         }
-        return finishElement(&pass, children: children)
+        return finishElement(&pass, childrenResult: childrenResult)
     }
 
     @inline(never)
@@ -590,7 +589,7 @@ extension Differ {
                     let kept = RenderedNode(
                         id: previous.id,
                         type: previous.type,
-                        props: previous.props,
+                        props: renderedProps(previous),
                         events: previous.events,
                         key: previous.key,
                         views: Array(previous.views.dropFirst(offset)),
@@ -661,7 +660,6 @@ extension Differ {
             pass.key = outerKey
             pass.placeholder = pass.placeholder ?? pass.authored
             pass.distributedWrappers = shells
-            pass.patch = HostPatch(id: pass.id, type: pass.node.type)
             return
         }
 
@@ -707,7 +705,6 @@ extension Differ {
         pass.key = outerKey
         pass.placeholder = pass.placeholder ?? pass.authored
         pass.distributedWrappers = shells
-        pass.patch = HostPatch(id: pass.id, type: pass.node.type)
     }
 
     private static func expandedFragmentLeaves(of fragment: Node) -> [Node] {
@@ -814,7 +811,7 @@ extension Differ {
         // Themed values are picked here, which makes this element the color scheme's reader - the scheme its own
         // environment says, so `.colorScheme(.dark)` on a subtree darkens the colors under it as it does in SwiftUI.
         // Design: docs/design/core/identity-and-diffing.md#themes
-        if node.props.values.contains(where: \.isThemed) {
+        if !node.props.isEmpty && node.props.values.contains(where: \.isThemed) {
             node.props = ReadScope.collect(into: &reads) {
                 let scheme = envValues.colorScheme
                 return node.props.mapValues { $0.isThemed ? $0.resolvingColorScheme(in: scheme) : $0 }
@@ -867,19 +864,20 @@ extension Differ {
 
         // Properties described last render and not now are named for the host to clear.
         // Design: docs/design/core/identity-and-diffing.md#properties-no-longer-described
-        var lost: [Prop] = []; if let prevProps = rendered?.props, !prevProps.isEmpty { for key in prevProps.keys where node.props[key] == nil { lost.append(key) }; if lost.count > 1 { lost.sort() } }
-
-        // Except those with no host default, which replace the element.
-        // A different outer composed view at the same structural slot begins
-        // a new lifetime even when both bodies produce the same native node.
-        // Deeper type changes keep this element's outer lifetime; the builder
-        // gives conditional branches distinct child keys.
-        let outerViewChanged = rendered.map { old in
-            old.views.first?.type != views.first?.type
-        } ?? false
-        let replace = rendered != nil
-            && (rendered!.type != node.type || outerViewChanged
-                || lost.contains { !$0.facts.cleared })
+        var lost: [Prop] = []
+        let replace: Bool
+        if let rendered {
+            let prevProps = renderedProps(rendered)
+            if !prevProps.isEmpty {
+                for key in prevProps.keys where node.props[key] == nil { lost.append(key) }
+                if lost.count > 1 { lost.sort() }
+            }
+            let outerViewChanged = rendered.views.first?.type != views.first?.type
+            replace = rendered.type != node.type || outerViewChanged
+                || (!lost.isEmpty && lost.contains { !$0.facts.cleared })
+        } else {
+            replace = false
+        }
 
         // Nothing to build on: the element is new, or cannot become what is described.
         let previous = replace ? nil : rendered
@@ -888,15 +886,16 @@ extension Differ {
             forget(rendered)
         }
 
-        var patch = HostPatch(id: id, type: node.type)
-        patch.replace = replace
-        patch.fresh = describeAll || previous == nil
-        patch.isForEachIdentity = node.isForEachIdentity
-        if patch.fresh || node.lazyIdentity != previous?.lazyIdentity {
-            patch.lazyIdentity = node.lazyIdentity
+        pass.replace = replace
+        pass.fresh = describeAll || previous == nil
+        pass.isForEachIdentity = node.isForEachIdentity
+        if pass.fresh || node.lazyIdentity != previous?.lazyIdentity {
+            pass.lazyIdentity = node.lazyIdentity
+            pass.lazyIdentityChanged = node.lazyIdentity != nil || previous?.lazyIdentity != nil
         }
-        if patch.fresh || node.lazyRequestGeneration != previous?.lazyRequestGeneration {
-            patch.lazyRequestGeneration = node.lazyRequestGeneration
+        if pass.fresh || node.lazyRequestGeneration != previous?.lazyRequestGeneration {
+            pass.lazyRequestGeneration = node.lazyRequestGeneration
+            pass.lazyRequestGenChanged = node.lazyRequestGeneration != nil || previous?.lazyRequestGeneration != nil
         }
 
         // How this element's values animate: its own plan, or the application's.
@@ -917,7 +916,7 @@ extension Differ {
         let transacting = plan?.transaction(under: transaction) ?? transaction
 
         // Nothing is cleared on an element described from scratch.
-        patch.clearedProperties = replace ? [] : lost
+        pass.clearedProps = replace ? [] : lost
 
         // `.onChanged` against what this continuing element carried last time; a
         // different count starts over.
@@ -945,30 +944,26 @@ extension Differ {
             ? []
             : reconcileTasks(nodeTasks ?? [], previous: previous?.tasks ?? [])
 
-        // Every property when there is nothing to compare against, or on a resync.
-        if describeAll || previous == nil {
-            patch.properties = node.props
-        } else if let was = previous {
-            var diff: [Prop: HostValue] = [:]
+        // Collect only changed keys for continuing elements; fresh/resync commits `node.props` directly.
+        if !describeAll, let was = previous {
+            let prevProps = renderedProps(was)
+            var changedKeys: [Prop] = []
             for (key, value) in node.props {
-                if was.props[key] != value {
-                    diff[key] = value
+                if prevProps[key] != value {
+                    changedKeys.append(key)
                 }
             }
-            patch.properties = diff
+            pass.changedProps = changedKeys
         }
 
         // Fast path for brand-new un-animated nodes (e.g. newly materialized lazy rows):
         // avoid allocating `animating`/`travel` closures and redundant lane math.
         if previous == nil && plan == nil && standing.isNothing && transacting == nil && !describeAll {
             if NodeType.saysMotion.contains(node.type) {
-                patch.animation = HostLayoutMotion(
+                pass.animation = HostLayoutMotion(
                     animation: node.type == .app ? standing : .inherited, lanes: [])
             }
         } else {
-            // A value gate rewrites this change's animation locally, including an
-            // explicit nil. Otherwise the write's transaction overrides the
-            // standing instruction without changing that instruction.
             let animating = { (values: AnimationValues) -> Animation in
                 if transacting?.disablesAnimations == true { return .none }
                 if transacting?.isGeometryFeedback == true,
@@ -983,15 +978,10 @@ extension Differ {
                 return resolved
             }
 
-            // The standing instruction: what a change animates by where no write
-            // named one - gates and transactions do not rewrite it.
             let travel = { (values: AnimationValues) in
                 (plan?.animation(for: values) ?? .inherited).resolved(against: standing)
             }
 
-            // An element that places children or answered `.animation(_:)` for itself says how
-            // its children animate; `.inherited`, the default on both sides, is never said.
-            // Design: docs/design/core/identity-and-diffing.md#layout-animation
             if NodeType.saysMotion.contains(node.type)
                 || plan?.base != nil {
                 let mine = node.type == .app
@@ -999,57 +989,49 @@ extension Differ {
                     : (plan?.animation(for: .place).map { $0.isInherited ? .inherited : $0 }
                         ?? .inherited)
 
-                // Inherited until told otherwise; the application says its own once.
                 let was: Animation? = node.type == .app
                     ? (describeAll ? nil : previous?.animation)
                     : (describeAll ? .inherited : (previous?.animation ?? .inherited))
 
-                // Which parts of a child's place animate.
                 var lanes = AnimationLanes.all
 
                 if travel(.place).isNothing { lanes.subtract(.place) }
                 if travel(.width).isNothing { lanes.subtract(.width) }
                 if travel(.height).isNothing { lanes.subtract(.height) }
 
-                // A measured layout's children take their sizes at once.
                 if node.childSizesArrive { lanes.subtract([.width, .height]) }
                 let stood = describeAll ? AnimationLanes.all : (previous?.lanes ?? .all)
 
                 if was != mine || stood != lanes {
-                    patch.animation = HostLayoutMotion(animation: mine, lanes: lanes)
+                    pass.animation = HostLayoutMotion(animation: mine, lanes: lanes)
                 }
                 if node.type != .app, transacting != nil || !armed.isEmpty {
-                    // Resolve this write independently of the standing mask. An
-                    // idle application's .none must not disable withAnimation.
                     var moving = AnimationLanes.all
                     if animating(.place).isNothing { moving.subtract(.place) }
                     if animating(.width).isNothing { moving.subtract(.width) }
                     if animating(.height).isNothing { moving.subtract(.height) }
                     if node.childSizesArrive { moving.subtract([.width, .height]) }
                     if transacting?.isGeometryFeedback == true { moving = [] }
-                    patch.layoutTransition = HostLayoutMotion(
+                    pass.layoutTransition = HostLayoutMotion(
                         animation: animating(.place), lanes: moving,
                         followsPresentation: transacting?.isGeometryFeedback == true)
                 }
             }
 
-            // A property that changed on a continuing element animates to its new value; a
-            // measured size arrives at once.
-            // Design: docs/design/core/identity-and-diffing.md#transitions
-            if !describeAll, !replace, previous != nil {
+            if !describeAll, !replace, previous != nil, !pass.changedProps.isEmpty {
                 let travels = travel(.all)
                 if plan != nil || !travels.isNothing || transacting != nil {
                     let measured = sizesArrive || node.reportsFrame
-                    for (property, value) in patch.properties
-                    where value.moves && property.facts.travels
-                        && patch.transitions[property] == nil {
+                    for property in pass.changedProps {
+                        guard let value = node.props[property],
+                              value.moves && property.facts.travels,
+                              pass.transitions[property] == nil else { continue }
                         if measured, !property.facts.moves.isDisjoint(with: [.width, .height]) { continue }
 
                         let moves = animating(value.kind.union(property.facts.moves))
-
                         if moves.isNothing { continue }
 
-                        patch.transitions[property] = HostTransition(animation: moves)
+                        pass.transitions[property] = HostTransition(animation: moves)
                     }
                 }
             }
@@ -1136,7 +1118,8 @@ extension Differ {
         }
 
         if eventsChanged {
-            patch.events = .replace(events.mapValues { Int32($0) })
+            pass.eventsChanged = true
+            pass.hostEvents = events.mapValues { Int32($0) }
         }
 
         pass.node = node
@@ -1146,7 +1129,6 @@ extension Differ {
         pass.shapeReads = shapeReads
         pass.shapeSize = shapeSize
         pass.previous = previous
-        pass.patch = patch
         pass.armed = armed
         pass.transacting = transacting
         pass.tasks = tasks
@@ -1154,7 +1136,8 @@ extension Differ {
     }
 
     @inline(never)
-    private func finishElement(_ pass: inout ElementPass, children: [RenderedNode]) -> (node: RenderedNode, patch: HostPatch) {
+    private func finishElement(_ pass: inout ElementPass, childrenResult: ChildrenDiffResult) -> DiffResult {
+        let children = childrenResult.children
         let id = pass.id
         let node = pass.node
         let previous = pass.previous
@@ -1172,7 +1155,6 @@ extension Differ {
         let seen = pass.seen
         let inputIsEnabled = pass.inputIsEnabled
         let session = pass.session
-        var patch = pass.patch
 
         if node.type == .fragment {
             let result: RenderedNode
@@ -1190,7 +1172,7 @@ extension Differ {
                 existing.children = children
                 result = existing
             } else {
-                result = RenderedNode(
+                result = makeRenderedNode(
                     id: id,
                     type: .fragment,
                     props: [:],
@@ -1205,14 +1187,12 @@ extension Differ {
                     seen: seen,
                     children: children)
             }
+            result.slot = .none
             result.environmentValues = node.environmentValues
             result.inputIsEnabled = inputIsEnabled
             result.lazyIdentity = node.lazyIdentity
             result.wrapFragmentChildren = pass.wrapFragmentChildren
             result.distributedWrappers = pass.distributedWrappers
-            // Its writes fanned out into the children above; multi-child fragment
-            // observers and transforms fold across all children together rather than
-            // overwriting sibling answers one child at a time.
             let fragmentTransforms = children.count > 1 ? node.preferenceTransforms : []
             let folded = foldedPreferences(seeds: [], transforms: fragmentTransforms, children: children)
             result.preferenceTransforms = fragmentTransforms
@@ -1232,16 +1212,20 @@ extension Differ {
                 }
             }
             result.session = session
-            return (result, patch)
+            return DiffResult(
+                node: result,
+                changed: childrenResult.anyChildChanged || childrenResult.idsArranged,
+                layoutTransition: childrenResult.lastLayoutTransition)
         }
 
         // A child's value gate can start a layout animation without an ambient
         // transaction. Rebuilt enclosing frames must carry the same placement.
+        var layoutTransition = pass.layoutTransition
         if NodeType.places.contains(node.type), armed.isEmpty,
            plan?.base?.isNothing != true, transacting?.disablesAnimations != true,
            transacting?.isGeometryFeedback != true,
-           patch.layoutTransition?.animation.isNothing != false,
-           let descendant = patch.children.last(where: { $0.layoutTransition?.animation.isNothing == false })?.layoutTransition {
+           layoutTransition?.animation.isNothing != false,
+           let descendant = childrenResult.lastLayoutTransition {
             var pending = transaction ?? Transaction()
             if pending.animation == nil { pending.animation = descendant.animation }
             let write = plan?.transaction(under: pending) ?? pending
@@ -1251,58 +1235,46 @@ extension Differ {
             if plan?.animation(for: .width)?.isNothing == true { lanes.subtract(.width) }
             if plan?.animation(for: .height)?.isNothing == true { lanes.subtract(.height) }
             if node.childSizesArrive { lanes.subtract([.width, .height]) }
-            patch.layoutTransition = HostLayoutMotion(animation: timing, lanes: lanes)
+            layoutTransition = HostLayoutMotion(animation: timing, lanes: lanes)
         }
 
+        var lazyRows: HostLazySource?
+        var lazyContentChanged = false
         if let source = lazySource {
             if describeAll || source.lazyRows !== previous?.lazySource?.lazyRows {
-                patch.lazyRows = source.lazyRows
+                lazyRows = source.lazyRows
             }
-            // Recreating a content closure (for example for a sibling's lifetime
-            // counter) does not change the measurements of the retained rows.
-            // Keep its fresh builders and handlers, but invalidate sizes only
-            // when the source's reads, identities, or retained children changed.
             var contentReads = (previous?.reads ?? []).subtracting(source.lazyWindow.map { [$0] } ?? [])
             if let request = source.lazyRequestWindow { contentReads.remove(request) }
-            let changedChildren: [HostPatch] = switch patch.children {
-            case .arranged(let patches), .changed(let patches): patches
-            case .unchanged: []
-            }
-            patch.lazyContentChanged = previous == nil
-                || patch.lazyRows != nil
-                || previous?.props[.items] != node.props[.items]
+            lazyContentChanged = previous == nil
+                || lazyRows != nil
+                || previous.flatMap { renderedProps($0)[.items] } != node.props[.items]
                 || !contentReads.isDisjoint(with: self.changed)
-                || changedChildren.contains { !$0.fresh && !$0.isEmpty }
+                || childrenResult.anyExistingChildChanged
         }
 
-        // Native frames are only reported when they change. A fresh anchor
-        // value on the same mounted element must retain the last frame and
-        // identity before preferences are compared, including Text's origin.
         if let previous, previous.anchorBoxes.count == node.anchorBoxes.count {
             for (box, before) in zip(node.anchorBoxes, previous.anchorBoxes) where box !== before {
                 box.inherit(from: before)
             }
         }
 
-        // A text rebuilt under one element takes the last layout report over:
-        // its folded answer keeps saying where the words stand until the host
-        // says again.
         if let box = node.textLayoutBox,
             let before = previous?.textLayoutBox, box !== before {
             box.inherit(from: before)
         }
 
-        // What the subtree answers each preference key, folded over the
-        // children's settled answers; each observer fires once its answer
-        // moves - and once on first mount, as `.onPreferenceChange` always
-        // tells the value it found.
-        // Design: docs/design/core/identity-and-diffing.md#preferences
-        let folded = foldedPreferences(
-            seeds: node.preferenceSeeds,
-            transforms: node.preferenceTransforms,
-            children: children)
+        let folded: [ObjectIdentifier: FoldedPreference]
+        if node.rare == nil && (children.isEmpty || children.allSatisfy({ $0.preferenceValues.isEmpty })) {
+            folded = [:]
+        } else {
+            folded = foldedPreferences(
+                seeds: node.preferenceSeeds,
+                transforms: node.preferenceTransforms,
+                children: children)
+        }
 
-        let preferenceWatches: [PreferenceWatch] = node.preferenceObservers.isEmpty
+        let preferenceWatches: [PreferenceWatch] = (node.rare?.preferenceObservers.isEmpty ?? true)
             ? []
             : node.preferenceObservers.enumerated().map { index, observer in
                 let answer = folded[observer.box.key]?.value ?? observer.box.makeDefault()
@@ -1328,10 +1300,11 @@ extension Differ {
         if !pass.shapeReads.isEmpty { reads.formUnion(pass.shapeReads) }
         let result: RenderedNode
         if let existing = previous {
-            existing.props = node.props
+            // Slotted nodes store their canonical props solely in `SlotArena.props[slot]`.
+            if existing.slot == .none { existing.props = node.props }
             existing.events = pass.events
-            existing.animation = patch.animation?.animation ?? existing.animation ?? .inherited
-            existing.lanes = patch.animation?.lanes ?? existing.lanes
+            existing.animation = pass.animation?.animation ?? existing.animation ?? .inherited
+            existing.lanes = pass.animation?.lanes ?? existing.lanes
             existing.gates = (node.animation?.gates.isEmpty ?? true) ? [] : node.animation!.gates.map(\.value)
             existing.key = key
             existing.views = views
@@ -1345,13 +1318,13 @@ extension Differ {
             existing.children = children
             result = existing
         } else {
-            result = RenderedNode(
+            result = makeRenderedNode(
                 id: id,
                 type: node.type,
-                props: node.props,
+                props: [:],
                 events: pass.events,
-                animation: patch.animation?.animation ?? .inherited,
-                lanes: patch.animation?.lanes ?? .all,
+                animation: pass.animation?.animation ?? .inherited,
+                lanes: pass.animation?.lanes ?? .all,
                 gates: (node.animation?.gates.isEmpty ?? true) ? [] : node.animation!.gates.map(\.value),
                 key: key,
                 views: views,
@@ -1364,6 +1337,7 @@ extension Differ {
                 watched: (node.rare?.watches.isEmpty ?? true) ? [] : node.watches.map { $0.value },
                 children: children
             )
+            result.slot = arena.allocate(id: id, type: node.type)
         }
         result.environmentValues = node.environmentValues
         result.inputIsEnabled = inputIsEnabled
@@ -1393,9 +1367,6 @@ extension Differ {
         result.focusedValues = node.focusedValues
         result.sceneFocusedValues = node.sceneFocusedValues
 
-        // What a host pulls mid-layout: the element's code objects by its id.
-        // Replacing only a Layout value changes no serializable property or
-        // child. Keep that update in the sparse patch so hosts take the new box.
         let hasNodeCode = node.customLayout != nil || !node.layoutValues.isEmpty || node.canvas != nil || node.shapePath != nil
         let existingCode = codeObjects.isEmpty ? nil : codeObjects[id]
         if previous != nil, existingCode != nil || !node.layoutValues.isEmpty,
@@ -1405,7 +1376,7 @@ extension Differ {
         }
         let childLayoutValuesChanged = !customLayoutsWithChangedValues.isEmpty && customLayoutsWithChangedValues.remove(id) != nil
         let layoutObjectChanged = previous != nil && node.customLayout !== existingCode?.layout
-        patch.customLayoutChanged = layoutObjectChanged || childLayoutValuesChanged
+        let customLayoutChanged = layoutObjectChanged || childLayoutValuesChanged
         if hasNodeCode {
             codeObjects[id] = NodeCode(layout: node.customLayout, values: node.layoutValues, canvas: node.canvas,
                                        shapeOwner: node.shapePath == nil ? nil : result)
@@ -1413,12 +1384,58 @@ extension Differ {
             codeObjects.removeValue(forKey: id)
         }
 
-        // What it runs as it leaves: this build's closures, the newest.
         result.destroying = node.destroying
         result.tasks = pass.tasks
         result.session = session
 
-        return (result, patch)
+        // Commit directly into `SlotArena` in strict post-order (children already committed above).
+        if pass.fresh || previous == nil {
+            if result.slot == .none {
+                result.slot = arena.allocate(id: id, type: node.type)
+            }
+            arena.commitInitial(
+                slot: result.slot,
+                allProps: node.props,
+                events: pass.hostEvents,
+                eventsChanged: pass.eventsChanged,
+                animation: pass.animation,
+                layoutTransition: layoutTransition,
+                lazyRows: lazyRows,
+                lazyIdentity: pass.lazyIdentity,
+                lazyRequestGeneration: pass.lazyRequestGeneration,
+                isForEachIdentity: pass.isForEachIdentity,
+                lazyContentChanged: lazyContentChanged,
+                customLayoutChanged: customLayoutChanged,
+                replaced: pass.replace,
+                childSlots: childrenResult.childSlots,
+                arrangedChildren: childrenResult.idsArranged)
+        } else {
+            arena.commitUpdate(
+                slot: result.slot,
+                allProps: node.props,
+                changedProps: pass.changedProps,
+                clearedProps: pass.clearedProps,
+                transitions: pass.transitions,
+                events: pass.eventsChanged ? pass.hostEvents : nil,
+                animation: pass.animation,
+                layoutTransition: layoutTransition,
+                lazyRows: lazyRows,
+                lazyIdentity: pass.lazyIdentity,
+                lazyIdentityChanged: pass.lazyIdentityChanged,
+                lazyRequestGeneration: pass.lazyRequestGeneration,
+                lazyRequestGenChanged: pass.lazyRequestGenChanged,
+                isForEachIdentity: pass.isForEachIdentity,
+                lazyContentChanged: lazyContentChanged,
+                customLayoutChanged: customLayoutChanged,
+                childSlots: childrenResult.childSlots,
+                childrenArranged: childrenResult.idsArranged)
+        }
+
+        let slotDirty = arena.isDirtyInCurrentFrame(result.slot)
+        return DiffResult(
+            node: result,
+            changed: slotDirty || childrenResult.anyChildChanged,
+            layoutTransition: layoutTransition)
     }
 
     /// An element id's author-given name, where it has one.
@@ -1543,7 +1560,7 @@ extension Differ {
     private func carry(
         _ rendered: RenderedNode,
         written node: Node
-    ) -> (node: RenderedNode, patch: HostPatch) {
+    ) -> DiffResult {
         if let nodeEvents = node.rare?.events {
             for (name, handler) in nodeEvents {
                 if let id = rendered.events[name] {
@@ -1571,7 +1588,7 @@ extension Differ {
 
         rendered.placeholder = node
 
-        return revisit(rendered, walking: false)
+        return revisitNode(rendered, walking: false)
     }
 
     /// The nearest provided object per type, by identity - what a carry compares.
@@ -1627,7 +1644,20 @@ private struct ElementPass {
     var shapeReads: Set<ObjectIdentifier> = []
     var shapeSize: Size?
     var previous: RenderedNode?
-    var patch: HostPatch
+    var replace = false
+    var fresh = false
+    var isForEachIdentity = false
+    var lazyIdentity: String?
+    var lazyIdentityChanged = false
+    var lazyRequestGeneration: Int?
+    var lazyRequestGenChanged = false
+    var changedProps: [Prop] = []
+    var clearedProps: [Prop] = []
+    var transitions: [Prop: HostTransition] = [:]
+    var eventsChanged = false
+    var hostEvents: [Event: Int32] = [:]
+    var animation: HostLayoutMotion?
+    var layoutTransition: HostLayoutMotion?
     var armed: Set<Int> = []
     var transacting: Transaction?
     var tasks: [MountedTask] = []
@@ -1648,6 +1678,5 @@ private struct ElementPass {
         self.start = start
         builtFrom = start
         authored = node
-        patch = HostPatch(id: id, type: node.type)
     }
 }

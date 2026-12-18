@@ -22,6 +22,21 @@ extension MountedElement {
         let tree = self.tree
         let hasMotion = tree?.hasPropertyMotions(on: mount) == true
 
+        if !hasMotion, slot != .none, let arena = tree?.arena {
+            let t = arena.transform[Int(slot)]
+            if t.isIdentity { return .identity }
+            return HostDrawingTransform(
+                translationX: t.translationX,
+                translationY: t.translationY,
+                rotation: t.rotation,
+                rotationX: t.rotationX,
+                rotationY: t.rotationY,
+                scaleX: t.scale * t.scaleX,
+                scaleY: t.scale * t.scaleY,
+                pivotX: t.pivotX,
+                pivotY: t.pivotY)
+        }
+
         @inline(__always)
         func read(_ property: Prop) -> Double? {
             if hasMotion, let presented = tree?.presentedPropertyNumberUnchecked(mount: mount, property: property) {

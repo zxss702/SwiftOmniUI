@@ -226,6 +226,7 @@ extension MountedElement {
             isDeparting = true
             departureSerial = nativeSerial
             native.departureChanged()
+            detachSlotsForDeparture()
             return true
         }
         guard let transition else { return false }
@@ -238,6 +239,7 @@ extension MountedElement {
         activeTransitionPivot = holdPivot ? transition.removal.pivot : nil
         isDeparting = true
         native.departureChanged()
+        detachSlotsForDeparture()
         departureSerial += 1
         let serial = departureSerial
         var pending = components.count

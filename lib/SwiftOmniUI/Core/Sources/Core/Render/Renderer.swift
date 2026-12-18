@@ -494,12 +494,14 @@ public final class Renderer: @unchecked Sendable {
             Inspection.begin(road: describeAll ? .complete : (walks ? .walk : .build), causes: causes)
         }
 
-        let result: (node: RenderedNode, patch: HostPatch)
+        differ.arena.beginFrame()
+
+        let rootNode: RenderedNode
 
         if let current = rendered, walks {
             // The clean walk: every cause named its state and none was a root read.
             // Design: docs/design/core/render.md#three-roads
-            result = differ.revisit(current, changed: changedNow, refreshPreferences: textPreferencesNow)
+            rootNode = differ.revisitSlot(current, changed: changedNow, refreshPreferences: textPreferencesNow)
         } else {
             let (built, reads) = ReadScope.observed { root }
 
@@ -509,14 +511,14 @@ public final class Renderer: @unchecked Sendable {
             rootReads = reads
             differ.animation = built.animation
 
-            result = differ.reconcile(
+            rootNode = differ.reconcileSlot(
                 rendered,
                 with: built.tree,
                 describeAll: describeAll,
                 changed: changedNow)
         }
 
-        rendered = result.node
+        rendered = rootNode
         generation &+= 1
 
         // Zero is the host's "start over"; a wrapped counter skips it.
@@ -549,11 +551,9 @@ public final class Renderer: @unchecked Sendable {
             selfDirtied = 0
         }
 
-        // The handlers the walk found run now, and what they write is merged into this
-        // message, up to `settleLimit` passes.
+        // The handlers the walk found run now, and what they write is coalesced directly
+        // into the same `SlotArena` frame in O(1), up to `settleLimit` passes.
         // Design: docs/design/core/render.md#handlers-in-the-message
-        var patch = result.patch
-
         for _ in 0..<Renderer.settleLimit {
             let handlers = differ.takeFired()
 
@@ -586,10 +586,10 @@ public final class Renderer: @unchecked Sendable {
             differ.named = wroteNames
             differ.transaction = settlingTransaction ?? transactionNow
 
-            let settled: (node: RenderedNode, patch: HostPatch)
+            let settled: RenderedNode
 
             if let current = rendered, !wroteUntracked, rootReads.isDisjoint(with: wrote) {
-                settled = differ.revisit(current, changed: wrote, refreshPreferences: wroteTextPreferences)
+                settled = differ.revisitSlot(current, changed: wrote, refreshPreferences: wroteTextPreferences)
             } else {
                 let (built, reads) = ReadScope.observed { root }
 
@@ -598,23 +598,31 @@ public final class Renderer: @unchecked Sendable {
                 rootReads = reads
                 differ.animation = built.animation
 
-                settled = differ.reconcile(
+                settled = differ.reconcileSlot(
                     rendered, with: built.tree, changed: wrote)
             }
 
             guarded.withLock { rendering = false }
 
-            rendered = settled.node
-            patch = patch.merging(settled.patch)
+            rendered = settled
         }
 
         let described = began.map { Inspection.micros(since: $0) } ?? 0
+        let finalRoot = rendered!
+        let isEmpty = !describeAll && differ.arena.dirtySlots.isEmpty
 
-        if patch.isEmpty {
+        if isEmpty {
             emptyRenders += 1
         }
 
-        let message = HostRender(generation: generation, complete: describeAll, root: patch)
+        let message = HostRender(
+            generation: generation,
+            complete: describeAll,
+            rootSlot: finalRoot.slot,
+            arena: differ.arena,
+            dirtySlots: differ.arena.dirtySlots,
+            dirtyEpoch: differ.arena.currentDirtyEpoch,
+            isEmpty: isEmpty)
 
         // A render the inspector's own state alone caused is not kept, whichever road
         // it took.

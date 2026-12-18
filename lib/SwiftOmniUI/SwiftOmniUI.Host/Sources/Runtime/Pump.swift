@@ -121,18 +121,14 @@
         }
     }
 
-    /// Applies the core's render; a drifted one is asked for whole, once.
+    /// Applies the core's flat `SlotArena` render delta; a drifted one is asked for whole, once.
     private func render() {
         let rendered = core.render(baseline: intake.baseline)
 
-        if !intake.take(rendered.root, generation: rendered.generation, apply: {
-            tree.apply($0, complete: rendered.complete)
-        }) {
+        if !intake.take(rendered, apply: { tree.apply($0) }) {
             log("the interface drifted and is asked for whole: \(intake.lastDrift ?? "")")
             let complete = core.render(baseline: 0)
-            _ = intake.take(complete.root, generation: complete.generation) {
-                tree.apply($0, complete: complete.complete)
-            }
+            _ = intake.take(complete) { tree.apply($0) }
         }
 
         presenter?.presentRendered()

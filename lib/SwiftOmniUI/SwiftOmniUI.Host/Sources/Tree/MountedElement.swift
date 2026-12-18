@@ -28,6 +28,41 @@ import CRT
     /// The element's instance number, which its animations are filed under.
     public let mount: UInt64
 
+    /// Dense slot index in `MountedTree.arena` (`.none` only for synthetic unit-test `HostPatch` elements).
+    public internal(set) var slot: SlotId = .none
+
+    /// Direct child slots bypassed as pure-arena flat leaves (zero `MountedElement`/native allocation).
+    public private(set) var flatLeafSlots: Set<SlotId> = []
+
+    /// Active `SlotArena` backing this mounted element, if any.
+    @inline(__always)
+    public var slotArena: SlotArena? { tree?.arena }
+
+    @inline(__always)
+    private var canBypassFlatLeafChildren: Bool {
+        guard tree?.supportsFlatSlotLeaves == true,
+              parent != nil,
+              animation == nil else {
+            return false
+        }
+        switch type {
+        case .vStack, .hStack:
+            return true
+        case .grid:
+            return !isSafeAreaBoundary && !isGeometryReader
+        case .zStack:
+            return safeAreaInsetEdge == nil && !isSafeAreaBoundary
+        default:
+            return false
+        }
+    }
+
+    /// Last `SlotArena.currentDirtyEpoch` applied to this element (prevents double-apply during post-order flat pass).
+    internal var lastAppliedEpoch: UInt32 = 0
+    private var notifiedSerial: UInt64 = 0
+    private var childArrangeSerial: UInt64 = 0
+    private var childOrderSerial: UInt64 = 0
+
     /// The element that holds this one.
     public private(set) weak var parent: MountedElement?
 
@@ -76,8 +111,19 @@ import CRT
     /// Each child's place in the order the last arrangement wrote them - known before the children are made.
     private(set) var writingOrder: [ElementId: Int] = [:]
 
-    /// The properties the patches described.
-    public private(set) var properties: [Prop: HostValue] = [:]
+    /// Backing property map ONLY for synthetic unit-test `HostPatch` elements (`slot == .none`).
+    /// Live `SlotArena` elements read directly from `tree?.arena?.props[Int(slot)]` with zero mirroring.
+    private var legacyProperties: InlinePropMap = [:]
+
+    /// The properties the patches described. Live `SlotArena` elements read directly from the arena
+    /// without duplicating `InlinePropMap` storage onto `MountedElement`.
+    @inline(__always)
+    public var properties: InlinePropMap {
+        if slot != .none, let arena = tree?.arena {
+            return arena.props[Int(slot)]
+        }
+        return legacyProperties
+    }
 
     /// The handlers of the events the tree listens to, by event.
     public private(set) var events: [Event: Int32] = [:]
@@ -149,9 +195,11 @@ import CRT
     private(set) weak var tree: MountedTree?
     private let insideLazyRun: Bool
     private let insideChromeSubtree: Bool
+    public let insideContextMenu: Bool
     private var insideLayoutDecoration: Bool
     private var hasChromeInSubtree = false
     private var cachedLayoutDirection: LayoutDirection = .leftToRight
+    private var inheritsLocaleDirection = false
     private var created = false
     private var pendingCreation = false
     private var described = false
@@ -171,6 +219,536 @@ import CRT
         .preferredColumnWidth, .presentationDetents, .interactiveDismissDisabled,
     ]
 
+    /// Direct flat `SlotArena` initial mount — zero `HostPatch` or `Set<Prop>` allocations.
+    init(slot: SlotId, arena: SlotArena, epoch: UInt32, tree: MountedTree, parent: MountedElement?) {
+        let i = Int(slot)
+        let header = arena.headers[i]
+        self.slot = slot
+        self.id = header.id
+        self.type = header.type
+        self.isForEachIdentity = header.isForEachIdentity
+        self.tree = tree
+        self.parent = parent
+        self.insideLazyRun = parent.map { $0.insideLazyRun || $0.isLazyRun } ?? false
+        self.insideChromeSubtree = (parent?.insideChromeSubtree == true) || Self.chromeSubtreeRoots.contains(header.type)
+        self.insideContextMenu = (parent?.insideContextMenu == true) || header.type == .contextMenu
+        self.insideLayoutDecoration = (parent?.insideLayoutDecoration == true) || arena.layout[i].isLayoutDecoration
+        self.mount = tree.allocateMount()
+
+        let slotEvents = arena.events[i]
+        let hasCreatedHandler = header.type != .windowScene && slotEvents[.created] != nil
+        if hasCreatedHandler {
+            pendingCreation = true
+            var ancestor = parent
+            while let each = ancestor, !each.pendingCreation {
+                each.pendingCreation = true
+                ancestor = each.parent
+            }
+        } else {
+            created = true
+        }
+
+        let slotProps = arena.props[i]
+        let resolvedDir = Self.resolveLayoutDirection(
+            properties: slotProps, parent: parent, tree: tree)
+        cachedLayoutDirection = resolvedDir.direction
+        inheritsLocaleDirection = resolvedDir.fromLocale
+        native = nil
+        native = tree.makeNative(self)
+        tree.remember(self)
+        tree.registerSlot(self)
+        tree.tally?.made += 1
+        if !insideLazyRun, !isLazyRun,
+           insideChromeSubtree || Self.chromeNodeTypes.contains(type)
+            || safeAreaInsetEdge != nil
+            || header.dirtyMask.contains(.chrome) {
+            markChromeInSubtree()
+            tree.chromeMayChange = true
+        }
+        applySlotInitial(arena: arena, epoch: epoch)
+    }
+
+    private func applySlotInitial(arena: SlotArena, epoch: UInt32) {
+        guard let tree else { return }
+        let i = Int(slot)
+        let header = arena.headers[i]
+        let dirty = header.dirtyMask
+        lastAppliedEpoch = epoch
+        childOrderChanged = false
+        childrenNeedArranging = false
+        eventsChanged = true
+
+        let sceneBegan: ContinuousClock.Instant? = tree.tally != nil && type == .scene ? .now : nil
+        tree.tally?.nodes += 1
+        defer {
+            if let sceneBegan { tree.tally?.scenes[id, default: .zero] += ContinuousClock.now - sceneBegan }
+        }
+
+        if header.lazyContentChanged { lazyContentRevision += 1 }
+        if header.customLayoutChanged { customLayoutRevision &+= 1 }
+        if let gen = arena.lazyRequestGeneration[i] { lazyRequestGeneration = gen }
+        if let ident = arena.lazyIdentity[i] { lazyIdentity = ident }
+
+        let slotEvents = arena.events[i]
+        if !slotEvents.isEmpty {
+            self.events = slotEvents
+        }
+        if let anim = arena.animation[i] {
+            configuredAnimation = anim
+            if type == .app { tree.layoutMotion.applicationMotion = anim.animation }
+        }
+        if header.dirtyEpoch == epoch && arena.deltaLayoutTransitionUpdated[i],
+           let trans = arena.layoutTransition[i] {
+            placementTransition = trans
+            placementTransitionPending = true
+        }
+
+        let childSlots = arena.children[i]
+        let hasChildren = !childSlots.isEmpty
+        childrenChanged = hasChildren || header.lazyContentChanged || arena.lazyRows[i] != nil
+
+        let lazy = type == .lazyVStack || type == .lazyHStack || type == .lazyVGrid || type == .lazyHGrid
+        if !insideLazyRun, !lazy {
+            if hasChildren || !properties.isEmpty {
+                let touchesChrome = insideChromeSubtree || Self.chromeNodeTypes.contains(type)
+                    || safeAreaInsetEdge != nil
+                    || dirty.contains(.chrome)
+                if touchesChrome {
+                    markChromeInSubtree()
+                    tree.chromeMayChange = true
+                } else if hasChildren && hasChromeInSubtree {
+                    tree.chromeMayChange = true
+                }
+                if !insideLayoutDecoration, !tree.windowSizingMayChange,
+                   hasChildren || dirty.contains(.measured) {
+                    tree.windowSizingMayChange = true
+                }
+            }
+        }
+        if lazy, let source = arena.lazyRows[i] {
+            if lazyRows !== source { lazyItemsRevision &+= 1 }
+            lazyRows = source
+            lazyIdentities = []
+        } else if lazy {
+            lazyItemsRevision &+= 1
+            lazyRows = nil
+            lazyIdentities = Set(value(.items)?.strings ?? [])
+        }
+        if hasChildren {
+            childOrderChanged = true
+            if Self.layered.contains(type) || type == .navigationSplitView {
+                var order: [ElementId: Int] = Dictionary(minimumCapacity: childSlots.count)
+                for (idx, cs) in childSlots.enumerated() {
+                    let cid = arena.headers[Int(cs)].id
+                    if order[cid] == nil { order[cid] = idx }
+                }
+                writingOrder = order
+            }
+            if canBypassFlatLeafChildren {
+                var mountedChildren: [MountedElement] = []
+                mountedChildren.reserveCapacity(childSlots.count)
+                for cs in childSlots {
+                    if arena.isFlatLeaf(cs) {
+                        flatLeafSlots.insert(cs)
+                    } else {
+                        mountedChildren.append(MountedElement(slot: cs, arena: arena, epoch: epoch, tree: tree, parent: self))
+                    }
+                }
+                children = mountedChildren
+            } else {
+                children = childSlots.map { MountedElement(slot: $0, arena: arena, epoch: epoch, tree: tree, parent: self) }
+            }
+        }
+        if restack() { childOrderChanged = true }
+        if arena.layout[i].has(CompactLayoutSlot.bitDirection) {
+            updateLayoutDirection()
+            directionTurned(arrangingItself: false)
+        } else if cachedLayoutDirection != .leftToRight {
+            native.directionChanged()
+        }
+        framesRead = events[.frameChanged] != nil || children.contains { $0.framesRead }
+        native.appliedSlot(dirty: dirty, in: arena, for: self, wasDescribed: false)
+        described = true
+        reconcilePresentation(from: [])
+    }
+
+    /// Flat incremental `SlotArena` update — runs in O(1) per dirty slot with zero tree-walk or dictionary copy.
+    func applySlotDelta(
+        arena: SlotArena,
+        epoch: UInt32,
+        serial: UInt64,
+        notifyParents: inout [MountedElement]
+    ) {
+        guard let tree else { return }
+        let i = Int(slot)
+        let header = arena.headers[i]
+        let dirty = header.dirtyMask
+        lastAppliedEpoch = epoch
+        childOrderChanged = (childOrderSerial == serial)
+        childrenNeedArranging = (childArrangeSerial == serial)
+        eventsChanged = false
+        if isDeparting { revive() }
+
+        let sceneBegan: ContinuousClock.Instant? = tree.tally != nil && type == .scene ? .now : nil
+        tree.tally?.nodes += 1
+        defer {
+            if let sceneBegan { tree.tally?.scenes[id, default: .zero] += ContinuousClock.now - sceneBegan }
+        }
+
+        if header.lazyContentChanged { lazyContentRevision += 1 }
+        if header.customLayoutChanged { customLayoutRevision &+= 1 }
+        if arena.deltaLazyRequestGenUpdated[i], let gen = arena.lazyRequestGeneration[i] {
+            lazyRequestGeneration = gen
+        }
+        if arena.deltaLazyIdentityUpdated[i], let ident = arena.lazyIdentity[i] {
+            lazyIdentity = ident
+        }
+        let previouslyShown = isPagePresented ? shownChildren : []
+
+        let changedProps = arena.deltaChangedProps[i]
+        let clearedProps = arena.deltaClearedProps[i]
+        let transitions = arena.deltaTransitions[i]
+        let hasPropertyChange = !changedProps.isEmpty || !clearedProps.isEmpty
+
+        // Capture standing values using `arena.deltaPrevTransitionValues[i]` (populated ONLY for
+        // animated transition keys, zero mirroring on static elements).
+        var standing: [Prop: HostValue] = [:]
+        if !transitions.isEmpty {
+            standing.reserveCapacity(transitions.count)
+            let nextProps = arena.props[i]
+            let prevTransitionProps = arena.deltaPrevTransitionValues[i]
+            for property in transitions.keys {
+                if let s = standingValue(
+                    property,
+                    target: nextProps[property],
+                    previousValue: prevTransitionProps[property]
+                ) {
+                    standing[property] = s
+                }
+            }
+        }
+
+        if hasPropertyChange {
+            if changedProps.contains(.transition) || clearedProps.contains(.transition) {
+                transitionDecoded = false
+                cachedTransition = nil
+            }
+        }
+
+        if arena.deltaEventsUpdated[i] {
+            self.events = arena.events[i]
+            eventsChanged = true
+        }
+        if arena.deltaAnimationUpdated[i], let anim = arena.animation[i] {
+            configuredAnimation = anim
+            if type == .app { tree.layoutMotion.applicationMotion = anim.animation }
+        }
+        if arena.deltaLayoutTransitionUpdated[i], let trans = arena.layoutTransition[i] {
+            if !trans.followsPresentation || !placementTransitionPending {
+                placementTransition = trans
+                placementTransitionPending = true
+            }
+        } else if !isLazyRun || header.lazyContentChanged || arena.deltaLazyRowsUpdated[i]
+            || changedProps.contains(.items) || clearedProps.contains(.items) {
+            let isArranged = dirty.contains(.children)
+            let realizesSameSource = isLazyRun && arena.deltaLazyRequestGenUpdated[i]
+                && !arena.deltaLazyRowsUpdated[i]
+                && !changedProps.contains(.items) && !clearedProps.contains(.items)
+                && !header.customLayoutChanged && !hasPropertyChange
+            if !placementTransitionPending || (!realizesSameSource
+                && (isLazyRun || isArranged || hasPropertyChange
+                    || header.customLayoutChanged || header.lazyContentChanged || arena.deltaLazyRowsUpdated[i])) {
+                placementTransition = nil
+                placementTransitionPending = false
+            }
+        }
+
+        let lazy = type == .lazyVStack || type == .lazyHStack || type == .lazyVGrid || type == .lazyHGrid
+        childrenChanged = childrenNeedArranging || childOrderChanged
+            || dirty.contains(.children) || header.lazyContentChanged || arena.deltaLazyRowsUpdated[i]
+
+        if !insideLazyRun, !lazy {
+            let arranged = dirty.contains(.children)
+            if arranged || hasPropertyChange {
+                let touchesChrome = insideChromeSubtree || Self.chromeNodeTypes.contains(type)
+                    || safeAreaInsetEdge != nil
+                    || dirty.contains(.chrome)
+                if touchesChrome {
+                    markChromeInSubtree()
+                    tree.chromeMayChange = true
+                } else if arranged && hasChromeInSubtree {
+                    tree.chromeMayChange = true
+                }
+                if !insideLayoutDecoration, !tree.windowSizingMayChange,
+                   arranged || dirty.contains(.measured) {
+                    tree.windowSizingMayChange = true
+                }
+            }
+        }
+        if lazy, arena.deltaLazyRowsUpdated[i], let source = arena.lazyRows[i] {
+            if lazyRows !== source { lazyItemsRevision &+= 1 }
+            lazyRows = source
+            lazyIdentities = []
+        } else if lazy, changedProps.contains(.items) || clearedProps.contains(.items) {
+            lazyItemsRevision &+= 1
+            lazyRows = nil
+            lazyIdentities = Set(value(.items)?.strings ?? [])
+        }
+
+        if dirty.contains(.children) {
+            let childSlots = arena.children[i]
+            if Self.layered.contains(type) || type == .navigationSplitView {
+                var order: [ElementId: Int] = Dictionary(minimumCapacity: childSlots.count)
+                for (idx, cs) in childSlots.enumerated() {
+                    let cid = arena.headers[Int(cs)].id
+                    if order[cid] == nil { order[cid] = idx }
+                }
+                writingOrder = order
+            }
+            arrangeSlots(childSlots, arena: arena, epoch: epoch, tree: tree, virtualized: lazy)
+        }
+
+        var pendingCompositorAnimations: [(Prop, HostValue?, HostValue?, Animation)] = []
+        if !transitions.isEmpty || tree.hasPropertyMotions(on: mount) {
+            let isLazyParent = parent?.type == .lazyVStack || parent?.type == .lazyHStack
+                || parent?.type == .lazyVGrid || parent?.type == .lazyHGrid
+            let layoutAnimatedAbove = parent?.animation != nil && !isLazyParent
+                && (parent?.parent?.animation != nil || (parent?.type != .zStack && (parent?.children.count ?? 0) > 1))
+            let reducesMotion = tree.currentReducesMotion
+            var motionProps: [Prop] = []
+            motionProps.reserveCapacity(changedProps.count + clearedProps.count)
+            motionProps.append(contentsOf: changedProps)
+            motionProps.append(contentsOf: clearedProps)
+            if motionProps.count > 1 { motionProps.sort() }
+            for property in motionProps {
+                let defersToLayout = layoutAnimatedAbove && Self.layoutTransitionInputs.contains(property)
+                let expandsTransitioningReader = (property == .width || property == .height)
+                    && wrapsTransitioningGeometryReader
+                    && (resolvedValue(property)?.number ?? 0) > (standing[property]?.number ?? .infinity)
+                let anim: Animation? = defersToLayout || expandsTransitioningReader || !native.animates(property)
+                    ? nil
+                    : transitions[property]?.animation
+                let target = resolvedValue(property)
+                if let anim, !reducesMotion, native.prefersCompositorAnimation(for: property, animation: anim) {
+                    // Cancel any existing Swift-driven motion on this property; launch DWM
+                    // compositor animation immediately AFTER `appliedSlot` commits resting state.
+                    if tree.hasPropertyMotions(on: mount) {
+                        tree.receiveProperty(
+                            mount: mount,
+                            property: property,
+                            standing: nil,
+                            target: target,
+                            animation: nil)
+                    }
+                    pendingCompositorAnimations.append((property, standing[property], target, anim))
+                } else {
+                    tree.receiveProperty(
+                        mount: mount,
+                        property: property,
+                        standing: standing[property],
+                        target: target,
+                        animation: anim)
+                }
+            }
+        }
+
+        if restack() { childOrderChanged = true }
+        if dirty.contains(.direction) {
+            updateLayoutDirection()
+            directionTurned(arrangingItself: false)
+        }
+        let prevFramesRead = framesRead
+        framesRead = events[.frameChanged] != nil || children.contains { $0.framesRead }
+
+        native.appliedSlot(dirty: dirty, in: arena, for: self, wasDescribed: true)
+
+        if !pendingCompositorAnimations.isEmpty {
+            for (property, fromVal, toVal, anim) in pendingCompositorAnimations {
+                if !native.startCompositorAnimation(
+                    property: property,
+                    standing: fromVal,
+                    target: toVal,
+                    animation: anim
+                ) {
+                    tree.receiveProperty(
+                        mount: mount,
+                        property: property,
+                        standing: fromVal,
+                        target: toVal,
+                        animation: anim)
+                }
+            }
+        }
+        reconcilePresentation(from: previouslyShown)
+
+        // Propagate parent notification when a child changed measured/structural/zIndex/non-presenting state
+        // and the parent itself wasn't dirtied directly in this frame.
+        if let parent {
+            let needsParentArrange = dirty.contains(.measured)
+                || dirty.contains(.replaced)
+                || dirty.contains(.animation)
+                || dirty.contains(.layoutTransition)
+                || dirty.contains(.customLayout)
+                || dirty.contains(.lazy)
+                || (NodeType.pageTypes.contains(type) && hasPropertyChange)
+                || !native.presentsView
+            let zIndexChanged = Self.layered.contains(parent.type)
+                && (changedProps.contains(.zIndex) || clearedProps.contains(.zIndex))
+            if needsParentArrange || zIndexChanged || framesRead != prevFramesRead {
+                if needsParentArrange {
+                    parent.childrenNeedArranging = true
+                    parent.childArrangeSerial = serial
+                }
+                if zIndexChanged {
+                    parent.childOrderChanged = true
+                    parent.childOrderSerial = serial
+                }
+                parent.childrenChanged = true
+                if parent.notifiedSerial != serial && parent.lastAppliedEpoch != epoch {
+                    parent.notifiedSerial = serial
+                    notifyParents.append(parent)
+                }
+            }
+        }
+    }
+
+    /// Reconciles `children` against `childSlots` in `arena`, matching existing elements in O(1) by `SlotId`.
+    private func arrangeSlots(
+        _ childSlots: [SlotId],
+        arena: SlotArena,
+        epoch: UInt32,
+        tree: MountedTree,
+        virtualized: Bool
+    ) {
+        childOrderChanged = true
+        guard !children.isEmpty else {
+            flatLeafSlots.removeAll(keepingCapacity: true)
+            if canBypassFlatLeafChildren {
+                var mountedChildren: [MountedElement] = []
+                mountedChildren.reserveCapacity(childSlots.count)
+                for cs in childSlots {
+                    if arena.isFlatLeaf(cs) {
+                        flatLeafSlots.insert(cs)
+                    } else {
+                        mountedChildren.append(MountedElement(slot: cs, arena: arena, epoch: epoch, tree: tree, parent: self))
+                    }
+                }
+                children = mountedChildren
+            } else {
+                children = childSlots.map { MountedElement(slot: $0, arena: arena, epoch: epoch, tree: tree, parent: self) }
+            }
+            return
+        }
+        let before = children
+        var bySlot: [SlotId: MountedElement] = Dictionary(minimumCapacity: before.count)
+        for child in before where child.slot != .none {
+            bySlot[child.slot] = child
+        }
+
+        var staying = Set<ObjectIdentifier>(minimumCapacity: childSlots.count)
+        var matched: [MountedElement?] = []
+        matched.reserveCapacity(childSlots.count)
+        for cs in childSlots {
+            let hdr = arena.headers[Int(cs)]
+            if let existing = bySlot[cs], existing.type == hdr.type, !(hdr.dirtyEpoch == epoch && hdr.replaced) {
+                staying.insert(ObjectIdentifier(existing))
+                matched.append(existing)
+            } else {
+                matched.append(nil)
+            }
+        }
+
+        var departingRooms: [ObjectIdentifier: Rect] = [:]
+        for child in before where !staying.contains(ObjectIdentifier(child)) && !child.isDeparting {
+            if case .manual(let identity) = child.id, virtualized {
+                let key = child.lazyIdentity ?? identity
+                if lazyRows.map({ $0.position(of: key) != nil }) ?? lazyIdentities.contains(key) { continue }
+            }
+            if let room = child.native.departingRoom {
+                departingRooms[ObjectIdentifier(child)] = room
+            }
+        }
+
+        var arranged: [MountedElement] = []
+        arranged.reserveCapacity(childSlots.count)
+        let bypassFlat = canBypassFlatLeafChildren
+        var nextFlatSlots: Set<SlotId> = []
+        var anyNeedsArrange = false
+        for idx in childSlots.indices {
+            let cs = childSlots[idx]
+            if let existing = matched[idx] {
+                existing.parent = self
+                // Already updated in post-order by `MountedTree.apply` if dirty; only check departing revive.
+                if existing.isDeparting { existing.revive() }
+                arranged.append(existing)
+            } else if bypassFlat && arena.isFlatLeaf(cs) {
+                nextFlatSlots.insert(cs)
+                if !flatLeafSlots.contains(cs) { anyNeedsArrange = true }
+            } else {
+                arranged.append(MountedElement(slot: cs, arena: arena, epoch: epoch, tree: tree, parent: self))
+                anyNeedsArrange = true
+            }
+        }
+        if nextFlatSlots != flatLeafSlots {
+            flatLeafSlots = nextFlatSlots
+            anyNeedsArrange = true
+        }
+        if anyNeedsArrange { childrenNeedArranging = true }
+
+        var leaving: [MountedElement] = []
+        for child in before where !staying.contains(ObjectIdentifier(child)) {
+            let recycling: Bool
+            if case .manual(let identity) = child.id, virtualized {
+                let key = child.lazyIdentity ?? identity
+                recycling = lazyRows.map { $0.position(of: key) != nil } ?? lazyIdentities.contains(key)
+            } else {
+                recycling = false
+            }
+            if recycling {
+                leaving.append(child)
+                continue
+            }
+            if child.isDeparting {
+                arranged.append(child)
+            } else if child.depart(
+                room: departingRooms[ObjectIdentifier(child)], under: placementTransition, closed: { [weak self] in
+                    self?.departed(child)
+                }
+            ) {
+                departureStartedAt = tree.motionTime
+                arranged.append(child)
+            } else {
+                leaving.append(child)
+            }
+        }
+        children = arranged
+        for child in leaving {
+            child.leave()
+        }
+    }
+
+    /// Promotes a previously bypassed flat-leaf child slot into a full `MountedElement` when it
+    /// gains events, transitions, non-flat properties, or is queried via `first(type:)`.
+    @discardableResult
+    func promoteFlatLeafSlot(_ childSlot: SlotId, arena: SlotArena, epoch: UInt32, tree: MountedTree) -> MountedElement {
+        flatLeafSlots.remove(childSlot)
+        let child = MountedElement(slot: childSlot, arena: arena, epoch: epoch, tree: tree, parent: self)
+        children.append(child)
+        childOrderChanged = true
+        childrenNeedArranging = true
+        native.arrangeChildren()
+        return child
+    }
+
+    /// Completes a parent that was NOT dirty itself, when one of its direct children had a measured/zIndex/viewless change.
+    func finishNotifiedChildren(arena: SlotArena) {
+        let previouslyShown = isPagePresented ? shownChildren : []
+        if restack() { childOrderChanged = true }
+        framesRead = events[.frameChanged] != nil || children.contains { $0.framesRead }
+        native.appliedSlot(dirty: [], in: arena, for: self, wasDescribed: true)
+        reconcilePresentation(from: previouslyShown)
+    }
+
     init(_ patch: HostPatch, tree: MountedTree, parent: MountedElement?) {
         id = patch.id
         type = patch.type
@@ -179,6 +757,7 @@ import CRT
         self.parent = parent
         self.insideLazyRun = parent.map { $0.insideLazyRun || $0.isLazyRun } ?? false
         self.insideChromeSubtree = (parent?.insideChromeSubtree == true) || Self.chromeSubtreeRoots.contains(patch.type)
+        self.insideContextMenu = (parent?.insideContextMenu == true) || patch.type == .contextMenu
         self.insideLayoutDecoration = (parent?.insideLayoutDecoration == true) || patch.properties[.isLayoutDecoration]?.bool == true
         mount = tree.allocateMount()
         // Only mark the ancestor chain for `takeCreatedHandlers()` when this
@@ -199,9 +778,11 @@ import CRT
         }
         // The native half is made knowing what describes the element - a host picks its control by the
         // properties - so they stand while it is made; `apply` describes the element itself.
-        properties = patch.properties
-        cachedLayoutDirection = Self.resolveLayoutDirection(
-            properties: patch.properties, parent: parent, tree: tree)
+        legacyProperties = InlinePropMap(patch.properties)
+        let resolvedDir = Self.resolveLayoutDirection(
+            properties: legacyProperties, parent: parent, tree: tree)
+        cachedLayoutDirection = resolvedDir.direction
+        inheritsLocaleDirection = resolvedDir.fromLocale
         native = nil
         native = tree.makeNative(self)
         tree.remember(self)
@@ -249,6 +830,83 @@ import CRT
         if let generation = patch.lazyRequestGeneration { lazyRequestGeneration = generation }
         if let identity = patch.lazyIdentity { lazyIdentity = identity }
         let previouslyShown = isPagePresented ? shownChildren : []
+
+        // Fast zero-Set<Prop> initial mount path (cold load & newly scrolled-in lazy rows):
+        // brand-new elements have no prior properties, no clearedProperties, and no property transitions.
+        if !described && patch.clearedProperties.isEmpty && patch.transitions.isEmpty {
+            if case .replace(let events) = patch.events {
+                self.events = events
+                eventsChanged = true
+            }
+            if let animation = patch.animation {
+                configuredAnimation = animation
+                if type == .app { tree.layoutMotion.applicationMotion = animation.animation }
+            }
+            if let transition = patch.layoutTransition {
+                placementTransition = transition
+                placementTransitionPending = true
+            }
+            if case .unchanged = patch.children {
+                childrenChanged = patch.lazyContentChanged || patch.lazyRows != nil
+            } else { childrenChanged = true }
+
+            let lazy = type == .lazyVStack || type == .lazyHStack || type == .lazyVGrid || type == .lazyHGrid
+            if !insideLazyRun, !lazy {
+                let arranged: Bool = { if case .arranged = patch.children { return true }; return false }()
+                if arranged || !properties.isEmpty {
+                    let touchesChrome = insideChromeSubtree || Self.chromeNodeTypes.contains(type)
+                        || safeAreaInsetEdge != nil
+                        || (!properties.isEmpty && properties.keys.contains(where: { Self.chromeProperties.contains($0) }))
+                    if touchesChrome {
+                        markChromeInSubtree()
+                        tree.chromeMayChange = true
+                    } else if arranged && hasChromeInSubtree {
+                        tree.chromeMayChange = true
+                    }
+                    if !insideLayoutDecoration, !tree.windowSizingMayChange,
+                       arranged || properties.keys.contains(where: { !Self.unmeasuredProperties.contains($0) }) {
+                        tree.windowSizingMayChange = true
+                    }
+                }
+            }
+            if lazy, let source = patch.lazyRows {
+                if lazyRows !== source { lazyItemsRevision &+= 1 }
+                lazyRows = source
+                lazyIdentities = []
+            } else if lazy {
+                lazyItemsRevision &+= 1
+                lazyRows = nil
+                lazyIdentities = Set(value(.items)?.strings ?? [])
+            }
+            switch patch.children {
+            case .unchanged:
+                break
+            case .arranged(let childPatches):
+                childOrderChanged = true
+                if Self.layered.contains(type) || type == .navigationSplitView {
+                    writingOrder = Dictionary(childPatches.enumerated().map { ($1.id, $0) }) { first, _ in first }
+                }
+                arrange(childPatches, tree: tree, virtualized: lazy)
+            case .changed(let childPatches):
+                for childPatch in childPatches {
+                    tree.intake.drifted("a patch names child '\(childPatch.id)' that '\(id)' does not have")
+                }
+            }
+            if restack() { childOrderChanged = true }
+            if properties[.layoutDirection] != nil {
+                updateLayoutDirection()
+                directionTurned(arrangingItself: false)
+            } else if cachedLayoutDirection != .leftToRight {
+                native.directionChanged()
+            }
+            framesRead = events[.frameChanged] != nil
+                || children.contains { $0.framesRead }
+            native.appliedInitial(for: self)
+            described = true
+            reconcilePresentation(from: previouslyShown)
+            return
+        }
+
         var changed: Set<Prop>
         if patch.clearedProperties.isEmpty {
             changed = patch.properties.isEmpty ? [] : Set(patch.properties.keys)
@@ -276,10 +934,10 @@ import CRT
                 cachedTransition = nil
             }
             for property in patch.clearedProperties {
-                properties[property] = nil
+                legacyProperties[property] = nil
             }
             for (property, value) in patch.properties {
-                properties[property] = value
+                legacyProperties[property] = value
             }
         }
 
@@ -288,8 +946,8 @@ import CRT
         if described, !patch.properties.isEmpty {
             for property in patch.properties.keys {
                 if let keyProp = Self.keyProperty(for: property),
-                   patch.properties[keyProp] == nil, properties[keyProp] != nil {
-                    properties[keyProp] = nil
+                   patch.properties[keyProp] == nil, legacyProperties[keyProp] != nil {
+                    legacyProperties[keyProp] = nil
                 }
             }
         }
@@ -635,6 +1293,43 @@ import CRT
         }
     }
 
+    /// Snapshots arena properties into `legacyProperties` and detaches `slot` when
+    /// an element enters a multi-frame removal transition so subsequent `SlotArena`
+    /// slot recycling can never overwrite the departing element's properties.
+    func detachSlotsForDeparture() {
+        if !flatLeafSlots.isEmpty, slot != .none, let arena = tree?.arena, let tree {
+            let epoch = arena.currentDirtyEpoch
+            let childSlots = arena.children[Int(slot)]
+            var bySlot: [SlotId: MountedElement] = Dictionary(minimumCapacity: children.count)
+            for child in children where child.slot != .none { bySlot[child.slot] = child }
+            var rebuilt: [MountedElement] = []
+            rebuilt.reserveCapacity(childSlots.count)
+            for cs in childSlots {
+                if flatLeafSlots.remove(cs) != nil {
+                    rebuilt.append(MountedElement(slot: cs, arena: arena, epoch: epoch, tree: tree, parent: self))
+                } else if let existing = bySlot.removeValue(forKey: cs) {
+                    rebuilt.append(existing)
+                }
+            }
+            for remaining in children where remaining.slot == .none || bySlot[remaining.slot] != nil {
+                rebuilt.append(remaining)
+            }
+            flatLeafSlots.removeAll(keepingCapacity: false)
+            children = rebuilt
+            native.arrangeChildren()
+        } else if !flatLeafSlots.isEmpty {
+            flatLeafSlots.removeAll(keepingCapacity: false)
+        }
+        if slot != .none, let arena = tree?.arena {
+            legacyProperties = arena.props[Int(slot)]
+            tree?.unregisterSlot(self)
+            slot = .none
+        }
+        for child in children {
+            child.detachSlotsForDeparture()
+        }
+    }
+
     /// Detaches this element and everything under it from the runtime as it leaves the tree.
     /// Design: docs/design/host/tree.md#leaving
     public func leave() {
@@ -644,6 +1339,7 @@ import CRT
                 tree.chromeMayChange = true
             }
             tree.forget(self)
+            tree.unregisterSlot(self)
             tree.removeMotions(mount: mount)
         }
         activeTransitionPivot = nil
@@ -656,6 +1352,14 @@ import CRT
     /// The first element of `type` in this subtree, this one first.
     public func first(type sought: NodeType) -> MountedElement? {
         if type == sought { return self }
+
+        if !flatLeafSlots.isEmpty, slot != .none, let arena = tree?.arena, let tree {
+            for cs in arena.children[Int(slot)] where flatLeafSlots.contains(cs) {
+                if arena.headers[Int(cs)].type == sought {
+                    return promoteFlatLeafSlot(cs, arena: arena, epoch: arena.currentDirtyEpoch, tree: tree)
+                }
+            }
+        }
 
         for child in children {
             if let found = child.first(type: sought) { return found }
@@ -827,7 +1531,10 @@ import CRT
         if let presented = tree?.presentedPropertyNumber(mount: mount, property: property) {
             return presented
         }
-        return properties[property]?.number
+        if slot != .none, let arena = tree?.arena {
+            return arena.numberValue(at: Int(slot), property: property)
+        }
+        return legacyProperties[property]?.number
     }
 
     /// The Boolean value of `property`.
@@ -835,7 +1542,10 @@ import CRT
         if let presented = tree?.presentedPropertyValue(mount: mount, property: property) {
             return presented.bool
         }
-        return properties[property]?.bool
+        if slot != .none, let arena = tree?.arena {
+            return arena.boolValue(at: Int(slot), property: property)
+        }
+        return legacyProperties[property]?.bool
     }
 
     /// The four sides `property` gives - leading, top, trailing, bottom - or nothing all round where it gives none.
@@ -851,24 +1561,39 @@ import CRT
     /// language's at the root, as the host reported the locale.
     /// Design: docs/design/host/layout.md#right-to-left
     public var layoutDirection: LayoutDirection {
-        cachedLayoutDirection
+        inheritsLocaleDirection ? (tree?.core.languageDirection ?? .leftToRight) : cachedLayoutDirection
     }
 
     private static func resolveLayoutDirection(
-        properties: [Prop: HostValue], parent: MountedElement?, tree: MountedTree?
-    ) -> LayoutDirection {
+        properties: InlinePropMap, parent: MountedElement?, tree: MountedTree?
+    ) -> (direction: LayoutDirection, fromLocale: Bool) {
         switch properties[.layoutDirection]?.enumeration.flatMap(LayoutDirection.init(rawValue:)) {
-        case .leftToRight?: return .leftToRight
-        case .rightToLeft?: return .rightToLeft
-        default: return parent?.cachedLayoutDirection ?? tree?.core.languageDirection ?? .leftToRight
+        case .leftToRight?: return (.leftToRight, false)
+        case .rightToLeft?: return (.rightToLeft, false)
+        default:
+            if let parent {
+                return (parent.layoutDirection, parent.inheritsLocaleDirection)
+            }
+            return (tree?.core.languageDirection ?? .leftToRight, true)
         }
     }
 
     private func updateLayoutDirection() {
         switch value(.layoutDirection)?.enumeration.flatMap(LayoutDirection.init(rawValue:)) {
-        case .leftToRight?: cachedLayoutDirection = .leftToRight
-        case .rightToLeft?: cachedLayoutDirection = .rightToLeft
-        default: cachedLayoutDirection = parent?.cachedLayoutDirection ?? tree?.core.languageDirection ?? .leftToRight
+        case .leftToRight?:
+            cachedLayoutDirection = .leftToRight
+            inheritsLocaleDirection = false
+        case .rightToLeft?:
+            cachedLayoutDirection = .rightToLeft
+            inheritsLocaleDirection = false
+        default:
+            if let parent {
+                cachedLayoutDirection = parent.layoutDirection
+                inheritsLocaleDirection = parent.inheritsLocaleDirection
+            } else {
+                cachedLayoutDirection = tree?.core.languageDirection ?? .leftToRight
+                inheritsLocaleDirection = true
+            }
         }
     }
 
@@ -899,7 +1624,47 @@ import CRT
         var itemsLayoutRaw: PropValue?
         var isAspectFit = false
 
-        if direct {
+        if direct, slot != .none, let arena = tree?.arena {
+            let ls = arena.layout[Int(slot)]
+            let pm = ls.presenceMask
+            if pm != 0 {
+                if (pm & CompactLayoutSlot.bitPadding) != 0 {
+                    values.margin = EdgeInsets(ls.paddingLeft, ls.paddingTop, ls.paddingRight, ls.paddingBottom)
+                }
+                if (pm & CompactLayoutSlot.bitFlex) != 0 { values.flex = ls.flex }
+                if (pm & CompactLayoutSlot.bitFrameContent) != 0 { values.isFrameContent = ls.isFrameContent }
+                if (pm & CompactLayoutSlot.bitLayoutDecoration) != 0 { values.isLayoutDecoration = ls.isLayoutDecoration }
+                if (pm & CompactLayoutSlot.bitHAlign) != 0 { hAlign = ls.hAlign }
+                if (pm & CompactLayoutSlot.bitHAlignDefault) != 0 { hAlignDefault = ls.hAlignDefault }
+                if (pm & CompactLayoutSlot.bitVAlign) != 0 { vAlign = ls.vAlign }
+                if (pm & CompactLayoutSlot.bitVAlignDefault) != 0 { vAlignDefault = ls.vAlignDefault }
+                if (pm & CompactLayoutSlot.bitWidth) != 0 { values.width = ls.width }
+                if (pm & CompactLayoutSlot.bitHeight) != 0 { values.height = ls.height }
+                if (pm & CompactLayoutSlot.bitMinWidth) != 0 { rawMinW = ls.minWidth }
+                if (pm & CompactLayoutSlot.bitMinHeight) != 0 { rawMinH = ls.minHeight }
+                if (pm & CompactLayoutSlot.bitMaxWidth) != 0 { rawMaxW = ls.maxWidth }
+                if (pm & CompactLayoutSlot.bitMaxHeight) != 0 { rawMaxH = ls.maxHeight }
+                if (pm & CompactLayoutSlot.bitGridRow) != 0 { values.row = Int(ls.gridRow) }
+                if (pm & CompactLayoutSlot.bitGridColumn) != 0 { values.column = Int(ls.gridColumn) }
+                if (pm & CompactLayoutSlot.bitPriority) != 0 { values.priority = ls.priority }
+                if (pm & CompactLayoutSlot.bitHGuide) != 0 {
+                    values.horizontalGuide = AlignmentGuide(slot: ls.hGuideSlot, offset: ls.hGuideOffset)
+                }
+                if (pm & CompactLayoutSlot.bitVGuide) != 0 {
+                    values.verticalGuide = AlignmentGuide(slot: ls.vGuideSlot, offset: ls.vGuideOffset)
+                }
+                if (pm & CompactLayoutSlot.bitGridRowSpan) != 0 { values.rowSpan = Int(ls.gridRowSpan) }
+                if (pm & CompactLayoutSlot.bitGridColumnSpan) != 0 { values.columnSpan = Int(ls.gridColumnSpan) }
+                if (pm & CompactLayoutSlot.bitArea) != 0, let val = properties[.area] {
+                    values.area = Area(propValue: val)
+                }
+                if (pm & CompactLayoutSlot.bitImageResizable) != 0 { imageResizable = ls.imageResizable }
+                if (pm & CompactLayoutSlot.bitImageAspect) != 0 { imageAspect = ls.imageAspect }
+                if (pm & CompactLayoutSlot.bitOrientation) != 0 { orientationRaw = ls.orientation }
+                if (pm & CompactLayoutSlot.bitItemsLayout) != 0 { itemsLayoutRaw = properties[.itemsLayout] }
+                if (pm & CompactLayoutSlot.bitAspectFit) != 0 { isAspectFit = ls.aspectFit }
+            }
+        } else if direct {
             if !properties.isEmpty {
                 for (prop, val) in properties {
                     switch prop {
@@ -1188,12 +1953,17 @@ import CRT
 
     /// Where `property` stands before a change animates it.
     /// Design: docs/design/host/tree.md#standing-values
-    private func standingValue(_ property: Prop, target: HostValue?) -> HostValue? {
+    private func standingValue(
+        _ property: Prop,
+        target: HostValue?,
+        previousValue: HostValue? = nil
+    ) -> HostValue? {
         if let presented = tree?.presentedPropertyValue(mount: mount, property: property) {
             return presented
         }
         if let native = native.standingValue(property) { return native }
-        if let value = resolvedValue(property) { return value }
+        if let previousValue { return previousValue }
+        if slot == .none, let value = resolvedValue(property) { return value }
         guard native.animates(property) else { return nil }
 
         switch property {

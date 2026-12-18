@@ -35,6 +35,38 @@
         if drift == nil { drift = reason }
     }
 
+    /// Applies the flat `SlotArena` render result through `apply`; says whether it went in whole.
+    @discardableResult
+    public func take(_ render: HostRender, apply: (HostRender) -> Void) -> Bool {
+        if depth > 0 { interrupted = true }
+        let outer = drift
+        drift = nil
+
+        let outerGeneration = generationBeingApplied
+        generationBeingApplied = render.generation
+        depth += 1
+        ProgramWrite.perform { apply(render) }
+        depth -= 1
+        generationBeingApplied = outerGeneration
+
+        let found = drift
+        drift = outer
+
+        if let found {
+            baseline = 0
+            lastDrift = found
+            return false
+        }
+
+        if depth == 0, interrupted {
+            interrupted = false
+            baseline = 0
+        } else {
+            baseline = render.generation
+        }
+        return true
+    }
+
     /// Applies the message `root` of `generation` through `apply`; says whether it went in whole.
     @discardableResult
     public func take(_ root: HostPatch, generation: Int32, apply: (HostPatch) -> Void) -> Bool {

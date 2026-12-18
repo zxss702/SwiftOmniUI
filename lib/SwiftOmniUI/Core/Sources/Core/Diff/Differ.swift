@@ -11,9 +11,29 @@
 // are allocated here, because both outlive the tree that made them.
 // Design: docs/design/core/identity-and-diffing.md#keys
 
-/// Walks the authored tree against the rendered one and produces the message.
+/// Lightweight result returned up the diff recursion — zero heap allocations.
+struct DiffResult {
+    let node: RenderedNode
+    let changed: Bool
+    let layoutTransition: HostLayoutMotion?
+}
+
+/// Flat child-reconciliation summary returned from `reconcileChildren`.
+struct ChildrenDiffResult {
+    let children: [RenderedNode]
+    let childSlots: [SlotId]
+    let idsArranged: Bool
+    let anyChildChanged: Bool
+    let anyExistingChildChanged: Bool
+    let lastLayoutTransition: HostLayoutMotion?
+}
+
+/// Walks the authored tree against the rendered one and mutates `arena` in-place.
 /// Design: docs/design/core/identity-and-diffing.md#what-a-walk-keeps
 final class Differ {
+    /// Flat SoA arena holding all live mounted slots and per-frame incremental deltas.
+    let arena = SlotArena()
+
     /// The next element id. Never reset, not even by a resync.
     /// Design: docs/design/core/identity-and-diffing.md#ids-are-never-reused
     private var nextElementId = 1
@@ -122,18 +142,19 @@ final class Differ {
     /// Nil on the clean walk, which folds `lastRendered` instead.
     var authoredRoot: Node?
 
-    /// Reconciles the tree just built against the one the host holds. `describeAll`
-    /// makes the patch complete while matching stays as it always is; a nil
-    /// `rendered` is only for a first render.
-    func reconcile(
+    /// Reconciles the tree just built directly into `arena` with zero `HostPatch` allocations.
+    func reconcileSlot(
         _ rendered: RenderedNode?,
         with tree: Node,
         describeAll: Bool = false,
         changed: Set<ObjectIdentifier> = []
-    ) -> (node: RenderedNode, patch: HostPatch) {
+    ) -> RenderedNode {
         let previousActive = Self.active
         Self.active = self
-        defer { Self.active = previousActive }
+        defer {
+            drainPendingPool()
+            Self.active = previousActive
+        }
         customLayoutOwners.removeAll(keepingCapacity: true)
         customLayoutsWithChangedValues.removeAll(keepingCapacity: true)
         self.describeAll = describeAll
@@ -154,36 +175,57 @@ final class Differ {
         let result = element(id: id, rendered: previous, node: tree)
         lastRendered = result.node
         focusStore.stale()
-        return result
+        return result.node
     }
 
-    /// The clean walk: no fresh tree, and exactly the elements whose reads intersect
-    /// `changed` are built again. Sound only when every cause named its state.
-    /// Design: docs/design/core/identity-and-diffing.md#the-clean-walk
-    func revisit(
+    /// The clean walk directly into `arena` with zero `HostPatch` allocations.
+    func revisitSlot(
         _ rendered: RenderedNode,
         changed: Set<ObjectIdentifier>,
         refreshPreferences: Set<ObjectIdentifier> = []
-    ) -> (node: RenderedNode, patch: HostPatch) {
+    ) -> RenderedNode {
         let previousActive = Self.active
         Self.active = self
-        defer { Self.active = previousActive }
+        defer {
+            drainPendingPool()
+            Self.active = previousActive
+        }
         customLayoutOwners.removeAll(keepingCapacity: true)
         customLayoutsWithChangedValues.removeAll(keepingCapacity: true)
         describeAll = false
         self.changed = changed
-        // Read the epoch the causes above were marked under; beginWalk advances it
-        // so a write after this point - a fired handler's included - lands on the
-        // next one. The walk then reaches a node with one integer compare.
         walkEpoch = Renderer.shared.beginWalk()
         walkStamp += 1
         seedScope()
         authoredRoot = nil
 
-        let result = revisit(rendered)
+        let result = revisitNode(rendered)
         lastRendered = result.node
         focusStore.stale()
-        return result
+        return result.node
+    }
+
+    /// Test helper: reconciles and projects an on-demand `HostPatch` tree from `arena`.
+    func reconcile(
+        _ rendered: RenderedNode?,
+        with tree: Node,
+        describeAll: Bool = false,
+        changed: Set<ObjectIdentifier> = []
+    ) -> (node: RenderedNode, patch: HostPatch) {
+        arena.beginFrame()
+        let root = reconcileSlot(rendered, with: tree, describeAll: describeAll, changed: changed)
+        return (root, arena.projectPatch(slot: root.slot, complete: describeAll))
+    }
+
+    /// Test helper: revisits and projects an on-demand `HostPatch` tree from `arena`.
+    func revisit(
+        _ rendered: RenderedNode,
+        changed: Set<ObjectIdentifier>,
+        refreshPreferences: Set<ObjectIdentifier> = []
+    ) -> (node: RenderedNode, patch: HostPatch) {
+        arena.beginFrame()
+        let root = revisitSlot(rendered, changed: changed, refreshPreferences: refreshPreferences)
+        return (root, arena.projectPatch(slot: root.slot, complete: false))
     }
 
     /// The root the last walk answered, so a dispatched handler can ask its tree.
@@ -193,12 +235,12 @@ final class Differ {
     /// whose own body read what moved, those outside it standing as they were - walked for changed descendants when
     /// they did not.
     /// Design: docs/design/core/identity-and-diffing.md#the-clean-walk
-    func revisit(
+    func revisitNode(
         _ rendered: RenderedNode,
         walking: Bool = true
-    ) -> (node: RenderedNode, patch: HostPatch) {
+    ) -> DiffResult {
         if walkEpoch >= 0, rendered.dirtyEpoch != walkEpoch {
-            return (rendered, HostPatch(id: rendered.id, type: rendered.type))
+            return DiffResult(node: rendered, changed: false, layoutTransition: nil)
         }
         let windowOnly: Bool = {
             guard let source = rendered.lazySource, let window = source.lazyWindow else {
@@ -236,10 +278,12 @@ final class Differ {
         }
         defer { sceneRecord = outer }
 
-        var patch = HostPatch(id: rendered.id, type: rendered.type)
         let ownsLayoutValues = rendered.type == .customLayout
         if ownsLayoutValues { customLayoutOwners.append(rendered.id) }
         defer { if ownsLayoutValues { customLayoutOwners.removeLast() } }
+
+        var selfChanged = false
+        let slot = rendered.slot
 
         // A Canvas renderer reads state while drawing at its allocated size,
         // outside a view body's build. Recompute only that drawing when one of
@@ -254,9 +298,13 @@ final class Differ {
                 rendered.reads = rendered.drawingBodyReads.union(reads)
             }
             let value = drawing.commands.propValue
-            if rendered.props[.drawable] != value {
-                rendered.props[.drawable] = value
-                patch.properties[.drawable] = value
+            if renderedProps(rendered)[.drawable] != value {
+                if slot != .none {
+                    arena.updateSingleProp(slot: slot, key: .drawable, value: value)
+                } else {
+                    rendered.props[.drawable] = value
+                }
+                selfChanged = true
             }
         }
 
@@ -266,9 +314,13 @@ final class Differ {
             rendered.shapeReads = reads
             rendered.reads = rendered.drawingBodyReads.union(reads)
             let value = commands.propValue
-            if rendered.props[PathContract.commands.token] != value {
-                rendered.props[PathContract.commands.token] = value
-                patch.properties[PathContract.commands.token] = value
+            if renderedProps(rendered)[PathContract.commands.token] != value {
+                if slot != .none {
+                    arena.updateSingleProp(slot: slot, key: PathContract.commands.token, value: value)
+                } else {
+                    rendered.props[PathContract.commands.token] = value
+                }
+                selfChanged = true
             }
         }
 
@@ -290,16 +342,11 @@ final class Differ {
         inFocusedScope = inFocusedScope || !rendered.focusedValues.isEmpty
         defer { inFocusedScope = outsideFocusScope }
 
-        // What the host holds is the sequence the patches address - a
-        // fragment mounts nothing of its own, so its children stand in this
-        // list directly, exactly as reconcileChildren splices them. The
-        // arrangement is sent again when that sequence moved.
-        let held = mountedIds(of: rendered.children)
-        var addressed: [HostPatch] = []
+        var anyChildChanged = false
+        var childSlotsArranged = false
+        var lastChildTransition: HostLayoutMotion?
 
         if windowOnly, var source = rendered.lazySource {
-            // Scrolling changes only the selected identities. Keep the prepared
-            // ForEach source and its index; new row reads still join this element.
             var reads = rendered.lazySourceReads
             let retained = Dictionary(rendered.children.compactMap { child -> (String, String)? in
                 guard case .manual(let id) = child.id else { return nil }
@@ -309,9 +356,6 @@ final class Differ {
                 view: rendered.view ?? rendered.type.name,
                 builds: rendered.builds + 1,
                 read: reads, changed: changed, names: named, everything: false)
-            // The source was already observed when it was described. New row
-            // closures arm their own observations; a window must not accumulate
-            // another container observation token on every scroll notice.
             ReadScope.collect(into: &reads) {
                 BuildScope.within(frame) {
                     if let generation = source.lazyRequestGenerationValue?() {
@@ -322,22 +366,35 @@ final class Differ {
             }
             if rendered.lazyRequestGeneration != source.lazyRequestGeneration {
                 rendered.lazyRequestGeneration = source.lazyRequestGeneration
-                patch.lazyRequestGeneration = source.lazyRequestGeneration
+                if slot != .none {
+                    arena.touchSlot(slot, mask: .lazy)
+                    arena.lazyRequestGeneration[Int(slot)] = source.lazyRequestGeneration
+                    arena.deltaLazyRequestGenUpdated[Int(slot)] = true
+                }
+                selfChanged = true
             }
             rendered.lazySourceReads = reads
             rendered.reads = reads.union(source.lazyRowReadings?.states ?? [])
             rendered.builds += 1
-            rendered.children = reconcileChildren(
-                of: rendered, node: source, into: &patch, sizesArrive: rendered.sizesArrive,
+            let childrenResult = reconcileChildren(
+                of: rendered, node: source, sizesArrive: rendered.sizesArrive,
                 keepingLazyRows: true)
+            rendered.children = childrenResult.children
+            anyChildChanged = childrenResult.anyChildChanged
+            childSlotsArranged = childrenResult.idsArranged
+            lastChildTransition = childrenResult.lastLayoutTransition
+            if slot != .none {
+                arena.setChildren(slot, childrenResult.childSlots, idsArranged: childrenResult.idsArranged)
+                if childrenResult.idsArranged { selfChanged = true }
+            }
         } else if var layerWatch = rendered.preferenceLayer, rendered.children.count == 2 {
+            let held = mountedIds(of: rendered.children)
             let baseIndex = layerWatch.spec.over ? 0 : 1
             let layerIndex = layerWatch.spec.over ? 1 : 0
-            let (nextBase, basePatch) = revisit(rendered.children[baseIndex])
-            let answer = nextBase.preferenceValues[layerWatch.spec.box.key]?.value
+            let baseResult = revisitNode(rendered.children[baseIndex])
+            let answer = baseResult.node.preferenceValues[layerWatch.spec.box.key]?.value
                 ?? layerWatch.spec.box.makeDefault()
-            let nextLayer: RenderedNode
-            let layerPatch: HostPatch
+            let layerResult: DiffResult
             if !layerWatch.spec.box.same(layerWatch.last, answer) {
                 layerWatch.last = answer
                 rendered.preferenceLayer = layerWatch
@@ -350,84 +407,87 @@ final class Differ {
                     return prevLayer.id.isManual ? nil : prevLayer
                 }()
                 let layerId = layerMatch?.id ?? identity(for: nextLayerNode)
-                (nextLayer, layerPatch) = element(
+                layerResult = element(
                     id: layerId, rendered: layerMatch, node: nextLayerNode,
                     sizesArrive: rendered.childSizesArrive, wrapFragmentChildren: true)
-                nextLayer.authoredManualId = nextLayerNode.id
+                layerResult.node.authoredManualId = nextLayerNode.id
                 if layerMatch == nil { forget(prevLayer) }
             } else {
-                (nextLayer, layerPatch) = revisit(rendered.children[layerIndex])
+                layerResult = revisitNode(rendered.children[layerIndex])
             }
-            let children = layerWatch.spec.over ? [nextBase, nextLayer] : [nextLayer, nextBase]
-            let rawPatches = layerWatch.spec.over ? [basePatch, layerPatch] : [layerPatch, basePatch]
-            for (node, childPatch) in zip(children, rawPatches) {
-                if node.type == .fragment {
-                    let nested: [HostPatch] = switch childPatch.children {
-                    case .arranged(let list), .changed(let list): list
-                    case .unchanged: []
-                    }
-                    let byID = Dictionary(
-                        nested.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                    addressed.append(contentsOf: flattened(of: node.children).map {
-                        byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
-                    })
-                } else {
-                    addressed.append(childPatch)
-                }
-            }
+            let children = layerWatch.spec.over ? [baseResult.node, layerResult.node] : [layerResult.node, baseResult.node]
+            let results = layerWatch.spec.over ? [baseResult, layerResult] : [layerResult, baseResult]
             rendered.children = children
-
-            let idsMatch = addressed.count == held.count
-                && zip(addressed, held).allSatisfy { $0.id == $1 }
-            if !idsMatch {
-                patch.children = .arranged(addressed)
-            } else if addressed.contains(where: { !$0.isEmpty }) {
-                patch.children = .changed(addressed.filter { !$0.isEmpty })
+            for r in results {
+                if r.changed { anyChildChanged = true }
+                if let lt = r.layoutTransition, !lt.animation.isNothing { lastChildTransition = lt }
+            }
+            let newIds = mountedIds(of: children)
+            let idsMatch = newIds == held
+            childSlotsArranged = !idsMatch
+            if slot != .none {
+                let slots = mountedSlots(of: children)
+                arena.setChildren(slot, slots, idsArranged: !idsMatch)
+                if !idsMatch { selfChanged = true }
             }
         } else {
-            var children: [RenderedNode] = []
-            children.reserveCapacity(rendered.children.count)
-            for child in rendered.children {
-                let (node, childPatch) = revisit(child)
-                children.append(node)
-
-                if node.type == .fragment {
-                    let nested: [HostPatch] = switch childPatch.children {
-                    case .arranged(let list), .changed(let list): list
-                    case .unchanged: []
-                    }
-                    let byID = Dictionary(
-                        nested.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                    addressed.append(contentsOf: flattened(of: node.children).map {
-                        byID[$0.id] ?? HostPatch(id: $0.id, type: $0.type)
-                    })
-                } else {
-                    addressed.append(childPatch)
+            // Fast allocation-free path when no child is a fragment and no child node was replaced.
+            let prevCount = rendered.children.count
+            var hasFragment = false
+            var anyReplaced = false
+            for idx in 0..<prevCount {
+                let oldChild = rendered.children[idx]
+                let oldChildSlot = oldChild.slot
+                if oldChild.type == .fragment { hasFragment = true }
+                let childResult = revisitNode(oldChild)
+                if childResult.node !== oldChild || childResult.node.slot != oldChildSlot {
+                    rendered.children[idx] = childResult.node
+                    anyReplaced = true
+                }
+                if childResult.node.type == .fragment { hasFragment = true }
+                if childResult.changed { anyChildChanged = true }
+                if let lt = childResult.layoutTransition, !lt.animation.isNothing {
+                    lastChildTransition = lt
                 }
             }
-            rendered.children = children
-
-            let idsMatch = addressed.count == held.count
-                && zip(addressed, held).allSatisfy { $0.id == $1 }
-            if !idsMatch {
-                patch.children = .arranged(addressed)
-            } else if addressed.contains(where: { !$0.isEmpty }) {
-                patch.children = .changed(addressed.filter { !$0.isEmpty })
-                if rendered.lazySource != nil { patch.lazyContentChanged = true }
+            if hasFragment || anyReplaced {
+                let newSlots = mountedSlots(of: rendered.children)
+                let oldSlots = slot != .none ? arena.children[Int(slot)] : []
+                let idsMatch = newSlots == oldSlots
+                    && zip(newSlots, oldSlots).allSatisfy { arena.headers[Int($0)].id == arena.headers[Int($1)].id }
+                childSlotsArranged = !idsMatch
+                if slot != .none {
+                    arena.setChildren(slot, newSlots, idsArranged: !idsMatch)
+                    if !idsMatch { selfChanged = true }
+                    if idsMatch && anyChildChanged && rendered.lazySource != nil {
+                        arena.touchSlot(slot, mask: .lazy)
+                        arena.headers[Int(slot)].lazyContentChanged = true
+                        selfChanged = true
+                    }
+                }
+            } else if anyChildChanged && rendered.lazySource != nil && slot != .none {
+                arena.touchSlot(slot, mask: .lazy)
+                arena.headers[Int(slot)].lazyContentChanged = true
+                selfChanged = true
             }
-
         }
 
+        var customLayoutChanged = false
         if customLayoutsWithChangedValues.remove(rendered.id) != nil {
-            patch.customLayoutChanged = true
+            customLayoutChanged = true
+            if slot != .none {
+                arena.touchSlot(slot, mask: .customLayout)
+                arena.headers[Int(slot)].customLayoutChanged = true
+            }
+            selfChanged = true
         }
 
         // Retained layouts participate in a descendant's transaction or value gate
         // without rebuilding their bodies or changing their standing animation.
-        let descendant = patch.children.last(where: { $0.layoutTransition?.animation.isNothing == false })?.layoutTransition
-        if NodeType.places.contains(rendered.type), patch.layoutTransition == nil,
-           let transaction = transaction ?? descendant.map({ Transaction(animation: $0.animation) }),
-           patch.children.hasChange || patch.customLayoutChanged {
+        var myLayoutTransition: HostLayoutMotion?
+        if NodeType.places.contains(rendered.type),
+           let transaction = transaction ?? lastChildTransition.map({ Transaction(animation: $0.animation) }),
+           anyChildChanged || childSlotsArranged || customLayoutChanged {
             let plan = rendered.placementPlan
             let write = plan?.transaction(under: transaction) ?? transaction
             func law(for values: AnimationValues) -> Animation {
@@ -443,8 +503,15 @@ final class Differ {
             if law(for: .height).isNothing { lanes.subtract(.height) }
             if rendered.childSizesArrive { lanes.subtract([.width, .height]) }
             if write.isGeometryFeedback { lanes = [] }
-            patch.layoutTransition = HostLayoutMotion(
+            let lt = HostLayoutMotion(
                 animation: law(for: .place), lanes: lanes, followsPresentation: write.isGeometryFeedback)
+            myLayoutTransition = lt
+            if slot != .none {
+                arena.touchSlot(slot, mask: .layoutTransition)
+                arena.layoutTransition[Int(slot)] = lt
+                arena.deltaLayoutTransitionUpdated[Int(slot)] = true
+            }
+            selfChanged = true
         }
 
         // A kept element folds its subtree's preference answers again - a
@@ -467,7 +534,11 @@ final class Differ {
             fire { try await watch.run(heard, answer) }
         }
 
-        return (rendered, patch)
+        let effectiveTransition = myLayoutTransition ?? (rendered.type == .fragment ? lastChildTransition : nil)
+        return DiffResult(
+            node: rendered,
+            changed: selfChanged || anyChildChanged || childSlotsArranged,
+            layoutTransition: effectiveTransition)
     }
 
     /// The keyed environment each handler was registered under, by handler id.
@@ -519,6 +590,13 @@ final class Differ {
     }
 
     /// The native canvas asks during allocation, after the first tree patch.
+    /// Single source of truth for a `RenderedNode`'s properties: reads directly from `SlotArena`
+    /// for all slotted nodes, avoiding duplicate `InlinePropMap` retention on `RenderedNode`.
+    @inline(__always)
+    func renderedProps(_ rendered: RenderedNode) -> InlinePropMap {
+        rendered.slot != .none ? arena.props[Int(rendered.slot)] : rendered.props
+    }
+
     /// Keep that first drawing in the diff baseline and index exactly the
     /// states its renderer read, without rebuilding the enclosing view.
     func canvasDrawing(for id: ElementId, size: Size) -> [DrawCommand]? {
@@ -529,7 +607,11 @@ final class Differ {
             owner.canvasReads = reads
             owner.reads = owner.drawingBodyReads.union(reads)
         }
-        owner.props[.drawable] = drawing.commands.propValue
+        if owner.slot != .none {
+            arena.props[Int(owner.slot)][.drawable] = drawing.commands.propValue
+        } else {
+            owner.props[.drawable] = drawing.commands.propValue
+        }
         return drawing.commands
     }
 
@@ -537,12 +619,16 @@ final class Differ {
     /// path and its state reads become the next diff's baseline immediately.
     func shapePath(for id: ElementId, size: Size) -> [Double]? {
         guard let owner = codeObjects[id]?.shapeOwner, let path = owner.shapePath else { return nil }
-        if owner.shapeSize == size { return owner.props[PathContract.commands.token]?.numbers }
+        if owner.shapeSize == size { return renderedProps(owner)[PathContract.commands.token]?.numbers }
         let (commands, reads) = ReadScope.observed { path(size) }
         owner.shapeSize = size
         owner.shapeReads = reads
         owner.reads = owner.drawingBodyReads.union(reads)
-        owner.props[PathContract.commands.token] = commands.propValue
+        if owner.slot != .none {
+            arena.props[Int(owner.slot)][PathContract.commands.token] = commands.propValue
+        } else {
+            owner.props[PathContract.commands.token] = commands.propValue
+        }
         return commands
     }
 
@@ -562,6 +648,65 @@ final class Differ {
         leaving.append { task.cancel() }
     }
 
+    /// Recycled `RenderedNode` slab pool: eliminates per-node heap allocations when scrolling
+    /// virtualized rows or replacing subtrees. Nodes forgotten in the current walk are staged in
+    /// `pendingPoolNodes` and only recycled after the walk completes so live `rendered` arrays
+    /// and identity comparisons during the same pass can never alias a revived node.
+    private var renderedNodePool: [RenderedNode] = []
+    private var pendingPoolNodes: [RenderedNode] = []
+
+    private func drainPendingPool() {
+        guard !pendingPoolNodes.isEmpty else { return }
+        for node in pendingPoolNodes {
+            node.prepareForPool()
+            if renderedNodePool.count < 4096 {
+                renderedNodePool.append(node)
+            }
+        }
+        pendingPoolNodes.removeAll(keepingCapacity: true)
+    }
+
+    func makeRenderedNode(
+        id: ElementId,
+        type: NodeType,
+        props: InlinePropMap,
+        events: [Event: Int],
+        animation: Animation? = nil,
+        lanes: AnimationLanes = .all,
+        gates: [AnyEquatableValue] = [],
+        key: String? = nil,
+        views: [(
+            type: String,
+            boxes: [(path: String, box: StateBox)],
+            inputs: [(path: String, input: Input)],
+            placeholder: Node,
+            reads: Set<ObjectIdentifier>)] = [],
+        placeholder: Node? = nil,
+        view: String? = nil,
+        reads: Set<ObjectIdentifier> = [],
+        builds: Int = 1,
+        provided: [(key: ObjectIdentifier, object: AnyObject)] = [],
+        seen: ScopeSnapshot = .empty,
+        watched: [Any] = [],
+        children: [RenderedNode]
+    ) -> RenderedNode {
+        if let recycled = renderedNodePool.popLast() {
+            recycled.revive(
+                id: id, type: type, props: props, events: events,
+                animation: animation, lanes: lanes, gates: gates, key: key,
+                views: views, placeholder: placeholder, view: view,
+                reads: reads, builds: builds, provided: provided,
+                seen: seen, watched: watched, children: children)
+            return recycled
+        }
+        return RenderedNode(
+            id: id, type: type, props: props, events: events,
+            animation: animation, lanes: lanes, gates: gates, key: key,
+            views: views, placeholder: placeholder, view: view,
+            reads: reads, builds: builds, provided: provided,
+            seen: seen, watched: watched, children: children)
+    }
+
     /// Drops the handlers and engines of an element that left the tree, and of
     /// everything under it, and books its `.onDisappear`.
     func forget(_ node: RenderedNode) {
@@ -574,6 +719,11 @@ final class Differ {
         // Its code objects: no host asks of an element that left.
         codeObjects.removeValue(forKey: node.id)
 
+        if node.slot != .none {
+            arena.free(node.slot)
+            node.slot = .none
+        }
+
         for child in node.children {
             forget(child)
         }
@@ -582,6 +732,8 @@ final class Differ {
 
         // Its `.onDisappear`, once its subtree's is booked - innermost first.
         leaving.append(contentsOf: node.destroying)
+
+        pendingPoolNodes.append(node)
     }
 
     /// Starts a walk's scope with the standard providers, so any view resolves them

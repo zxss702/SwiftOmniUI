@@ -53,6 +53,15 @@
     /// The patch is in: presents the `changed` properties and arranges; `wasDescribed` is false the first time.
     func applied(changed: Set<Prop>, wasDescribed: Bool)
 
+    /// Fast-path initial mount: avoids allocating a `Set<Prop>` of all initial property keys
+    /// when the host iterates `element.properties` directly.
+    func appliedInitial(for element: MountedElement)
+
+    /// Unified flat `SlotArena` delta hook implemented by all hosts.
+    /// High-performance hosts (WinUI) read compact SoA slots directly without `Set<Prop>` or `Registry.apply`;
+    /// other hosts inherit the default bridge to `appliedInitial` / `applied(changed:wasDescribed:)`.
+    func appliedSlot(dirty: SlotDirtyMask, in arena: SlotArena, for element: MountedElement, wasDescribed: Bool)
+
     /// Presents one frame's `changed` properties; what that asks of the elements around it is the host layer's.
     func presentFrame(_ changed: Set<Prop>)
 
@@ -84,6 +93,26 @@
     /// it: forget the `finished` so a landing of the old one touches nothing.
     func cancelNativeDeparture()
 
+    /// Whether the toolkit prefers to offload `property` animation to a compositor thread
+    /// (e.g. DirectComposition on Windows) instead of per-frame Swift DisplayCycle sampling.
+    func prefersCompositorAnimation(for property: Prop, animation: Animation) -> Bool
+
+    /// Launches a compositor-thread animation for `property` (called after `appliedSlot` commits
+    /// the resting target values). Returns `true` if the compositor took ownership.
+    func startCompositorAnimation(
+        property: Prop,
+        standing: HostValue?,
+        target: HostValue?,
+        animation: Animation
+    ) -> Bool
+
+    /// Stops any active compositor-thread animations on this element's visual.
+    func stopCompositorAnimations()
+
+    /// Called on a parent element when one of its bypassed flat-leaf child slots updated in `SlotArena`
+    /// without allocating a child `MountedElement`, `WinUIElement`, or `WinUIView`.
+    func flatLeafSlotChanged(_ slot: SlotId, dirty: SlotDirtyMask, in arena: SlotArena)
+
     /// The tab the user chose on a tabbed view, which the tree may not say yet; nil where none.
     var chosenTab: Int? { get }
 
@@ -106,6 +135,20 @@
     /// Nothing was taken, so nothing is dropped.
     public func cancelNativeDeparture() {}
 
+    /// Default hosts run property animations on the shared Swift motion engine.
+    public func prefersCompositorAnimation(for property: Prop, animation: Animation) -> Bool { false }
+
+    public func startCompositorAnimation(
+        property: Prop,
+        standing: HostValue?,
+        target: HostValue?,
+        animation: Animation
+    ) -> Bool { false }
+
+    public func stopCompositorAnimations() {}
+
+    public func flatLeafSlotChanged(_ slot: SlotId, dirty: SlotDirtyMask, in arena: SlotArena) {}
+
     /// No tab chosen apart from the tree.
     public var chosenTab: Int? { nil }
 
@@ -116,6 +159,36 @@
 
     /// A view that lays nothing out by direction takes none.
     public func directionChanged() {}
+
+    /// Default initial mount delegates to `applied(changed:wasDescribed:)` for hosts that do not override it.
+    public func appliedInitial(for element: MountedElement) {
+        let changed = element.properties.isEmpty ? Set<Prop>() : Set(element.properties.keys)
+        applied(changed: changed, wasDescribed: false)
+    }
+
+    /// Default `SlotArena` bridge for hosts that consume `Set<Prop>` directly (GTK, Android, Web, Conformance).
+    public func appliedSlot(dirty: SlotDirtyMask, in arena: SlotArena, for element: MountedElement, wasDescribed: Bool) {
+        if !wasDescribed {
+            appliedInitial(for: element)
+            return
+        }
+        let slot = element.slot
+        guard slot != .none else {
+            applied(changed: [], wasDescribed: true)
+            return
+        }
+        let i = Int(slot)
+        let added = arena.deltaChangedProps[i]
+        let cleared = arena.deltaClearedProps[i]
+        if added.isEmpty && cleared.isEmpty {
+            applied(changed: [], wasDescribed: true)
+            return
+        }
+        var changed = Set<Prop>(minimumCapacity: added.count + cleared.count)
+        for p in added { changed.insert(p) }
+        for p in cleared { changed.insert(p) }
+        applied(changed: changed, wasDescribed: true)
+    }
 }
 
 /// The runtime's mounted tree: its root, its elements' numbers, and the animations its patches start.
@@ -155,6 +228,7 @@
     private var nextMount: UInt64 = 0
     private var patchTime: Double?
     var motionTime: Double { layoutMotion.insertionStartedAt ?? patchTime ?? now() }
+    var currentReducesMotion: Bool { patchReducesMotion ?? reducesMotion() }
     private(set) var languageDirection: LayoutDirection?
     private var patchReducesMotion: Bool?
 
@@ -162,6 +236,13 @@
         weak var element: MountedElement?
     }
     private var mounted: [UInt64: MountedReference] = [:]
+
+    /// Live `SlotArena` backing all elements mounted from `HostRender`.
+    public private(set) var arena: SlotArena?
+    /// Dense O(1) lookup table from `SlotId` to its mounted element.
+    private var slotElements: [MountedElement?] = []
+    /// Monotonically increasing stamp used to deduplicate parent notifications during a flat delta pass.
+    private var applySerial: UInt64 = 0
 
     /// Whether a render since the windows last composed their chrome touched anything that can change chrome or
     /// window presentation. The host clears it once its windows have updated.
@@ -191,6 +272,103 @@
         self.now = now
         self.reducesMotion = reducesMotion
         self.makeNative = makeNative
+    }
+
+    /// When enabled by a host (e.g. WinUI), pure visual leaf slots (`SlotArena.isFlatLeaf`)
+    /// inside non-animated stacks bypass `MountedElement` + native element/view allocation completely.
+    public var supportsFlatSlotLeaves = false
+
+    /// Applies a flat `SlotArena` render delta directly in O(dirtyCount) without walking unchanged subtrees.
+    public func apply(_ render: HostRender) {
+        let previousPatchTime = patchTime
+        let previousPatchReducesMotion = patchReducesMotion
+        let previousTally = tally
+        if patchTime == nil { patchTime = now() }
+        if patchReducesMotion == nil { patchReducesMotion = reducesMotion() }
+        let inspecting = core.inspecting
+        tally = inspecting ? RenderTally() : nil
+        defer {
+            if let tally {
+                if inspecting, let generation = intake.generationBeingApplied {
+                    core.inspected(tally, generation: generation)
+                }
+            }
+            patchTime = previousPatchTime
+            patchReducesMotion = previousPatchReducesMotion
+            tally = previousTally
+        }
+
+        let arena = render.arena
+        self.arena = arena
+        let rootSlot = render.rootSlot
+        guard rootSlot != .none else { return }
+        let rootHeader = arena.headers[Int(rootSlot)]
+        let epoch = render.dirtyEpoch
+        applySerial &+= 1
+        let serial = applySerial
+
+        if render.complete || root == nil || root?.slot != rootSlot
+            || root?.id != rootHeader.id || root?.type != rootHeader.type
+            || (rootHeader.dirtyEpoch == epoch && rootHeader.replaced) {
+            root?.leave()
+            slotElements.removeAll(keepingCapacity: true)
+            root = MountedElement(slot: rootSlot, arena: arena, epoch: epoch, tree: self, parent: nil)
+            return
+        }
+
+        guard !render.dirtySlots.isEmpty else { return }
+
+        var parentsToNotify: [MountedElement] = []
+        for slot in render.dirtySlots {
+            let idx = Int(slot)
+            guard arena.headers[idx].alive, arena.headers[idx].dirtyEpoch == epoch else { continue }
+            if idx < slotElements.count, let element = slotElements[idx],
+               element.id == arena.headers[idx].id,
+               element.type == arena.headers[idx].type,
+               !arena.headers[idx].fresh {
+                guard element.lastAppliedEpoch != epoch else { continue }
+                element.applySlotDelta(
+                    arena: arena, epoch: epoch, serial: serial, notifyParents: &parentsToNotify)
+            } else if supportsFlatSlotLeaves {
+                let parentSlot = arena.headers[idx].parent
+                if parentSlot != .none, Int(parentSlot) < slotElements.count,
+                   let parentElement = slotElements[Int(parentSlot)],
+                   parentElement.flatLeafSlots.contains(slot) {
+                    if arena.isFlatLeaf(slot) {
+                        parentElement.native.flatLeafSlotChanged(
+                            slot, dirty: arena.headers[idx].dirtyMask, in: arena)
+                    } else {
+                        parentElement.promoteFlatLeafSlot(slot, arena: arena, epoch: epoch, tree: self)
+                    }
+                }
+            }
+        }
+
+        if !parentsToNotify.isEmpty {
+            for parent in parentsToNotify {
+                guard parent.lastAppliedEpoch != epoch else { continue }
+                parent.finishNotifiedChildren(arena: arena)
+            }
+        }
+    }
+
+    func registerSlot(_ element: MountedElement) {
+        let slot = element.slot
+        guard slot != .none else { return }
+        let idx = Int(slot)
+        if idx >= slotElements.count {
+            slotElements.append(contentsOf: repeatElement(nil, count: idx - slotElements.count + 1))
+        }
+        slotElements[idx] = element
+    }
+
+    func unregisterSlot(_ element: MountedElement) {
+        let slot = element.slot
+        guard slot != .none else { return }
+        let idx = Int(slot)
+        if idx < slotElements.count, slotElements[idx] === element {
+            slotElements[idx] = nil
+        }
     }
 
     /// Applies a message's root `patch`, at one time for the whole message; a new root when `complete`.
