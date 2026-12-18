@@ -374,8 +374,8 @@ public struct Node {
     /// Design: docs/design/core/identity-and-diffing.md#keys
     var key: String?
 
-    /// The element's properties, by token.
-    var props: [Prop: PropValue]
+    /// The element's properties, stored inline for up to 4 entries (zero heap allocation).
+    var props: InlinePropMap
 
     /// Nested nodes: the slot children modifiers append. A container's own content
     /// waits in its producer until the differ describes the element.
@@ -814,7 +814,7 @@ public struct Node {
     init(
         type: NodeType,
         id: String? = nil,
-        props: [Prop: PropValue] = [:],
+        props: InlinePropMap = [:],
         children: [Node] = [],
         events: [Event: EventHandler] = [:]
     ) {
@@ -827,6 +827,16 @@ public struct Node {
             storage.events = events
             self.rare = storage
         }
+    }
+
+    init(
+        type: NodeType,
+        id: String? = nil,
+        props: [Prop: PropValue],
+        children: [Node] = [],
+        events: [Event: EventHandler] = [:]
+    ) {
+        self.init(type: type, id: id, props: InlinePropMap(props), children: children, events: events)
     }
 
     /// A node of an element's own type: how every element's view begins.
