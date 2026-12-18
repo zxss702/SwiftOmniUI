@@ -153,7 +153,9 @@ final class WinUIRenderer {
 
     /// The platform activated the application with a URL: every `onOpenURL` listener hears it.
     func urlOpened(_ url: String) {
+        SwiftOmniUIWinUI.traceActivation("activation stage=core.raise outcome=begin")
         runtime.core.raise(AppContract.urlOpened, url)
+        SwiftOmniUIWinUI.traceActivation("activation stage=core.raise outcome=success")
         runtime.pump.turn()
     }
 
