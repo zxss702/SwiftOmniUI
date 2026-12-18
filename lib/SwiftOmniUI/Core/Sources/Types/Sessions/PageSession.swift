@@ -119,8 +119,8 @@ public final class PageSession {
 
     /// The page's properties for its node: each one written, and nothing for
     /// the rest, which leaves the native default standing.
-    var props: [Prop: PropValue] {
-        var props: [Prop: PropValue] = [:]
+    var props: InlinePropMap {
+        var props: InlinePropMap = [:]
 
         props.describe(PageElementContract.title, title)
         props.describe(PageElementContract.icon, icon)

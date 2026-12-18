@@ -237,7 +237,7 @@ extension AnyTransition {
     }
 
     /// Extracts the animated phase delta from `activeProps` relative to `identityProps`.
-    static func phase(from activeProps: [Prop: PropValue], relativeTo identityProps: [Prop: PropValue]) -> Phase {
+    static func phase(from activeProps: InlinePropMap, relativeTo identityProps: InlinePropMap) -> Phase {
         var phase = Phase()
         for (prop, value) in activeProps where identityProps[prop] != value {
             switch prop {
@@ -279,13 +279,13 @@ extension AnyTransition {
 
     /// The properties `modifier` leaves on a view it is applied to - how it
     /// differs read flat. Uses a reusable static probe template without contract lookup.
-    @MainActor private static func props<M: ViewModifier>(of modifier: M) -> [Prop: PropValue] {
+    @MainActor private static func props<M: ViewModifier>(of modifier: M) -> InlinePropMap {
         let node = modifier.body(content: _ViewModifier_Content(transitionProbe: probeTemplate)).node
         return probeProps(of: node)
     }
 
     /// The properties on the first `.rectangle` probe node in `node`.
-    static func probeProps(of node: Node) -> [Prop: PropValue] {
+    static func probeProps(of node: Node) -> InlinePropMap {
         if node.type == .rectangle, node.producer == nil, node.stateful == nil {
             return node.props
         }
