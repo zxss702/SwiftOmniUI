@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "Relay.h"
+#include "DirectScroll.h"
 
 #include <array>
 #include <memory>
@@ -30,10 +31,14 @@ namespace {
         void align() const {
             auto source = members[0].get();
             if (!source || !source.IsLoaded()) return;
-            auto scroller = source.as<controls::ScrollView>();
-            auto presenter = scroller.ScrollPresenter();
-            if (!presenter) return;
-            auto offsets = presenter.ExpressionAnimationSources();
+            winrt::Microsoft::UI::Composition::CompositionPropertySet offsets{nullptr};
+            if (isDirectScrollPanel(source)) {
+                offsets = directScrollExpressionSource(source);
+            } else if (auto scroller = source.try_as<controls::ScrollView>()) {
+                if (auto presenter = scroller.ScrollPresenter()) {
+                    offsets = presenter.ExpressionAnimationSources();
+                }
+            }
             if (!offsets) return;
             for (size_t index = 1; index < members.size(); ++index) {
                 auto target = members[index].get();
@@ -41,11 +46,13 @@ namespace {
                 Preview::SetIsTranslationEnabled(target, true);
                 auto visual = Preview::GetElementVisual(target);
                 // Use the very same compositor displacement as the document, including during inertia.
-                auto animation = visual.Compositor().CreateExpressionAnimation(index == 1
+                // Both DirectScrollPanel (InteractionTracker) and ScrollPresenter expose Position and MinPosition.
+                auto expr = index == 1
                     ? L"Vector3(scroll.MinPosition.X - scroll.Position.X, 0, 0)"
                     : index == 2
                         ? L"Vector3(scroll.Position.X - scroll.MinPosition.X, 0, 0)"
-                        : L"Vector3(scroll.Position.X - scroll.MinPosition.X, scroll.Position.Y - scroll.MinPosition.Y, 0)");
+                        : L"Vector3(scroll.Position.X - scroll.MinPosition.X, scroll.Position.Y - scroll.MinPosition.Y, 0)";
+                auto animation = visual.Compositor().CreateExpressionAnimation(expr);
                 animation.SetReferenceParameter(L"scroll", offsets);
                 visual.Properties().StartAnimation(L"Translation", animation);
             }

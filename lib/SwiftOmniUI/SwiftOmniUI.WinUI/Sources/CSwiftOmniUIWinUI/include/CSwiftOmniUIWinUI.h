@@ -1051,6 +1051,9 @@ bool swiftomniui_winui_scroller_request_from_controller(
 void swiftomniui_winui_scroller_anchor(SwiftOmniUIObjectRef element, bool enabled);
 /// Arrange the presenter with its anchor when row positions change without changing the document extent.
 void swiftomniui_winui_scroller_invalidate_anchor_layout(SwiftOmniUIObjectRef scroller);
+/// Records a flattened (layout-only) anchor row's displacement during content Arrange so the scroller
+/// compensates its offset on the same frame without waiting for an async stand-in registration.
+void swiftomniui_winui_scroller_compensate_anchor(SwiftOmniUIObjectRef scroller, double dx, double dy);
 
 /// Where the scroller's view would stand for `descendant` where the anchors say, in DIPs, read into `place`: the
 /// fraction of each across the child and the room, `NAN` for "only where it is not wholly in view". `found` says
@@ -1198,6 +1201,8 @@ void swiftomniui_winui_split_clear(SwiftOmniUIObjectRef split);
 /// Releases one changed slot while leaving the other columns attached.
 void swiftomniui_winui_split_remove(SwiftOmniUIObjectRef split, SwiftOmniUIObjectRef child);
 double swiftomniui_winui_split_minimum_width(SwiftOmniUIObjectRef split);
+bool swiftomniui_winui_split_column_rects(
+    SwiftOmniUIObjectRef split, double width, double height, double *outRects);
 
 /// Width bounds apply to the pane and remaining content. The native drag handle retains the user's width.
 void swiftomniui_winui_split_set(SwiftOmniUIObjectRef split, SwiftOmniUIObjectRef pane, SwiftOmniUIObjectRef content,
@@ -1496,6 +1501,12 @@ void swiftomniui_winui_panel_update_viewport_display_window(
     SwiftOmniUIObjectRef panel,
     double originX, double originY, double tileWidth, double tileHeight);
 void swiftomniui_winui_panel_clear_display_list(SwiftOmniUIObjectRef panel);
+void swiftomniui_winui_panel_set_display_visual_offset(SwiftOmniUIObjectRef panel, double x, double y);
+void swiftomniui_winui_panel_set_display_visual_clip(
+    SwiftOmniUIObjectRef panel, bool enabled, double left, double top, double right, double bottom);
+void swiftomniui_winui_panel_set_display_visual_opacity(SwiftOmniUIObjectRef panel, double opacity);
+void swiftomniui_winui_panel_set_display_visual_transform2d(
+    SwiftOmniUIObjectRef panel, double centerX, double centerY, double scaleX, double scaleY, double rotationDeg);
 
 /// DirectWrite text measurement for whole-layer GPU-drawn text (zero XAML COM objects).
 void swiftomniui_winui_dwrite_measure(
@@ -1528,6 +1539,54 @@ void swiftomniui_winui_display_unregister_bitmap(int64_t id);
 
 void swiftomniui_winui_perf_profile_set(bool enabled);
 void swiftomniui_winui_perf_profile_read(double *out8);
+
+/// Single-canvas RootHost & Platform View batch overlay commit.
+typedef struct {
+    SwiftOmniUIObjectRef handle;
+    float x;
+    float y;
+    float width;
+    float height;
+    float clipL;
+    float clipT;
+    float clipR;
+    float clipB;
+    float opacity;
+    int32_t zIndex;
+    bool visible;
+    bool hasClip;
+} SwiftOmniUIPlatformViewRect;
+
+SwiftOmniUIObjectRef swiftomniui_winui_root_host_make(int64_t view);
+void swiftomniui_winui_root_host_set_content(SwiftOmniUIObjectRef rootHost, SwiftOmniUIObjectRef content);
+void swiftomniui_winui_root_commit_platform_views(
+    SwiftOmniUIObjectRef rootHost,
+    SwiftOmniUIPlatformViewRect const *rects, int32_t count);
+void swiftomniui_winui_root_detach_platform_view(
+    SwiftOmniUIObjectRef rootHost, SwiftOmniUIObjectRef handle);
+
+/// DirectComposition compositor-thread KeyFrame animations (opacity, translation, scale, rotation).
+void swiftomniui_winui_compositor_animate_opacity(
+    SwiftOmniUIObjectRef handle, double fromValue, double toValue, double durationMs, int32_t curve);
+void swiftomniui_winui_compositor_animate_translation(
+    SwiftOmniUIObjectRef handle, double fromX, double fromY, double toX, double toY, double durationMs, int32_t curve);
+void swiftomniui_winui_compositor_animate_scale(
+    SwiftOmniUIObjectRef handle, double fromX, double fromY, double toX, double toY,
+    double centerX, double centerY, double durationMs, int32_t curve);
+void swiftomniui_winui_compositor_animate_rotation(
+    SwiftOmniUIObjectRef handle, double fromDeg, double toDeg,
+    double centerX, double centerY, double durationMs, int32_t curve);
+void swiftomniui_winui_compositor_spring_opacity(
+    SwiftOmniUIObjectRef handle, double fromValue, double toValue, double dampingRatio, double periodMs);
+void swiftomniui_winui_compositor_spring_translation(
+    SwiftOmniUIObjectRef handle, double fromX, double fromY, double toX, double toY, double dampingRatio, double periodMs);
+void swiftomniui_winui_compositor_spring_scale(
+    SwiftOmniUIObjectRef handle, double fromX, double fromY, double toX, double toY,
+    double centerX, double centerY, double dampingRatio, double periodMs);
+void swiftomniui_winui_compositor_spring_rotation(
+    SwiftOmniUIObjectRef handle, double fromDeg, double toDeg,
+    double centerX, double centerY, double dampingRatio, double periodMs);
+void swiftomniui_winui_compositor_stop_animations(SwiftOmniUIObjectRef handle);
 
 #ifdef __cplusplus
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "AcrylicScene.h"
+#include "DirectScroll.h"
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include <algorithm>
 #include <limits>
@@ -49,7 +50,7 @@ namespace swiftomniui {
             for (auto at = xaml::Media::VisualTreeHelper::GetParent(element); at;
                  at = xaml::Media::VisualTreeHelper::GetParent(at)) {
                 if (at == scope) break;
-                if (at.try_as<controls::ScrollView>() || at.try_as<controls::ScrollViewer>()) return true;
+                if (isDirectScrollPanel(at) || at.try_as<controls::ScrollView>() || at.try_as<controls::ScrollViewer>()) return true;
             }
             return false;
         }
@@ -74,7 +75,11 @@ namespace swiftomniui {
 
         void observeNativeScroller(Scroller &state, Element const &element) {
             auto weak = winrt::make_weak(element);
-            if (auto scroller = element.try_as<controls::ScrollView>()) {
+            if (isDirectScrollPanel(element)) {
+                directScrollObserveChanged(element, [weak] {
+                    if (auto el = weak.get()) updateAcrylicScroller(el);
+                });
+            } else if (auto scroller = element.try_as<controls::ScrollView>()) {
                 state.viewChanged = scroller.ViewChanged([weak](auto const &, auto const &) {
                     if (auto element = weak.get()) updateAcrylicScroller(element);
                 });
@@ -111,7 +116,7 @@ namespace swiftomniui {
 
         void discoverNativeScrollers(xaml::DependencyObject const &node) {
             if (auto element = node.try_as<Element>()) {
-                if (element.try_as<controls::ScrollView>() || element.try_as<controls::ScrollViewer>()) {
+                if (isDirectScrollPanel(element) || element.try_as<controls::ScrollView>() || element.try_as<controls::ScrollViewer>()) {
                     registerAcrylicScroller(element);
                     // The outer viewport already supplies this scope's live
                     // document. Nested material scopes discover their own.
@@ -134,18 +139,19 @@ namespace swiftomniui {
             if (parent.Visibility() != xaml::Visibility::Visible) return {};
             if (auto clip = parent.Clip())
                 bounds = intersect(bounds, parent.TransformToVisual(root).TransformBounds(clip.Rect()));
-            if (parent.try_as<controls::ScrollView>() || parent.try_as<controls::ScrollViewer>())
+            if (isDirectScrollPanel(parent) || parent.try_as<controls::ScrollView>() || parent.try_as<controls::ScrollViewer>())
                 bounds = intersect(bounds, parent.TransformToVisual(root).TransformBounds(
                     {0, 0, static_cast<float>(parent.ActualWidth()), static_cast<float>(parent.ActualHeight())}));
-            if (auto split = parent.try_as<controls::SplitView>(); split && parent != element) {
-                const bool pane = descendant(element, split.Pane());
-                // IsPaneOpen is the requested destination, not presentation.
-                // The native PaneRoot keeps its moving clip/visibility until
-                // the close storyboard completes. Material inherits that tree.
-                auto slot = (pane ? split.Pane() : split.Content()).try_as<Element>();
-                if (slot) {
-                    auto room = slot.ActualSize();
-                    bounds = intersect(bounds, slot.TransformToVisual(root).TransformBounds({0, 0, room.x, room.y}));
+            if (parent != element) {
+                if (auto slotBounds = splitPanelSlotVisibleBounds(parent, element, root)) {
+                    bounds = intersect(bounds, *slotBounds);
+                } else if (auto split = parent.try_as<controls::SplitView>()) {
+                    const bool pane = descendant(element, split.Pane());
+                    auto slot = (pane ? split.Pane() : split.Content()).try_as<Element>();
+                    if (slot) {
+                        auto room = slot.ActualSize();
+                        bounds = intersect(bounds, slot.TransformToVisual(root).TransformBounds({0, 0, room.x, room.y}));
+                    }
                 }
             }
             if (parent == root) break;
@@ -176,7 +182,7 @@ namespace swiftomniui {
                 if (!owner) continue;
                 for (auto at = xaml::Media::VisualTreeHelper::GetParent(owner); at;
                      at = xaml::Media::VisualTreeHelper::GetParent(at)) {
-                    if (at.try_as<controls::ScrollView>() || at.try_as<controls::ScrollViewer>()) return true;
+                    if (isDirectScrollPanel(at) || at.try_as<controls::ScrollView>() || at.try_as<controls::ScrollViewer>()) return true;
                 }
             }
         } catch (...) {}
@@ -269,6 +275,9 @@ namespace swiftomniui {
     controls::Panel acrylicColumnOwner(Element const &column, Element const &root) {
         for (auto at = xaml::Media::VisualTreeHelper::GetParent(column); at && at != root;
              at = xaml::Media::VisualTreeHelper::GetParent(at)) {
+            if (auto owner = splitPanelColumnOwner(at, column)) {
+                return owner;
+            }
             if (auto split = at.try_as<controls::SplitView>()) {
                 auto slot = descendant(column, split.Pane()) ? split.Pane() : split.Content();
                 return slot.try_as<controls::Panel>();
@@ -415,7 +424,9 @@ namespace swiftomniui {
                     break;
                 }
                 if (inner) continue;
-                if (auto native = scroller.try_as<controls::ScrollView>()) {
+                if (isDirectScrollPanel(scroller)) {
+                if (auto mode = readDirectScrollPanel(scroller, "verticalMode"); mode && *mode == "0") continue;
+            } else if (auto native = scroller.try_as<controls::ScrollView>()) {
                     if (native.VerticalScrollMode() == controls::ScrollingScrollMode::Disabled) continue;
                 } else if (auto native = scroller.try_as<controls::ScrollViewer>()) {
                     if (native.VerticalScrollMode() == controls::ScrollMode::Disabled) continue;
@@ -591,7 +602,11 @@ namespace swiftomniui {
     void registerAcrylicScroller(Element const &scroller) {
         std::erase_if(scrollers, [](auto const &entry) { return !entry.element.get(); });
         for (auto const &entry : scrollers) if (entry.element.get() == scroller) return;
-        scrollers.push_back({winrt::make_weak(scroller)});
+        Scroller entry{winrt::make_weak(scroller)};
+        if (isDirectScrollPanel(scroller)) {
+            entry.insets = directScrollInsets(scroller);
+        }
+        scrollers.push_back(std::move(entry));
         observeNativeScroller(scrollers.back(), scroller);
         updateAcrylicScroller(scroller);
     }
@@ -601,7 +616,10 @@ namespace swiftomniui {
         if (found == scrollers.end()) return;
         const auto insets = region.value_or(found->insets);
         double offset = 0, range = 0;
-        if (auto scroll = scroller.try_as<controls::ScrollView>()) {
+        if (isDirectScrollPanel(scroller)) {
+            offset = directScrollOffset(scroller).second;
+            range = directScrollScrollable(scroller).second;
+        } else if (auto scroll = scroller.try_as<controls::ScrollView>()) {
             offset = scroll.VerticalOffset(); range = scroll.ScrollableHeight();
         } else if (auto viewer = scroller.try_as<controls::ScrollViewer>()) {
             offset = viewer.VerticalOffset(); range = viewer.ScrollableHeight();

@@ -8,6 +8,7 @@
 #include "Relay.h"
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include "DisplayLayer.h"
+#include "DirectScroll.h"
 #include "AcrylicSurface.h"
 
 #include <algorithm>
@@ -54,7 +55,8 @@ namespace {
         ViewportAcrylic material;
         explicit HostedViewport(xaml::FrameworkElement const &element)
             : control(element),
-              isScroller(static_cast<bool>(element.try_as<controls::ScrollView>())
+              isScroller(isDirectScrollPanel(element)
+                         || static_cast<bool>(element.try_as<controls::ScrollView>())
                          || static_cast<bool>(element.try_as<controls::ScrollViewer>())) {
             UseLayoutRounding(false);
             Tag(winrt::box_value(L"acrylicViewport"));
@@ -583,6 +585,7 @@ namespace {
 
     struct SwiftOmniUIPanel : controls::PanelT<SwiftOmniUIPanel> {
         explicit SwiftOmniUIPanel(int64_t view) : view(view) {}
+        ~SwiftOmniUIPanel();
 
         peers::AutomationPeer OnCreateAutomationPeer() {
             IInspectable self = *this;
@@ -612,12 +615,9 @@ namespace {
             if (displayLayer) {
                 IInspectable self = *this;
                 auto held = self.as<controls::Panel>();
-                if (displayLayer->isEmpty() && !displayLayer->tileElement()) {
-                    // Clear non-tiled DisplayLayers synchronously and restore the
-                    // panel's transparent hit-test background (e.g. WinUIPlainButtonView
-                    // with .onHover) so hover/exit never loses its hit area or lags a frame.
-                    displayLayer->clear(held);
-                    displayLayer.reset();
+                if (displayLayer->isEmpty() && !displayLayer->hasPersistentTileContainer()) {
+                    // Hide empty non-tiled DisplayLayer synchronously without mutating owner.Children() during Arrange.
+                    displayLayer->clear(held, true);
                     holdHitArea(held, view);
                 } else {
                     displayLayer->arrange(held, final.Width, final.Height);
@@ -637,6 +637,7 @@ namespace {
         }
 
         int64_t view;
+        void *registeredKey = nullptr;
         std::unique_ptr<AlphaMask> alphaMask;
         std::unique_ptr<DisplayLayer> displayLayer;
         bool inArrange = false;
@@ -671,6 +672,36 @@ namespace {
         xaml::FrameworkElement::EffectiveViewportChanged_revoker viewportChanged;
     };
 
+    std::unordered_map<void *, SwiftOmniUIPanel *> &livePanels() {
+        static std::unordered_map<void *, SwiftOmniUIPanel *> map;
+        return map;
+    }
+
+    SwiftOmniUIPanel::~SwiftOmniUIPanel() {
+        if (registeredKey) {
+            livePanels().erase(registeredKey);
+            registeredKey = nullptr;
+        }
+    }
+
+    controls::Panel makeSwiftOmniUIPanel(int64_t view) {
+        auto held = winrt::make<SwiftOmniUIPanel>(view).as<controls::Panel>();
+        auto overrides = held.as<xaml::IFrameworkElementOverrides>();
+        auto *owner = winrt::get_self<SwiftOmniUIPanel>(overrides);
+        owner->registeredKey = winrt::get_abi(overrides);
+        livePanels()[owner->registeredKey] = owner;
+        return held;
+    }
+
+    SwiftOmniUIPanel *tryPanel(xaml::FrameworkElement const &element) {
+        if (!element) return nullptr;
+        auto overrides = element.try_as<xaml::IFrameworkElementOverrides>();
+        if (!overrides) return nullptr;
+        auto &map = livePanels();
+        auto it = map.find(winrt::get_abi(overrides));
+        return it == map.end() ? nullptr : it->second;
+    }
+
     /// The panel a handle or a peer's owner holds, reached through an interface the panel implements itself: the
     /// panel it is made on answers the rest.
     SwiftOmniUIPanel *panel(xaml::UIElement const &element) {
@@ -685,31 +716,47 @@ namespace {
 
 void swiftomniui::flushPanelDisplayLayer(xaml::FrameworkElement const &element) {
     try {
-        auto overrides = element.try_as<xaml::IFrameworkElementOverrides>();
-        auto held = element.try_as<controls::Panel>();
-        if (!overrides || !held) return;
-        // Verify this Panel is actually a SwiftOmniUIPanel by checking our child/panel cast safely.
-        // Only SwiftOmniUIPanel, HostedViewport, and MaskSourcePanel implement IFrameworkElementOverrides in this module.
-        if (auto tag = element.Tag().try_as<winrt::hstring>();
-            tag && (*tag == L"acrylicViewport" || *tag == L"maskSource")) return;
-        auto *owner = winrt::get_self<SwiftOmniUIPanel>(overrides);
-        if (owner && owner->displayLayer && !owner->inArrange) {
+        auto *owner = tryPanel(element);
+        if (!owner || !owner->displayLayer || owner->inArrange) return;
+        if (auto held = element.try_as<controls::Panel>()) {
             owner->displayLayer->flushPendingPaint(held);
         }
     } catch (...) {}
+}
+
+bool swiftomniui::panelHasDisplayLayer(xaml::FrameworkElement const &element) {
+    try {
+        auto *owner = tryPanel(element);
+        return owner && owner->displayLayer && !owner->displayLayer->isEmpty();
+    } catch (...) {
+        return false;
+    }
+}
+
+bool swiftomniui::panelSampleDisplayLayerPixels(
+    xaml::FrameworkElement const &element, double const *points, int32_t count, uint32_t *argb
+) {
+    try {
+        auto *owner = tryPanel(element);
+        if (!owner || !owner->displayLayer || owner->displayLayer->isEmpty()) return false;
+        auto held = element.try_as<controls::Panel>();
+        if (!held) return false;
+        if (!owner->inArrange) {
+            owner->displayLayer->flushPendingPaint(held);
+        }
+        return owner->displayLayer->samplePixels(held, points, count, argb);
+    } catch (...) {
+        return false;
+    }
 }
 
 xaml::FrameworkElement swiftomniui::panelTileElementAt(
     xaml::FrameworkElement const &element, double x, double y, double &outOriginX, double &outOriginY
 ) {
     try {
-        auto overrides = element.try_as<xaml::IFrameworkElementOverrides>();
+        auto *owner = tryPanel(element);
         auto held = element.try_as<controls::Panel>();
-        if (!overrides || !held) return nullptr;
-        if (auto tag = element.Tag().try_as<winrt::hstring>();
-            tag && (*tag == L"acrylicViewport" || *tag == L"maskSource")) return nullptr;
-        auto *owner = winrt::get_self<SwiftOmniUIPanel>(overrides);
-        if (!owner || !owner->displayLayer) return nullptr;
+        if (!owner || !held || !owner->displayLayer) return nullptr;
         if (!owner->inArrange) {
             owner->displayLayer->flushPendingPaint(held);
         }
@@ -786,7 +833,7 @@ bool swiftomniui::setViewportMaterial(xaml::FrameworkElement const &viewport, vo
 
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_panel_make(int64_t view) {
     try {
-        return detach(winrt::make<SwiftOmniUIPanel>(view).as<controls::Panel>());
+        return detach(makeSwiftOmniUIPanel(view));
     } catch (...) {
         report("making a panel");
         return nullptr;
@@ -795,7 +842,7 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_panel_make(int64_t view) {
 
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_navigation_make(int64_t view) {
     try {
-        auto held = winrt::make<SwiftOmniUIPanel>(view).as<controls::Panel>();
+        auto held = makeSwiftOmniUIPanel(view);
         auto owner = panel(held);
         owner->navigation = controls::Frame();
         owner->navigationViewport = controls::Grid();
@@ -980,7 +1027,7 @@ extern "C" void swiftomniui_winui_navigation_set_vertical_outsets(
 
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_masked_panel_make(int64_t view) {
     try {
-        auto held = winrt::make<SwiftOmniUIPanel>(view).as<controls::Panel>();
+        auto held = makeSwiftOmniUIPanel(view);
         panel(held)->alphaMask = std::make_unique<AlphaMask>(held);
         return detach(held);
     } catch (...) {
@@ -1202,15 +1249,70 @@ extern "C" void swiftomniui_winui_panel_clear_display_list(SwiftOmniUIObjectRef 
                     owner->displayLayer->setCommands({}, held, true);
                 }
             } else if (owner->displayLayer->hasPersistentTileContainer()) {
-                owner->displayLayer->clear(held);
+                owner->displayLayer->clear(held, false);
             } else {
-                owner->displayLayer->clear(held);
+                owner->displayLayer->clear(held, false);
                 owner->displayLayer.reset();
                 holdHitArea(held, owner->view);
             }
         }
     } catch (...) {
         report("clearing a panel's GPU display list");
+    }
+}
+
+extern "C" void swiftomniui_winui_panel_set_display_visual_offset(
+    SwiftOmniUIObjectRef handle, double x, double y
+) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
+        owner->displayLayer->setVisualOffset(static_cast<float>(x), static_cast<float>(y));
+    } catch (...) {
+        report("setting a panel's display visual offset");
+    }
+}
+
+extern "C" void swiftomniui_winui_panel_set_display_visual_clip(
+    SwiftOmniUIObjectRef handle, bool enabled, double left, double top, double right, double bottom
+) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
+        owner->displayLayer->setVisualClip(enabled, static_cast<float>(left), static_cast<float>(top),
+                                           static_cast<float>(right), static_cast<float>(bottom));
+    } catch (...) {
+        report("setting a panel's display visual clip");
+    }
+}
+
+extern "C" void swiftomniui_winui_panel_set_display_visual_opacity(
+    SwiftOmniUIObjectRef handle, double opacity
+) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
+        owner->displayLayer->setVisualOpacity(static_cast<float>(opacity));
+    } catch (...) {
+        report("setting a panel's display visual opacity");
+    }
+}
+
+extern "C" void swiftomniui_winui_panel_set_display_visual_transform2d(
+    SwiftOmniUIObjectRef handle, double centerX, double centerY, double scaleX, double scaleY, double rotationDeg
+) {
+    try {
+        auto held = as<controls::Panel>(handle);
+        auto owner = panel(held);
+        if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
+        owner->displayLayer->setVisualTransform2D(static_cast<float>(centerX), static_cast<float>(centerY),
+                                                  static_cast<float>(scaleX), static_cast<float>(scaleY),
+                                                  static_cast<float>(rotationDeg));
+    } catch (...) {
+        report("setting a panel's display visual 2D transform");
     }
 }
 

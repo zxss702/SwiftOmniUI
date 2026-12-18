@@ -14,6 +14,7 @@
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 #include <winrt/Microsoft.UI.Xaml.Hosting.h>
+#include <winrt/Microsoft.UI.Composition.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Microsoft.UI.Content.h>
 #include <winrt/Microsoft.UI.Dispatching.h>
@@ -25,6 +26,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 #include <winrt/Microsoft.UI.Windowing.h>
 
@@ -142,39 +144,111 @@ namespace {
         }
     }
 
-    using SplitWidths = winrt::Windows::Foundation::Collections::IVector<double>;
+    // Zero-overhead column slot panel: hosts optional top row + content (+ optional ColumnAcrylic overlay).
+    struct SplitSlotPanel : controls::PanelT<SplitSlotPanel> {
+        xaml::UIElement row{nullptr};
+        xaml::UIElement content{nullptr};
 
-    controls::ControlTemplate inlineSplitTemplate() {
-        return xaml::Markup::XamlReader::Load(
-            LR"(<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="SplitView">
-                <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <Border Width="0"/>
-                    <ContentControl x:Name="PaneRoot" Grid.ColumnSpan="2" Width="{TemplateBinding OpenPaneLength}"
-                                    HorizontalAlignment="Left"
-                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                                    IsTabStop="False" IsEnabled="False">
-                        <Border Child="{TemplateBinding Pane}"/>
-                    </ContentControl>
-                    <Border x:Name="ContentRoot" Grid.Column="1" Child="{TemplateBinding Content}"/>
-                </Grid>
-            </ControlTemplate>)").as<controls::ControlTemplate>();
-    }
+        bool isOverlayChild(xaml::UIElement const &child) const {
+            if (auto fe = child.try_as<xaml::FrameworkElement>()) {
+                if (auto tag = fe.Tag().try_as<winrt::hstring>(); tag && *tag == L"columnAcrylic") {
+                    return true;
+                }
+            }
+            return false;
+        }
 
-    void positionInlinePane(controls::ContentControl const &pane, winrt::Windows::Foundation::Size viewport) {
-        auto length = static_cast<float>(pane.Width());
-        auto width = std::min(length, viewport.Width);
-        auto hidden = length - width;
-        if (!std::isfinite(hidden)) return;
-        auto slide = pane.Tag().try_as<media::TranslateTransform>();
-        if (!slide) return;
-        if (slide.X() != -hidden) slide.X(-hidden);
-        auto clip = pane.Clip().try_as<media::RectangleGeometry>();
-        if (!clip) return;
-        winrt::Windows::Foundation::Rect rect{hidden, 0, width, viewport.Height};
-        if (clip.Rect() != rect) clip.Rect(rect);
-    }
+        bool setSlot(xaml::UIElement const &nextRow, xaml::UIElement const &nextContent) {
+            if (row == nextRow && content == nextContent) return false;
+            auto items = Children();
+            std::vector<xaml::UIElement> overlays;
+            for (uint32_t i = 0; i < items.Size(); ++i) {
+                auto c = items.GetAt(i);
+                if (isOverlayChild(c)) overlays.push_back(c);
+            }
+            std::vector<xaml::UIElement> desired;
+            if (nextRow) desired.push_back(nextRow);
+            if (nextContent) desired.push_back(nextContent);
+            for (auto const &ov : overlays) desired.push_back(ov);
+
+            // Remove departing children first without touching retained elements.
+            for (uint32_t i = items.Size(); i > 0; --i) {
+                auto existing = items.GetAt(i - 1);
+                if (std::find(desired.begin(), desired.end(), existing) == desired.end()) {
+                    items.RemoveAt(i - 1);
+                }
+            }
+            for (size_t i = 0; i < desired.size(); ++i) {
+                if (i < items.Size() && items.GetAt(static_cast<uint32_t>(i)) == desired[i]) continue;
+                uint32_t oldIdx = 0;
+                if (items.IndexOf(desired[i], oldIdx)) {
+                    items.RemoveAt(oldIdx);
+                } else {
+                    if (auto parent = media::VisualTreeHelper::GetParent(desired[i]).try_as<controls::Panel>()) {
+                        uint32_t pi = 0;
+                        if (parent.Children().IndexOf(desired[i], pi)) parent.Children().RemoveAt(pi);
+                    }
+                }
+                items.InsertAt(static_cast<uint32_t>(i), desired[i]);
+            }
+            row = nextRow;
+            content = nextContent;
+            InvalidateMeasure();
+            InvalidateArrange();
+            return true;
+        }
+
+        bool removeChild(xaml::UIElement const &child) {
+            bool changed = false;
+            auto nextRow = row;
+            auto nextContent = content;
+            if (nextRow == child) { nextRow = nullptr; changed = true; }
+            if (nextContent == child) { nextContent = nullptr; changed = true; }
+            if (changed) setSlot(nextRow, nextContent);
+            return changed;
+        }
+
+        winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size available) {
+            float availW = std::isfinite(available.Width) ? std::max(0.0f, available.Width) : 1e6f;
+            float availH = std::isfinite(available.Height) ? std::max(0.0f, available.Height) : 1e6f;
+            float rowH = 0.0f, rowW = 0.0f;
+            if (row && row.Visibility() == xaml::Visibility::Visible) {
+                row.Measure({available.Width, available.Height});
+                auto ds = row.DesiredSize();
+                rowW = ds.Width;
+                rowH = ds.Height;
+            }
+            float contentW = 0.0f, contentH = 0.0f;
+            if (content && content.Visibility() == xaml::Visibility::Visible) {
+                float remH = std::isfinite(available.Height) ? std::max(0.0f, available.Height - rowH) : available.Height;
+                content.Measure({available.Width, remH});
+                auto ds = content.DesiredSize();
+                contentW = ds.Width;
+                contentH = ds.Height;
+            }
+            for (auto const &c : Children()) {
+                if (c != row && c != content) c.Measure({availW, availH});
+            }
+            float outW = std::isfinite(available.Width) ? std::max(0.0f, available.Width) : std::max(rowW, contentW);
+            float outH = std::isfinite(available.Height) ? std::max(0.0f, available.Height) : (rowH + contentH);
+            return {outW, outH};
+        }
+
+        winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
+            float rowH = 0.0f;
+            if (row && row.Visibility() == xaml::Visibility::Visible) {
+                rowH = std::min(final.Height, std::max(0.0f, row.DesiredSize().Height));
+                row.Arrange({0.0f, 0.0f, final.Width, rowH});
+            }
+            if (content && content.Visibility() == xaml::Visibility::Visible) {
+                content.Arrange({0.0f, rowH, final.Width, std::max(0.0f, final.Height - rowH)});
+            }
+            for (auto const &c : Children()) {
+                if (c != row && c != content) c.Arrange({0.0f, 0.0f, final.Width, final.Height});
+            }
+            return final;
+        }
+    };
 
     // Only the transparent handle is a hit target. Its overlay contributes no
     // desired size, and the cursor follows native hit testing and drag capture.
@@ -187,13 +261,13 @@ namespace {
         }
 
         winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size room) {
-            Children().GetAt(0).Measure({6, room.Height});
+            if (Children().Size() > 0) Children().GetAt(0).Measure({6, room.Height});
             return {0, 0};
         }
 
         winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size room) {
             auto width = std::min(6.0f, room.Width);
-            Children().GetAt(0).Arrange({trailing ? 0.0f : room.Width - width, 0, width, room.Height});
+            if (Children().Size() > 0) Children().GetAt(0).Arrange({0.0f, 0.0f, width, room.Height});
             return room;
         }
 
@@ -206,172 +280,474 @@ namespace {
         double savedWidth = 0.0;
     };
 
-    bool isSplitDragging(controls::SplitView const &split) {
-        auto pane = split.Pane().try_as<controls::Grid>();
-        if (!pane || pane.Children().Size() < 2) return false;
-        auto raw = pane.Children().GetAt(1).try_as<xaml::IFrameworkElementOverrides>();
-        return raw ? winrt::get_self<SplitGrip>(raw)->dragging : false;
+    struct SwiftOmniUISplitPanel;
+
+    std::unordered_map<void *, SwiftOmniUISplitPanel *> &liveSplitPanels() {
+        static std::unordered_map<void *, SwiftOmniUISplitPanel *> map;
+        return map;
     }
 
-    void setInlineSplitWidth(controls::SplitView const &split, controls::Border const &track,
-                             controls::ContentControl const &pane, double target, bool animate) {
-        namespace animation = media::Animation;
-        const bool keepEnabled = isSplitDragging(split);
-        auto previous = track.Tag().try_as<animation::Storyboard>();
-        auto destination = previous
-            ? previous.Children().GetAt(0).as<animation::DoubleAnimation>().To().Value()
-            : track.Width();
-        if (destination == target) {
-            if (!previous) pane.IsEnabled(target > 0 || keepEnabled);
-            return;
-        }
-        auto from = track.ActualWidth();
-        if (previous) previous.Stop();
-        track.Tag(nullptr);
-        if (!animate || from == target) {
-            track.Width(target);
-            pane.IsEnabled(target > 0 || keepEnabled);
-            return;
-        }
-
-        track.Width(from);
-        if (target > 0 || keepEnabled) pane.IsEnabled(true);
-        animation::DoubleAnimation width;
-        width.From(from);
-        width.To(target);
-        width.Duration({std::chrono::milliseconds(240), xaml::DurationType::TimeSpan});
-        width.EnableDependentAnimation(true);
-        animation::CubicEase ease;
-        ease.EasingMode(animation::EasingMode::EaseOut);
-        width.EasingFunction(ease);
-        animation::Storyboard::SetTarget(width, track);
-        animation::Storyboard::SetTargetProperty(width, L"Width");
-        animation::Storyboard motion;
-        motion.Children().Append(width);
-        motion.Completed(guarded("finishing a split column transition",
-            [weakSplit = winrt::make_weak(split), weakTrack = winrt::make_weak(track),
-             weakPane = winrt::make_weak(pane), target]
-            (IInspectable const &sender, IInspectable const &) {
-                auto track = weakTrack.get();
-                if (!track || track.Tag() != sender) return;
-                track.Width(target);
-                auto split = weakSplit.get();
-                bool dragging = split && isSplitDragging(split);
-                if (auto pane = weakPane.get(); pane && target == 0 && !dragging) pane.IsEnabled(false);
-                sender.as<animation::Storyboard>().Stop();
-                track.Tag(nullptr);
-            }));
-        track.Tag(motion);
-        motion.Begin();
-    }
-
-    void updateInlineSplit(controls::SplitView const &split, bool beside, double length, bool animate) {
-        auto templateProperty = controls::Control::TemplateProperty();
-        bool hasInlineTemplate = !!split.ReadLocalValue(templateProperty).try_as<controls::ControlTemplate>();
-        if (hasInlineTemplate != beside) {
-            auto replacement = beside ? inlineSplitTemplate() : controls::ControlTemplate{nullptr};
-            for (auto const &slot : {split.Pane(), split.Content()}) {
-                if (!slot) continue;
-                auto parent = media::VisualTreeHelper::GetParent(slot).try_as<controls::Border>();
-                if (parent && parent.Child() == slot) parent.Child(nullptr);
-            }
-            if (replacement) split.Template(replacement);
-            else split.ClearValue(templateProperty);
-            split.ApplyTemplate();
-            acrylicStructureChanged(split);
-        }
-        if (!beside) return;
-        split.ApplyTemplate();
-        if (media::VisualTreeHelper::GetChildrenCount(split) == 0) return;
-        auto root = media::VisualTreeHelper::GetChild(split, 0).as<controls::Grid>();
-        auto track = root.Children().GetAt(0).as<controls::Border>();
-        auto pane = root.Children().GetAt(1).as<controls::ContentControl>();
-        if (!pane.Clip()) pane.Clip(media::RectangleGeometry());
-        if (!pane.Tag().try_as<media::TranslateTransform>()) {
-            auto slide = media::TranslateTransform();
-            pane.RenderTransform(slide);
-            track.SizeChanged(guarded("positioning a split column",
-                [weak = winrt::make_weak(pane)](IInspectable const &, xaml::SizeChangedEventArgs const &args) {
-                    if (auto pane = weak.get()) positionInlinePane(pane, args.NewSize());
-                }));
-            pane.Tag(slide);
-        }
-        auto size = track.ActualSize();
-        positionInlinePane(pane, {size.x, size.y});
-        setInlineSplitWidth(split, track, pane, split.IsPaneOpen() ? length : 0, animate && hasInlineTemplate && split.IsLoaded());
-    }
-
-    // The native pane remembers a user-resized width independently of the modifier's ideal.
-    // Tag holds minimum, ideal, maximum, user width, breakpoint, and content minimum/maximum.
     struct SplitRoom {
         bool beside;
         double length;
     };
 
-    SplitRoom splitRoom(controls::SplitView const &split, double width, bool alone) {
-        auto widths = split.Tag().as<SplitWidths>();
-        // Before attachment there is no native allocation. Do not undo the
-        // initial mode selected from the window's known client width.
-        bool beside = split.DisplayMode() == controls::SplitViewDisplayMode::Inline;
-        if (width > 0 || widths.GetAt(4) == 0 || alone)
-            beside = widths.GetAt(4) == 0 || alone
-                || width >= std::max(widths.GetAt(4), widths.GetAt(0) + widths.GetAt(5));
-        auto length = std::clamp(widths.GetAt(3), widths.GetAt(0), widths.GetAt(2));
-        if (width > 0 && beside) {
-            auto least = std::max(widths.GetAt(0), width - widths.GetAt(6));
-            auto most = std::max(least, std::min(widths.GetAt(2), width - widths.GetAt(5)));
-            length = alone ? width : std::min(width, std::clamp(length, least, most));
+    // Self-owned single-pass SplitPanel: replaces heavyweight XAML controls::SplitView
+    // and ControlTemplate wrappers with direct C++ column arithmetic and layout.
+    struct SwiftOmniUISplitPanel : controls::PanelT<SwiftOmniUISplitPanel> {
+        int64_t view;
+        void *registeredKey = nullptr;
+        bool trailing;
+        double minPane = 0.0;
+        double idealPane = 256.0;
+        double maxPane = INFINITY;
+        double userWidth = 256.0;
+        double expandsAt = 1008.0;
+        double minContent = 0.0;
+        double maxContent = INFINITY;
+        bool isPaneOpen = false;
+        bool contentShown = true;
+        bool beside = false;
+        double openPaneLength = 256.0;
+        double trackWidth = 0.0;
+        double animFrom = 0.0;
+        double animTo = 0.0;
+        std::chrono::steady_clock::time_point animStart{};
+        bool animating = false;
+        media::CompositionTarget::Rendering_revoker animRevoker;
+        bool hasPreparedWidth = false;
+
+        winrt::com_ptr<SplitSlotPanel> detailSlotImpl;
+        winrt::com_ptr<SplitSlotPanel> paneSlotImpl;
+        controls::Panel detailSlot{nullptr};
+        controls::Panel paneSlot{nullptr};
+        controls::Border dismissBackdrop{nullptr};
+        controls::Border paneOverlaySurface{nullptr};
+        winrt::com_ptr<SplitGrip> gripImpl;
+        controls::Panel gripOverlay{nullptr};
+        struct SlotClipCache {
+            media::RectangleGeometry xamlClip{nullptr};
+            float x = -1.0f, w = -1.0f, h = -1.0f;
+        };
+        SlotClipCache paneClipCache;
+        SlotClipCache detailClipCache;
+        float lastArrangedVisTrack = -1.0f;
+        float lastArrangedDetailW = -1.0f;
+
+        static void applySlotHardClip(
+            controls::Panel const &slot,
+            SlotClipCache &cache,
+            float clipX, float clipW, float slotW, float slotH
+        ) {
+            if (!slot) return;
+            (void)slotW;
+            float clampedX = std::max(0.0f, clipX);
+            float clampedW = std::max(0.0f, clipW);
+            float clampedH = std::max(0.0f, slotH);
+            // Do NOT acquire the handout Visual via ElementCompositionPreview::GetElementVisual(slot)
+            // on paneSlot/detailSlot: that disables XAML's synchronous layout facade and causes
+            // TransformToVisual(nullptr) to lag ActualSize() by 1 frame during resize.
+            // Hardware InsetClip is applied directly on ViewportAcrylic::output and ColumnAcrylic visuals.
+            if (!cache.xamlClip || std::abs(cache.x - clampedX) > 0.01f
+                || std::abs(cache.w - clampedW) > 0.01f || std::abs(cache.h - clampedH) > 0.01f) {
+                if (!cache.xamlClip) {
+                    cache.xamlClip = media::RectangleGeometry();
+                    slot.Clip(cache.xamlClip);
+                }
+                cache.xamlClip.Rect({clampedX, 0.0f, clampedW, clampedH});
+                cache.x = clampedX;
+                cache.w = clampedW;
+                cache.h = clampedH;
+            }
         }
-        return {beside, length};
+
+        SwiftOmniUISplitPanel(int64_t view, double expandsAt, bool trailing)
+            : view(view), trailing(trailing), expandsAt(expandsAt), beside(expandsAt == 0.0) {}
+
+        ~SwiftOmniUISplitPanel() {
+            animRevoker.revoke();
+            if (registeredKey) {
+                liveSplitPanels().erase(registeredKey);
+                registeredKey = nullptr;
+            }
+        }
+
+        SplitRoom computeRoom(double width) const {
+            bool alone = !contentShown;
+            bool nextBeside = beside;
+            if (width > 0.0 || expandsAt == 0.0 || alone) {
+                nextBeside = (expandsAt == 0.0) || alone
+                    || width >= std::max(expandsAt, minPane + minContent);
+            }
+            double length = std::clamp(userWidth, minPane, maxPane);
+            if (width > 0.0 && nextBeside) {
+                double least = std::max(minPane, width - maxContent);
+                double most = std::max(least, std::min(maxPane, width - minContent));
+                length = alone ? width : std::min(width, std::clamp(length, least, most));
+            }
+            return {nextBeside, length};
+        }
+
+        void updateOpenPaneLength(double length) {
+            if (openPaneLength != length) {
+                openPaneLength = length;
+                callbacks.paneWidthChanged(view);
+            }
+        }
+
+        void stopAnimation() {
+            animating = false;
+            animRevoker.revoke();
+            try {
+                if (paneSlot) paneSlot.Translation({0.0f, 0.0f, 0.0f});
+                if (detailSlot) detailSlot.Translation({0.0f, 0.0f, 0.0f});
+                if (gripOverlay) gripOverlay.Translation({0.0f, 0.0f, 0.0f});
+            } catch (...) {}
+        }
+
+        void startTrackAnimation(double target) {
+            IInspectable selfInspectable = *this;
+            auto self = selfInspectable.as<xaml::FrameworkElement>();
+            double from = trackWidth;
+            if (std::abs(from - target) < 0.5 || !self.IsLoaded()) {
+                stopAnimation();
+                trackWidth = target;
+                InvalidateMeasure();
+                InvalidateArrange();
+                return;
+            }
+            // In inline `beside` mode, detailSlot's trailing edge MUST stay pinned to panelWidth
+            // (`detailX + detailW == panelWidth`) on every frame as its left edge slides; animate
+            // `trackWidth` smoothly while narrow overlay mode uses DirectComposition Translation.
+            animFrom = from;
+            animTo = target;
+            animStart = std::chrono::steady_clock::now();
+            animating = true;
+            auto weak = winrt::make_weak(self);
+            animRevoker = media::CompositionTarget::Rendering(winrt::auto_revoke,
+                [weak](IInspectable const &, IInspectable const &) {
+                    auto strong = weak.get();
+                    if (!strong) return;
+                    auto overrides = strong.try_as<xaml::IFrameworkElementOverrides>();
+                    if (!overrides) return;
+                    auto it = liveSplitPanels().find(winrt::get_abi(overrides));
+                    if (it == liveSplitPanels().end()) return;
+                    auto *sp = it->second;
+                    if (!sp->animating) {
+                        sp->animRevoker.revoke();
+                        return;
+                    }
+                    double elapsedMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - sp->animStart).count();
+                    double t = std::clamp(elapsedMs / 240.0, 0.0, 1.0);
+                    double ease = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+                    sp->trackWidth = sp->animFrom + (sp->animTo - sp->animFrom) * ease;
+                    if (t >= 1.0) {
+                        sp->trackWidth = sp->animTo;
+                        sp->stopAnimation();
+                    }
+                    sp->InvalidateMeasure();
+                    sp->InvalidateArrange();
+                });
+            InvalidateMeasure();
+            InvalidateArrange();
+        }
+
+        void stopOverlayCompositorSlide() {
+            try {
+                if (paneSlot) paneSlot.Translation({0.0f, 0.0f, 0.0f});
+                if (paneOverlaySurface) paneOverlaySurface.Translation({0.0f, 0.0f, 0.0f});
+                if (dismissBackdrop) dismissBackdrop.Opacity(1.0);
+            } catch (...) {}
+        }
+
+        void startOverlayCompositorSlide() {
+            IInspectable selfInspectable = *this;
+            auto self = selfInspectable.as<xaml::FrameworkElement>();
+            if (!self.IsLoaded() || !paneOverlaySurface) return;
+            try {
+                using Preview = xaml::Hosting::ElementCompositionPreview;
+                auto comp = Preview::GetElementVisual(paneOverlaySurface).Compositor();
+                float startX = static_cast<float>(trailing ? openPaneLength : -openPaneLength);
+                auto ease = comp.CreateCubicBezierEasingFunction({0.1f, 0.9f}, {0.2f, 1.0f});
+                auto slide = comp.CreateVector3KeyFrameAnimation();
+                slide.Target(L"Translation");
+                slide.Duration(std::chrono::milliseconds(240));
+                slide.InsertKeyFrame(0.0f, {startX, 0.0f, 0.0f});
+                slide.InsertKeyFrame(1.0f, {0.0f, 0.0f, 0.0f}, ease);
+                paneOverlaySurface.Translation({0.0f, 0.0f, 0.0f});
+                paneOverlaySurface.StartAnimation(slide);
+                if (paneSlot) {
+                    paneSlot.Translation({0.0f, 0.0f, 0.0f});
+                    paneSlot.StartAnimation(slide);
+                }
+                if (dismissBackdrop) {
+                    auto fade = comp.CreateScalarKeyFrameAnimation();
+                    fade.Target(L"Opacity");
+                    fade.Duration(std::chrono::milliseconds(200));
+                    fade.InsertKeyFrame(0.0f, 0.0f);
+                    fade.InsertKeyFrame(1.0f, 1.0f, ease);
+                    dismissBackdrop.Opacity(1.0);
+                    dismissBackdrop.StartAnimation(fade);
+                }
+            } catch (...) {}
+        }
+
+        void applyRoom(double width, bool animate = false) {
+            auto [nextBeside, length] = computeRoom(width);
+            beside = nextBeside;
+            updateOpenPaneLength(length);
+            bool alone = !contentShown;
+            bool resizable = minPane < maxPane;
+            bool handleShown = (isPaneOpen || (gripImpl && gripImpl->dragging)) && beside && !alone && resizable;
+            auto gripVis = handleShown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
+            if (gripOverlay && gripOverlay.Visibility() != gripVis) gripOverlay.Visibility(gripVis);
+
+            double targetTrack = (beside && !alone) ? (isPaneOpen ? length : 0.0) : 0.0;
+            if (animate && beside && !alone && !trailing) {
+                stopOverlayCompositorSlide();
+                startTrackAnimation(targetTrack);
+            } else {
+                stopAnimation();
+                trackWidth = targetTrack;
+                if (animate && !beside && !alone && isPaneOpen) {
+                    startOverlayCompositorSlide();
+                } else {
+                    stopOverlayCompositorSlide();
+                }
+            }
+            InvalidateMeasure();
+            InvalidateArrange();
+        }
+
+        void applyOverlaySurfaceTheme() {
+            if (!paneOverlaySurface) return;
+            try {
+                auto resources = xaml::Application::Current().Resources();
+                if (auto brush = resources.TryLookup(winrt::box_value(L"SolidBackgroundFillColorBaseBrush")).try_as<media::Brush>()) {
+                    paneOverlaySurface.Background(brush);
+                    return;
+                }
+            } catch (...) {}
+            bool dark = ActualTheme() == xaml::ElementTheme::Dark;
+            paneOverlaySurface.Background(media::SolidColorBrush(
+                dark ? winrt::Windows::UI::Color{255, 32, 32, 32} : winrt::Windows::UI::Color{255, 243, 243, 243}));
+        }
+
+        winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size available) {
+            float availW = std::isfinite(available.Width) ? std::max(0.0f, available.Width) : 0.0f;
+            float availH = std::isfinite(available.Height) ? std::max(0.0f, available.Height) : 0.0f;
+            if (std::isfinite(available.Width) && available.Width > 0.0f) {
+                auto [nextBeside, length] = computeRoom(available.Width);
+                bool modeChanged = (nextBeside != beside);
+                beside = nextBeside;
+                updateOpenPaneLength(length);
+                if (!animating) {
+                    trackWidth = (beside && contentShown) ? (isPaneOpen ? length : 0.0) : 0.0;
+                } else {
+                    animTo = (beside && contentShown) ? (isPaneOpen ? length : 0.0) : 0.0;
+                }
+                bool alone = !contentShown;
+                bool resizable = minPane < maxPane;
+                bool handleShown = (isPaneOpen || (gripImpl && gripImpl->dragging)) && beside && !alone && resizable;
+                auto gripVis = handleShown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
+                if (gripOverlay && gripOverlay.Visibility() != gripVis) gripOverlay.Visibility(gripVis);
+                if (modeChanged && !beside) applyOverlaySurfaceTheme();
+            }
+
+            bool alone = !contentShown;
+            float paneW = static_cast<float>(alone && availW > 0.0f ? static_cast<double>(availW) : openPaneLength);
+            float visTrack = (beside && !alone) ? static_cast<float>(std::clamp(trackWidth, 0.0, openPaneLength)) : 0.0f;
+            float detailW = contentShown
+                ? (std::isfinite(available.Width) ? std::max(0.0f, availW - visTrack) : available.Width)
+                : 0.0f;
+            if (contentShown && std::isfinite(maxContent) && detailW > maxContent) {
+                detailW = static_cast<float>(maxContent);
+            }
+
+            if (paneSlot) {
+                paneSlot.Measure({paneW, available.Height});
+            }
+            if (detailSlot) {
+                auto detailVis = contentShown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
+                if (detailSlot.Visibility() != detailVis) detailSlot.Visibility(detailVis);
+                if (contentShown) {
+                    detailSlot.Measure({detailW, available.Height});
+                }
+            }
+            bool showOverlay = !beside && !alone && isPaneOpen;
+            auto ovVis = showOverlay ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
+            if (dismissBackdrop && dismissBackdrop.Visibility() != ovVis) dismissBackdrop.Visibility(ovVis);
+            if (paneOverlaySurface && paneOverlaySurface.Visibility() != ovVis) {
+                paneOverlaySurface.Visibility(ovVis);
+                if (showOverlay) applyOverlaySurfaceTheme();
+            }
+            if (showOverlay) {
+                if (dismissBackdrop) dismissBackdrop.Measure({availW, availH});
+                if (paneOverlaySurface) paneOverlaySurface.Measure({paneW, availH});
+            }
+            if (gripOverlay && gripOverlay.Visibility() == xaml::Visibility::Visible) {
+                gripOverlay.Measure({6.0f, available.Height});
+            }
+
+            float outW = std::isfinite(available.Width)
+                ? availW
+                : static_cast<float>((isPaneOpen ? openPaneLength : 0.0)
+                    + (contentShown && detailSlot ? detailSlot.DesiredSize().Width : 0.0));
+            float outH = std::isfinite(available.Height)
+                ? availH
+                : std::max(paneSlot ? paneSlot.DesiredSize().Height : 0.0f,
+                           contentShown && detailSlot ? detailSlot.DesiredSize().Height : 0.0f);
+            return {outW, outH};
+        }
+
+        winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
+            bool alone = !contentShown;
+            float w = std::max(0.0f, final.Width);
+            float h = std::max(0.0f, final.Height);
+            if (w > 0.0f) {
+                auto [nextBeside, length] = computeRoom(w);
+                beside = nextBeside;
+                updateOpenPaneLength(length);
+                if (!animating) {
+                    trackWidth = (beside && !alone) ? (isPaneOpen ? length : 0.0) : 0.0;
+                }
+            }
+
+            float paneLen = static_cast<float>(alone ? static_cast<double>(w) : openPaneLength);
+            float visTrack = (beside && !alone) ? static_cast<float>(std::clamp(trackWidth, 0.0, static_cast<double>(paneLen))) : 0.0f;
+            float detailW = contentShown ? std::max(0.0f, w - visTrack) : 0.0f;
+            if (contentShown && std::isfinite(maxContent) && detailW > maxContent) {
+                detailW = static_cast<float>(maxContent);
+            }
+
+            if (beside) {
+                if (dismissBackdrop) dismissBackdrop.Visibility(xaml::Visibility::Collapsed);
+                if (paneOverlaySurface) paneOverlaySurface.Visibility(xaml::Visibility::Collapsed);
+                if (!trailing) {
+                    float visPaneW = alone ? (isPaneOpen ? w : 0.0f) : visTrack;
+                    float hidden = std::max(0.0f, paneLen - visPaneW);
+                    if (paneSlot) {
+                        paneSlot.Arrange({-hidden, 0.0f, paneLen, h});
+                        applySlotHardClip(paneSlot, paneClipCache, hidden, visPaneW, paneLen, h);
+                        paneSlot.IsHitTestVisible(visPaneW > 0.5f || (gripImpl && gripImpl->dragging));
+                    }
+                    if (detailSlot && contentShown) {
+                        detailSlot.Arrange({visTrack, 0.0f, detailW, h});
+                        applySlotHardClip(detailSlot, detailClipCache, 0.0f, detailW, detailW, h);
+                    }
+                    if (gripOverlay && gripOverlay.Visibility() == xaml::Visibility::Visible) {
+                        gripOverlay.Arrange({std::max(0.0f, visTrack - 6.0f), 0.0f, 6.0f, h});
+                    }
+                } else {
+                    float visPaneW = alone ? (isPaneOpen ? w : 0.0f) : visTrack;
+                    if (detailSlot && contentShown) {
+                        detailSlot.Arrange({0.0f, 0.0f, detailW, h});
+                        applySlotHardClip(detailSlot, detailClipCache, 0.0f, detailW, detailW, h);
+                    }
+                    if (paneSlot) {
+                        paneSlot.Arrange({detailW, 0.0f, paneLen, h});
+                        applySlotHardClip(paneSlot, paneClipCache, 0.0f, visPaneW, paneLen, h);
+                        paneSlot.IsHitTestVisible(visPaneW > 0.5f || (gripImpl && gripImpl->dragging));
+                    }
+                    if (gripOverlay && gripOverlay.Visibility() == xaml::Visibility::Visible) {
+                        gripOverlay.Arrange({detailW, 0.0f, 6.0f, h});
+                    }
+                }
+            } else {
+                // Narrow overlay mode
+                if (detailSlot && contentShown) {
+                    detailSlot.Arrange({0.0f, 0.0f, w, h});
+                    applySlotHardClip(detailSlot, detailClipCache, 0.0f, w, w, h);
+                }
+                float paneX = trailing ? std::max(0.0f, w - paneLen) : 0.0f;
+                if (isPaneOpen) {
+                    if (dismissBackdrop) {
+                        dismissBackdrop.Visibility(xaml::Visibility::Visible);
+                        dismissBackdrop.Arrange({0.0f, 0.0f, w, h});
+                    }
+                    if (paneOverlaySurface) {
+                        paneOverlaySurface.Visibility(xaml::Visibility::Visible);
+                        paneOverlaySurface.Arrange({paneX, 0.0f, paneLen, h});
+                    }
+                    if (paneSlot) {
+                        paneSlot.Arrange({paneX, 0.0f, paneLen, h});
+                        applySlotHardClip(paneSlot, paneClipCache, 0.0f, paneLen, paneLen, h);
+                        paneSlot.IsHitTestVisible(true);
+                    }
+                } else {
+                    if (dismissBackdrop) dismissBackdrop.Visibility(xaml::Visibility::Collapsed);
+                    if (paneOverlaySurface) paneOverlaySurface.Visibility(xaml::Visibility::Collapsed);
+                    if (paneSlot) {
+                        paneSlot.Arrange({-paneLen, 0.0f, paneLen, h});
+                        applySlotHardClip(paneSlot, paneClipCache, paneLen, 0.0f, paneLen, h);
+                        paneSlot.IsHitTestVisible(false);
+                    }
+                }
+            }
+            if (std::abs(visTrack - lastArrangedVisTrack) > 0.01f
+                || std::abs(detailW - lastArrangedDetailW) > 0.01f) {
+                lastArrangedVisTrack = visTrack;
+                lastArrangedDetailW = detailW;
+                if (hasAcrylicScrollerInsets()) {
+                    markAcrylicMaterialDirty();
+                }
+            }
+            return final;
+        }
+    };
+
+    SwiftOmniUISplitPanel *trySplitPanel(xaml::DependencyObject const &obj) {
+        if (!obj) return nullptr;
+        auto overrides = obj.try_as<xaml::IFrameworkElementOverrides>();
+        if (!overrides) return nullptr;
+        auto &map = liveSplitPanels();
+        auto it = map.find(winrt::get_abi(overrides));
+        return it == map.end() ? nullptr : it->second;
     }
 
-    void sizeSplit(controls::SplitView const &split, double width, bool animate = false) {
-        auto widths = split.Tag().as<SplitWidths>();
-        bool alone = split.Content().as<controls::Grid>().Visibility() == xaml::Visibility::Collapsed;
-        auto pane = split.Pane().as<controls::Grid>();
-        auto grip = pane.Children().GetAt(1);
-        bool resizable = widths.GetAt(0) < widths.GetAt(2);
-        auto [beside, length] = splitRoom(split, width, alone);
-        auto mode = beside ? controls::SplitViewDisplayMode::Inline : controls::SplitViewDisplayMode::Overlay;
-        // The mode can already be Inline when its default style first loads.
-        // Do not leave that first pane using the opaque native chrome brush.
-        if (beside) {
-            auto fill = split.PaneBackground().try_as<media::SolidColorBrush>();
-            if (!fill || fill.Color().A != 0)
-                split.PaneBackground(media::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
-        }
-        if (split.DisplayMode() != mode) {
-            // Inline columns reveal the window surface. An overlay needs the
-            // native themed pane brush to cover the detail behind it.
-            if (!beside) split.ClearValue(controls::SplitView::PaneBackgroundProperty());
-            split.DisplayMode(mode);
-        }
-        bool handleShown = (split.IsPaneOpen() || isSplitDragging(split)) && beside && !alone && resizable;
-        auto gripVisibility = handleShown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
-        if (grip.Visibility() != gripVisibility) grip.Visibility(gripVisibility);
-        if (split.OpenPaneLength() != length) split.OpenPaneLength(length);
-        // SplitView can measure a closed pane at zero while arranging its
-        // sliding content at OpenPaneLength. The pane's content has that
-        // declared width even while the native template clips it away.
-        // Keep its Measure and Arrange proposals on the same native boundary.
-        if (pane.Width() != length) pane.Width(length);
-        if (split.PanePlacement() == controls::SplitViewPanePlacement::Left)
-            updateInlineSplit(split, beside, length, animate);
+    SwiftOmniUISplitPanel *requireSplitPanel(SwiftOmniUIObjectRef handle) {
+        auto *sp = trySplitPanel(borrow<controls::Panel>(handle));
+        if (!sp) throw winrt::hresult_invalid_argument();
+        return sp;
     }
 
-    void sizeSplit(controls::SplitView const &split) { sizeSplit(split, split.ActualWidth()); }
-
-    void resizeSplit(controls::SplitView const &split, double change) {
-        auto widths = split.Tag().as<SplitWidths>();
-        auto available = std::max(0.0, split.ActualWidth());
-        auto least = std::max(widths.GetAt(0), available - widths.GetAt(6));
-        auto most = std::max(least, std::min(widths.GetAt(2), available - widths.GetAt(5)));
-        bool trailing = split.PanePlacement() == controls::SplitViewPanePlacement::Right;
-        auto length = split.OpenPaneLength() + (trailing ? -change : change);
-        widths.SetAt(3, std::clamp(length, least, most));
-        sizeSplit(split);
+    bool isDescendantOfNode(xaml::DependencyObject element, xaml::DependencyObject const &root) {
+        for (; element; element = media::VisualTreeHelper::GetParent(element)) {
+            if (element == root) return true;
+        }
+        return false;
     }
 
+}
+
+std::optional<std::string> swiftomniui::readSplitPanel(xaml::DependencyObject const &object, std::string_view what) {
+    auto *sp = trySplitPanel(object);
+    if (!sp) return std::nullopt;
+    if (what == "paneOpen") return sp->isPaneOpen ? "1" : "0";
+    if (what == "paneDisplayMode") return sp->beside ? "inline" : "overlay";
+    return std::nullopt;
+}
+
+std::optional<winrt::Windows::Foundation::Rect> swiftomniui::splitPanelSlotVisibleBounds(
+    xaml::FrameworkElement const &parent, xaml::FrameworkElement const &element, xaml::FrameworkElement const &root
+) {
+    auto *sp = trySplitPanel(parent);
+    if (!sp) return std::nullopt;
+    bool inPane = sp->paneSlot && isDescendantOfNode(element, sp->paneSlot);
+    auto slot = (inPane ? sp->paneSlot : sp->detailSlot).try_as<xaml::FrameworkElement>();
+    if (!slot) return std::nullopt;
+    auto room = slot.ActualSize();
+    return slot.TransformToVisual(root).TransformBounds({0, 0, room.x, room.y});
+}
+
+controls::Panel swiftomniui::splitPanelColumnOwner(
+    xaml::DependencyObject const &at, xaml::FrameworkElement const &column
+) {
+    auto *sp = trySplitPanel(at);
+    if (!sp) return nullptr;
+    if (sp->paneSlot && isDescendantOfNode(column, sp->paneSlot)) return sp->paneSlot;
+    return sp->detailSlot;
 }
 
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_title_bar_make(int64_t view) {
@@ -747,57 +1123,63 @@ extern "C" void swiftomniui_winui_title_bar_set_app_menu(SwiftOmniUIObjectRef ha
 
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_split_make(int64_t view, double expandsAt, bool trailing) {
     try {
-        controls::SplitView split;
-        split.HorizontalContentAlignment(xaml::HorizontalAlignment::Stretch);
-        split.VerticalContentAlignment(xaml::VerticalAlignment::Stretch);
-        split.CompactPaneLength(0);
-        split.PanePlacement(trailing ? controls::SplitViewPanePlacement::Right : controls::SplitViewPanePlacement::Left);
-        if (trailing) {
-            // The auxiliary split is always inline and open. WinUI's default
-            // OpenInlineRight storyboard temporarily restores the left-pane
-            // column widths whenever OpenPaneLength changes, measuring the
-            // conversation at the auxiliary width before correcting next frame.
-            // Bind these two columns directly.
-            split.Template(xaml::Markup::XamlReader::Load(
-                LR"(<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="SplitView">
-                    <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <ContentPresenter Content="{TemplateBinding Content}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-                        <ContentPresenter Grid.Column="1" Content="{TemplateBinding Pane}" Width="{TemplateBinding OpenPaneLength}"
-                                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-                    </Grid>
-                </ControlTemplate>)").as<controls::ControlTemplate>());
-        }
-        split.Tag(winrt::single_threaded_vector<double>({0, 256, INFINITY, 256, expandsAt, 0, INFINITY}));
-        split.RegisterPropertyChangedCallback(controls::SplitView::OpenPaneLengthProperty(),
-            guarded("changing a split column's width", [view](xaml::DependencyObject const &sender, xaml::DependencyProperty const &) {
-                auto split = sender.as<controls::SplitView>();
-                if (auto pane = split.Pane().try_as<controls::Grid>(); pane && pane.Width() != split.OpenPaneLength())
-                    pane.Width(split.OpenPaneLength());
-                callbacks.paneWidthChanged(view);
-            }));
-        split.Content(rows({true, false}));
-        controls::Grid pane;
-        pane.Width(split.OpenPaneLength());
-        controls::ContentControl face;
-        face.HorizontalContentAlignment(xaml::HorizontalAlignment::Stretch);
-        face.VerticalContentAlignment(xaml::VerticalAlignment::Stretch);
+        auto impl = winrt::make_self<SwiftOmniUISplitPanel>(view, expandsAt, trailing);
+        auto held = impl.as<controls::Panel>();
+        held.UseLayoutRounding(false);
+        auto overrides = held.as<xaml::IFrameworkElementOverrides>();
+        impl->registeredKey = winrt::get_abi(overrides);
+        liveSplitPanels()[impl->registeredKey] = impl.get();
+
+        impl->detailSlotImpl = winrt::make_self<SplitSlotPanel>();
+        impl->detailSlot = impl->detailSlotImpl.as<controls::Panel>();
+        impl->detailSlot.UseLayoutRounding(false);
+
+        impl->dismissBackdrop = controls::Border();
+        impl->dismissBackdrop.Background(media::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+        impl->dismissBackdrop.Visibility(xaml::Visibility::Collapsed);
+
+        impl->paneOverlaySurface = controls::Border();
+        impl->paneOverlaySurface.IsHitTestVisible(false);
+        impl->paneOverlaySurface.Visibility(xaml::Visibility::Collapsed);
+
+        impl->paneSlotImpl = winrt::make_self<SplitSlotPanel>();
+        impl->paneSlot = impl->paneSlotImpl.as<controls::Panel>();
+        impl->paneSlot.UseLayoutRounding(false);
+
         controls::Grid grip;
         grip.Background(media::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
         xaml::Automation::AutomationProperties::SetName(grip, trailing ? L"Resize detail column" : L"Resize sidebar column");
         grip.VerticalAlignment(xaml::VerticalAlignment::Stretch);
-        auto gripImpl = winrt::make_self<SplitGrip>(trailing);
-        auto gripOverlay = gripImpl.as<controls::Panel>();
-        gripOverlay.Children().Append(grip);
-        gripOverlay.Loaded(guarded("setting a split resize cursor",
+        impl->gripImpl = winrt::make_self<SplitGrip>(trailing);
+        impl->gripOverlay = impl->gripImpl.as<controls::Panel>();
+        impl->gripOverlay.Visibility(xaml::Visibility::Collapsed);
+        impl->gripOverlay.Children().Append(grip);
+        impl->gripOverlay.Loaded(guarded("setting a split resize cursor",
             [](IInspectable const &sender, xaml::RoutedEventArgs const &) {
                 winrt::get_self<SplitGrip>(sender.as<xaml::IFrameworkElementOverrides>())->resizeCursor();
             }));
-        pane.Children().Append(face);
-        pane.Children().Append(gripOverlay);
-        split.Pane(pane);
-        auto weak = winrt::make_weak(split);
-        auto weakOverlay = winrt::make_weak(gripOverlay);
+
+        held.Children().Append(impl->detailSlot);
+        held.Children().Append(impl->dismissBackdrop);
+        held.Children().Append(impl->paneOverlaySurface);
+        held.Children().Append(impl->paneSlot);
+        held.Children().Append(impl->gripOverlay);
+
+        auto weak = winrt::make_weak(held);
+        auto weakOverlay = winrt::make_weak(impl->gripOverlay);
+
+        impl->dismissBackdrop.PointerPressed(guarded("dismissing overlay split pane",
+            [weak, view](IInspectable const &, xaml::Input::PointerRoutedEventArgs const &args) {
+                if (auto panel = weak.get()) {
+                    if (auto *sp = trySplitPanel(panel); sp && sp->isPaneOpen && !sp->beside) {
+                        sp->isPaneOpen = false;
+                        sp->applyRoom(panel.ActualWidth(), false);
+                        callbacks.presented(view, false);
+                        args.Handled(true);
+                    }
+                }
+            }));
+
         auto endDrag = [weak, weakOverlay](xaml::UIElement const &target, xaml::Input::Pointer const &pointer) {
             auto overlay = weakOverlay.get();
             if (!overlay) return;
@@ -807,14 +1189,20 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_split_make(int64_t view, doubl
             state->dragging = false;
             state->collapsedByDrag = false;
             if (pointer) target.ReleasePointerCapture(pointer);
-            if (auto split = weak.get()) sizeSplit(split, split.ActualWidth(), false);
+            if (auto panel = weak.get()) {
+                if (auto *sp = trySplitPanel(panel)) {
+                    sp->applyRoom(panel.ActualWidth(), false);
+                }
+            }
         };
         grip.PointerPressed(guarded("starting a split column resize",
             [weak, weakOverlay](IInspectable const &sender, xaml::Input::PointerRoutedEventArgs const &args) {
-                auto split = weak.get();
+                auto panel = weak.get();
                 auto overlay = weakOverlay.get();
-                if (!split || !overlay) return;
-                auto point = args.GetCurrentPoint(split);
+                if (!panel || !overlay) return;
+                auto *sp = trySplitPanel(panel);
+                if (!sp) return;
+                auto point = args.GetCurrentPoint(panel);
                 if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse
                     && !point.Properties().IsLeftButtonPressed()) {
                     return;
@@ -826,51 +1214,53 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_split_make(int64_t view, doubl
                 state->collapsedByDrag = false;
                 state->dragPointerId = args.Pointer().PointerId();
                 state->startPointerX = point.Position().X;
-                state->startLength = split.OpenPaneLength();
+                state->startLength = sp->openPaneLength;
                 state->savedWidth = state->startLength;
                 args.Handled(true);
             }));
         grip.PointerMoved(guarded("resizing a split column",
-            [weak, weakOverlay, trailing](IInspectable const &, xaml::Input::PointerRoutedEventArgs const &args) {
-                auto split = weak.get();
+            [weak, weakOverlay, trailing, view](IInspectable const &, xaml::Input::PointerRoutedEventArgs const &args) {
+                auto panel = weak.get();
                 auto overlay = weakOverlay.get();
-                if (!split || !overlay) return;
+                if (!panel || !overlay) return;
+                auto *sp = trySplitPanel(panel);
                 auto *state = winrt::get_self<SplitGrip>(overlay.as<xaml::IFrameworkElementOverrides>());
-                if (!state->dragging || args.Pointer().PointerId() != state->dragPointerId) return;
-                double currentX = args.GetCurrentPoint(split).Position().X;
+                if (!sp || !state->dragging || args.Pointer().PointerId() != state->dragPointerId) return;
+                double currentX = args.GetCurrentPoint(panel).Position().X;
                 double totalDelta = currentX - state->startPointerX;
                 double rawLength = state->startLength + (trailing ? -totalDelta : totalDelta);
-                auto widths = split.Tag().as<SplitWidths>();
-                auto available = std::max(0.0, split.ActualWidth());
-                auto least = std::max(widths.GetAt(0), available - widths.GetAt(6));
-                auto most = std::max(least, std::min(widths.GetAt(2), available - widths.GetAt(5)));
-                bool canCollapse = !trailing && split.DisplayMode() == controls::SplitViewDisplayMode::Inline;
+                double available = std::max(0.0, panel.ActualWidth());
+                double least = std::max(sp->minPane, available - sp->maxContent);
+                double most = std::max(least, std::min(sp->maxPane, available - sp->minContent));
+                bool canCollapse = !trailing && sp->beside;
                 if (canCollapse) {
                     double collapseThreshold = std::max(least * 0.5, least - 60.0);
                     if (!state->collapsedByDrag && rawLength <= collapseThreshold) {
                         state->collapsedByDrag = true;
-                        widths.SetAt(3, std::clamp(state->savedWidth, least, most));
-                        split.IsPaneOpen(false);
-                        sizeSplit(split, available, swiftomniui_winui_animations_enabled());
+                        sp->userWidth = std::clamp(state->savedWidth, least, most);
+                        sp->isPaneOpen = false;
+                        sp->applyRoom(available, swiftomniui_winui_animations_enabled());
+                        callbacks.presented(view, false);
                         args.Handled(true);
                         return;
                     }
                     if (state->collapsedByDrag) {
                         if (rawLength >= collapseThreshold + 8.0) {
                             state->collapsedByDrag = false;
-                            auto clamped = std::clamp(rawLength, least, most);
-                            widths.SetAt(3, clamped);
-                            split.IsPaneOpen(true);
-                            sizeSplit(split, available, swiftomniui_winui_animations_enabled());
+                            double clamped = std::clamp(rawLength, least, most);
+                            sp->userWidth = clamped;
+                            sp->isPaneOpen = true;
+                            sp->applyRoom(available, swiftomniui_winui_animations_enabled());
+                            callbacks.presented(view, true);
                         }
                         args.Handled(true);
                         return;
                     }
                 }
-                auto clamped = std::clamp(rawLength, least, most);
-                if (widths.GetAt(3) != clamped || split.OpenPaneLength() != clamped) {
-                    widths.SetAt(3, clamped);
-                    sizeSplit(split);
+                double clamped = std::clamp(rawLength, least, most);
+                if (sp->userWidth != clamped || sp->openPaneLength != clamped) {
+                    sp->userWidth = clamped;
+                    sp->applyRoom(available, false);
                 }
                 args.Handled(true);
             }));
@@ -887,30 +1277,7 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_split_make(int64_t view, doubl
             [endDrag](IInspectable const &sender, xaml::Input::PointerRoutedEventArgs const &args) {
                 endDrag(sender.as<xaml::UIElement>(), args.Pointer());
             }));
-        split.SizeChanged(guarded("sizing a split view", [weak, trailing](IInspectable const &sender, xaml::SizeChangedEventArgs const &) {
-            auto split = sender.as<controls::SplitView>();
-            auto detail = split.Content().try_as<controls::Grid>();
-            if (!detail) return;
-            bool alone = detail.Visibility() == xaml::Visibility::Collapsed;
-            auto [beside, length] = splitRoom(split, split.ActualWidth(), alone);
-            auto hasInlineTemplate = split.ReadLocalValue(controls::Control::TemplateProperty()).try_as<controls::ControlTemplate>();
-            if (!trailing && beside != static_cast<bool>(hasInlineTemplate)) {
-                split.DispatcherQueue().TryEnqueue(guarded("switching a split view's template", [weak] {
-                    if (auto split = weak.get(); split && split.IsLoaded()) sizeSplit(split);
-                }));
-                return;
-            }
-            sizeSplit(split);
-        }));
-        split.PaneOpening(guarded("handling PaneOpening",
-            [view](controls::SplitView const &, IInspectable const &) {
-                callbacks.presented(view, true);
-            }));
-        split.PaneClosing(guarded("handling PaneClosing",
-            [view](controls::SplitView const &, controls::SplitViewPaneClosingEventArgs const &) {
-                callbacks.presented(view, false);
-            }));
-        return detach(split);
+        return detach(held);
     } catch (...) {
         report("making a split view");
         return nullptr;
@@ -919,48 +1286,101 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_split_make(int64_t view, doubl
 
 extern "C" void swiftomniui_winui_split_prepare_room(SwiftOmniUIObjectRef handle, double width) {
     try {
-        if (std::isfinite(width) && width > 0) sizeSplit(borrow<controls::SplitView>(handle), width);
+        if (std::isfinite(width) && width > 0) {
+            auto *sp = requireSplitPanel(handle);
+            sp->hasPreparedWidth = true;
+            sp->applyRoom(width, false);
+        }
     } catch (...) { report("preparing a split view's initial room"); }
 }
 
 extern "C" void swiftomniui_winui_split_resize(SwiftOmniUIObjectRef handle, double change) {
     try {
-        if (std::isfinite(change)) resizeSplit(borrow<controls::SplitView>(handle), change);
+        if (!std::isfinite(change)) return;
+        auto panel = borrow<controls::Panel>(handle);
+        auto *sp = requireSplitPanel(handle);
+        double available = std::max(0.0, panel.ActualWidth());
+        double least = std::max(sp->minPane, available - sp->maxContent);
+        double most = std::max(least, std::min(sp->maxPane, available - sp->minContent));
+        double length = sp->openPaneLength + (sp->trailing ? -change : change);
+        sp->userWidth = std::clamp(length, least, most);
+        sp->applyRoom(available, false);
     } catch (...) { report("resizing a split column"); }
 }
 
 extern "C" void swiftomniui_winui_split_clear(SwiftOmniUIObjectRef handle) {
     try {
-        auto split = borrow<controls::SplitView>(handle);
-        split.Pane().as<controls::Grid>().Children().GetAt(0).as<controls::ContentControl>().Content(nullptr);
-        split.Content().as<controls::Grid>().Children().Clear();
-        acrylicStructureChanged(split);
+        auto panel = borrow<controls::Panel>(handle);
+        auto *sp = requireSplitPanel(handle);
+        bool changed = sp->paneSlotImpl->setSlot(nullptr, nullptr);
+        changed = sp->detailSlotImpl->setSlot(nullptr, nullptr) || changed;
+        if (changed) acrylicStructureChanged(panel);
     } catch (...) { report("releasing split columns"); }
+}
+
+extern "C" bool swiftomniui_winui_split_column_rects(
+    SwiftOmniUIObjectRef handle, double width, double height, double *outRects
+) {
+    try {
+        if (!outRects || width <= 0.0 || height <= 0.0) return false;
+        auto *sp = trySplitPanel(as<xaml::DependencyObject>(handle));
+        if (!sp) return false;
+        auto [nextBeside, length] = sp->computeRoom(width);
+        bool alone = !sp->contentShown;
+        double paneLen = alone ? width : length;
+        double visTrack = (nextBeside && !alone)
+            ? std::clamp(sp->animating ? sp->trackWidth : (sp->isPaneOpen ? length : 0.0), 0.0, paneLen)
+            : 0.0;
+        double detailW = sp->contentShown ? std::max(0.0, width - visTrack) : 0.0;
+        if (sp->contentShown && std::isfinite(sp->maxContent) && detailW > sp->maxContent) {
+            detailW = sp->maxContent;
+        }
+        double paneX = 0.0;
+        double detailX = 0.0;
+        if (nextBeside) {
+            if (!sp->trailing) {
+                double visPaneW = alone ? (sp->isPaneOpen ? width : 0.0) : visTrack;
+                paneX = -std::max(0.0, paneLen - visPaneW);
+                detailX = visTrack;
+            } else {
+                detailX = 0.0;
+                paneX = detailW;
+            }
+        } else {
+            detailX = 0.0;
+            detailW = sp->contentShown ? width : 0.0;
+            paneX = sp->isPaneOpen ? (sp->trailing ? std::max(0.0, width - paneLen) : 0.0) : -paneLen;
+        }
+        outRects[0] = paneX;
+        outRects[1] = paneLen;
+        outRects[2] = detailX;
+        outRects[3] = detailW;
+        outRects[4] = nextBeside ? 1.0 : 0.0;
+        outRects[5] = visTrack;
+        return true;
+    } catch (...) {
+        report("reading split panel column rects");
+        return false;
+    }
 }
 
 extern "C" double swiftomniui_winui_split_minimum_width(SwiftOmniUIObjectRef handle) {
     try {
-        auto split = borrow<controls::SplitView>(handle);
-        auto widths = split.Tag().as<SplitWidths>();
-        bool contentShown = split.Content().as<controls::Grid>().Visibility() == xaml::Visibility::Visible;
-        auto minimum = contentShown ? widths.GetAt(5) : 0;
-        if (split.IsPaneOpen()) minimum += widths.GetAt(0);
+        auto *sp = requireSplitPanel(handle);
+        double minimum = sp->contentShown ? sp->minContent : 0.0;
+        if (sp->isPaneOpen) minimum += sp->minPane;
         return minimum;
     } catch (...) { report("reading split column bounds"); return 0; }
 }
 
 extern "C" void swiftomniui_winui_split_remove(SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef child) {
     try {
-        auto split = borrow<controls::SplitView>(handle);
+        auto panel = borrow<controls::Panel>(handle);
+        auto *sp = requireSplitPanel(handle);
         auto element = as<xaml::UIElement>(child);
-        auto face = split.Pane().as<controls::Grid>().Children().GetAt(0).as<controls::ContentControl>();
-        if (face.Content() == element) fill(face, nullptr);
-        auto children = split.Content().as<controls::Grid>().Children();
-        uint32_t index;
-        if (children.IndexOf(element, index)) {
-            children.RemoveAt(index);
-            acrylicStructureChanged(split);
-        }
+        bool changed = sp->paneSlotImpl->removeChild(element);
+        changed = sp->detailSlotImpl->removeChild(element) || changed;
+        if (changed) acrylicStructureChanged(panel);
     } catch (...) { report("releasing a split slot"); }
 }
 
@@ -969,32 +1389,30 @@ extern "C" void swiftomniui_winui_split_set(
     double minimum, double ideal, double maximum, bool contentShown, double contentMinimum, double contentMaximum, bool animated
 ) {
     try {
-        auto split = borrow<controls::SplitView>(handle);
-        auto widths = split.Tag().as<SplitWidths>();
-        if (widths.GetAt(0) != minimum || widths.GetAt(1) != ideal || widths.GetAt(2) != maximum) {
-            widths.SetAt(0, minimum);
-            widths.SetAt(1, ideal);
-            widths.SetAt(2, maximum);
-            widths.SetAt(3, std::clamp(ideal, minimum, maximum));
+        auto panel = borrow<controls::Panel>(handle);
+        auto *sp = requireSplitPanel(handle);
+        if (sp->minPane != minimum || sp->idealPane != ideal || sp->maxPane != maximum) {
+            sp->minPane = minimum;
+            sp->idealPane = ideal;
+            sp->maxPane = maximum;
+            sp->userWidth = std::clamp(ideal, minimum, maximum);
         }
-        if (widths.GetAt(5) != contentMinimum) widths.SetAt(5, contentMinimum);
-        if (widths.GetAt(6) != contentMaximum) widths.SetAt(6, contentMaximum);
-        auto face = split.Pane().as<controls::Grid>().Children().GetAt(0).as<controls::ContentControl>();
-        fill(face, pane);
-        // IsPaneOpen and the SplitView template own pane visibility. Collapsing
-        // its content separately adds another layout/visibility lifecycle.
-        auto detail = split.Content().as<controls::Grid>();
-        if (detail.MinWidth() != contentMinimum) detail.MinWidth(contentMinimum);
-        if (detail.MaxWidth() != contentMaximum) detail.MaxWidth(contentMaximum);
-        auto visibility = contentShown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
-        const bool visibilityChanged = detail.Visibility() != visibility;
-        if (visibilityChanged) detail.Visibility(visibility);
-        const bool rowChanged = standInRow(detail, 0, row);
-        const bool contentChanged = standInRow(detail, 1, content);
-        if (visibilityChanged || rowChanged || contentChanged) acrylicStructureChanged(split);
-        bool toggled = split.IsPaneOpen() != open;
-        if (toggled) split.IsPaneOpen(open);
-        sizeSplit(split, split.ActualWidth(), toggled && animated && swiftomniui_winui_animations_enabled());
+        sp->minContent = contentMinimum;
+        sp->maxContent = contentMaximum;
+        auto paneEl = pane ? as<xaml::UIElement>(pane) : xaml::UIElement{nullptr};
+        auto rowEl = row ? as<xaml::UIElement>(row) : xaml::UIElement{nullptr};
+        auto contentEl = content ? as<xaml::UIElement>(content) : xaml::UIElement{nullptr};
+        bool paneChanged = sp->paneSlotImpl->setSlot(nullptr, paneEl);
+        bool detailChanged = sp->detailSlotImpl->setSlot(rowEl, contentEl);
+        bool visChanged = sp->contentShown != contentShown;
+        sp->contentShown = contentShown;
+        if (visChanged) {
+            sp->detailSlot.Visibility(contentShown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+        }
+        if (paneChanged || detailChanged || visChanged) acrylicStructureChanged(panel);
+        bool toggled = sp->isPaneOpen != open;
+        sp->isPaneOpen = open;
+        sp->applyRoom(panel.ActualWidth(), toggled && animated && swiftomniui_winui_animations_enabled());
     } catch (...) {
         report("setting a split view");
     }

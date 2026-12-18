@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "Relay.h"
+#include "DirectScroll.h"
 #include "AcrylicScene.h"
 #include "AcrylicSurface.h"
 
@@ -385,6 +386,8 @@ namespace {
         for (auto at = parent; at; at = xaml::Media::VisualTreeHelper::GetParent(at)) {
             if (auto control = at.try_as<controls::ContentControl>(); control && control.Content() == element)
                 return [control](auto const &next) { control.Content(next); };
+            if (isDirectScrollPanel(at) && directScrollContent(at) == element)
+                return [at](auto const &next) { directScrollSetContent(at, next); };
             if (auto scroller = at.try_as<controls::ScrollView>(); scroller && scroller.Content() == element)
                 return [scroller](auto const &next) { scroller.Content(next); };
             if (auto scroller = at.try_as<controls::ScrollViewer>(); scroller && scroller.Content() == element)

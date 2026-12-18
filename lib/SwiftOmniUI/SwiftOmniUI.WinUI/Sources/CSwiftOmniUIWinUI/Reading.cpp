@@ -9,6 +9,7 @@
 // Design: docs/design/platforms/winui/relay.md#what-a-test-reads
 
 #include "AcrylicSurface.h"
+#include "DirectScroll.h"
 #include "Figure.h"
 #include "CompositionClips.h"
 
@@ -448,6 +449,9 @@ namespace {
         if (what == "tint") return tint(object);
         if (what == "scope") return scope(object);
         if (auto bar = object.try_as<controls::TitleBar>()) return chrome(bar, what);
+        if (auto dep = object.try_as<xaml::DependencyObject>()) {
+            if (auto splitVal = readSplitPanel(dep, what)) return splitVal;
+        }
         if (auto split = object.try_as<controls::SplitView>()) {
             if (what == "paneOpen") return flag(split.IsPaneOpen());
             if (what == "paneDisplayMode") {
@@ -525,6 +529,11 @@ namespace {
         }
         if (auto picker = object.try_as<controls::TimePicker>(); picker && what == "clock") {
             return narrow(picker.ClockIdentifier());
+        }
+        if (auto dep = object.try_as<xaml::DependencyObject>()) {
+            if (auto answer = readDirectScrollPanel(dep, what)) {
+                return *answer;
+            }
         }
         if (auto scroller = object.try_as<controls::ScrollView>()) {
             if (what == "scrollInputDisabled") {

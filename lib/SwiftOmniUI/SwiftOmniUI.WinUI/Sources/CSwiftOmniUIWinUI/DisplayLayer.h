@@ -34,8 +34,13 @@ struct DisplayLayer {
                               controls::Panel const &owner, bool insideArrange);
     void arrange(controls::Panel const &owner, float width, float height);
     void flushPendingPaint(controls::Panel const &owner);
+    void setVisualOffset(float x, float y);
+    void setVisualClip(bool enabled, float left, float top, float right, float bottom);
+    void setVisualOpacity(float opacity);
+    void setVisualTransform2D(float centerX, float centerY, float scaleX, float scaleY, float rotationDeg);
+    bool samplePixels(controls::Panel const &owner, double const *points, int32_t count, uint32_t *argb);
     xaml::FrameworkElement tileElementAt(float x, float y, float &outOriginX, float &outOriginY) const;
-    void clear(controls::Panel const &owner);
+    void clear(controls::Panel const &owner, bool insideArrange = false);
     xaml::UIElement tileElement() const;
     bool isEmpty() const;
 
@@ -45,6 +50,9 @@ private:
 };
 
 void flushPanelDisplayLayer(xaml::FrameworkElement const &element);
+bool panelHasDisplayLayer(xaml::FrameworkElement const &element);
+bool panelSampleDisplayLayerPixels(
+    xaml::FrameworkElement const &element, double const *points, int32_t count, uint32_t *argb);
 xaml::FrameworkElement panelTileElementAt(
     xaml::FrameworkElement const &element, double x, double y, double &outOriginX, double &outOriginY);
 

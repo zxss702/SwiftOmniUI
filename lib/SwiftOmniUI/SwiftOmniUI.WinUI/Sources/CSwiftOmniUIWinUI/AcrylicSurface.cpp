@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "AcrylicSurface.h"
+#include "DirectScroll.h"
 #include <chrono>
 
 namespace swiftomniui {
@@ -132,7 +133,11 @@ namespace swiftomniui {
         auto root = scroller.XamlRoot();
         if (requests.empty() || !root || extent.x <= 0 || extent.y <= 0) { clear(sharp, surface); return; }
         std::pair<bool, bool> under{};
-        if (auto scroll = scroller.try_as<controls::ScrollView>()) under = underBar(scroll);
+        if (isDirectScrollPanel(scroller)) {
+            double offY = directScrollOffset(scroller).second;
+            double maxY = directScrollScrollable(scroller).second;
+            under = {offY > 0.5, maxY - offY > 0.5};
+        } else if (auto scroll = scroller.try_as<controls::ScrollView>()) under = underBar(scroll);
         else if (auto viewer = scroller.try_as<controls::ScrollViewer>()) under = underBar(viewer);
         else {
             auto native = scrollSource.get();
@@ -174,6 +179,7 @@ namespace swiftomniui {
             if (!output) {
                 output = compositor.CreateContainerVisual();
                 output.IsHitTestVisible(false);
+                output.Clip(compositor.CreateInsetClip(0.0f, 0.0f, 0.0f, 0.0f));
                 Preview::SetElementChildVisual(surface, output);
             }
             if (size != extent) {

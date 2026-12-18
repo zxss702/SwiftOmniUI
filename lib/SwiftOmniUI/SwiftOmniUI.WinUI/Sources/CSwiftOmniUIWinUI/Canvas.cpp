@@ -8,6 +8,7 @@
 // Design: docs/design/platforms/winui/drawing.md#a-canvas
 
 #include "Figure.h"
+#include "DirectScroll.h"
 
 #include <algorithm>
 #include <cmath>
@@ -608,6 +609,17 @@ namespace {
         void watchScroller() {
             xaml::DependencyObject ancestor = xaml::Media::VisualTreeHelper::GetParent(*this);
             while (ancestor) {
+                if (isDirectScrollPanel(ancestor)) {
+                    if (watchedScroller.get() != ancestor) {
+                        scrollChanged.revoke();
+                        viewerChanged.revoke();
+                        watchedScroller = winrt::make_weak(ancestor);
+                        directScrollObserveChanged(ancestor, [weak = get_weak()] {
+                            if (auto self = weak.get()) self->invalidate();
+                        });
+                    }
+                    return;
+                }
                 if (auto sv = ancestor.try_as<controls::ScrollView>()) {
                     if (watchedScroller.get() != ancestor) {
                         scrollChanged.revoke();

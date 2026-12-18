@@ -4,11 +4,16 @@
 #include "DisplayLayer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 
 #include <d2d1_3.h>
@@ -16,16 +21,41 @@
 #include <dwrite_1.h>
 #include <shlwapi.h>
 #include <wincodec.h>
-#include <microsoft.ui.xaml.media.dxinterop.h>
+#include <winrt/Microsoft.Graphics.DirectX.h>
+#include <winrt/Microsoft.UI.Composition.h>
 #include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Xaml.Hosting.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
-#include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
+#include <winrt/Windows.Graphics.h>
 
 using namespace swiftomniui;
+namespace composition = winrt::Microsoft::UI::Composition;
+namespace directx = winrt::Microsoft::Graphics::DirectX;
+namespace hosting = winrt::Microsoft::UI::Xaml::Hosting;
 namespace media = winrt::Microsoft::UI::Xaml::Media;
-namespace imaging = winrt::Microsoft::UI::Xaml::Media::Imaging;
 
 namespace {
+
+// Exact Microsoft.UI.Composition COM interop interfaces (Microsoft.UI.Composition.Interop.h).
+struct __declspec(uuid("2D6355C2-AD57-4EAE-92E4-4C3EFF65D578")) ICompDrawingSurfaceInterop : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE BeginDraw(
+        RECT const *updateRect, REFIID iid, void **updateObject, POINT *updateOffset) = 0;
+    virtual HRESULT STDMETHODCALLTYPE EndDraw() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Resize(SIZE sizePixels) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Scroll(
+        RECT const *scrollRect, RECT const *clipRect, int offsetX, int offsetY) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResumeDraw() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SuspendDraw() = 0;
+};
+
+struct __declspec(uuid("4AFA8030-BC70-4B0C-B1C7-6E69F933DC83")) ICompGraphicsDeviceInterop : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE GetRenderingDevice(IUnknown **value) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetRenderingDevice(IUnknown *value) = 0;
+};
+
+struct __declspec(uuid("FAB19398-6D19-4D8A-B752-8F096C396069")) ICompCompositorInterop : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE CreateGraphicsDevice(IUnknown *renderingDevice, void **result) = 0;
+};
 
 enum class Op : int32_t {
     RoundedRect = 1,
@@ -177,11 +207,44 @@ struct GpuDevices {
     winrt::com_ptr<IDWriteRenderingParams> renderingParams;
     winrt::com_ptr<IWICImagingFactory> wic;
     winrt::com_ptr<ID2D1Device> d2dDevice;
+    winrt::com_ptr<ID2D1DeviceContext> cmdRecordDc;
     winrt::com_ptr<ID2D1DeviceContext5> svgDc;
+    composition::Compositor compositor{nullptr};
+    composition::CompositionGraphicsDevice compGraphics{nullptr};
+    uint32_t compGraphicsGen = 0;
     std::wstring defaultFamily;
     wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"";
     uint32_t generation = 0;
     bool isWarp = false;
+
+    composition::CompositionGraphicsDevice ensureCompGraphics(composition::Compositor const &c) {
+        ensure();
+        if (!c) return nullptr;
+        if (!compGraphics || compositor != c) {
+            auto interop = c.try_as<ICompCompositorInterop>();
+            if (!interop) return nullptr;
+            composition::CompositionGraphicsDevice created{nullptr};
+            HRESULT hr = interop->CreateGraphicsDevice(d2dDevice.get(), winrt::put_abi(created));
+            if (FAILED(hr) || !created) return nullptr;
+            compositor = c;
+            compGraphics = std::move(created);
+            compGraphicsGen = generation;
+            return compGraphics;
+        }
+        if (compGraphicsGen != generation) {
+            if (auto gInterop = compGraphics.try_as<ICompGraphicsDeviceInterop>()) {
+                HRESULT hr = gInterop->SetRenderingDevice(d2dDevice.get());
+                if (SUCCEEDED(hr)) {
+                    compGraphicsGen = generation;
+                } else {
+                    compGraphics = nullptr;
+                    return ensureCompGraphics(c);
+                }
+            }
+        }
+        return compGraphics;
+    }
+    std::recursive_mutex cacheMutex;
     std::unordered_map<std::wstring, winrt::com_ptr<ID2D1Bitmap1>> bitmaps;
     std::unordered_map<std::wstring, SvgEntry> svgs;
     std::unordered_map<SvgBitmapKey, winrt::com_ptr<ID2D1Bitmap1>, SvgBitmapKeyHash> svgBitmaps;
@@ -228,6 +291,7 @@ struct GpuDevices {
             mt->SetMultithreadProtected(TRUE);
         }
         winrt::check_hresult(d2dFactory->CreateDevice(d3d.as<IDXGIDevice>().get(), d2dDevice.put()));
+        cmdRecordDc = nullptr;
         svgDc = nullptr;
         bitmaps.clear();
         svgs.clear();
@@ -239,6 +303,7 @@ struct GpuDevices {
     winrt::com_ptr<IDWriteTextFormat> makeTextFormat(std::wstring const &family, float fontSize, int32_t weight,
                                                      bool italic, int32_t alignment, bool noWrap, bool centerParagraph,
                                                      bool trimTail = true) {
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
         float clampedSize = std::max(1.0f, fontSize);
         int32_t clampedWeight = std::clamp(weight, 100, 950);
         uint32_t sizeBits = 0;
@@ -277,6 +342,7 @@ struct GpuDevices {
 
     ID2D1Bitmap1 *loadBitmap(ID2D1DeviceContext *dc, std::wstring const &path) {
         if (path.empty() || !wic) return nullptr;
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
         auto it = bitmaps.find(path);
         if (it != bitmaps.end()) return it->second.get();
         winrt::com_ptr<IWICBitmapDecoder> decoder;
@@ -301,6 +367,7 @@ struct GpuDevices {
     }
 
     ID2D1Bitmap1 *loadMemoryBitmap(ID2D1DeviceContext *dc, int64_t id) {
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
         if (auto it = memBitmaps.find(id); it != memBitmaps.end()) return it->second.get();
         auto &store = memoryBitmapStore();
         auto found = store.find(id);
@@ -322,6 +389,7 @@ struct GpuDevices {
     }
 
     ID2D1DeviceContext5 *ensureSvgDc() {
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
         if (svgDc) return svgDc.get();
         if (!d2dDevice) return nullptr;
         winrt::com_ptr<ID2D1DeviceContext> baseDc;
@@ -334,6 +402,7 @@ struct GpuDevices {
 
     SvgEntry *loadSvg(std::wstring const &path) {
         if (path.empty()) return nullptr;
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
         if (auto it = svgs.find(path); it != svgs.end()) return &it->second;
         auto *dc5 = ensureSvgDc();
         if (!dc5) return nullptr;
@@ -358,6 +427,7 @@ struct GpuDevices {
     }
 
     ID2D1Bitmap1 *rasterizeSvg(std::wstring const &path, uint32_t pxW, uint32_t pxH) {
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
         pxW = std::clamp(pxW, 1u, 1024u);
         pxH = std::clamp(pxH, 1u, 1024u);
         SvgBitmapKey key{path, pxW, pxH};
@@ -572,6 +642,7 @@ struct TextLayoutKeyHash {
 };
 
 struct CachedTextLayoutEntry {
+    std::mutex drawMutex;
     winrt::com_ptr<IDWriteTextLayout> layout;
     uint32_t utf16Length = 0;
     uint32_t lineCount = 0;
@@ -702,10 +773,21 @@ uint64_t hashColoredRanges(std::vector<ColoredRangeSpec> const &ranges) {
 }
 
 std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, TextLayoutKey const &rawKey) {
+    // Phase 1: Fast cache lookup under cacheMutex (released before heavy DirectWrite shaping
+    // so TextShapeWorkerPool threads shape uncached layouts in true parallel across CPU cores).
     auto &store = layoutCacheStore();
+    TextLayoutKey key = rawKey;
+    float maxW = 1.0f;
+    float maxH = 1.0f;
+    bool isSymbol = false;
+    bool isSingleLine = false;
+    bool customHeadOrMiddle = false;
+    bool useShapedCache = false;
+    bool colorOnlyNormalized = false;
+
+    std::unique_lock<std::recursive_mutex> lock(dev.cacheMutex);
     store.syncGeneration(dev.generation);
 
-    TextLayoutKey key = rawKey;
     if (key.defaultFamily.empty()) key.defaultFamily = dev.defaultFamily;
     // Top-aligned (vAlign == 0) line layout and glyph positions are independent of maxH.
     if (key.vAlign == 0) key.maxHBits = floatBitsNormalized(1000000.0f);
@@ -714,13 +796,13 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         return it->second;
     }
 
-    float maxW = std::max(1.0f, bitsToFloat(key.maxWBits));
-    float maxH = std::max(1.0f, bitsToFloat(key.maxHBits));
-    bool isSymbol = (key.lineLimit == -2);
-    bool isSingleLine = (key.lineLimit == 1 || isSymbol);
-    bool customHeadOrMiddle = (key.lineLimit == 1 && !isSymbol && (key.truncation == 1 || key.truncation == 2) && maxW < 999999.0f);
-    bool useShapedCache = !isSymbol && !customHeadOrMiddle && key.vAlign == 0;
-    bool colorOnlyNormalized = useShapedCache && isColorOnlyShapingRuns(key.runs);
+    maxW = std::max(1.0f, bitsToFloat(key.maxWBits));
+    maxH = std::max(1.0f, bitsToFloat(key.maxHBits));
+    isSymbol = (key.lineLimit == -2);
+    isSingleLine = (key.lineLimit == 1 || isSymbol);
+    customHeadOrMiddle = (key.lineLimit == 1 && !isSymbol && (key.truncation == 1 || key.truncation == 2) && maxW < 999999.0f);
+    useShapedCache = !isSymbol && !customHeadOrMiddle && key.vAlign == 0;
+    colorOnlyNormalized = useShapedCache && isColorOnlyShapingRuns(key.runs);
 
     if (useShapedCache) {
         TextLayoutKey contentKey = makeNormalizedShapingKey(key);
@@ -963,6 +1045,11 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         }
     }
 
+    // Phase 2: Release cacheMutex before CPU-heavy DirectWrite shaping (CreateTextLayout,
+    // run styling, GetMetrics, GetLineMetrics, HitTestTextRange). DWRITE_FACTORY_TYPE_SHARED
+    // is thread-safe so TextShapeWorkerPool workers shape multiple layouts concurrently.
+    lock.unlock();
+
     float defaultFontSize = std::max(1.0f, bitsToFloat(key.defaultFontSizeBits));
     bool trimTail = isSingleLine && !isSymbol && key.truncation == 0;
     auto fmt = dev.makeTextFormat(key.defaultFamily, defaultFontSize, key.defaultWeight,
@@ -1173,14 +1260,21 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                 mixEll(key.defaultFontSizeBits);
                 mixEll(static_cast<size_t>(key.defaultWeight));
                 mixEll(static_cast<size_t>(key.defaultItalic ? 1 : 0));
-                if (auto eit = store.ellipsisWidths.find(ellHash); eit != store.ellipsisWidths.end()) {
-                    ellipsisW = eit->second;
-                } else {
+                bool foundEll = false;
+                {
+                    std::lock_guard<std::recursive_mutex> ellLock(dev.cacheMutex);
+                    if (auto eit = store.ellipsisWidths.find(ellHash); eit != store.ellipsisWidths.end()) {
+                        ellipsisW = eit->second;
+                        foundEll = true;
+                    }
+                }
+                if (!foundEll) {
                     winrt::com_ptr<IDWriteTextLayout> ellLayout;
                     if (SUCCEEDED(dev.dwrite->CreateTextLayout(L"\u2026", 1, fmt.get(), 1000000.0f, maxH, ellLayout.put()))) {
                         DWRITE_TEXT_METRICS em{};
                         if (SUCCEEDED(ellLayout->GetMetrics(&em))) ellipsisW = em.widthIncludingTrailingWhitespace;
                     }
+                    std::lock_guard<std::recursive_mutex> ellLock(dev.cacheMutex);
                     if (store.ellipsisWidths.size() >= 256) store.ellipsisWidths.clear();
                     store.ellipsisWidths.emplace(ellHash, ellipsisW);
                 }
@@ -1400,6 +1494,15 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     }
     entry->isTrimmed = isTrimmed;
 
+    if (colorOnlyNormalized) {
+        entry->coloredRanges.clear();
+    }
+    entry->ownColorHash = hashColoredRanges(entry->coloredRanges);
+
+    // Phase 3: Re-acquire cacheMutex briefly solely to publish the shaped entry.
+    lock.lock();
+    store.syncGeneration(dev.generation);
+
     if (newHeadMiddleBase && entry->bgRects.empty()) {
         TextLayoutKey contentKey = key;
         contentKey.maxWBits = 0;
@@ -1427,11 +1530,6 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         store.headMiddleBases.insert_or_assign(std::move(contentKey), std::move(newHeadMiddleBase));
         return entry;
     }
-
-    if (colorOnlyNormalized) {
-        entry->coloredRanges.clear();
-    }
-    entry->ownColorHash = hashColoredRanges(entry->coloredRanges);
 
     if (useShapedCache && entry->inlineDraws.empty() && entry->bgRects.empty()) {
         if (store.shapedLayouts.size() >= 2048) {
@@ -1471,8 +1569,43 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
 struct SolidBrushPool {
     ID2D1DeviceContext *dc;
 
+    struct LocalKey {
+        ID2D1DeviceContext *dc;
+        uint32_t gen;
+        uint64_t colorOp;
+        bool operator==(LocalKey const &o) const {
+            return dc == o.dc && gen == o.gen && colorOp == o.colorOp;
+        }
+    };
+    struct LocalKeyHash {
+        size_t operator()(LocalKey const &k) const {
+            size_t h = std::hash<void *>{}(k.dc);
+            h ^= std::hash<uint32_t>{}(k.gen) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<uint64_t>{}(k.colorOp) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+
     ID2D1SolidColorBrush *get(uint32_t argb, float opacity) {
-        return layoutCacheStore().getBrush(dc, gpu().generation, argb, opacity);
+        thread_local uint32_t tlsGen = 0;
+        thread_local std::unordered_map<LocalKey, winrt::com_ptr<ID2D1SolidColorBrush>, LocalKeyHash> tlsBrushes;
+        uint32_t curGen = gpu().generation;
+        if (tlsGen != curGen) {
+            tlsBrushes.clear();
+            tlsGen = curGen;
+        }
+        uint64_t colorOp = (static_cast<uint64_t>(argb) << 16)
+                         | static_cast<uint64_t>(std::clamp(static_cast<int>(opacity * 65535.0f + 0.5f), 0, 65535));
+        LocalKey key{dc, curGen, colorOp};
+        if (auto it = tlsBrushes.find(key); it != tlsBrushes.end()) {
+            return it->second.get();
+        }
+        if (tlsBrushes.size() >= 512) tlsBrushes.clear();
+        winrt::com_ptr<ID2D1SolidColorBrush> b;
+        if (FAILED(dc->CreateSolidColorBrush(argbToColorF(argb, opacity), b.put()))) return nullptr;
+        auto *raw = b.get();
+        tlsBrushes.emplace(key, std::move(b));
+        return raw;
     }
 };
 
@@ -2170,6 +2303,10 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 activeColors = &dynamicColorRanges;
                 desiredColorHash = hashColoredRanges(dynamicColorRanges);
             }
+            bool needsDrawLock = !activeColors->empty() || entry->appliedColorHash != 0;
+            std::unique_lock<std::mutex> drawLock;
+            if (needsDrawLock) drawLock = std::unique_lock<std::mutex>(entry->drawMutex);
+
             if (entry->appliedColorHash != desiredColorHash
                 || (!activeColors->empty()
                     && (entry->appliedBrushOpacityQuant != opacityQuant || entry->brushDeviceGen != dev.generation))) {
@@ -2207,6 +2344,7 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 if (entry->hasPotentialColorGlyphs) drawOpts |= D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
                 dc->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), entry->layout.get(), defaultBrush, drawOpts);
             }
+            if (drawLock.owns_lock()) drawLock.unlock();
 
             for (auto const &item : entry->inlineDraws) {
                 D2D1_RECT_F dest = D2D1::RectF(
@@ -2929,17 +3067,17 @@ void replayTileCommands(ID2D1DeviceContext *dc, EncodedDisplayCommands const &cm
 }
 
 struct TileSlot {
-    controls::Border border{nullptr};
-    media::TranslateTransform translate{nullptr};
-    imaging::SurfaceImageSource surface{nullptr};
-    media::ImageBrush brush{nullptr};
-    media::ScaleTransform brushScale{nullptr};
+    composition::SpriteVisual visual{nullptr};
+    composition::CompositionSurfaceBrush brush{nullptr};
+    composition::CompositionDrawingSurface surface{nullptr};
     int32_t pixelW = 0;
     int32_t pixelH = 0;
     int32_t tx = INT32_MIN;
     int32_t ty = INT32_MIN;
     uint32_t deviceGen = 0;
     uint64_t paintedHash = 0;
+    std::vector<uint64_t> lastCmdHashes;
+    std::vector<D2D1_RECT_F> lastCmdBounds;
     float arrangedX = 0.0f;
     float arrangedY = 0.0f;
     float arrangedW = 0.0f;
@@ -2947,10 +3085,172 @@ struct TileSlot {
     bool singleColX = false;
     bool active = false;
     bool visible = false;
+    bool drawnOnce = false;
+    std::shared_ptr<std::atomic<uint64_t>> rasterGen = std::make_shared<std::atomic<uint64_t>>(0);
+    std::shared_ptr<std::mutex> surfaceMutex = std::make_shared<std::mutex>();
 };
 
 bool isDeviceLost(HRESULT hr) {
     return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == D2DERR_RECREATE_TARGET;
+}
+
+// Zero-child XAML host panel that anchors a pure DirectComposition ContainerVisual
+// behind all native XAML children (at owner.Children()[0]) with zero XAML layout cost.
+struct VisualHostPanel : controls::PanelT<VisualHostPanel> {
+    winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size) {
+        return {0.0f, 0.0f};
+    }
+    winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
+        return final;
+    }
+};
+
+// Persistent multithreaded CPU DirectWrite pre-shaping worker pool.
+// Avoids D3D11/D2D1 multithreaded device lock contention and extra offscreen ID2D1Bitmap1
+// allocations/double-EndDraw flushes by parallelizing pure CPU DirectWrite text shaping
+// across worker threads, then painting each dirty tile directly into its CompositionDrawingSurface
+// in a single BeginDraw/EndDraw pass.
+class TextShapeWorkerPool {
+    struct Batch {
+        std::vector<TextLayoutKey> keys;
+        std::atomic<size_t> nextIndex{0};
+        std::atomic<size_t> remaining{0};
+
+        explicit Batch(std::vector<TextLayoutKey> &&k)
+            : keys(std::move(k)), remaining(keys.size()) {}
+    };
+
+public:
+    TextShapeWorkerPool() {
+        unsigned hc = std::thread::hardware_concurrency();
+        unsigned count = std::clamp(hc >= 4 ? hc / 2 : 2u, 2u, 4u);
+        workers_.reserve(count);
+        for (unsigned i = 0; i < count; ++i) {
+            workers_.emplace_back([this]() { workerLoop(); });
+        }
+    }
+
+    ~TextShapeWorkerPool() {
+        {
+            std::lock_guard<std::mutex> lock(mtx_);
+            stop_ = true;
+            currentBatch_.reset();
+        }
+        cvStart_.notify_all();
+        for (auto &t : workers_) {
+            if (t.joinable()) t.join();
+        }
+    }
+
+    void preShapeBatch(std::vector<TextLayoutKey> &&keys) {
+        if (keys.size() < 2) return;
+        // Serialize callers so each batch owns its keys via shared_ptr and
+        // straggler workers can never dereference a destroyed stack vector or
+        // steal indices from a subsequent batch.
+        std::lock_guard<std::mutex> callerLock(callerMtx_);
+        auto batch = std::make_shared<Batch>(std::move(keys));
+        {
+            std::lock_guard<std::mutex> lock(mtx_);
+            currentBatch_ = batch;
+            ++batchEpoch_;
+        }
+        cvStart_.notify_all();
+        std::unique_lock<std::mutex> lock(mtx_);
+        cvDone_.wait(lock, [&batch]() { return batch->remaining.load(std::memory_order_acquire) == 0; });
+        if (currentBatch_ == batch) {
+            currentBatch_.reset();
+        }
+    }
+
+private:
+    void workerLoop() {
+        uint64_t seenEpoch = 0;
+        for (;;) {
+            std::shared_ptr<Batch> batch;
+            {
+                std::unique_lock<std::mutex> lock(mtx_);
+                cvStart_.wait(lock, [this, seenEpoch]() { return stop_ || batchEpoch_ != seenEpoch; });
+                if (stop_) return;
+                seenEpoch = batchEpoch_;
+                batch = currentBatch_;
+            }
+            if (!batch) continue;
+            auto &dev = gpu();
+            size_t total = batch->keys.size();
+            for (;;) {
+                size_t idx = batch->nextIndex.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= total) break;
+                try {
+                    (void)getOrCreateTextLayout(dev, batch->keys[idx]);
+                } catch (...) {
+                }
+                if (batch->remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                    std::lock_guard<std::mutex> lock(mtx_);
+                    cvDone_.notify_all();
+                }
+            }
+        }
+    }
+
+    std::vector<std::thread> workers_;
+    std::mutex callerMtx_;
+    std::mutex mtx_;
+    std::condition_variable cvStart_;
+    std::condition_variable cvDone_;
+    bool stop_ = false;
+    uint64_t batchEpoch_ = 0;
+    std::shared_ptr<Batch> currentBatch_;
+};
+
+TextShapeWorkerPool &textShapeWorkerPool() {
+    static TextShapeWorkerPool pool;
+    return pool;
+}
+
+// Scans a batch of indexed commands for uncached DirectWrite TextLayoutKeys and
+// dispatches them to the parallel CPU TextShapeWorkerPool before BeginDraw().
+void preShapeUncachedTextCommands(
+    GpuDevices &dev,
+    EncodedDisplayCommands const &commands,
+    std::vector<IndexedDrawCmd> const &indexed,
+    std::vector<uint32_t> const &indices
+) {
+    if (indices.size() < 2) return;
+    std::vector<TextLayoutKey> candidates;
+    candidates.reserve(std::min<size_t>(indices.size(), 64));
+    for (uint32_t ci : indices) {
+        if (ci >= indexed.size()) continue;
+        auto const &cmd = indexed[ci];
+        if (cmd.intOffset >= commands.ints.size()) continue;
+        if (commands.ints[cmd.intOffset] != static_cast<int32_t>(Op::Text)) continue;
+        CmdReader r{commands, nullptr};
+        r.i = cmd.intOffset + 1;
+        r.d = cmd.doubleOffset;
+        D2D1_RECT_F rect{};
+        uint32_t defaultColor = 0;
+        float opacity = 1.0f;
+        TextLayoutKey key;
+        if (!parseOpTextPayload(r, dev, rect, defaultColor, opacity, key) || opacity <= 0.0f) continue;
+        if (key.defaultFamily.empty()) key.defaultFamily = dev.defaultFamily;
+        if (key.vAlign == 0) key.maxHBits = floatBitsNormalized(1000000.0f);
+        candidates.push_back(std::move(key));
+    }
+    if (candidates.size() < 2) return;
+    std::vector<TextLayoutKey> uncached;
+    {
+        std::lock_guard<std::recursive_mutex> lock(dev.cacheMutex);
+        auto &store = layoutCacheStore();
+        store.syncGeneration(dev.generation);
+        uncached.reserve(candidates.size());
+        for (auto &k : candidates) {
+            if (store.entries.find(k) == store.entries.end()) {
+                uncached.push_back(std::move(k));
+            }
+        }
+    }
+    if (uncached.size() >= 2) {
+        textShapeWorkerPool().preShapeBatch(std::move(uncached));
+    }
 }
 
 } // namespace
@@ -2961,14 +3261,30 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     std::vector<IndexedClipNode> indexedClips;
     std::vector<IndexedDrawCmd> lastPaintedIndexed;
     bool hasPaintedSnapshot = false;
-    imaging::SurfaceImageSource surface{nullptr};
-    media::ImageBrush brush{nullptr};
-    // Maps a bucketed (larger) surface 1:1 onto the panel's top-left corner:
-    // Fill stretches the whole surface to the panel, this scales it back to
-    // the surface's own physical extent.
-    media::ScaleTransform brushScale{nullptr};
-    controls::Panel tileContainer{nullptr};
+
+    // DirectComposition visual tree rooted on `visualHost` at owner.Children()[0].
+    controls::Panel visualHost{nullptr};
+    composition::Compositor compositor{nullptr};
+    composition::ContainerVisual rootVisual{nullptr};
+    composition::InsetClip rootClip{nullptr};
+    composition::SpriteVisual singleVisual{nullptr};
+    composition::CompositionSurfaceBrush singleBrush{nullptr};
+    composition::CompositionDrawingSurface singleSurface{nullptr};
+    bool singleVisualAttached = false;
+    bool singleDrawnOnce = false;
+
     std::vector<TileSlot> tileSlots;
+
+    // Compositor-driven visual properties (offset/clip/opacity/2D transform).
+    float visualOffsetX = 0.0f;
+    float visualOffsetY = 0.0f;
+    bool visualClipEnabled = false;
+    float visualClipL = 0.0f, visualClipT = 0.0f, visualClipR = 0.0f, visualClipB = 0.0f;
+    float visualOpacity = 1.0f;
+    float visualCenterX = 0.0f, visualCenterY = 0.0f;
+    float visualScaleX = 1.0f, visualScaleY = 1.0f;
+    float visualRotationDeg = 0.0f;
+
     xaml::FrameworkElement::Loaded_revoker loadedRevoker;
     xaml::FrameworkElement::Unloaded_revoker unloadedRevoker;
     xaml::FrameworkElement::ActualThemeChanged_revoker themeRevoker;
@@ -2981,17 +3297,21 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     int32_t paintedH = 0;
     float lastWidth = 0.0f;
     float lastHeight = 0.0f;
-    float lastContainerW = -1.0f;
-    float lastContainerH = -1.0f;
     float tileOriginX = 0.0f;
     float tileOriginY = 0.0f;
     float tileWidth = 0.0f;
     float tileHeight = 0.0f;
+    int32_t paintedTileTx0 = 0;
+    int32_t paintedTileTx1 = -1;
+    int32_t paintedTileTy0 = 0;
+    int32_t paintedTileTy1 = -1;
+    int32_t paintedTileStepPxX = 0;
+    bool paintedTileSingleColX = false;
+    bool hasPaintedTileGrid = false;
     float scale = 1.0f;
     uint32_t deviceGen = 0;
     bool lastIsDark = false;
     bool dirty = false;
-    bool tilesLayoutDirty = true;
     bool subscribed = false;
     bool viewportTiled = false;
     bool persistentTileContainer = false;
@@ -3001,12 +3321,62 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     void revokeAll() {
         destroyed = true;
         queued = false;
+        for (auto &slot : tileSlots) {
+            if (slot.rasterGen) slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
+        }
         renderRevoker.revoke();
         rootRevoker.revoke();
         subscribedRoot = {};
         loadedRevoker.revoke();
         unloadedRevoker.revoke();
         themeRevoker.revoke();
+    }
+
+    void applyRootVisualProps() {
+        if (!rootVisual) return;
+        rootVisual.Offset({visualOffsetX, visualOffsetY, 0.0f});
+        rootVisual.Opacity(visualOpacity);
+        if (visualScaleX != 1.0f || visualScaleY != 1.0f || visualRotationDeg != 0.0f) {
+            rootVisual.CenterPoint({visualCenterX, visualCenterY, 0.0f});
+            rootVisual.Scale({visualScaleX, visualScaleY, 1.0f});
+            rootVisual.RotationAngleInDegrees(visualRotationDeg);
+        } else {
+            rootVisual.Scale({1.0f, 1.0f, 1.0f});
+            rootVisual.RotationAngleInDegrees(0.0f);
+        }
+        if (visualClipEnabled && compositor) {
+            if (!rootClip) rootClip = compositor.CreateInsetClip();
+            rootClip.LeftInset(visualClipL);
+            rootClip.TopInset(visualClipT);
+            rootClip.RightInset(visualClipR);
+            rootClip.BottomInset(visualClipB);
+            rootVisual.Clip(rootClip);
+        } else if (rootClip) {
+            rootVisual.Clip(nullptr);
+            rootClip = nullptr;
+        }
+    }
+
+    void ensureVisualHostAttached(controls::Panel const &owner) {
+        if (!visualHost) {
+            visualHost = winrt::make<VisualHostPanel>().as<controls::Panel>();
+            visualHost.Tag(winrt::box_value(L"displayVisualHost"));
+            visualHost.IsHitTestVisible(false);
+            visualHost.UseLayoutRounding(false);
+            visualHost.HorizontalAlignment(xaml::HorizontalAlignment::Stretch);
+            visualHost.VerticalAlignment(xaml::VerticalAlignment::Stretch);
+        }
+        uint32_t idx = 0;
+        if (!owner.Children().IndexOf(visualHost, idx)) {
+            owner.Children().InsertAt(0, visualHost);
+        }
+        if (!rootVisual) {
+            auto hostVisual = hosting::ElementCompositionPreview::GetElementVisual(visualHost);
+            compositor = hostVisual.Compositor();
+            rootVisual = compositor.CreateContainerVisual();
+            hosting::ElementCompositionPreview::SetElementChildVisual(visualHost, rootVisual);
+            applyRootVisualProps();
+        }
     }
 
     void subscribeRoot(controls::Panel const &owner) {
@@ -3031,7 +3401,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     }
                 } else if (!self->commands.ints.empty() && self->lastWidth > 0 && self->lastHeight > 0) {
                     self->dirty = true;
-                    try { self->paint(strong, self->lastWidth, self->lastHeight); } catch (...) {}
+                    try { self->paint(strong, self->lastWidth, self->lastHeight, false); } catch (...) {}
                 }
             }
         });
@@ -3058,9 +3428,9 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                         try { self->paintTiled(strong, false); } catch (...) {}
                     }
                 } else {
-                    bool needsPaint = self->dirty || !self->surface || (strong.Background() != self->brush);
+                    bool needsPaint = self->dirty || !self->singleSurface || !self->rootVisual;
                     if (needsPaint && !self->commands.ints.empty() && self->lastWidth > 0 && self->lastHeight > 0) {
-                        try { self->paint(strong, self->lastWidth, self->lastHeight); } catch (...) {}
+                        try { self->paint(strong, self->lastWidth, self->lastHeight, false); } catch (...) {}
                     }
                 }
             }
@@ -3085,7 +3455,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     }
                 } else if (!self->commands.ints.empty() && self->lastWidth > 0 && self->lastHeight > 0) {
                     self->dirty = true;
-                    try { self->paint(strong, self->lastWidth, self->lastHeight); } catch (...) {}
+                    try { self->paint(strong, self->lastWidth, self->lastHeight, false); } catch (...) {}
                 }
             }
         });
@@ -3097,8 +3467,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         if (queued || renderRevoker) return;
         auto weak = winrt::make_weak(owner);
         std::weak_ptr<Impl> weakSelf = shared_from_this();
-        bool needsImmediatePaint = commands.ints.empty() || viewportTiled || !surface
-            || (owner.Background() != brush);
+        bool needsImmediatePaint = commands.ints.empty() || viewportTiled || !singleSurface || !rootVisual;
         if (needsImmediatePaint) {
             if (auto dq = owner.DispatcherQueue()) {
                 queued = true;
@@ -3112,7 +3481,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                             if (self->viewportTiled) {
                                 try { self->paintTiled(strong, false); } catch (...) {}
                             } else if (self->commands.ints.empty() || (self->lastWidth > 0 && self->lastHeight > 0)) {
-                                try { self->paint(strong, self->lastWidth, self->lastHeight); } catch (...) {}
+                                try { self->paint(strong, self->lastWidth, self->lastHeight, false); } catch (...) {}
                             }
                         }
                     });
@@ -3128,7 +3497,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 if (self->viewportTiled) {
                     try { self->paintTiled(strong, false); } catch (...) {}
                 } else if (self->commands.ints.empty() || (self->lastWidth > 0 && self->lastHeight > 0)) {
-                    try { self->paint(strong, self->lastWidth, self->lastHeight); } catch (...) {}
+                    try { self->paint(strong, self->lastWidth, self->lastHeight, false); } catch (...) {}
                 }
             }
         });
@@ -3136,90 +3505,70 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
 
     void collapseAllTiles() {
         for (auto &slot : tileSlots) {
+            if (slot.rasterGen) slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
             slot.active = false;
             slot.arrangedW = 0.0f;
             slot.arrangedH = 0.0f;
-            if (slot.visible && slot.border) {
-                slot.border.Opacity(0.0);
+            if (slot.visible && slot.visual) {
+                slot.visual.IsVisible(false);
                 slot.visible = false;
             }
         }
-        tilesLayoutDirty = true;
     }
 
-    void detachTileContainer(controls::Panel const &owner) {
+    void hideSingleVisual() {
+        if (singleVisual) {
+            singleVisual.IsVisible(false);
+        }
+        singleSurface = nullptr;
+        singleBrush = nullptr;
+        singleDrawnOnce = false;
+        pixelW = pixelH = 0;
+        paintedW = paintedH = 0;
+        hasPaintedSnapshot = false;
+        lastPaintedIndexed.clear();
+    }
+
+    void releaseAllTiles() {
         collapseAllTiles();
-        for (auto &slot : tileSlots) {
-            if (slot.border) slot.border.Background(nullptr);
-            slot.brush = nullptr;
-            slot.brushScale = nullptr;
-            slot.surface = nullptr;
-            slot.translate = nullptr;
-        }
-        tileSlots.clear();
-        if (!tileContainer) return;
-        tileContainer.Children().Clear();
-        uint32_t idx = 0;
-        if (owner.Children().IndexOf(tileContainer, idx)) {
-            owner.Children().RemoveAt(idx);
-        }
-        tileContainer = nullptr;
-    }
-
-    TileSlot makeEmptySlot(bool initiallyVisible) {
-        TileSlot fresh;
-        fresh.border = controls::Border();
-        fresh.border.IsHitTestVisible(false);
-        fresh.border.UseLayoutRounding(false);
-        if (!initiallyVisible) {
-            fresh.border.Opacity(0.0);
-        }
-        fresh.visible = initiallyVisible;
-        tileContainer.Children().Append(fresh.border);
-        return fresh;
-    }
-
-    struct TileHostPanel : controls::PanelT<TileHostPanel> {
-        explicit TileHostPanel(std::weak_ptr<Impl> owner) : owner(std::move(owner)) {}
-
-        winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size) {
-            return {0.0f, 0.0f};
-        }
-
-        winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
-            if (auto impl = owner.lock(); impl && !impl->destroyed) {
-                for (auto const &slot : impl->tileSlots) {
-                    if (!slot.border) continue;
-                    if (slot.active && slot.arrangedW > 0.0f && slot.arrangedH > 0.0f) {
-                        slot.border.Measure({slot.arrangedW, slot.arrangedH});
-                        slot.border.Arrange({slot.arrangedX, slot.arrangedY, slot.arrangedW, slot.arrangedH});
-                    } else {
-                        slot.border.Arrange({0.0f, 0.0f, 0.0f, 0.0f});
-                    }
+        if (rootVisual) {
+            for (auto &slot : tileSlots) {
+                if (slot.visual) {
+                    try { rootVisual.Children().Remove(slot.visual); } catch (...) {}
                 }
             }
-            return final;
         }
+        tileSlots.clear();
+    }
 
-        std::weak_ptr<Impl> owner;
-    };
-
-    void ensureTileContainerAttached(controls::Panel const &owner) {
-        if (!tileContainer) {
-            tileContainer = winrt::make<TileHostPanel>(shared_from_this()).as<controls::Panel>();
-            tileContainer.IsHitTestVisible(false);
-            tileContainer.UseLayoutRounding(false);
-            tileContainer.HorizontalAlignment(xaml::HorizontalAlignment::Stretch);
-            tileContainer.VerticalAlignment(xaml::VerticalAlignment::Stretch);
-            tileSlots.reserve(24);
-            for (int i = 0; i < 24; ++i) {
-                tileSlots.push_back(makeEmptySlot(false));
+    void detachVisualHost(controls::Panel const &owner) {
+        releaseAllTiles();
+        hideSingleVisual();
+        if (rootVisual && singleVisual && singleVisualAttached) {
+            try { rootVisual.Children().Remove(singleVisual); } catch (...) {}
+        }
+        singleVisual = nullptr;
+        singleVisualAttached = false;
+        if (visualHost) {
+            try { hosting::ElementCompositionPreview::SetElementChildVisual(visualHost, nullptr); } catch (...) {}
+            uint32_t idx = 0;
+            if (owner.Children().IndexOf(visualHost, idx)) {
+                owner.Children().RemoveAt(idx);
             }
+            visualHost = nullptr;
         }
-        uint32_t idx = 0;
-        if (!owner.Children().IndexOf(tileContainer, idx)) {
-            owner.Children().InsertAt(0, tileContainer);
-        }
+        rootClip = nullptr;
+        rootVisual = nullptr;
+        compositor = nullptr;
+    }
+
+    TileSlot makeEmptyTileSlot() {
+        TileSlot fresh;
+        fresh.visual = compositor.CreateSpriteVisual();
+        fresh.visual.IsVisible(false);
+        fresh.visible = false;
+        rootVisual.Children().InsertAtTop(fresh.visual);
+        return fresh;
     }
 
     bool paintTiled(controls::Panel const &owner, bool insideOwnerArrange) {
@@ -3228,29 +3577,25 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             double start;
             ~PerfGuard() { if (perfCounters.enabled) perfCounters.displayPaintTiledMs += perfNowMs() - start; }
         } perfGuard{perfStart};
-        if (brush) {
-            if (owner.Background() == brush) {
-                owner.Background(nullptr);
-            }
-            brush = nullptr;
-            brushScale = nullptr;
-            surface = nullptr;
-            pixelW = pixelH = 0;
-            paintedW = paintedH = 0;
-            hasPaintedSnapshot = false;
-            lastPaintedIndexed.clear();
+
+        if (singleVisual && singleSurface) {
+            hideSingleVisual();
         }
-        if (!tileContainer) {
+        if (!visualHost || !rootVisual) {
             if (insideOwnerArrange) {
                 dirty = true;
                 return false;
             }
-            ensureTileContainerAttached(owner);
+            ensureVisualHostAttached(owner);
         } else if (!insideOwnerArrange) {
             uint32_t idx = 0;
-            if (!owner.Children().IndexOf(tileContainer, idx)) {
-                owner.Children().InsertAt(0, tileContainer);
+            if (!owner.Children().IndexOf(visualHost, idx)) {
+                owner.Children().InsertAt(0, visualHost);
             }
+        }
+        if (!rootVisual || !compositor) {
+            dirty = true;
+            return false;
         }
 
         if (indexedCommands.empty() || !std::isfinite(tileWidth) || !std::isfinite(tileHeight)
@@ -3271,7 +3616,11 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         }
 
         auto &dev = gpu();
-        dev.ensure();
+        auto compGraphics = dev.ensureCompGraphics(compositor);
+        if (!compGraphics) {
+            dirty = true;
+            return false;
+        }
 
         bool isDark = owner.ActualTheme() == xaml::ElementTheme::Dark;
         float nextScale = static_cast<float>(std::max(1.0, root.RasterizationScale()));
@@ -3323,7 +3672,6 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         needed.reserve(static_cast<size_t>(std::max(1, numRows * numCols)));
         const uint32_t cmdCount = static_cast<uint32_t>(indexedCommands.size());
 
-        // Bin commands into intersecting tiles in O(commands) instead of O(tiles * commands).
         const int32_t gridCount = std::max(1, numRows * numCols);
         std::vector<std::vector<uint32_t>> tileCmdBins(static_cast<size_t>(gridCount));
         const float invStepDipX = nextScale / static_cast<float>(stepPxX);
@@ -3417,7 +3765,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
 
         bool anyFailed = false;
 
-        // Pass 2: Recycle evicted/idle slots (preferring matching surface dimensions) or grow pool.
+        // Pass 2: Recycle evicted/idle slots or create a new DirectComposition SpriteVisual
+        // (pure DirectComposition, legal even inside XAML ArrangeOverride!).
         for (auto &nt : needed) {
             if (nt.assignedSlot >= 0) continue;
             int32_t bestCompat = -1;
@@ -3437,46 +3786,72 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (chosen >= 0) {
                 nt.assignedSlot = chosen;
                 slotUsed[static_cast<size_t>(chosen)] = true;
-            } else if (!insideOwnerArrange) {
-                TileSlot fresh = makeEmptySlot(true);
+            } else {
+                TileSlot fresh = makeEmptyTileSlot();
                 nt.assignedSlot = static_cast<int32_t>(tileSlots.size());
                 tileSlots.push_back(std::move(fresh));
                 slotUsed.push_back(true);
-            } else {
-                anyFailed = true;
             }
         }
 
-        // Hide unused slots via Opacity(0) (pure DirectComposition, zero XAML Measure/Arrange invalidation).
+        // Hide unused slots purely via SpriteVisual.IsVisible(false) (zero XAML layout invalidation).
         size_t idleCount = 0;
         for (size_t s = 0; s < tileSlots.size(); ++s) {
             if (slotUsed[s]) continue;
             auto &slot = tileSlots[s];
             slot.active = false;
-            if (slot.arrangedW > 0.0f || slot.arrangedH > 0.0f) {
-                slot.arrangedW = 0.0f;
-                slot.arrangedH = 0.0f;
-                tilesLayoutDirty = true;
-            }
-            if (slot.visible && slot.border) {
-                slot.border.Opacity(0.0);
+            slot.arrangedW = 0.0f;
+            slot.arrangedH = 0.0f;
+            if (slot.visible && slot.visual) {
+                slot.visual.IsVisible(false);
                 slot.visible = false;
             }
             ++idleCount;
             if (idleCount > 16) {
-                if (slot.border) slot.border.Background(nullptr);
+                slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
+                if (slot.visual) slot.visual.Brush(nullptr);
                 slot.brush = nullptr;
-                slot.brushScale = nullptr;
                 slot.surface = nullptr;
                 slot.pixelW = slot.pixelH = 0;
                 slot.paintedHash = 0;
+                slot.drawnOnce = false;
             }
         }
 
-        for (auto const &nt : needed) {
+        float invScale = 1.0f / nextScale;
+        const int32_t bucket = 256;
+
+        // Parallel CPU DirectWrite pre-shaping across all dirty tiles before entering D2D BeginDraw.
+        {
+            std::vector<uint32_t> dirtyTextCmds;
+            for (size_t ni = 0; ni < needed.size(); ++ni) {
+                auto const &nt = needed[ni];
+                if (nt.assignedSlot < 0) continue;
+                auto const &slot = tileSlots[static_cast<size_t>(nt.assignedSlot)];
+                bool alreadyClean = slot.surface && slot.brush && slot.drawnOnce
+                    && slot.deviceGen == dev.generation
+                    && slot.tx == nt.tx && slot.ty == nt.ty && slot.singleColX == singleColX
+                    && slot.paintedHash == nt.hash;
+                if (!alreadyClean) {
+                    dirtyTextCmds.insert(dirtyTextCmds.end(), nt.cmdIndices.begin(), nt.cmdIndices.end());
+                }
+            }
+            if (dirtyTextCmds.size() >= 2) {
+                preShapeUncachedTextCommands(dev, commands, indexedCommands, dirtyTextCmds);
+            }
+        }
+
+        double tileBatchStartMs = perfNowMs();
+        constexpr double overscanBudgetMs = 10.0;
+        bool deferredOverscan = false;
+        const float coreMarginY = tileHeight > 1024.0f ? 256.0f : 0.0f;
+        const float coreTopY = tileOriginY + coreMarginY;
+        const float coreBotY = tileOriginY + tileHeight - coreMarginY;
+
+        for (size_t ni = 0; ni < needed.size(); ++ni) {
+            auto const &nt = needed[ni];
             if (nt.assignedSlot < 0) continue;
             auto &slot = tileSlots[static_cast<size_t>(nt.assignedSlot)];
-            const int32_t bucket = 256;
             int32_t exactH = std::clamp(nt.cellPxH, 1, 4096);
             bool reuseSurface = slot.surface && slot.deviceGen == dev.generation
                 && nt.cellPxW <= slot.pixelW && exactH == slot.pixelH
@@ -3486,47 +3861,152 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 : std::clamp((nt.cellPxW + bucket - 1) / bucket * bucket, bucket, 4096);
             int32_t allocH = exactH;
 
-            bool clean = slot.surface && slot.brush && slot.border.Background() == slot.brush
+            bool clean = slot.surface && slot.brush && slot.drawnOnce
                 && slot.deviceGen == dev.generation
                 && slot.pixelW == allocW && slot.pixelH == allocH
                 && slot.tx == nt.tx && slot.ty == nt.ty && slot.singleColX == singleColX
                 && slot.paintedHash == nt.hash;
 
-            if (!clean) {
-                bool paintedTile = false;
-                for (int attempt = 0; attempt < 2; ++attempt) {
-                    dev.ensure();
-                    auto target = slot.surface;
-                    bool replacement = false;
-                    if (!target || slot.pixelW != allocW || slot.pixelH != allocH || slot.deviceGen != dev.generation) {
-                        target = imaging::SurfaceImageSource(allocW, allocH, false);
-                        auto native = target.as<ISurfaceImageSourceNativeWithD2D>();
-                        HRESULT hr = native->SetDevice(dev.d2dDevice.get());
-                        if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; slot.surface = nullptr; continue; }
-                        if (FAILED(hr)) break;
-                        replacement = true;
-                    }
+            // Core visible viewport tiles are ALWAYS painted synchronously (zero white seams);
+            // outer overscan tiles exceeding the frame budget defer to the next idle frame.
+            bool inCoreViewport = (nt.originY + nt.cellDipH > coreTopY) && (nt.originY < coreBotY);
+            if (!clean && !inCoreViewport && (perfNowMs() - tileBatchStartMs) > overscanBudgetMs) {
+                deferredOverscan = true;
+                continue;
+            }
 
-                    auto native = target.as<ISurfaceImageSourceNativeWithD2D>();
+            if (!clean) {
+                // Sub-tile dirty-rect incremental repaint when a stationary tile only changed 1-2 commands.
+                bool useTilePartial = false;
+                RECT tilePartialRect{0, 0, std::clamp(nt.cellPxW, 1, allocW), std::clamp(nt.cellPxH, 1, allocH)};
+                std::vector<uint32_t> partialTileCmds;
+                bool canTryTilePartial = reuseSurface && slot.drawnOnce
+                    && slot.tx == nt.tx && slot.ty == nt.ty && slot.singleColX == singleColX
+                    && scale == nextScale && lastIsDark == isDark
+                    && !slot.lastCmdHashes.empty() && nt.cellPxW > 64 && nt.cellPxH > 64;
+                if (canTryTilePartial) {
+                    size_t prevN = slot.lastCmdHashes.size();
+                    size_t curN = nt.cmdIndices.size();
+                    size_t prefix = 0;
+                    size_t minN = std::min(prevN, curN);
+                    while (prefix < minN && slot.lastCmdHashes[prefix] == indexedCommands[nt.cmdIndices[prefix]].hash) {
+                        ++prefix;
+                    }
+                    size_t prevEnd = prevN;
+                    size_t curEnd = curN;
+                    while (prevEnd > prefix && curEnd > prefix
+                           && slot.lastCmdHashes[prevEnd - 1] == indexedCommands[nt.cmdIndices[curEnd - 1]].hash) {
+                        --prevEnd;
+                        --curEnd;
+                    }
+                    float dL = 1e9f, dT = 1e9f, dR = -1e9f, dB = -1e9f;
+                    auto incl = [&](D2D1_RECT_F const &b) {
+                        if (b.right <= b.left || b.bottom <= b.top) return;
+                        dL = std::min(dL, b.left - nt.originX);
+                        dT = std::min(dT, b.top - nt.originY);
+                        dR = std::max(dR, b.right - nt.originX);
+                        dB = std::max(dB, b.bottom - nt.originY);
+                    };
+                    for (size_t k = prefix; k < prevEnd; ++k) incl(slot.lastCmdBounds[k]);
+                    for (size_t k = prefix; k < curEnd; ++k) incl(indexedCommands[nt.cmdIndices[k]].bounds);
                     int32_t drawW = std::clamp(nt.cellPxW, 1, allocW);
                     int32_t drawH = std::clamp(nt.cellPxH, 1, allocH);
-                    RECT update{0, 0, replacement ? allocW : drawW, replacement ? allocH : drawH};
+                    if (dR > dL && dB > dT) {
+                        int32_t x0 = std::clamp(static_cast<int32_t>(std::floor(dL * nextScale)) - 1, 0, drawW);
+                        int32_t y0 = std::clamp(static_cast<int32_t>(std::floor(dT * nextScale)) - 1, 0, drawH);
+                        int32_t x1 = std::clamp(static_cast<int32_t>(std::ceil(dR * nextScale)) + 1, 0, drawW);
+                        int32_t y1 = std::clamp(static_cast<int32_t>(std::ceil(dB * nextScale)) + 1, 0, drawH);
+                        int64_t dirtyArea = static_cast<int64_t>(std::max(0, x1 - x0)) * static_cast<int64_t>(std::max(0, y1 - y0));
+                        int64_t fullArea = static_cast<int64_t>(drawW) * static_cast<int64_t>(drawH);
+                        if (dirtyArea > 0 && dirtyArea * 4 < fullArea * 3) {
+                            useTilePartial = true;
+                            tilePartialRect = RECT{x0, y0, x1, y1};
+                            float cL = nt.originX + static_cast<float>(x0) / nextScale;
+                            float cT = nt.originY + static_cast<float>(y0) / nextScale;
+                            float cR = nt.originX + static_cast<float>(x1) / nextScale;
+                            float cB = nt.originY + static_cast<float>(y1) / nextScale;
+                            partialTileCmds.reserve(curN);
+                            for (uint32_t ci : nt.cmdIndices) {
+                                auto const &b = indexedCommands[ci].bounds;
+                                if (b.right > cL && b.left < cR && b.bottom > cT && b.top < cB) {
+                                    partialTileCmds.push_back(ci);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                bool paintedTile = false;
+                for (int attempt = 0; attempt < 2; ++attempt) {
+                    compGraphics = dev.ensureCompGraphics(compositor);
+                    if (!compGraphics) break;
+                    bool fullRedraw = false;
+                    if (!slot.surface || slot.deviceGen != dev.generation) {
+                        slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
+                        slot.surface = compGraphics.CreateDrawingSurface2(
+                            winrt::Windows::Graphics::SizeInt32{allocW, allocH},
+                            directx::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                            directx::DirectXAlphaMode::Premultiplied);
+                        slot.drawnOnce = false;
+                        fullRedraw = true;
+                        useTilePartial = false;
+                        if (!slot.brush) {
+                            slot.brush = compositor.CreateSurfaceBrush(slot.surface);
+                            slot.brush.Stretch(composition::CompositionStretch::None);
+                            slot.brush.HorizontalAlignmentRatio(0.0f);
+                            slot.brush.VerticalAlignmentRatio(0.0f);
+                            slot.visual.Brush(slot.brush);
+                        } else {
+                            slot.brush.Surface(slot.surface);
+                        }
+                    } else if (slot.pixelW != allocW || slot.pixelH != allocH) {
+                        slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
+                        std::lock_guard<std::mutex> surfLock(*slot.surfaceMutex);
+                        auto interop = slot.surface.as<ICompDrawingSurfaceInterop>();
+                        HRESULT hr = interop->Resize(SIZE{allocW, allocH});
+                        if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; slot.surface = nullptr; continue; }
+                        if (FAILED(hr)) { slot.surface = nullptr; continue; }
+                        slot.drawnOnce = false;
+                        fullRedraw = true;
+                        useTilePartial = false;
+                    }
+
+                    int32_t drawW = std::clamp(nt.cellPxW, 1, allocW);
+                    int32_t drawH = std::clamp(nt.cellPxH, 1, allocH);
+                    RECT update = useTilePartial ? tilePartialRect : RECT{0, 0, drawW, drawH};
+                    RECT const *updatePtr = (fullRedraw || !slot.drawnOnce) ? nullptr : &update;
+
+                    // CompositionGraphicsDevice allows only one active BeginDraw at a time and is
+                    // dispatcher-bound in WinAppSDK. CPU DirectWrite shaping already ran in parallel
+                    // via TextShapeWorkerPool above, so synchronous BeginDraw/EndDraw here guarantees
+                    // zero dropped tiles, zero blank flashes, and zero truncated text on fast scroll.
+                    slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
+                    std::lock_guard<std::mutex> surfLock(*slot.surfaceMutex);
+                    auto interop = slot.surface.as<ICompDrawingSurfaceInterop>();
                     winrt::com_ptr<ID2D1DeviceContext> dc;
                     POINT offset{0, 0};
                     double bd0 = perfCounters.enabled ? perfNowMs() : 0.0;
-                    HRESULT hr = native->BeginDraw(update, __uuidof(ID2D1DeviceContext), dc.put_void(), &offset);
+                    HRESULT hr = interop->BeginDraw(updatePtr, __uuidof(ID2D1DeviceContext), dc.put_void(), &offset);
                     if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; slot.surface = nullptr; continue; }
                     if (FAILED(hr)) break;
 
                     dc->SetDpi(96.0f * nextScale, 96.0f * nextScale);
                     dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
                     if (dev.renderingParams) dc->SetTextRenderingParams(dev.renderingParams.get());
-                    dc->SetTransform(D2D1::Matrix3x2F::Translation(offset.x / nextScale - nt.originX,
-                                                                   offset.y / nextScale - nt.originY));
-                    dc->Clear(D2D1::ColorF(0, 0, 0, 0));
-                    replayTileCommands(dc.get(), commands, indexedCommands, indexedClips, nt.cmdIndices, isDark);
+                    if (useTilePartial && updatePtr != nullptr) {
+                        dc->SetTransform(D2D1::Matrix3x2F::Translation(
+                            static_cast<float>(offset.x - update.left) / nextScale - nt.originX,
+                            static_cast<float>(offset.y - update.top) / nextScale - nt.originY));
+                        dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+                        replayTileCommands(dc.get(), commands, indexedCommands, indexedClips, partialTileCmds, isDark);
+                    } else {
+                        dc->SetTransform(D2D1::Matrix3x2F::Translation(offset.x / nextScale - nt.originX,
+                                                                       offset.y / nextScale - nt.originY));
+                        dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+                        replayTileCommands(dc.get(), commands, indexedCommands, indexedClips, nt.cmdIndices, isDark);
+                    }
                     dc = nullptr;
-                    hr = native->EndDraw();
+                    hr = interop->EndDraw();
                     if (perfCounters.enabled) {
                         perfCounters.displayBeginEndMs += perfNowMs() - bd0;
                         perfCounters.tilePaintCount += 1.0;
@@ -3534,23 +4014,6 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; slot.surface = nullptr; continue; }
                     if (FAILED(hr)) break;
 
-                    if (slot.brush && slot.border.Background() == slot.brush) {
-                        if (replacement) {
-                            slot.brush.ImageSource(target);
-                            slot.surface = std::move(target);
-                        }
-                    } else {
-                        media::ImageBrush painted;
-                        painted.ImageSource(target);
-                        painted.Stretch(media::Stretch::Fill);
-                        painted.AlignmentX(media::AlignmentX::Left);
-                        painted.AlignmentY(media::AlignmentY::Top);
-                        slot.border.Background(painted);
-                        slot.brush = std::move(painted);
-                        slot.brushScale = nullptr;
-                        slot.surface = std::move(target);
-                        tilesLayoutDirty = true;
-                    }
                     slot.pixelW = allocW;
                     slot.pixelH = allocH;
                     slot.deviceGen = dev.generation;
@@ -3558,6 +4021,13 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     slot.ty = nt.ty;
                     slot.singleColX = singleColX;
                     slot.paintedHash = nt.hash;
+                    slot.lastCmdHashes.resize(nt.cmdIndices.size());
+                    slot.lastCmdBounds.resize(nt.cmdIndices.size());
+                    for (size_t k = 0; k < nt.cmdIndices.size(); ++k) {
+                        slot.lastCmdHashes[k] = indexedCommands[nt.cmdIndices[k]].hash;
+                        slot.lastCmdBounds[k] = indexedCommands[nt.cmdIndices[k]].bounds;
+                    }
+                    slot.drawnOnce = true;
                     paintedTile = true;
                     break;
                 }
@@ -3567,60 +4037,51 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 }
             }
 
-            if (!slot.visible) {
-                slot.border.Opacity(1.0);
-                slot.visible = true;
-                tilesLayoutDirty = true;
+            if (slot.brush) {
+                slot.brush.Scale({invScale, invScale});
             }
             slot.active = true;
             float nextW = nt.cellDipW;
             float nextH = nt.cellDipH;
-            if (slot.brush && nextW > 0.0f && nextH > 0.0f) {
-                double sx = (static_cast<double>(slot.pixelW) / nextScale) / static_cast<double>(nextW);
-                double sy = (static_cast<double>(slot.pixelH) / nextScale) / static_cast<double>(nextH);
-                if (std::abs(sx - 1.0) > 1e-4 || std::abs(sy - 1.0) > 1e-4 || slot.brushScale) {
-                    if (!slot.brushScale) {
-                        slot.brushScale = media::ScaleTransform();
-                        slot.brush.Transform(slot.brushScale);
-                    }
-                    if (slot.brushScale.ScaleX() != sx) slot.brushScale.ScaleX(sx);
-                    if (slot.brushScale.ScaleY() != sy) slot.brushScale.ScaleY(sy);
-                }
-            }
-            bool rectChanged = (slot.arrangedX != nt.originX || slot.arrangedY != nt.originY
-                                || slot.arrangedW != nextW || slot.arrangedH != nextH);
-            if (rectChanged) {
+            if (slot.arrangedX != nt.originX || slot.arrangedY != nt.originY) {
                 slot.arrangedX = nt.originX;
                 slot.arrangedY = nt.originY;
+                slot.visual.Offset({nt.originX, nt.originY, 0.0f});
+            }
+            if (slot.arrangedW != nextW || slot.arrangedH != nextH) {
                 slot.arrangedW = nextW;
                 slot.arrangedH = nextH;
-                tilesLayoutDirty = true;
-                if (!insideOwnerArrange) {
-                    slot.border.Measure(winrt::Windows::Foundation::Size{nextW, nextH});
-                    slot.border.Arrange(winrt::Windows::Foundation::Rect{nt.originX, nt.originY, nextW, nextH});
-                }
+                slot.visual.Size({nextW, nextH});
+            }
+            if (!slot.visible) {
+                slot.visual.IsVisible(true);
+                slot.visible = true;
             }
         }
 
-        if (!insideOwnerArrange && tileContainer && lastWidth > 0.0f && lastHeight > 0.0f
-            && (lastContainerW != lastWidth || lastContainerH != lastHeight)) {
-            float cw = std::isfinite(lastWidth) ? lastWidth : 0.0f;
-            float ch = std::isfinite(lastHeight) ? lastHeight : 0.0f;
-            tileContainer.Measure(winrt::Windows::Foundation::Size{cw, ch});
-            tileContainer.Arrange(winrt::Windows::Foundation::Rect{0.0f, 0.0f, cw, ch});
-            lastContainerW = cw;
-            lastContainerH = ch;
-            tilesLayoutDirty = false;
-        }
         scale = nextScale;
         lastIsDark = isDark;
-        dirty = anyFailed;
+        dirty = anyFailed || deferredOverscan;
+        if (!dirty) {
+            paintedTileTx0 = tx0;
+            paintedTileTx1 = tx1;
+            paintedTileTy0 = ty0;
+            paintedTileTy1 = ty1;
+            paintedTileStepPxX = stepPxX;
+            paintedTileSingleColX = singleColX;
+            hasPaintedTileGrid = true;
+        } else {
+            hasPaintedTileGrid = false;
+        }
+        if (deferredOverscan) {
+            schedulePaint(owner);
+        }
         return !anyFailed;
     }
 
-    void paint(controls::Panel const &owner, float width, float height) {
+    void paint(controls::Panel const &owner, float width, float height, bool insideOwnerArrange = false) {
         if (viewportTiled) {
-            paintTiled(owner, false);
+            paintTiled(owner, insideOwnerArrange);
             return;
         }
         double perfStart = perfCounters.enabled ? perfNowMs() : 0.0;
@@ -3628,24 +4089,16 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             double start;
             ~PerfGuard() { if (perfCounters.enabled) perfCounters.displayPaintMs += perfNowMs() - start; }
         } perfGuard{perfStart};
-        if (tileContainer && !persistentTileContainer) {
-            detachTileContainer(owner);
+
+        if (!tileSlots.empty() && !persistentTileContainer) {
+            releaseAllTiles();
         }
         float paintW = width;
         float paintH = height;
         if (commands.ints.empty() || !std::isfinite(paintW) || !std::isfinite(paintH)
             || paintW <= 0 || paintH <= 0) {
             renderRevoker.revoke();
-            if (brush && owner.Background() == brush) {
-                owner.Background(nullptr);
-            }
-            surface = nullptr;
-            brush = nullptr;
-            brushScale = nullptr;
-            pixelW = pixelH = 0;
-            paintedW = paintedH = 0;
-            hasPaintedSnapshot = false;
-            lastPaintedIndexed.clear();
+            hideSingleVisual();
             queued = false;
             dirty = false;
             return;
@@ -3654,21 +4107,40 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         lastHeight = height;
         subscribe(owner);
 
+        if (!visualHost || !rootVisual) {
+            if (insideOwnerArrange) {
+                dirty = true;
+                schedulePaint(owner);
+                return;
+            }
+            ensureVisualHostAttached(owner);
+        } else if (!insideOwnerArrange) {
+            uint32_t idx = 0;
+            if (!owner.Children().IndexOf(visualHost, idx)) {
+                owner.Children().InsertAt(0, visualHost);
+            }
+        }
+
         auto root = owner.XamlRoot();
-        if (!root) {
+        if (!root || !rootVisual || !compositor) {
             dirty = true;
             return;
         }
 
         auto &dev = gpu();
-        dev.ensure();
+        auto compGraphics = dev.ensureCompGraphics(compositor);
+        if (!compGraphics) {
+            dirty = true;
+            return;
+        }
 
         bool isDark = owner.ActualTheme() == xaml::ElementTheme::Dark;
         float nextScale = static_cast<float>(std::max(1.0, root.RasterizationScale()));
+        float invScale = 1.0f / nextScale;
         int32_t nextW = std::clamp(static_cast<int32_t>(std::ceil(paintW * nextScale)), 1, 4096);
         int32_t nextH = std::clamp(static_cast<int32_t>(std::ceil(paintH * nextScale)), 1, 4096);
         const int32_t bucket = (nextW > 512 || nextH > 512) ? 256 : 64;
-        bool reuseSurface = surface && deviceGen == dev.generation
+        bool reuseSurface = singleSurface && singleDrawnOnce && deviceGen == dev.generation
             && nextW <= pixelW && nextH <= pixelH
             && nextW * 2 >= pixelW && nextH * 2 >= pixelH;
         int32_t allocW = reuseSurface
@@ -3678,21 +4150,13 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             ? pixelH
             : std::clamp((nextH + bucket - 1) / bucket * bucket, bucket, 4096);
 
-        auto mapSurface = [&](int32_t surfaceW, int32_t surfaceH) {
-            if (!brush) return;
-            if (!brushScale) {
-                brushScale = media::ScaleTransform();
-                brush.Transform(brushScale);
-            }
-            double sx = (static_cast<double>(surfaceW) / nextScale) / paintW;
-            double sy = (static_cast<double>(surfaceH) / nextScale) / paintH;
-            if (brushScale.ScaleX() != sx) brushScale.ScaleX(sx);
-            if (brushScale.ScaleY() != sy) brushScale.ScaleY(sy);
-        };
-        if (!dirty && surface && pixelW == allocW && pixelH == allocH
+        if (!dirty && singleSurface && singleVisual && singleDrawnOnce
+            && pixelW == allocW && pixelH == allocH
             && paintedW == nextW && paintedH == nextH && scale == nextScale
             && deviceGen == dev.generation && isDark == lastIsDark) {
-            mapSurface(pixelW, pixelH);
+            singleBrush.Scale({invScale, invScale});
+            singleVisual.Size({paintW, paintH});
+            singleVisual.IsVisible(true);
             return;
         }
 
@@ -3703,7 +4167,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         std::vector<uint32_t> partialCmdIndices;
 
         bool canTryPartial = reuseSurface && hasPaintedSnapshot
-            && brush && owner.Background() == brush
+            && singleVisual && singleBrush && singleDrawnOnce
+            && paintedW == nextW && paintedH == nextH
             && scale == nextScale && lastIsDark == isDark
             && nextW > 64 && nextH > 64;
         if (canTryPartial) {
@@ -3740,8 +4205,9 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                                           static_cast<float>(nextW) / nextScale, static_cast<float>(nextH) / nextScale));
             }
             if (dRight <= dLeft || dBottom <= dTop) {
-                // Zero visual pixels changed within the visible bounds!
-                mapSurface(pixelW, pixelH);
+                singleBrush.Scale({invScale, invScale});
+                singleVisual.Size({paintW, paintH});
+                singleVisual.IsVisible(true);
                 paintedW = nextW;
                 paintedH = nextH;
                 lastPaintedIndexed = std::move(curIndexed);
@@ -3771,35 +4237,69 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             }
         }
 
+        // Parallel CPU DirectWrite pre-shaping before entering single-surface D2D BeginDraw.
+        {
+            if (usePartialDirty) {
+                preShapeUncachedTextCommands(dev, commands, curIndexed, partialCmdIndices);
+            } else if (curIndexed.size() >= 2) {
+                std::vector<uint32_t> allIdx(curIndexed.size());
+                for (uint32_t ci = 0; ci < static_cast<uint32_t>(curIndexed.size()); ++ci) allIdx[ci] = ci;
+                preShapeUncachedTextCommands(dev, commands, curIndexed, allIdx);
+            }
+        }
+
         for (int attempt = 0; attempt < 2; ++attempt) {
-            dev.ensure();
-            auto target = surface;
-            bool replacement = false;
-            if (!surface || pixelW != allocW || pixelH != allocH || deviceGen != dev.generation) {
-                target = imaging::SurfaceImageSource(allocW, allocH, false);
-                auto native = target.as<ISurfaceImageSourceNativeWithD2D>();
-                HRESULT hr = native->SetDevice(dev.d2dDevice.get());
-                if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; continue; }
-                winrt::check_hresult(hr);
-                replacement = true;
+            compGraphics = dev.ensureCompGraphics(compositor);
+            if (!compGraphics) return;
+            bool fullRedraw = false;
+            if (!singleSurface || deviceGen != dev.generation) {
+                singleSurface = compGraphics.CreateDrawingSurface2(
+                    winrt::Windows::Graphics::SizeInt32{allocW, allocH},
+                    directx::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                    directx::DirectXAlphaMode::Premultiplied);
+                singleDrawnOnce = false;
+                fullRedraw = true;
+                usePartialDirty = false;
+                if (!singleVisual) {
+                    singleVisual = compositor.CreateSpriteVisual();
+                }
+                if (!singleVisualAttached) {
+                    rootVisual.Children().InsertAtBottom(singleVisual);
+                    singleVisualAttached = true;
+                }
+                if (!singleBrush) {
+                    singleBrush = compositor.CreateSurfaceBrush(singleSurface);
+                    singleBrush.Stretch(composition::CompositionStretch::None);
+                    singleBrush.HorizontalAlignmentRatio(0.0f);
+                    singleBrush.VerticalAlignmentRatio(0.0f);
+                    singleVisual.Brush(singleBrush);
+                } else {
+                    singleBrush.Surface(singleSurface);
+                }
+            } else if (pixelW != allocW || pixelH != allocH) {
+                auto interop = singleSurface.as<ICompDrawingSurfaceInterop>();
+                HRESULT hr = interop->Resize(SIZE{allocW, allocH});
+                if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; singleSurface = nullptr; hasPaintedSnapshot = false; continue; }
+                if (FAILED(hr)) { singleSurface = nullptr; hasPaintedSnapshot = false; continue; }
+                singleDrawnOnce = false;
+                fullRedraw = true;
                 usePartialDirty = false;
             }
 
-            auto native = target.as<ISurfaceImageSourceNativeWithD2D>();
-            RECT update = replacement
-                ? RECT{0, 0, allocW, allocH}
-                : (usePartialDirty ? partialRect : RECT{0, 0, nextW, nextH});
+            auto interop = singleSurface.as<ICompDrawingSurfaceInterop>();
+            RECT update = usePartialDirty ? partialRect : RECT{0, 0, nextW, nextH};
+            RECT const *updatePtr = (fullRedraw || !singleDrawnOnce) ? nullptr : &update;
             winrt::com_ptr<ID2D1DeviceContext> dc;
             POINT offset{0, 0};
             double bd0 = perfCounters.enabled ? perfNowMs() : 0.0;
-            HRESULT hr = native->BeginDraw(update, __uuidof(ID2D1DeviceContext), dc.put_void(), &offset);
-            if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; surface = nullptr; hasPaintedSnapshot = false; continue; }
+            HRESULT hr = interop->BeginDraw(updatePtr, __uuidof(ID2D1DeviceContext), dc.put_void(), &offset);
+            if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; singleSurface = nullptr; hasPaintedSnapshot = false; continue; }
             if (FAILED(hr)) return;
 
             dc->SetDpi(96.0f * nextScale, 96.0f * nextScale);
             dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             if (dev.renderingParams) dc->SetTextRenderingParams(dev.renderingParams.get());
-            if (usePartialDirty) {
+            if (usePartialDirty && updatePtr != nullptr) {
                 dc->SetTransform(D2D1::Matrix3x2F::Translation(
                     static_cast<float>(offset.x - update.left) / nextScale,
                     static_cast<float>(offset.y - update.top) / nextScale));
@@ -3814,38 +4314,22 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 replayTileCommands(dc.get(), commands, curIndexed, curClips, allIndices, isDark);
             }
             dc = nullptr;
-            hr = native->EndDraw();
+            hr = interop->EndDraw();
             if (perfCounters.enabled) {
                 perfCounters.displayBeginEndMs += perfNowMs() - bd0;
                 perfCounters.tilePaintCount += 1.0;
             }
-            if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; surface = nullptr; hasPaintedSnapshot = false; continue; }
+            if (isDeviceLost(hr)) { dev.d2dDevice = nullptr; singleSurface = nullptr; hasPaintedSnapshot = false; continue; }
             if (FAILED(hr)) return;
 
-            if (brush && owner.Background() == brush) {
-                if (replacement) {
-                    brush.ImageSource(target);
-                    surface = std::move(target);
-                    pixelW = allocW;
-                    pixelH = allocH;
-                    deviceGen = dev.generation;
-                }
-                mapSurface(pixelW, pixelH);
-            } else {
-                media::ImageBrush painted;
-                painted.ImageSource(target);
-                painted.Stretch(media::Stretch::Fill);
-                painted.AlignmentX(media::AlignmentX::Left);
-                painted.AlignmentY(media::AlignmentY::Top);
-                brush = std::move(painted);
-                brushScale = nullptr;
-                surface = std::move(target);
-                pixelW = allocW;
-                pixelH = allocH;
-                deviceGen = dev.generation;
-                mapSurface(pixelW, pixelH);
-                owner.Background(brush);
-            }
+            pixelW = allocW;
+            pixelH = allocH;
+            deviceGen = dev.generation;
+            singleDrawnOnce = true;
+            singleBrush.Scale({invScale, invScale});
+            singleVisual.Offset({0.0f, 0.0f, 0.0f});
+            singleVisual.Size({paintW, paintH});
+            singleVisual.IsVisible(true);
             paintedW = nextW;
             paintedH = nextH;
             scale = nextScale;
@@ -3861,6 +4345,125 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             return;
         }
     }
+
+    // Test-only CPU readback of the GPU DirectComposition DisplayLayer for `swiftomniui_winui_pixels`,
+    // since WinUI `RenderTargetBitmap` omits `ElementCompositionPreview::SetElementChildVisual`.
+    bool samplePixels(controls::Panel const &owner, double const *points, int32_t count, uint32_t *argb) {
+        if (count <= 0 || !points || !argb) return true;
+        if (commands.ints.empty()) {
+            for (int32_t i = 0; i < count; ++i) argb[i] = 0;
+            return true;
+        }
+        auto &dev = gpu();
+        dev.ensure();
+        bool isDark = owner.ActualTheme() == xaml::ElementTheme::Dark;
+        float sampleScale = 1.0f;
+        if (auto root = owner.XamlRoot()) {
+            sampleScale = static_cast<float>(std::max(1.0, root.RasterizationScale()));
+        }
+        double minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+        for (int32_t i = 0; i < count; ++i) {
+            double px = points[2 * i] - visualOffsetX;
+            double py = points[2 * i + 1] - visualOffsetY;
+            minX = std::min(minX, px);
+            minY = std::min(minY, py);
+            maxX = std::max(maxX, px);
+            maxY = std::max(maxY, py);
+        }
+        if ((maxX - minX) * sampleScale > 3800.0 || (maxY - minY) * sampleScale > 3800.0) {
+            for (int32_t i = 0; i < count; ++i) {
+                if (!samplePixels(owner, points + 2 * i, 1, argb + i)) return false;
+            }
+            return true;
+        }
+        int32_t px0 = static_cast<int32_t>(std::floor(minX * sampleScale)) - 2;
+        int32_t py0 = static_cast<int32_t>(std::floor(minY * sampleScale)) - 2;
+        int32_t px1 = static_cast<int32_t>(std::ceil(maxX * sampleScale)) + 3;
+        int32_t py1 = static_cast<int32_t>(std::ceil(maxY * sampleScale)) + 3;
+        int32_t bmpW = std::clamp(px1 - px0, 1, 4096);
+        int32_t bmpH = std::clamp(py1 - py0, 1, 4096);
+
+        winrt::com_ptr<ID2D1DeviceContext> dc;
+        if (FAILED(dev.d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, dc.put()))) return false;
+        D2D1_BITMAP_PROPERTIES1 targetProps = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_TARGET,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f * sampleScale, 96.0f * sampleScale);
+        winrt::com_ptr<ID2D1Bitmap1> targetBmp;
+        if (FAILED(dc->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(bmpW), static_cast<UINT32>(bmpH)),
+                                    nullptr, 0, targetProps, targetBmp.put()))) return false;
+
+        std::vector<IndexedClipNode> localClips;
+        std::vector<IndexedDrawCmd> localIndexed = buildIndexedCommands(commands, localClips);
+        float clipL = static_cast<float>(px0) / sampleScale;
+        float clipT = static_cast<float>(py0) / sampleScale;
+        float clipR = static_cast<float>(px0 + bmpW) / sampleScale;
+        float clipB = static_cast<float>(py0 + bmpH) / sampleScale;
+        std::vector<uint32_t> hitIndices;
+        hitIndices.reserve(localIndexed.size());
+        for (uint32_t ci = 0; ci < static_cast<uint32_t>(localIndexed.size()); ++ci) {
+            auto const &b = localIndexed[ci].bounds;
+            if (b.right > clipL && b.left < clipR && b.bottom > clipT && b.top < clipB) {
+                hitIndices.push_back(ci);
+            }
+        }
+
+        dc->SetTarget(targetBmp.get());
+        dc->SetDpi(96.0f * sampleScale, 96.0f * sampleScale);
+        dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        if (dev.renderingParams) dc->SetTextRenderingParams(dev.renderingParams.get());
+        dc->BeginDraw();
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(-clipL, -clipT));
+        dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        replayTileCommands(dc.get(), commands, localIndexed, localClips, hitIndices, isDark);
+        if (FAILED(dc->EndDraw())) return false;
+
+        D2D1_BITMAP_PROPERTIES1 cpuProps = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f * sampleScale, 96.0f * sampleScale);
+        winrt::com_ptr<ID2D1Bitmap1> cpuBmp;
+        if (FAILED(dc->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(bmpW), static_cast<UINT32>(bmpH)),
+                                    nullptr, 0, cpuProps, cpuBmp.put()))) return false;
+        D2D1_POINT_2U dstPt{0, 0};
+        D2D1_RECT_U srcRect{0, 0, static_cast<UINT32>(bmpW), static_cast<UINT32>(bmpH)};
+        if (FAILED(cpuBmp->CopyFromBitmap(&dstPt, targetBmp.get(), &srcRect))) return false;
+
+        D2D1_MAPPED_RECT mapped{};
+        if (FAILED(cpuBmp->Map(D2D1_MAP_OPTIONS_READ, &mapped))) return false;
+        for (int32_t i = 0; i < count; ++i) {
+            double ox = points[2 * i];
+            double oy = points[2 * i + 1];
+            if (visualClipEnabled) {
+                double clipW = lastWidth > 0 ? lastWidth : owner.ActualWidth();
+                double clipH = lastHeight > 0 ? lastHeight : owner.ActualHeight();
+                if (ox < visualClipL || oy < visualClipT || ox >= clipW - visualClipR || oy >= clipH - visualClipB) {
+                    argb[i] = 0;
+                    continue;
+                }
+            }
+            double px = ox - visualOffsetX;
+            double py = oy - visualOffsetY;
+            int32_t sx = static_cast<int32_t>(std::floor(px * sampleScale)) - px0;
+            int32_t sy = static_cast<int32_t>(std::floor(py * sampleScale)) - py0;
+            if (sx < 0 || sy < 0 || sx >= bmpW || sy >= bmpH) {
+                argb[i] = 0;
+                continue;
+            }
+            uint8_t const *p = mapped.bits + static_cast<size_t>(sy) * mapped.pitch + static_cast<size_t>(sx) * 4;
+            uint32_t a = p[3], r = p[2], g = p[1], b = p[0];
+            if (visualOpacity < 0.999f) {
+                float op = std::clamp(visualOpacity, 0.0f, 1.0f);
+                a = static_cast<uint32_t>(std::lround(a * op));
+                r = static_cast<uint32_t>(std::lround(r * op));
+                g = static_cast<uint32_t>(std::lround(g * op));
+                b = static_cast<uint32_t>(std::lround(b * op));
+            }
+            argb[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        cpuBmp->Unmap();
+        return true;
+    }
 };
 
 DisplayLayer::DisplayLayer() : impl(std::make_shared<Impl>()) {}
@@ -3871,7 +4474,7 @@ DisplayLayer::~DisplayLayer() {
 void DisplayLayer::enableViewportTiling(controls::Panel const &owner) {
     impl->viewportTiled = true;
     impl->persistentTileContainer = true;
-    impl->ensureTileContainerAttached(owner);
+    impl->ensureVisualHostAttached(owner);
 }
 
 bool DisplayLayer::hasPersistentTileContainer() const {
@@ -3887,7 +4490,7 @@ void DisplayLayer::setCommands(EncodedDisplayCommands commands, controls::Panel 
             impl->dirty = false;
             return;
         }
-        if (!insideArrange) impl->detachTileContainer(owner);
+        impl->releaseAllTiles();
         impl->viewportTiled = false;
         impl->persistentTileContainer = false;
     }
@@ -3896,7 +4499,7 @@ void DisplayLayer::setCommands(EncodedDisplayCommands commands, controls::Panel 
     impl->dirty = true;
     if (insideArrange) return;
     if (impl->commands.ints.empty() || (impl->lastWidth > 0 && impl->lastHeight > 0)) {
-        impl->paint(owner, impl->lastWidth, impl->lastHeight);
+        impl->paint(owner, impl->lastWidth, impl->lastHeight, false);
     }
 }
 
@@ -3908,6 +4511,7 @@ void DisplayLayer::setViewportCommands(EncodedDisplayCommands commands,
     impl->tileOriginY = originY;
     impl->tileWidth = tileW;
     impl->tileHeight = tileH;
+    impl->hasPaintedTileGrid = false;
     impl->commands = std::move(commands);
     impl->indexedCommands = buildIndexedCommands(impl->commands, impl->indexedClips);
     impl->dirty = true;
@@ -3922,6 +4526,33 @@ void DisplayLayer::updateViewportWindow(float originX, float originY, float tile
         && impl->tileWidth == tileW && impl->tileHeight == tileH && !impl->dirty) {
         return;
     }
+    // Zero-work fast path: when scrolling smoothly within the already-painted 512px tile grid
+    // (no new tile indices entering or leaving), skip paintTiled, binning, and hashing completely!
+    if (!impl->dirty && impl->hasPaintedTileGrid && impl->scale > 0.0f && tileW > 0.0f && tileH > 0.0f) {
+        const float nextScale = impl->scale;
+        const int32_t stepPxY = std::clamp(static_cast<int32_t>(std::lround(512.0f * nextScale)), 512, 1024);
+        const float rightDip = std::max(0.0f, originX + tileW);
+        const int32_t rightPx = static_cast<int32_t>(std::ceil(rightDip * nextScale));
+        const bool singleColX = (originX >= 0.0f && rightPx > 0 && rightPx <= 4096);
+        const int32_t stepPxX = singleColX
+            ? rightPx
+            : std::clamp(static_cast<int32_t>(std::lround(512.0f * nextScale)), 256, 2048);
+        int32_t tx0 = singleColX ? 0 : static_cast<int32_t>(std::floor((originX * nextScale) / static_cast<float>(stepPxX)));
+        int32_t tx1 = singleColX ? 0 : static_cast<int32_t>(std::floor(std::max(originX * nextScale, (originX + tileW) * nextScale - 0.5f) / static_cast<float>(stepPxX)));
+        int32_t ty0 = static_cast<int32_t>(std::floor((originY * nextScale) / static_cast<float>(stepPxY)));
+        int32_t ty1 = static_cast<int32_t>(std::floor(std::max(originY * nextScale, (originY + tileH) * nextScale - 0.5f) / static_cast<float>(stepPxY)));
+        if (tx1 - tx0 >= 32) tx1 = tx0 + 31;
+        if (ty1 - ty0 >= 32) ty1 = ty0 + 31;
+        if (tx0 == impl->paintedTileTx0 && tx1 == impl->paintedTileTx1
+            && ty0 == impl->paintedTileTy0 && ty1 == impl->paintedTileTy1
+            && singleColX == impl->paintedTileSingleColX && stepPxX == impl->paintedTileStepPxX) {
+            impl->tileOriginX = originX;
+            impl->tileOriginY = originY;
+            impl->tileWidth = tileW;
+            impl->tileHeight = tileH;
+            return;
+        }
+    }
     impl->tileOriginX = originX;
     impl->tileOriginY = originY;
     impl->tileWidth = tileW;
@@ -3934,52 +4565,85 @@ void DisplayLayer::updateViewportWindow(float originX, float originY, float tile
 }
 
 xaml::UIElement DisplayLayer::tileElement() const {
-    return impl->tileContainer;
+    return impl->visualHost;
+}
+
+void DisplayLayer::setVisualOffset(float x, float y) {
+    if (impl->visualOffsetX == x && impl->visualOffsetY == y) return;
+    impl->visualOffsetX = x;
+    impl->visualOffsetY = y;
+    if (impl->rootVisual) {
+        impl->rootVisual.Offset({x, y, 0.0f});
+    }
+}
+
+void DisplayLayer::setVisualClip(bool enabled, float left, float top, float right, float bottom) {
+    impl->visualClipEnabled = enabled;
+    impl->visualClipL = left;
+    impl->visualClipT = top;
+    impl->visualClipR = right;
+    impl->visualClipB = bottom;
+    impl->applyRootVisualProps();
+}
+
+void DisplayLayer::setVisualOpacity(float opacity) {
+    if (impl->visualOpacity == opacity) return;
+    impl->visualOpacity = opacity;
+    if (impl->rootVisual) {
+        impl->rootVisual.Opacity(opacity);
+    }
+}
+
+void DisplayLayer::setVisualTransform2D(float centerX, float centerY, float scaleX, float scaleY, float rotationDeg) {
+    impl->visualCenterX = centerX;
+    impl->visualCenterY = centerY;
+    impl->visualScaleX = scaleX;
+    impl->visualScaleY = scaleY;
+    impl->visualRotationDeg = rotationDeg;
+    impl->applyRootVisualProps();
+}
+
+bool DisplayLayer::samplePixels(controls::Panel const &owner, double const *points, int32_t count, uint32_t *argb) {
+    try {
+        return impl->samplePixels(owner, points, count, argb);
+    } catch (...) {
+        return false;
+    }
 }
 
 void DisplayLayer::arrange(controls::Panel const &owner, float width, float height) {
     try {
         impl->lastWidth = width;
         impl->lastHeight = height;
+        if (impl->visualHost) {
+            float w = std::max(0.0f, width);
+            float h = std::max(0.0f, height);
+            impl->visualHost.Measure({w, h});
+            impl->visualHost.Arrange(winrt::Windows::Foundation::Rect{0, 0, w, h});
+        }
+        if (impl->rootVisual) {
+            impl->rootVisual.Size({std::max(0.0f, width), std::max(0.0f, height)});
+        }
         if (impl->viewportTiled) {
-            if (impl->dirty && impl->tileContainer && impl->persistentTileContainer) {
+            if (impl->dirty && impl->rootVisual) {
                 impl->paintTiled(owner, true);
-            }
-            if (impl->tileContainer) {
-                float cw = (std::isfinite(width) && width > 0.0f) ? width : 0.0f;
-                float ch = (std::isfinite(height) && height > 0.0f) ? height : 0.0f;
-                if (impl->tilesLayoutDirty) {
-                    impl->tileContainer.InvalidateArrange();
-                }
-                impl->tileContainer.Measure(winrt::Windows::Foundation::Size{cw, ch});
-                impl->tileContainer.Arrange(winrt::Windows::Foundation::Rect{0.0f, 0.0f, cw, ch});
-                impl->lastContainerW = cw;
-                impl->lastContainerH = ch;
-                impl->tilesLayoutDirty = false;
             }
             if (impl->dirty) {
                 impl->schedulePaint(owner);
             }
             return;
         }
-        // When the panel already owns our ImageBrush and its area is bounded
-        // (e.g. animated composers, cards, buttons), repaint synchronously in
-        // Arrange (swapping SurfaceImageSource on the existing brush if resized)
-        // so GPU-drawn backgrounds stay frame-locked with native XAML children
-        // without a 1-frame lag. Giant multi-screen non-tiled surfaces coalesce
-        // through schedulePaint once per CompositionTarget.Rendering frame.
-        if (impl->brush && owner.Background() == impl->brush && !impl->commands.ints.empty()
+        // When the DirectComposition visual host is already attached and bounded,
+        // repaint synchronously into the CompositionDrawingSurface right inside Arrange
+        // so GPU visuals stay 100% frame-locked with sidebar/window resizes (zero lag/gaps!).
+        if (impl->rootVisual && !impl->commands.ints.empty()
             && std::isfinite(width) && std::isfinite(height) && width > 0 && height > 0
-            && width * height <= 600.0f * 600.0f) {
-            impl->paint(owner, width, height);
+            && width * height <= 2560.0f * 1600.0f) {
+            impl->paint(owner, width, height, true);
             return;
         }
-        if (impl->brushScale && impl->pixelW > 0 && impl->pixelH > 0
-            && impl->scale > 0 && width > 0 && height > 0) {
-            double sx = (static_cast<double>(impl->pixelW) / impl->scale) / width;
-            double sy = (static_cast<double>(impl->pixelH) / impl->scale) / height;
-            if (impl->brushScale.ScaleX() != sx) impl->brushScale.ScaleX(sx);
-            if (impl->brushScale.ScaleY() != sy) impl->brushScale.ScaleY(sy);
+        if (impl->singleVisual && impl->singleDrawnOnce && width > 0 && height > 0) {
+            impl->singleVisual.Size({width, height});
         }
         impl->schedulePaint(owner);
     } catch (...) {
@@ -3994,41 +4658,37 @@ void DisplayLayer::flushPendingPaint(controls::Panel const &owner) {
                 impl->paintTiled(owner, false);
             }
         } else if (impl->dirty && (impl->commands.ints.empty() || (impl->lastWidth > 0 && impl->lastHeight > 0))) {
-            impl->paint(owner, impl->lastWidth, impl->lastHeight);
+            impl->paint(owner, impl->lastWidth, impl->lastHeight, false);
         }
     } catch (...) {
         report("flushing a panel's pending GPU display layer paint");
     }
 }
 
-xaml::FrameworkElement DisplayLayer::tileElementAt(float x, float y, float &outOriginX, float &outOriginY) const {
-    if (!impl->viewportTiled) return nullptr;
-    for (auto const &slot : impl->tileSlots) {
-        if (!slot.active || !slot.visible || !slot.border || !slot.surface) continue;
-        if (x >= slot.arrangedX && x < slot.arrangedX + slot.arrangedW
-            && y >= slot.arrangedY && y < slot.arrangedY + slot.arrangedH) {
-            outOriginX = slot.arrangedX;
-            outOriginY = slot.arrangedY;
-            return slot.border;
-        }
-    }
+xaml::FrameworkElement DisplayLayer::tileElementAt(float, float, float &, float &) const {
     return nullptr;
 }
 
-void DisplayLayer::clear(controls::Panel const &owner) {
+void DisplayLayer::clear(controls::Panel const &owner, bool insideArrange) {
     impl->renderRevoker.revoke();
     impl->commands = {};
     impl->indexedCommands.clear();
     if (impl->viewportTiled) {
-        if (impl->persistentTileContainer) {
+        if (impl->persistentTileContainer || insideArrange) {
             impl->collapseAllTiles();
             impl->dirty = false;
             return;
         }
-        impl->detachTileContainer(owner);
+        impl->detachVisualHost(owner);
         impl->viewportTiled = false;
+        return;
     }
-    impl->paint(owner, 0, 0);
+    if (insideArrange) {
+        impl->hideSingleVisual();
+    } else {
+        impl->detachVisualHost(owner);
+    }
+    impl->dirty = false;
 }
 
 bool DisplayLayer::isEmpty() const {

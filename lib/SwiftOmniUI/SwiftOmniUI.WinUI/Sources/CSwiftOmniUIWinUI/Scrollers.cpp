@@ -1,685 +1,2212 @@
 // SPDX-FileCopyrightText: 2026 Paweł Krzywdziński and Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// A ScrollView's scroller: WinUI's ScrollView around the document the host
-// lays out, saying where its view stands and when the user holds it.
-// Design: docs/design/platforms/winui/layout.md#scrolling
+// Self-owned DirectComposition ScrollPanel:
+// - Independent compositor-thread 120Hz+ scrolling via InteractionTracker + VisualInteractionSource
+// - Native Precision Touchpad 1:1 tracking, Windows wheel physics & inertia, edge rubber-band bounce
+// - Periodic LTR/RTL inertia snap points via InteractionTrackerInertiaRestingValue
+// - Pixel-perfect Win11 Fluent scrollbars (2 DIP collapsed / 12 DIP expanded capsule track + 6 DIP
+//   centered thumb + 12x12 DIP Fluent triangle arrows, zero-jump two-state geometry, ExpressionAnimation)
+// - Pure algebraic viewport calculation immune to compositor Translation desync (zero white screens)
 
-#include "Relay.h"
+#include "DirectScroll.h"
 #include "AcrylicScene.h"
+#include "PathGeometry.h"
 
 #include <algorithm>
 #include <array>
-#include <winrt/Microsoft.UI.Composition.h>
+#include <chrono>
 #include <cmath>
+#include <functional>
 #include <memory>
-#include <iterator>
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
-#include <winrt/Microsoft.UI.Xaml.Media.h>
-#include <winrt/Microsoft.UI.Xaml.Shapes.h>
+
+#include <winrt/Microsoft.UI.Composition.h>
+#include <winrt/Microsoft.UI.Composition.Interactions.h>
 #include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Hosting.h>
+#include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.Numerics.h>
+#include <winrt/Windows.System.h>
 
 using namespace swiftomniui;
+namespace composition = winrt::Microsoft::UI::Composition;
+namespace interactions = winrt::Microsoft::UI::Composition::Interactions;
+namespace hosting = winrt::Microsoft::UI::Xaml::Hosting;
+namespace media = winrt::Microsoft::UI::Xaml::Media;
+namespace input = winrt::Microsoft::UI::Xaml::Input;
+namespace uiinput = winrt::Microsoft::UI::Input;
 
 namespace {
-    using NativeScrollBar = xaml::Controls::Primitives::ScrollBar;
-    struct IndicatorMargin {
-        winrt::weak_ref<NativeScrollBar> bar;
-        xaml::Thickness original{}, applied{};
-    };
-    struct ViewportRequest {
-        winrt::weak_ref<xaml::FrameworkElement> element;
-        winrt::event_token loaded{};
-    };
-    using ScrollController = controls::Primitives::IScrollController;
-    struct ControllerRequests {
-        winrt::weak_ref<ScrollController> controller;
-        winrt::event_token to{}, by{};
-        void clear() {
-            if (auto current = controller.get()) {
-                if (to.value) current.ScrollToRequested(to);
-                if (by.value) current.ScrollByRequested(by);
-            }
-            controller = {}; to = {}; by = {};
-        }
-        ~ControllerRequests() { clear(); }
-    };
-    struct ScrollerInsets {
-        int64_t view = 0;
-        xaml::Thickness region{};
-        std::vector<IndicatorMargin> indicators;
-        bool pending = false;
-        winrt::event_token templateLayout{};
-        std::vector<ViewportRequest> viewportRequests;
-        winrt::event_token viewportLayout{};
-        winrt::event_token readerLayout{};
-        winrt::event_token readerExtent{};
-        winrt::event_token readerCompleted{};
-        int32_t pendingJump = -1;
-        bool trackingSyncScrollTo = false;
-        int32_t syncCompletedCorrelation = -1;
-        double pendingX = 0, pendingY = 0;
-        std::array<double, 2> snapStride{};
-        std::array<ControllerRequests, 2> controllers;
-        std::array<ScrollController, 2> testingControllers{nullptr, nullptr};
-    };
-    std::unordered_map<void *, std::weak_ptr<ScrollerInsets>> insetStates;
 
-    // ScrollTo is queued by ScrollPresenter's controller handler. Our handler
-    // runs after it assigns the correlation, but before composition consumes
-    // the request. Announce only explicit nonanimated destinations: an animated
-    // endpoint must never materialize all the intervening rows.
-    void prepareControllerJump(controls::ScrollView const &scroller,
-                               std::shared_ptr<ScrollerInsets> const &state,
-                               bool horizontal, double value, bool relative,
-                               int32_t correlation, controls::ScrollingScrollOptions const &options) {
-        if (correlation < 0 || !options || !std::isfinite(value)) return;
-        if (options.AnimationMode() != controls::ScrollingAnimationMode::Disabled) {
-            state->pendingJump = -1;
+struct DirectScrollPanel;
+
+std::unordered_map<void *, DirectScrollPanel *> &liveDirectScrollers() {
+    static std::unordered_map<void *, DirectScrollPanel *> map;
+    return map;
+}
+
+std::unordered_map<void *, winrt::weak_ref<xaml::FrameworkElement>> &registeredScrollAnchors() {
+    static std::unordered_map<void *, winrt::weak_ref<xaml::FrameworkElement>> map;
+    return map;
+}
+
+bool isDescendantOf(xaml::DependencyObject element, xaml::DependencyObject const &ancestor) {
+    for (; element; element = media::VisualTreeHelper::GetParent(element)) {
+        if (element == ancestor) return true;
+    }
+    return false;
+}
+
+double systemWheelScrollLines() {
+    UINT lines = 3;
+    if (SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0)) {
+        if (lines == WHEEL_PAGESCROLL) return -1.0;
+        if (lines > 0 && lines <= 100) return static_cast<double>(lines);
+    }
+    return 3.0;
+}
+
+// Crisp 6x4 DIP Win11 Fluent solid triangle centered inside a 12x12 DIP arrow button.
+composition::CompositionGeometricClip makeArrowTriangleClip(
+    composition::Compositor const &compositor, int dir // 0=up, 1=down, 2=left, 3=right
+) {
+    std::vector<double> cmds;
+    switch (dir) {
+    case 0: // Up
+        cmds = {0, 6.0, 4.0, 1, 9.0, 8.0, 1, 3.0, 8.0, 4};
+        break;
+    case 1: // Down
+        cmds = {0, 3.0, 4.0, 1, 9.0, 4.0, 1, 6.0, 8.0, 4};
+        break;
+    case 2: // Left
+        cmds = {0, 4.0, 6.0, 1, 8.0, 3.0, 1, 8.0, 9.0, 4};
+        break;
+    default: // Right
+        cmds = {0, 8.0, 6.0, 1, 4.0, 3.0, 1, 4.0, 9.0, 4};
+        break;
+    }
+    auto geom = pathGeometry(cmds.data(), static_cast<int32_t>(cmds.size()), false);
+    auto path = compositionPath(geom.as<ID2D1Geometry>(), false);
+    return compositor.CreateGeometricClip(compositor.CreatePathGeometry(path));
+}
+
+struct ScrollbarVisualHost : controls::PanelT<ScrollbarVisualHost> {
+    winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size) {
+        return {0.0f, 0.0f};
+    }
+    winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
+        return final;
+    }
+};
+
+struct DirectScrollTrackerOwner
+    : winrt::implements<DirectScrollTrackerOwner, interactions::IInteractionTrackerOwner> {
+    DirectScrollPanel *owner = nullptr;
+
+    explicit DirectScrollTrackerOwner(DirectScrollPanel *owner) : owner(owner) {}
+
+    void CustomAnimationStateEntered(
+        interactions::InteractionTracker const &,
+        interactions::InteractionTrackerCustomAnimationStateEnteredArgs const &
+    );
+    void IdleStateEntered(
+        interactions::InteractionTracker const &,
+        interactions::InteractionTrackerIdleStateEnteredArgs const &
+    );
+    void InertiaStateEntered(
+        interactions::InteractionTracker const &,
+        interactions::InteractionTrackerInertiaStateEnteredArgs const &args
+    );
+    void InteractingStateEntered(
+        interactions::InteractionTracker const &,
+        interactions::InteractionTrackerInteractingStateEnteredArgs const &
+    );
+    void RequestIgnored(
+        interactions::InteractionTracker const &,
+        interactions::InteractionTrackerRequestIgnoredArgs const &args
+    );
+    void ValuesChanged(
+        interactions::InteractionTracker const &,
+        interactions::InteractionTrackerValuesChangedArgs const &args
+    );
+};
+
+struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
+    int64_t view;
+    void *registeredKey = nullptr;
+
+    // Logical scroll state
+    int32_t orientation = 0; // 0=vertical, 1=horizontal, 2=both, 3=neither
+    int32_t verticalBar = 0; // 0=auto, 1=visible, 2=hidden
+    int32_t horizontalBar = 0;
+    int32_t verticalMode = 1; // 0=disabled, 1=enabled(always bounce), 2=basedOnSize
+    int32_t horizontalMode = 0;
+    bool inputDisabled = false;
+
+    double viewportW = 0.0;
+    double viewportH = 0.0;
+    double extentW = 0.0;
+    double extentH = 0.0;
+    double scrollX = 0.0;
+    double scrollY = 0.0;
+    std::array<double, 2> snapStride{0.0, 0.0};
+    xaml::Thickness insets{};
+
+    // Wheel accumulation & rubber-band bounce state
+    bool wheelAnimating = false;
+    bool programmaticAnimating = false;
+    double wheelTargetX = 0.0;
+    double wheelTargetY = 0.0;
+    // Active animation / inertia landing endpoint reported to Swift's WinUIScrollerView.finalOffset
+    bool hasFlight = false;
+    double flightX = 0.0;
+    double flightY = 0.0;
+    std::chrono::steady_clock::time_point lastWheelTime{};
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer bounceTimer{nullptr};
+
+    // InteractionTracker state
+    bool trackerInteracting = false;
+    bool trackerInInertia = false;
+    bool trackerInCustomAnim = false;
+    bool reportedHeld = false;
+    bool suppressTrackerCallback = false;
+    double lastMaxScrollX = -1.0;
+    double lastMaxScrollY = -1.0;
+    double lastMinTrackerX = 1e9;
+    double lastMinTrackerY = 1e9;
+    double lastMaxTrackerX = -1e9;
+    double lastMaxTrackerY = -1e9;
+    // Anchor offset absorbed purely in DWM ExpressionAnimations (effectiveScroll = tracker.Position + anchorOffset)
+    // so scroll anchoring during Interacting or Inertia NEVER calls TryUpdatePosition/By, preserving
+    // 1:1 touchpad tracking and uninterrupted native inertia while eliminating all layout-shift jumps.
+    double anchorOffsetX = 0.0;
+    double anchorOffsetY = 0.0;
+    int32_t pendingFoldRequestId = 0;
+    double foldSavedAnchorX = 0.0;
+    double foldSavedAnchorY = 0.0;
+    double foldTargetX = 0.0;
+    double foldTargetY = 0.0;
+    // Cached VisualInteractionSource mode state to avoid redundant DWM commits on every ArrangeOverride.
+    bool interactionModesInitialized = false;
+    bool cachedAllowV = false;
+    bool cachedAllowH = false;
+    bool cachedHasScrollV = false;
+    bool cachedHasScrollH = false;
+    int32_t cachedVerticalMode = -1;
+    int32_t cachedHorizontalMode = -1;
+    std::array<double, 2> lastConfiguredSnap{0.0, 0.0};
+    double lastSnapMaxX = -1.0;
+    double lastSnapMaxY = -1.0;
+
+    // Jump correlation for controller / programmatic jumps
+    int32_t nextCorrelation = 1;
+    int32_t pendingJump = -1;
+    double pendingX = 0.0;
+    double pendingY = 0.0;
+    // Anchor displacement reported directly by lazy rows during content Arrange
+    double pendingAnchorShiftX = 0.0;
+    double pendingAnchorShiftY = 0.0;
+
+    // Content & DirectComposition objects
+    xaml::UIElement content{nullptr};
+    controls::Panel barHost{nullptr};
+    composition::Compositor compositor{nullptr};
+    composition::InsetClip viewportClip{nullptr};
+    composition::CompositionPropertySet exprSource{nullptr};
+    composition::CompositionPropertySet anchorProps{nullptr};
+    interactions::InteractionTracker tracker{nullptr};
+    interactions::VisualInteractionSource interactionSource{nullptr};
+    winrt::com_ptr<DirectScrollTrackerOwner> trackerOwner;
+    bool contentTranslationBound = false;
+
+    // Win11 Fluent Scrollbar visuals
+    composition::ContainerVisual barRoot{nullptr};
+    composition::SpriteVisual vTrack{nullptr};
+    composition::SpriteVisual vThumb{nullptr};
+    composition::SpriteVisual vDecArrow{nullptr};
+    composition::SpriteVisual vIncArrow{nullptr};
+    composition::SpriteVisual hTrack{nullptr};
+    composition::SpriteVisual hThumb{nullptr};
+    composition::SpriteVisual hDecArrow{nullptr};
+    composition::SpriteVisual hIncArrow{nullptr};
+
+    composition::CompositionColorBrush vTrackBrush{nullptr};
+    composition::CompositionColorBrush hTrackBrush{nullptr};
+    composition::CompositionColorBrush vThumbBrush{nullptr};
+    composition::CompositionColorBrush hThumbBrush{nullptr};
+    composition::CompositionColorBrush vDecArrowBrush{nullptr};
+    composition::CompositionColorBrush vIncArrowBrush{nullptr};
+    composition::CompositionColorBrush hDecArrowBrush{nullptr};
+    composition::CompositionColorBrush hIncArrowBrush{nullptr};
+
+    composition::CompositionRoundedRectangleGeometry vTrackGeom{nullptr};
+    composition::CompositionRoundedRectangleGeometry hTrackGeom{nullptr};
+    composition::CompositionRoundedRectangleGeometry vThumbGeom{nullptr};
+    composition::CompositionRoundedRectangleGeometry hThumbGeom{nullptr};
+
+    // Scrollbar thumb ExpressionAnimations bound to tracker.Position + live PropertySets
+    // (mutating a PropertySet scalar forces immediate DirectComposition re-evaluation even while idle)
+    composition::ExpressionAnimation vThumbOffsetExpr{nullptr};
+    composition::ExpressionAnimation hThumbOffsetExpr{nullptr};
+    composition::CompositionPropertySet vBarProps{nullptr};
+    composition::CompositionPropertySet hBarProps{nullptr};
+
+    enum class BarHit : int32_t {
+        None = 0,
+        VThumb, VTrack, VDecArrow, VIncArrow,
+        HThumb, HTrack, HDecArrow, HIncArrow
+    };
+
+    BarHit hoveredPart = BarHit::None;
+    BarHit pressedPart = BarHit::None;
+    bool barsHoveringV = false;
+    bool barsHoveringH = false;
+    bool barsVisible = false;
+    bool vBarShown = false;
+    bool hBarShown = false;
+    float lastVTrackW = -1.0f, lastVTrackH = -1.0f;
+    float lastHTrackW = -1.0f, lastHTrackH = -1.0f;
+    float lastVThumbW = -1.0f, lastVThumbH = -1.0f;
+    float lastHThumbW = -1.0f, lastHThumbH = -1.0f;
+    float lastVExprStart = -1e9f, lastVExprTravel = -1e9f, lastVExprMax = -1e9f;
+    float lastHExprStart = -1e9f, lastHExprTravel = -1e9f, lastHExprMax = -1e9f;
+
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer hideTimer{nullptr};
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer arrowRepeatTimer{nullptr};
+    int32_t repeatingArrowDir = 0; // 1=VDec, 2=VInc, 3=HDec, 4=HInc
+
+    // Scrollbar thumb drag state
+    bool draggingV = false;
+    bool draggingH = false;
+    uint32_t dragPointerId = 0;
+    double dragStartPointer = 0.0;
+    double dragStartOffset = 0.0;
+
+    // Layout watch & observer hooks
+    int64_t layoutWatchView = 0;
+    void (*layoutWatchCallback)(int64_t) = nullptr;
+    double lastWatchedViewportW = -1.0;
+    double lastWatchedViewportH = -1.0;
+    double lastWatchedExtentW = -1.0;
+    double lastWatchedExtentH = -1.0;
+    bool hasWatchedOnce = false;
+
+    std::vector<std::function<void()>> changeObservers;
+    std::vector<winrt::weak_ref<xaml::FrameworkElement>> pendingViewports;
+    bool hasArrangedOnce = false;
+
+    explicit DirectScrollPanel(int64_t view) : view(view) {
+        UseLayoutRounding(false);
+        Background(media::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+
+        barHost = winrt::make<ScrollbarVisualHost>().as<controls::Panel>();
+        barHost.Tag(winrt::box_value(L"directScrollbarHost"));
+        barHost.IsHitTestVisible(false);
+        barHost.UseLayoutRounding(false);
+        controls::Canvas::SetZIndex(barHost, 100);
+        Children().Append(barHost);
+
+        Loaded(guarded("loading direct scroll panel", [this](auto const &, auto const &) {
+            ensureComposition();
+            bindContentVisual();
+            syncTrackerBounds();
+            updateScrollbars();
+            IInspectable projected = *this;
+            auto selfEl = projected.as<xaml::FrameworkElement>();
+            registerAcrylicScroller(selfEl);
+            updateAcrylicScroller(selfEl, insets);
+            flushPendingViewports();
+            notifyObservers();
+        }));
+        ActualThemeChanged(guarded("theming direct scrollbars", [this](auto const &, auto const &) {
+            updateScrollbarColors();
+        }));
+        PointerWheelChanged(guarded("scrolling with wheel", [this](auto const &, input::PointerRoutedEventArgs const &args) {
+            handleWheel(args);
+        }));
+        PointerPressed(guarded("pressing direct scroll panel", [this](auto const &, input::PointerRoutedEventArgs const &args) {
+            handlePointerPressed(args);
+        }));
+        PointerMoved(guarded("moving pointer in direct scroll panel", [this](auto const &, input::PointerRoutedEventArgs const &args) {
+            handlePointerMoved(args);
+        }));
+        PointerReleased(guarded("releasing pointer in direct scroll panel", [this](auto const &, input::PointerRoutedEventArgs const &args) {
+            handlePointerReleased(args);
+        }));
+        PointerCanceled(guarded("canceling pointer in direct scroll panel", [this](auto const &, input::PointerRoutedEventArgs const &args) {
+            handlePointerReleased(args);
+        }));
+        PointerCaptureLost(guarded("losing scrollbar capture", [this](auto const &, input::PointerRoutedEventArgs const &) {
+            endDragAndArrowRepeat();
+        }));
+        PointerExited(guarded("exiting scroll viewport", [this](auto const &, input::PointerRoutedEventArgs const &) {
+            if (!draggingV && !draggingH && (barsHoveringV || barsHoveringH || hoveredPart != BarHit::None)) {
+                barsHoveringV = false;
+                barsHoveringH = false;
+                hoveredPart = BarHit::None;
+                updateScrollbars();
+                scheduleBarAutoHide();
+            }
+        }));
+    }
+
+    ~DirectScrollPanel() {
+        if (trackerOwner) trackerOwner->owner = nullptr;
+        if (hideTimer) hideTimer.Stop();
+        if (bounceTimer) bounceTimer.Stop();
+        if (arrowRepeatTimer) arrowRepeatTimer.Stop();
+        if (registeredKey) {
+            liveDirectScrollers().erase(registeredKey);
+            registeredKey = nullptr;
+        }
+    }
+
+    double scrollableW() const { return std::max(0.0, extentW - viewportW); }
+    double scrollableH() const { return std::max(0.0, extentH - viewportH); }
+
+    bool canScrollVertical() const {
+        if (inputDisabled || orientation == 1 || orientation == 3 || verticalMode == 0) return false;
+        if (verticalMode == 2) return scrollableH() > 0.5;
+        return true;
+    }
+
+    bool canScrollHorizontal() const {
+        if (inputDisabled || orientation == 0 || orientation == 3 || horizontalMode == 0) return false;
+        if (horizontalMode == 2) return scrollableW() > 0.5;
+        return true;
+    }
+
+    bool canBounceVertical() const {
+        if (inputDisabled || orientation == 1 || orientation == 3 || verticalMode == 0) return false;
+        return verticalMode == 1 || (verticalMode == 2 && scrollableH() > 0.5);
+    }
+
+    bool canBounceHorizontal() const {
+        if (inputDisabled || orientation == 0 || orientation == 3 || horizontalMode == 0) return false;
+        return horizontalMode == 1 || (horizontalMode == 2 && scrollableW() > 0.5);
+    }
+
+    void attachImplicitBarAnimations(composition::Visual const &v, int ms, bool withScale) {
+        if (!compositor || !v || !swiftomniui_winui_animations_enabled()) return;
+        auto ease = compositor.CreateCubicBezierEasingFunction({0.1f, 0.9f}, {0.2f, 1.0f});
+        auto opacityAnim = compositor.CreateScalarKeyFrameAnimation();
+        opacityAnim.Target(L"Opacity");
+        opacityAnim.Duration(std::chrono::milliseconds(ms));
+        opacityAnim.InsertExpressionKeyFrame(1.0f, L"this.FinalValue", ease);
+        auto col = compositor.CreateImplicitAnimationCollection();
+        col.Insert(L"Opacity", opacityAnim);
+        if (withScale) {
+            auto scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+            scaleAnim.Target(L"Scale");
+            scaleAnim.Duration(std::chrono::milliseconds(ms));
+            scaleAnim.InsertExpressionKeyFrame(1.0f, L"this.FinalValue", ease);
+            col.Insert(L"Scale", scaleAnim);
+        }
+        v.ImplicitAnimations(col);
+    }
+
+    void ensureComposition() {
+        if (compositor) return;
+        IInspectable projected = *this;
+        auto self = projected.as<xaml::UIElement>();
+        auto selfVisual = hosting::ElementCompositionPreview::GetElementVisual(self);
+        compositor = selfVisual.Compositor();
+
+        if (!viewportClip) {
+            viewportClip = compositor.CreateInsetClip(0.0f, 0.0f, 0.0f, 0.0f);
+            selfVisual.Clip(viewportClip);
+        }
+
+        if (!tracker) {
+            trackerOwner = winrt::make_self<DirectScrollTrackerOwner>(this);
+            tracker = interactions::InteractionTracker::CreateWithOwner(compositor, *trackerOwner);
+            tracker.MinPosition({0.0f, 0.0f, 0.0f});
+            tracker.MaxPosition({static_cast<float>(scrollableW()), static_cast<float>(scrollableH()), 0.0f});
+            tracker.MinScale(1.0f);
+            tracker.MaxScale(1.0f);
+
+            interactionSource = interactions::VisualInteractionSource::Create(selfVisual);
+            interactionSource.ManipulationRedirectionMode(
+                interactions::VisualInteractionSourceRedirectionMode::CapableTouchpadAndPointerWheel);
+            interactionSource.ScaleSourceMode(interactions::InteractionSourceMode::Disabled);
+            interactionSource.ScaleChainingMode(interactions::InteractionChainingMode::Auto);
+            interactionSource.IsPositionXRailsEnabled(true);
+            interactionSource.IsPositionYRailsEnabled(true);
+            tracker.InteractionSources().Add(interactionSource);
+            syncInteractionModes();
+            syncSnapModifiers();
+        }
+
+        if (!anchorProps) {
+            anchorProps = compositor.CreatePropertySet();
+            anchorProps.InsertVector3(L"Offset", {
+                static_cast<float>(anchorOffsetX), static_cast<float>(anchorOffsetY), 0.0f});
+        }
+
+        if (!exprSource) {
+            exprSource = compositor.CreatePropertySet();
+            exprSource.InsertVector3(L"Position", {static_cast<float>(scrollX), static_cast<float>(scrollY), 0.0f});
+            exprSource.InsertVector3(L"MinPosition", {0.0f, 0.0f, 0.0f});
+            exprSource.InsertVector3(L"MaxPosition", {static_cast<float>(scrollableW()), static_cast<float>(scrollableH()), 0.0f});
+            if (tracker) {
+                auto posExpr = compositor.CreateExpressionAnimation(L"tracker.Position + anchor.Offset");
+                posExpr.SetReferenceParameter(L"tracker", tracker);
+                posExpr.SetReferenceParameter(L"anchor", anchorProps);
+                exprSource.StartAnimation(L"Position", posExpr);
+            }
+        }
+
+        if (!barRoot && barHost) {
+            barRoot = compositor.CreateContainerVisual();
+            barRoot.IsHitTestVisible(false);
+            hosting::ElementCompositionPreview::SetElementChildVisual(barHost, barRoot);
+
+            auto makeSprite = [&](composition::CompositionColorBrush &brushOut, bool withScale) {
+                auto s = compositor.CreateSpriteVisual();
+                brushOut = compositor.CreateColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0});
+                s.Brush(brushOut);
+                s.IsHitTestVisible(false);
+                s.Opacity(0.0f);
+                s.IsVisible(false);
+                attachImplicitBarAnimations(s, 167, withScale);
+                barRoot.Children().InsertAtTop(s);
+                return s;
+            };
+
+            vTrack = makeSprite(vTrackBrush, false);
+            vDecArrow = makeSprite(vDecArrowBrush, false);
+            vIncArrow = makeSprite(vIncArrowBrush, false);
+            vThumb = makeSprite(vThumbBrush, true);
+
+            hTrack = makeSprite(hTrackBrush, false);
+            hDecArrow = makeSprite(hDecArrowBrush, false);
+            hIncArrow = makeSprite(hIncArrowBrush, false);
+            hThumb = makeSprite(hThumbBrush, true);
+
+            vTrackGeom = compositor.CreateRoundedRectangleGeometry();
+            vTrack.Clip(compositor.CreateGeometricClip(vTrackGeom));
+            hTrackGeom = compositor.CreateRoundedRectangleGeometry();
+            hTrack.Clip(compositor.CreateGeometricClip(hTrackGeom));
+
+            vThumbGeom = compositor.CreateRoundedRectangleGeometry();
+            vThumb.Clip(compositor.CreateGeometricClip(vThumbGeom));
+            hThumbGeom = compositor.CreateRoundedRectangleGeometry();
+            hThumb.Clip(compositor.CreateGeometricClip(hThumbGeom));
+
+            vDecArrow.Size({12.0f, 12.0f});
+            vIncArrow.Size({12.0f, 12.0f});
+            hDecArrow.Size({12.0f, 12.0f});
+            hIncArrow.Size({12.0f, 12.0f});
+            vDecArrow.Clip(makeArrowTriangleClip(compositor, 0));
+            vIncArrow.Clip(makeArrowTriangleClip(compositor, 1));
+            hDecArrow.Clip(makeArrowTriangleClip(compositor, 2));
+            hIncArrow.Clip(makeArrowTriangleClip(compositor, 3));
+
+            updateScrollbarColors();
+        }
+    }
+
+    void bindContentVisual() {
+        if (!content || !compositor || !tracker || !anchorProps) return;
+        if (contentTranslationBound) return;
+        hosting::ElementCompositionPreview::SetIsTranslationEnabled(content, true);
+        auto contentVisual = hosting::ElementCompositionPreview::GetElementVisual(content);
+        auto expr = compositor.CreateExpressionAnimation(
+            L"Vector3(-(tracker.Position.X + anchor.Offset.X), -(tracker.Position.Y + anchor.Offset.Y), 0)");
+        expr.SetReferenceParameter(L"tracker", tracker);
+        expr.SetReferenceParameter(L"anchor", anchorProps);
+        contentVisual.Properties().StartAnimation(L"Translation", expr);
+        contentTranslationBound = true;
+    }
+
+    void syncAnchorProps() {
+        if (anchorProps) {
+            anchorProps.InsertVector3(L"Offset", {
+                static_cast<float>(anchorOffsetX),
+                static_cast<float>(anchorOffsetY),
+                0.0f});
+        }
+    }
+
+    void syncInteractionModes() {
+        if (!interactionSource) return;
+        bool allowV = canScrollVertical();
+        bool allowH = canScrollHorizontal();
+        bool hasScrollV = scrollableH() > 0.5;
+        bool hasScrollH = scrollableW() > 0.5;
+
+        if (interactionModesInitialized
+            && allowV == cachedAllowV && allowH == cachedAllowH
+            && hasScrollV == cachedHasScrollV && hasScrollH == cachedHasScrollH
+            && verticalMode == cachedVerticalMode && horizontalMode == cachedHorizontalMode) {
             return;
         }
-        double x = state->pendingJump >= 0 ? state->pendingX : scroller.HorizontalOffset();
-        double y = state->pendingJump >= 0 ? state->pendingY : scroller.VerticalOffset();
-        auto &offset = horizontal ? x : y;
-        offset = relative ? offset + value : value;
-        x = std::clamp(x, 0.0, scroller.ScrollableWidth());
-        y = std::clamp(y, 0.0, scroller.ScrollableHeight());
-        state->pendingJump = correlation;
-        state->pendingX = x;
-        state->pendingY = y;
-        callbacks.scrollPreparing(state->view, x, y, correlation);
-    }
+        interactionModesInitialized = true;
+        cachedAllowV = allowV;
+        cachedAllowH = allowH;
+        cachedHasScrollV = hasScrollV;
+        cachedHasScrollH = hasScrollH;
+        cachedVerticalMode = verticalMode;
+        cachedHorizontalMode = horizontalMode;
 
-    void watchControllers(controls::ScrollView const &scroller,
-                          std::shared_ptr<ScrollerInsets> const &state) {
-        auto presenter = scroller.ScrollPresenter();
-        if (!presenter) return;
-        std::array<ScrollController, 2> controllers{
-            presenter.HorizontalScrollController(), presenter.VerticalScrollController()};
-        for (size_t index = 0; index < controllers.size(); ++index) {
-            auto &watch = state->controllers[index];
-            auto controller = controllers[index];
-            if (watch.controller.get() == controller) continue;
-            watch.clear();
-            if (!controller) continue;
-            watch.controller = winrt::make_weak(controller);
-            auto weak = winrt::make_weak(scroller);
-            std::weak_ptr<ScrollerInsets> weakState = state;
-            watch.to = controller.ScrollToRequested(guarded("preparing a scrollbar destination",
-                [weak, weakState, horizontal = index == 0](auto const &, auto const &args) {
-                if (auto scroller = weak.get()) if (auto state = weakState.lock())
-                    prepareControllerJump(scroller, state, horizontal, args.Offset(), false,
-                                          args.CorrelationId(), args.Options());
-            }));
-            watch.by = controller.ScrollByRequested(guarded("preparing a scrollbar increment",
-                [weak, weakState, horizontal = index == 0](auto const &, auto const &args) {
-                if (auto scroller = weak.get()) if (auto state = weakState.lock())
-                    prepareControllerJump(scroller, state, horizontal, args.OffsetDelta(), true,
-                                          args.CorrelationId(), args.Options());
-            }));
+        interactionSource.PositionYSourceMode(
+            allowV ? interactions::InteractionSourceMode::EnabledWithInertia
+                   : interactions::InteractionSourceMode::Disabled);
+        interactionSource.PositionXSourceMode(
+            allowH ? interactions::InteractionSourceMode::EnabledWithInertia
+                   : interactions::InteractionSourceMode::Disabled);
+
+        // Chaining mode matches SwiftUI scrollBounceBehavior:
+        // mode 1 = always bounce (Never chain), mode 2 = basedOnSize (Auto if scrollable, Always if fits).
+        if (!allowV) {
+            interactionSource.PositionYChainingMode(interactions::InteractionChainingMode::Always);
+        } else if (verticalMode == 1) {
+            interactionSource.PositionYChainingMode(interactions::InteractionChainingMode::Never);
+        } else {
+            interactionSource.PositionYChainingMode(
+                hasScrollV ? interactions::InteractionChainingMode::Auto
+                           : interactions::InteractionChainingMode::Always);
         }
-    }
 
-    bool isDescendantOf(xaml::DependencyObject const &element, xaml::DependencyObject const &ancestor) {
-        for (auto at = element; at; at = xaml::Media::VisualTreeHelper::GetParent(at))
-            if (at == ancestor) return true;
-        return false;
-    }
-
-    SwiftOmniUIViewportStatus readViewport(controls::ScrollView const &scroller,
-                                          xaml::FrameworkElement const &element, double *viewport) {
-        try {
-            auto content = scroller.Content().try_as<xaml::UIElement>();
-            auto presenter = scroller.ScrollPresenter();
-            auto root = scroller.XamlRoot();
-            if (!content || !root || root != element.XamlRoot()
-                || !presenter) return SwiftOmniUIViewportNotReady;
-            auto width = scroller.ViewportWidth(), height = scroller.ViewportHeight();
-            if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0)
-                return SwiftOmniUIViewportNotReady;
-            auto parent = xaml::Media::VisualTreeHelper::GetParent(content).try_as<xaml::UIElement>();
-            if (!parent) return SwiftOmniUIViewportNotReady;
-            auto displayed = element.TransformToVisual(parent).TransformPoint({0, 0});
-            auto initial = presenter.TransformToVisual(element).TransformBounds(
-                winrt::Windows::Foundation::Rect(0, 0, static_cast<float>(width), static_cast<float>(height)));
-            double left = initial.X, top = initial.Y;
-            double right = left + initial.Width, bottom = top + initial.Height;
-            auto intersect = [&](xaml::UIElement const &clipper, winrt::Windows::Foundation::Rect const &region) {
-                auto bounds = clipper.TransformToVisual(element).TransformBounds(region);
-                if (!std::isfinite(bounds.X) || !std::isfinite(bounds.Y)
-                    || !std::isfinite(bounds.Width) || !std::isfinite(bounds.Height))
-                    throw winrt::hresult_error(E_UNEXPECTED);
-                left = std::max(left, double(bounds.X));
-                top = std::max(top, double(bounds.Y));
-                right = std::min(right, double(bounds.X) + bounds.Width);
-                bottom = std::min(bottom, double(bounds.Y) + bounds.Height);
-            };
-            // Virtualization follows layout viewports. A native pane transition,
-            // clipShape or alpha mask changes presentation, not the allocation
-            // whose rows must already exist before it is revealed.
-            auto owner = content.as<xaml::DependencyObject>();
-            bool ownsElement = false;
-            for (xaml::DependencyObject at = element; at; at = xaml::Media::VisualTreeHelper::GetParent(at)) {
-                if (!ownsElement && at == owner) ownsElement = true;
-                auto visual = at.try_as<xaml::UIElement>();
-                if (!visual) continue;
-                if (visual.Visibility() == xaml::Visibility::Collapsed) return SwiftOmniUIViewportNotReady;
-                if (auto clipper = visual.try_as<controls::Primitives::ScrollPresenter>()) {
-                    // The initial bounds already include this exact presenter.
-                    // Only other (nested or enclosing) presenters can narrow it.
-                    if (clipper == presenter) continue;
-                    auto across = clipper.ViewportWidth(), down = clipper.ViewportHeight();
-                    if (!std::isfinite(across) || !std::isfinite(down) || across <= 0 || down <= 0)
-                        return SwiftOmniUIViewportNotReady;
-                    intersect(visual, {0, 0, static_cast<float>(across), static_cast<float>(down)});
-                }
-            }
-            if (!ownsElement) return SwiftOmniUIViewportNotReady;
-            double values[]{left, top, std::max(0.0, right - left), std::max(0.0, bottom - top), displayed.X, displayed.Y};
-            if (!std::all_of(std::begin(values), std::end(values), [](double value) { return std::isfinite(value); }))
-                return SwiftOmniUIViewportNotReady;
-            std::copy(std::begin(values), std::end(values), viewport);
-            return SwiftOmniUIViewportReady;
-        } catch (...) {
-            report("reading a descendant's scroll viewport");
-            return SwiftOmniUIViewportFailed;
+        if (!allowH) {
+            interactionSource.PositionXChainingMode(interactions::InteractionChainingMode::Always);
+        } else if (horizontalMode == 1) {
+            interactionSource.PositionXChainingMode(interactions::InteractionChainingMode::Never);
+        } else {
+            interactionSource.PositionXChainingMode(
+                hasScrollH ? interactions::InteractionChainingMode::Auto
+                           : interactions::InteractionChainingMode::Always);
         }
+
+        auto wheelCfg = interactionSource.PointerWheelConfig();
+        // Redirect vertical wheel to DWM InteractionTracker when vertical scrolling is active.
+        // For horizontal-only scrollers, disable Y redirection so vertical wheel falls through to
+        // handleWheel() where it maps seamlessly to horizontal scrolling.
+        wheelCfg.PositionYSourceMode(
+            (allowV && (hasScrollV || verticalMode == 1))
+                ? interactions::InteractionSourceRedirectionMode::Enabled
+                : interactions::InteractionSourceRedirectionMode::Disabled);
+        wheelCfg.PositionXSourceMode(
+            (allowH && (hasScrollH || horizontalMode == 1))
+                ? interactions::InteractionSourceRedirectionMode::Enabled
+                : interactions::InteractionSourceRedirectionMode::Disabled);
     }
 
-    void resumeViewportRequests(controls::ScrollView const &scroller, std::shared_ptr<ScrollerInsets> const &state) {
-        bool completed = false;
-        state->viewportRequests.erase(std::remove_if(state->viewportRequests.begin(), state->viewportRequests.end(),
-            [&](auto const &request) {
-                auto element = request.element.get();
-                if (!element) return true;
-                auto content = scroller.Content().try_as<xaml::DependencyObject>();
-                if (element.IsLoaded() && content && !isDescendantOf(element, content)) {
-                    // A retained page can be promoted or reparented to another
-                    // native owner. Its old scroller no longer owns the request.
-                    element.Loaded(request.loaded);
-                    return true;
-                }
-                double viewport[6];
-                if (readViewport(scroller, element, viewport) == SwiftOmniUIViewportNotReady) return false;
-                element.Loaded(request.loaded);
-                completed = true;
-                return true;
-            }), state->viewportRequests.end());
-        if (state->viewportRequests.empty() && state->viewportLayout.value != 0) {
-            scroller.LayoutUpdated(state->viewportLayout);
-            state->viewportLayout = {};
+    void syncSnapModifiers() {
+        if (!tracker || !compositor) return;
+        double maxX = scrollableW();
+        double maxY = scrollableH();
+        if (std::abs(snapStride[0] - lastConfiguredSnap[0]) < 1e-4
+            && std::abs(snapStride[1] - lastConfiguredSnap[1]) < 1e-4
+            && std::abs(maxX - lastSnapMaxX) < 0.5
+            && std::abs(maxY - lastSnapMaxY) < 0.5) {
+            return;
         }
-        // Ready and Failed both complete a pending request. Existing scroll
-        // ears read the explicit result; a failure never becomes a retry loop.
-        if (completed) callbacks.scrolled(state->view, scroller.HorizontalOffset(), scroller.VerticalOffset());
-    }
+        lastConfiguredSnap = snapStride;
+        lastSnapMaxX = maxX;
+        lastSnapMaxY = maxY;
 
-    void awaitViewport(controls::ScrollView const &scroller, xaml::FrameworkElement const &element) {
-        auto found = insetStates.find(winrt::get_abi(scroller));
-        if (found == insetStates.end()) return;
-        auto state = found->second.lock();
-        if (!state) return;
-        auto weak = winrt::make_weak(scroller);
-        if (std::none_of(state->viewportRequests.begin(), state->viewportRequests.end(),
-                        [&](auto const &request) { return request.element.get() == element; })) {
-            ViewportRequest request{winrt::make_weak(element)};
-            std::weak_ptr<ScrollerInsets> weakState = state;
-            request.loaded = element.Loaded(guarded("attaching a pending scroll viewport", [weak, weakState](auto const &, auto const &) {
-                if (auto scroller = weak.get()) {
-                    if (auto state = weakState.lock()) resumeViewportRequests(scroller, state);
-                }
-            }));
-            state->viewportRequests.push_back(request);
-        }
-        if (state->viewportLayout.value != 0) return;
-        state->viewportLayout = scroller.LayoutUpdated(guarded("resuming a ready scroll viewport", [weak, state](auto const &, auto const &) {
-            if (auto scroller = weak.get()) resumeViewportRequests(scroller, state);
-        }));
-    }
-
-    bool sameMargin(xaml::Thickness const &a, xaml::Thickness const &b) {
-        return a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom;
-    }
-
-    void applyInsets(controls::ScrollView const &scroller, ScrollerInsets &state) {
-        auto content = scroller.Content().try_as<xaml::DependencyObject>();
-        state.indicators.erase(std::remove_if(state.indicators.begin(), state.indicators.end(),
-            [](auto const &entry) { return !entry.bar.get(); }), state.indicators.end());
-        std::vector<xaml::DependencyObject> pending{scroller};
-        while (!pending.empty()) {
-            auto at = pending.back();
-            pending.pop_back();
-            // Only this scroller's template parts. The content can contain its
-            // own ScrollViews, ScrollViewers and scrollbars with other margins.
-            if (at == content || (at != scroller
-                && (at.try_as<controls::ScrollView>() || at.try_as<controls::ScrollViewer>()))) continue;
-            if (auto bar = at.try_as<NativeScrollBar>()) {
-                // Panning and mouse indicators use separate template parts.
-                // Rectangle radii describe the stroke centerline, so subtract
-                // the stroke before matching both radii to the short axis.
-                bar.ApplyTemplate();
-                if (xaml::Media::VisualTreeHelper::GetChildrenCount(bar) != 0) {
-                    auto root = xaml::Media::VisualTreeHelper::GetChild(bar, 0).try_as<xaml::FrameworkElement>();
-                    if (root) for (auto const &group : xaml::VisualStateManager::GetVisualStateGroups(root)) {
-                        if (group.Name() != L"ScrollingIndicatorStates") continue;
-                        auto states = group.States();
-                        for (uint32_t index = 0; index < states.Size(); ++index) {
-                            if (states.GetAt(index).Name() != L"TouchIndicator") continue;
-                            // ScrollBar falls back to MouseIndicator when this state
-                            // is absent. Both inputs then use the same track, with
-                            // the native visibility and expansion animations intact.
-                            states.RemoveAt(index);
-                            break;
-                        }
-                    }
-                    if (root) for (auto name : {L"HorizontalThumb", L"VerticalThumb"}) {
-                        if (auto thumb = root.FindName(name).try_as<controls::Primitives::Thumb>()) {
-                            thumb.ApplyTemplate();
-                            if (xaml::Media::VisualTreeHelper::GetChildrenCount(thumb) == 0) continue;
-                            auto visual = xaml::Media::VisualTreeHelper::GetChild(thumb, 0).try_as<xaml::Shapes::Rectangle>();
-                            if (!visual) continue;
-                            if (visual.ReadLocalValue(xaml::Shapes::Rectangle::RadiusXProperty())
-                                .try_as<winrt::Windows::Foundation::IReference<double>>()) continue;
-                            auto radius = std::max(0.0, std::min(visual.ActualWidth(), visual.ActualHeight()) - visual.StrokeThickness()) / 2;
-                            visual.RadiusX(radius);
-                            visual.RadiusY(radius);
-                            visual.SizeChanged(guarded("rounding a scroll thumb", [](auto const &sender, xaml::SizeChangedEventArgs const &args) {
-                                auto visual = sender.template as<xaml::Shapes::Rectangle>();
-                                auto size = args.NewSize();
-                                double radius = std::max(0.0, std::min<double>(size.Width, size.Height) - visual.StrokeThickness()) / 2;
-                                visual.RadiusX(radius);
-                                visual.RadiusY(radius);
-                            }));
-                        }
-                    }
-                    if (root) for (auto name : {L"HorizontalPanningThumb", L"VerticalPanningThumb"}) {
-                        if (auto thumb = root.FindName(name).try_as<controls::Border>())
-                            thumb.CornerRadius(xaml::CornerRadius{1, 1, 1, 1});
-                    }
-                }
-                auto current = bar.Margin();
-                auto found = std::find_if(state.indicators.begin(), state.indicators.end(),
-                    [&](auto const &entry) { return entry.bar.get() == bar; });
-                if (found == state.indicators.end()) {
-                    state.indicators.push_back({winrt::make_weak(bar), current, current});
-                    found = std::prev(state.indicators.end());
-                } else if (!sameMargin(current, found->applied)) {
-                    // A theme/template update supplied new native margins.
-                    found->original = current;
-                }
-                auto margin = found->original;
-                if (bar.Orientation() == controls::Orientation::Vertical) {
-                    margin.Top += state.region.Top;
-                    margin.Bottom += state.region.Bottom;
+        auto configureAxis = [&](double stride, double maxPos, bool horizontal) {
+            std::vector<interactions::InteractionTrackerInertiaModifier> mods;
+            if (stride != 0.0 && std::isfinite(stride) && maxPos > 0.5) {
+                auto mod = interactions::InteractionTrackerInertiaRestingValue::Create(compositor);
+                mod.Condition(compositor.CreateExpressionAnimation(L"true"));
+                composition::ExpressionAnimation rest{nullptr};
+                if (stride > 0.0) {
+                    rest = compositor.CreateExpressionAnimation(
+                        L"Clamp(Round(this.NaturalRestingPosition / stride) * stride, 0.0f, maxPos)");
+                    rest.SetScalarParameter(L"stride", static_cast<float>(stride));
                 } else {
-                    margin.Left += state.region.Left;
-                    margin.Right += state.region.Right;
+                    rest = compositor.CreateExpressionAnimation(
+                        L"Clamp(maxPos - Round((maxPos - this.NaturalRestingPosition) / stride) * stride, 0.0f, maxPos)");
+                    rest.SetScalarParameter(L"stride", static_cast<float>(-stride));
                 }
-                found->applied = margin;
-                if (!sameMargin(current, margin)) bar.Margin(margin);
-                continue;
+                rest.SetScalarParameter(L"maxPos", static_cast<float>(maxPos));
+                mod.RestingValue(rest);
+                mods.push_back(mod);
             }
-            for (int32_t index = 0, count = xaml::Media::VisualTreeHelper::GetChildrenCount(at);
-                 index < count; ++index) pending.push_back(xaml::Media::VisualTreeHelper::GetChild(at, index));
-        }
+            if (horizontal) tracker.ConfigurePositionXInertiaModifiers(mods);
+            else tracker.ConfigurePositionYInertiaModifiers(mods);
+        };
+
+        configureAxis(snapStride[0], maxX, true);
+        configureAxis(snapStride[1], maxY, false);
     }
 
-    // Count from the document edge, not the recycled tile views. Far alignment
-    // subtracts the presenter viewport from each point, keeping RTL in phase.
-    void applySnapStride(controls::ScrollView const &scroller, ScrollerInsets const &state) {
-        auto presenter = scroller.ScrollPresenter();
-        if (!presenter) return;
-        using namespace controls::Primitives;
-        for (size_t axis = 0; axis < state.snapStride.size(); ++axis) {
-            auto points = axis == 0 ? presenter.HorizontalSnapPoints() : presenter.VerticalSnapPoints();
-            if (points.Size() != 0) points.Clear();
-            double stride = state.snapStride[axis];
-            double extent = axis == 0 ? presenter.ExtentWidth() : presenter.ExtentHeight();
-            if (stride == 0 || extent <= 0) continue;
-            bool alignsFar = stride < 0;
-            points.Append(RepeatedScrollSnapPoint(alignsFar ? extent : 0, std::abs(stride), 0, extent,
-                alignsFar ? ScrollSnapPointsAlignment::Far : ScrollSnapPointsAlignment::Near));
-        }
-    }
-
-    void queueInsets(controls::ScrollView const &scroller, std::shared_ptr<ScrollerInsets> const &state) {
-        if (state->pending) return;
-        state->pending = true;
-        auto weak = winrt::make_weak(scroller);
-        auto queue = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
-        if (!queue || !queue.TryEnqueue(guarded("committing scroller margins", [weak, state] {
-            state->pending = false;
-            if (auto scroller = weak.get()) {
-                watchControllers(scroller, state);
-                applyInsets(scroller, *state);
-                if (state->snapStride != std::array<double, 2>{}) applySnapStride(scroller, *state);
+    void syncTrackerBounds() {
+        double maxX = scrollableW();
+        double maxY = scrollableH();
+        if (tracker) {
+            double minTX = -anchorOffsetX;
+            double minTY = -anchorOffsetY;
+            double maxTX = maxX - anchorOffsetX;
+            double maxTY = maxY - anchorOffsetY;
+            if (std::abs(minTX - lastMinTrackerX) > 0.05 || std::abs(minTY - lastMinTrackerY) > 0.05
+                || std::abs(maxTX - lastMaxTrackerX) > 0.05 || std::abs(maxTY - lastMaxTrackerY) > 0.05) {
+                lastMinTrackerX = minTX;
+                lastMinTrackerY = minTY;
+                lastMaxTrackerX = maxTX;
+                lastMaxTrackerY = maxTY;
+                tracker.MinPosition({static_cast<float>(minTX), static_cast<float>(minTY), 0.0f});
+                tracker.MaxPosition({static_cast<float>(maxTX), static_cast<float>(maxTY), 0.0f});
             }
-        }))) state->pending = false;
-    }
-
-    void templateInsets(controls::ScrollView const &scroller, std::shared_ptr<ScrollerInsets> const &state) {
-        if (state->templateLayout) return;
-        // TemplateProperty changes before the new parts are arranged. Observe
-        // that one layout, then stop listening to unrelated window layouts.
-        state->templateLayout = scroller.LayoutUpdated(guarded("preparing changed scroller template",
-            [weak = winrt::make_weak(scroller), state](auto const &, auto const &) {
-            if (auto scroller = weak.get()) {
-                scroller.LayoutUpdated(std::exchange(state->templateLayout, {}));
-                queueInsets(scroller, state);
+            if (std::abs(maxX - lastMaxScrollX) > 0.05 || std::abs(maxY - lastMaxScrollY) > 0.05) {
+                lastMaxScrollX = maxX;
+                lastMaxScrollY = maxY;
+                if (exprSource) {
+                    exprSource.InsertVector3(L"MaxPosition", {static_cast<float>(maxX), static_cast<float>(maxY), 0.0f});
+                }
             }
-        }));
-    }
-    controls::ScrollingScrollBarVisibility visibility(bool scrolls, int32_t bar) {
-        if (!scrolls) return controls::ScrollingScrollBarVisibility::Hidden;
-        switch (bar) {
-        case 1: return controls::ScrollingScrollBarVisibility::Visible;
-        case 2: return controls::ScrollingScrollBarVisibility::Hidden;
-        default: return controls::ScrollingScrollBarVisibility::Auto;
+            syncInteractionModes();
+            syncSnapModifiers();
         }
     }
 
-    // The wire's scroll mode - 0 off, 1 on, 2 where the content fills the view -
-    // named on the new scroller, whose enum numbers Enabled first.
-    controls::ScrollingScrollMode scrollMode(int32_t mode) {
-        switch (mode) {
-        case 0: return controls::ScrollingScrollMode::Disabled;
-        case 1: return controls::ScrollingScrollMode::Enabled;
-        default: return controls::ScrollingScrollMode::Auto;
+    void foldAnchorOffsetIntoTracker() {
+        if (std::abs(anchorOffsetX) <= 1e-4 && std::abs(anchorOffsetY) <= 1e-4) return;
+        double finalX = std::clamp(scrollX, 0.0, scrollableW());
+        double finalY = std::clamp(scrollY, 0.0, scrollableH());
+        foldSavedAnchorX = anchorOffsetX;
+        foldSavedAnchorY = anchorOffsetY;
+        foldTargetX = finalX;
+        foldTargetY = finalY;
+        anchorOffsetX = 0.0;
+        anchorOffsetY = 0.0;
+        syncAnchorProps();
+        syncTrackerBounds();
+        if (tracker) {
+            suppressTrackerCallback = true;
+            pendingFoldRequestId = tracker.TryUpdatePosition(
+                {static_cast<float>(finalX), static_cast<float>(finalY), 0.0f},
+                interactions::InteractionTrackerClampingOption::Auto);
+            suppressTrackerCallback = false;
         }
     }
 
-    int32_t scrollModeBack(controls::ScrollingScrollMode mode) {
-        switch (mode) {
-        case controls::ScrollingScrollMode::Disabled: return 0;
-        case controls::ScrollingScrollMode::Enabled: return 1;
-        default: return 2;
+    void onTrackerRequestIgnored(int32_t requestId) {
+        if (pendingFoldRequestId != 0 && requestId == pendingFoldRequestId) {
+            pendingFoldRequestId = 0;
+            anchorOffsetX += foldSavedAnchorX;
+            anchorOffsetY += foldSavedAnchorY;
+            syncAnchorProps();
+            syncTrackerBounds();
         }
     }
 
-    controls::ScrollingContentOrientation contentOrientation(int32_t orientation) {
-        switch (orientation) {
-        case 0: return controls::ScrollingContentOrientation::Vertical;
-        case 1: return controls::ScrollingContentOrientation::Horizontal;
-        case 2: return controls::ScrollingContentOrientation::Both;
-        default: return controls::ScrollingContentOrientation::None;
+    // MARK: - InteractionTracker Owner Callbacks
+
+    void onTrackerValuesChanged(float px, float py, int32_t requestId) {
+        if (suppressTrackerCallback) return;
+        if (pendingFoldRequestId != 0) {
+            if (requestId == pendingFoldRequestId
+                || (std::abs(static_cast<double>(px) - foldTargetX) < 1.0
+                    && std::abs(static_cast<double>(py) - foldTargetY) < 1.0)) {
+                pendingFoldRequestId = 0;
+            } else {
+                return;
+            }
+        }
+        double nextX = (std::isfinite(px) ? static_cast<double>(px) : 0.0) + anchorOffsetX;
+        double nextY = (std::isfinite(py) ? static_cast<double>(py) : 0.0) + anchorOffsetY;
+        double clampedX = std::clamp(nextX, 0.0, scrollableW());
+        double clampedY = std::clamp(nextY, 0.0, scrollableH());
+        bool changed = std::abs(clampedX - scrollX) > 1e-4 || std::abs(clampedY - scrollY) > 1e-4;
+        scrollX = clampedX;
+        scrollY = clampedY;
+        if (changed) {
+            showBarsTemporarily();
+            notifyObservers();
+            double fx = hasFlight ? std::clamp(flightX, 0.0, scrollableW()) : scrollX;
+            double fy = hasFlight ? std::clamp(flightY, 0.0, scrollableH()) : scrollY;
+            callbacks.scrolling(view, scrollX, scrollY, fx, fy);
         }
     }
 
-    // A delta on a disabled axis finds no listener: it scrolls nothing here and
-    // chains nowhere, rather than ending a pan the whole document bounces back
-    // from. The live axis chains the way nested scrollers expect.
-    void modes(controls::ScrollView const &scroller, int32_t verticalMode, int32_t horizontalMode, bool inputDisabled = false) {
-        auto vertical = scrollMode(verticalMode);
-        auto horizontal = scrollMode(horizontalMode);
-        // This controls input only. ContentOrientation preserves the document and direct ScrollTo range.
-        using Mode = controls::ScrollingScrollMode;
-        scroller.VerticalScrollMode(inputDisabled ? Mode::Disabled : vertical);
-        scroller.HorizontalScrollMode(inputDisabled ? Mode::Disabled : horizontal);
-        using Input = controls::ScrollingInputKinds;
-        auto ignored = Input::Touch | Input::Pen | Input::MouseWheel | Input::Keyboard | Input::Gamepad;
-        if (inputDisabled) {
-            scroller.IgnoredInputKinds(ignored);
-        } else if (scroller.IgnoredInputKinds() == ignored) {
-            scroller.ClearValue(controls::ScrollView::IgnoredInputKindsProperty());
+    void onTrackerInteractingEntered() {
+        wheelAnimating = false;
+        programmaticAnimating = false;
+        hasFlight = false;
+        if (bounceTimer) bounceTimer.Stop();
+        trackerInteracting = true;
+        if (!reportedHeld) {
+            reportedHeld = true;
+            callbacks.held(view, true);
         }
-        scroller.VerticalScrollChainMode(vertical == controls::ScrollingScrollMode::Disabled
-            ? controls::ScrollingChainMode::Never : controls::ScrollingChainMode::Auto);
-        scroller.HorizontalScrollChainMode(horizontal == controls::ScrollingScrollMode::Disabled
-            ? controls::ScrollingChainMode::Never : controls::ScrollingChainMode::Auto);
+        showBarsTemporarily();
     }
 
-    // The landing an animation announced, shared by the move's notices: while
-    // one flies the compositor's per-frame word pairs where it stands with
-    // where it lands. Realization follows the actual offset, not that endpoint.
-    struct ScrollerFlight {
-        double x = std::nan(""), y = std::nan("");
-        bool held = false;
+    void onTrackerInertiaEntered(winrt::Windows::Foundation::Numerics::float3 resting) {
+        trackerInInertia = true;
+        if (!reportedHeld) {
+            reportedHeld = true;
+            callbacks.held(view, true);
+        }
+        double rx = std::clamp(static_cast<double>(resting.x) + anchorOffsetX, 0.0, scrollableW());
+        double ry = std::clamp(static_cast<double>(resting.y) + anchorOffsetY, 0.0, scrollableH());
+        hasFlight = true;
+        flightX = rx;
+        flightY = ry;
+        callbacks.scrolling(view, scrollX, scrollY, rx, ry);
+        showBarsTemporarily();
+    }
+
+    void onTrackerCustomAnimationEntered() {
+        trackerInCustomAnim = true;
+        if (!reportedHeld) {
+            reportedHeld = true;
+            callbacks.held(view, true);
+        }
+        showBarsTemporarily();
+    }
+
+    void onTrackerIdleEntered() {
+        bool wasActive = trackerInteracting || trackerInInertia || trackerInCustomAnim || reportedHeld;
+        trackerInteracting = false;
+        trackerInInertia = false;
+        trackerInCustomAnim = false;
+        wheelAnimating = false;
+        programmaticAnimating = false;
+        hasFlight = false;
+        foldAnchorOffsetIntoTracker();
+        if (reportedHeld) {
+            reportedHeld = false;
+            callbacks.held(view, false);
+        }
+        if (wasActive) {
+            callbacks.scrolled(view, scrollX, scrollY);
+        }
+        scheduleBarAutoHide();
+        if (wasActive && layoutWatchCallback) {
+            layoutWatchCallback(layoutWatchView);
+        }
+    }
+
+    // MARK: - Win11 Fluent Scrollbars
+
+    void updateScrollbarColors() {
+        if (!vThumbBrush) return;
+        bool dark = ActualTheme() == xaml::ElementTheme::Dark;
+
+        auto trackColor = dark
+            ? winrt::Windows::UI::Color{0xCC, 0x2C, 0x2C, 0x2C}
+            : winrt::Windows::UI::Color{0xE6, 0xF9, 0xF9, 0xF9};
+        vTrackBrush.Color(trackColor);
+        hTrackBrush.Color(trackColor);
+
+        auto thumbColorFor = [&](bool pressed, bool hovered, bool expanded) -> winrt::Windows::UI::Color {
+            if (dark) {
+                if (pressed) return {0xCC, 0xFF, 0xFF, 0xFF};
+                if (hovered) return {0xB3, 0xFF, 0xFF, 0xFF};
+                return {static_cast<uint8_t>(expanded ? 0x8B : 0x7A), 0xFF, 0xFF, 0xFF};
+            } else {
+                if (pressed) return {0xB3, 0x00, 0x00, 0x00};
+                if (hovered) return {0x9B, 0x00, 0x00, 0x00};
+                return {static_cast<uint8_t>(expanded ? 0x72 : 0x68), 0x00, 0x00, 0x00};
+            }
+        };
+
+        auto arrowColorFor = [&](BarHit part) -> winrt::Windows::UI::Color {
+            bool pressed = (pressedPart == part);
+            bool hovered = (hoveredPart == part);
+            if (dark) {
+                if (pressed) return {0xCC, 0xFF, 0xFF, 0xFF};
+                if (hovered) return {0xB8, 0xFF, 0xFF, 0xFF};
+                return {0x8B, 0xFF, 0xFF, 0xFF};
+            } else {
+                if (pressed) return {0xA6, 0x00, 0x00, 0x00};
+                if (hovered) return {0x99, 0x00, 0x00, 0x00};
+                return {0x72, 0x00, 0x00, 0x00};
+            }
+        };
+
+        vThumbBrush.Color(thumbColorFor(draggingV, hoveredPart == BarHit::VThumb, barsHoveringV));
+        hThumbBrush.Color(thumbColorFor(draggingH, hoveredPart == BarHit::HThumb, barsHoveringH));
+        vDecArrowBrush.Color(arrowColorFor(BarHit::VDecArrow));
+        vIncArrowBrush.Color(arrowColorFor(BarHit::VIncArrow));
+        hDecArrowBrush.Color(arrowColorFor(BarHit::HDecArrow));
+        hIncArrowBrush.Color(arrowColorFor(BarHit::HIncArrow));
+    }
+
+    struct BarMetrics {
+        bool shown = false;
+        bool expanded = false;
+        bool showArrows = false;
+        float trackX = 0, trackY = 0, trackW = 0, trackH = 0;
+        float travelStart = 0, travelLen = 0;
+        float thumbX = 0, thumbY = 0, thumbW = 0, thumbH = 0;
+        float decX = 0, decY = 0, incX = 0, incY = 0;
     };
 
-    // A test controller drives ScrollPresenter's real request event pipeline,
-    // including correlation assignment/coalescing. No synthetic Swift offset
-    // report or pointer injection is involved.
-    struct RequestedScrollController : winrt::implements<RequestedScrollController, ScrollController> {
-        using ToArgs = controls::Primitives::ScrollControllerScrollToRequestedEventArgs;
-        using ByArgs = controls::Primitives::ScrollControllerScrollByRequestedEventArgs;
-        using VelocityArgs = controls::Primitives::ScrollControllerAddScrollVelocityRequestedEventArgs;
-        template<typename Args> using Handler = winrt::Windows::Foundation::TypedEventHandler<ScrollController, Args>;
-        winrt::event<Handler<ToArgs>> to;
-        winrt::event<Handler<ByArgs>> by;
-        controls::Primitives::IScrollControllerPanningInfo PanningInfo() { return nullptr; }
-        bool CanScroll() { return true; }
-        bool IsScrollingWithMouse() { return false; }
-        void SetIsScrollable(bool) {}
-        void SetValues(double, double, double, double) {}
-        winrt::Microsoft::UI::Composition::CompositionAnimation GetScrollAnimation(
-            int32_t, winrt::Windows::Foundation::Numerics::float2 const &,
-            winrt::Windows::Foundation::Numerics::float2 const &,
-            winrt::Microsoft::UI::Composition::CompositionAnimation const &animation) { return animation; }
-        void NotifyRequestedScrollCompleted(int32_t) {}
-        winrt::event_token CanScrollChanged(Handler<IInspectable> const &) { return {}; }
-        void CanScrollChanged(winrt::event_token const &) {}
-        winrt::event_token IsScrollingWithMouseChanged(Handler<IInspectable> const &) { return {}; }
-        void IsScrollingWithMouseChanged(winrt::event_token const &) {}
-        winrt::event_token ScrollToRequested(Handler<ToArgs> const &handler) { return to.add(handler); }
-        void ScrollToRequested(winrt::event_token const &token) { to.remove(token); }
-        winrt::event_token ScrollByRequested(Handler<ByArgs> const &handler) { return by.add(handler); }
-        void ScrollByRequested(winrt::event_token const &token) { by.remove(token); }
-        winrt::event_token AddScrollVelocityRequested(Handler<VelocityArgs> const &) { return {}; }
-        void AddScrollVelocityRequested(winrt::event_token const &) {}
-    };
+    bool hasVerticalBarPotentially() const {
+        return verticalBar != 2 && orientation != 1 && orientation != 3 && scrollableH() > 0.5 && viewportH > 16.0;
+    }
 
-    void scrollTo(controls::ScrollView const &scroller, double x, double y, bool animated) {
-        // Completion also reports cancellation. The native presenter owns the
-        // request's lifetime; never resurrect its target from ScrollCompleted.
-        auto found = insetStates.find(winrt::get_abi(scroller));
-        auto state = found != insetStates.end() ? found->second.lock() : std::shared_ptr<ScrollerInsets>{};
-        if (state) {
-            state->trackingSyncScrollTo = true;
-            state->syncCompletedCorrelation = -1;
+    bool hasHorizontalBarPotentially() const {
+        return horizontalBar != 2 && orientation != 0 && orientation != 3 && scrollableW() > 0.5 && viewportW > 16.0;
+    }
+
+    BarMetrics computeVerticalBar() const {
+        BarMetrics m{};
+        double sw = scrollableH();
+        if (!hasVerticalBarPotentially()) return m;
+        bool expanded = barsHoveringV || draggingV
+            || pressedPart == BarHit::VDecArrow || pressedPart == BarHit::VIncArrow;
+        if (verticalBar == 0 && !barsVisible && !expanded) return m;
+
+        float top = static_cast<float>(std::max(0.0, insets.Top));
+        float bottom = static_cast<float>(std::max(0.0, insets.Bottom));
+        if (hasHorizontalBarPotentially()) bottom += 12.0f;
+        float trackH = std::max(0.0f, static_cast<float>(viewportH) - top - bottom);
+        if (trackH < 20.0f) return m;
+
+        // Identical travel range and center line in BOTH collapsed (2 DIP) and expanded (6 DIP)
+        // states so expanding/collapsing produces ZERO horizontal or vertical jump.
+        bool arrows = trackH >= 52.0f;
+        float arrowPad = arrows ? 16.0f : 2.0f;
+        float travelStart = top + arrowPad;
+        float travelLen = std::max(12.0f, trackH - arrowPad * 2.0f);
+
+        float ratio = static_cast<float>(std::clamp(viewportH / std::max(1.0, extentH), 0.05, 1.0));
+        float thumbH = std::clamp(travelLen * ratio, 24.0f, travelLen);
+        float progress = static_cast<float>(std::clamp(scrollY / std::max(1.0, sw), 0.0, 1.0));
+        float thumbY = travelStart + (travelLen - thumbH) * progress;
+
+        constexpr float trackW = 12.0f;
+        float trackX = std::max(0.0f, static_cast<float>(viewportW) - trackW - 1.0f);
+        // WinUI 3 Fluent 2 alignment: collapsed 2 DIP indicator aligns to the RIGHT edge
+        // of the expanded 6 DIP thumb (trackX + 9.0f) and expands leftward on hover.
+        float thumbRight = trackX + 9.0f;
+        float thumbW = expanded ? 6.0f : 2.0f;
+        float thumbX = thumbRight - thumbW;
+
+        m.shown = true;
+        m.expanded = expanded;
+        m.showArrows = arrows;
+        m.trackX = trackX;
+        m.trackY = top;
+        m.trackW = trackW;
+        m.trackH = trackH;
+        m.travelStart = travelStart;
+        m.travelLen = travelLen;
+        m.thumbX = thumbX;
+        m.thumbY = thumbY;
+        m.thumbW = thumbW;
+        m.thumbH = thumbH;
+        m.decX = trackX;
+        m.decY = top + 2.0f;
+        m.incX = trackX;
+        m.incY = top + trackH - 14.0f;
+        return m;
+    }
+
+    BarMetrics computeHorizontalBar() const {
+        BarMetrics m{};
+        double sw = scrollableW();
+        if (!hasHorizontalBarPotentially()) return m;
+        bool expanded = barsHoveringH || draggingH
+            || pressedPart == BarHit::HDecArrow || pressedPart == BarHit::HIncArrow;
+        if (horizontalBar == 0 && !barsVisible && !expanded) return m;
+
+        float left = static_cast<float>(std::max(0.0, insets.Left));
+        float right = static_cast<float>(std::max(0.0, insets.Right));
+        if (hasVerticalBarPotentially()) right += 12.0f;
+        float trackW = std::max(0.0f, static_cast<float>(viewportW) - left - right);
+        if (trackW < 20.0f) return m;
+
+        bool arrows = trackW >= 52.0f;
+        float arrowPad = arrows ? 16.0f : 2.0f;
+        float travelStart = left + arrowPad;
+        float travelLen = std::max(12.0f, trackW - arrowPad * 2.0f);
+
+        float ratio = static_cast<float>(std::clamp(viewportW / std::max(1.0, extentW), 0.05, 1.0));
+        float thumbW = std::clamp(travelLen * ratio, 24.0f, travelLen);
+        float progress = static_cast<float>(std::clamp(scrollX / std::max(1.0, sw), 0.0, 1.0));
+        float thumbX = travelStart + (travelLen - thumbW) * progress;
+
+        constexpr float trackH = 12.0f;
+        float trackY = std::max(0.0f, static_cast<float>(viewportH) - trackH - 1.0f);
+        // WinUI 3 Fluent 2 alignment: collapsed 2 DIP indicator aligns to the BOTTOM edge
+        // of the expanded 6 DIP thumb (trackY + 9.0f) and expands upward on hover.
+        float thumbBottom = trackY + 9.0f;
+        float thumbH = expanded ? 6.0f : 2.0f;
+        float thumbY = thumbBottom - thumbH;
+
+        m.shown = true;
+        m.expanded = expanded;
+        m.showArrows = arrows;
+        m.trackX = left;
+        m.trackY = trackY;
+        m.trackW = trackW;
+        m.trackH = trackH;
+        m.travelStart = travelStart;
+        m.travelLen = travelLen;
+        m.thumbX = thumbX;
+        m.thumbY = thumbY;
+        m.thumbW = thumbW;
+        m.thumbH = thumbH;
+        m.decX = left + 2.0f;
+        m.decY = trackY;
+        m.incX = left + trackW - 14.0f;
+        m.incY = trackY;
+        return m;
+    }
+
+    void updateRoundedClip(
+        composition::CompositionRoundedRectangleGeometry const &geom,
+        float &lastW, float &lastH, float w, float h
+    ) {
+        if (!geom) return;
+        if (std::abs(lastW - w) < 0.05f && std::abs(lastH - h) < 0.05f) return;
+        lastW = w;
+        lastH = h;
+        float radius = std::min(w, h) * 0.5f;
+        geom.Size({w, h});
+        geom.CornerRadius({radius, radius});
+    }
+
+    void updateScrollbars() {
+        if (!barRoot || !vThumb) return;
+        bool anyActive = (verticalBar == 1 || horizontalBar == 1)
+            || barsVisible || barsHoveringV || barsHoveringH || draggingV || draggingH;
+        if (!anyActive && !vBarShown && !hBarShown) return;
+
+        updateScrollbarColors();
+
+        // Vertical Scrollbar
+        auto vm = computeVerticalBar();
+        if (vm.shown) {
+            vBarShown = true;
+            vTrack.Offset({vm.trackX, vm.trackY, 0.0f});
+            vTrack.Size({vm.trackW, vm.trackH});
+            updateRoundedClip(vTrackGeom, lastVTrackW, lastVTrackH, vm.trackW, vm.trackH);
+            vTrack.IsVisible(true);
+            vTrack.Opacity(vm.expanded ? 1.0f : 0.0f);
+
+            bool arrowsOn = vm.expanded && vm.showArrows;
+            vDecArrow.Offset({vm.decX, vm.decY, 0.0f});
+            vIncArrow.Offset({vm.incX, vm.incY, 0.0f});
+            vDecArrow.IsVisible(vm.showArrows);
+            vIncArrow.IsVisible(vm.showArrows);
+            vDecArrow.Opacity(arrowsOn ? 1.0f : 0.0f);
+            vIncArrow.Opacity(arrowsOn ? 1.0f : 0.0f);
+
+            // Full expanded 6 DIP thumb geometry anchored on its right edge (CenterPoint.X = 6.0f),
+            // scaling smoothly between 2/6 (collapsed) and 1.0 (expanded) via DirectComposition.
+            constexpr float fullThumbW = 6.0f;
+            float expandedThumbX = vm.trackX + 3.0f;
+            vThumb.Size({fullThumbW, vm.thumbH});
+            vThumb.CenterPoint({fullThumbW, 0.0f, 0.0f});
+            updateRoundedClip(vThumbGeom, lastVThumbW, lastVThumbH, fullThumbW, vm.thumbH);
+            vThumb.IsVisible(true);
+            vThumb.Opacity(1.0f);
+            vThumb.Scale({vm.expanded ? 1.0f : (2.0f / fullThumbW), 1.0f, 1.0f});
+
+            float maxTravel = std::max(0.0f, vm.travelLen - vm.thumbH);
+            float maxScrollY = static_cast<float>(std::max(1.0, scrollableH()));
+            if (tracker && compositor) {
+                if (!vBarProps) {
+                    vBarProps = compositor.CreatePropertySet();
+                    vBarProps.InsertScalar(L"thumbX", expandedThumbX);
+                    vBarProps.InsertScalar(L"travelStart", vm.travelStart);
+                    vBarProps.InsertScalar(L"maxTravel", maxTravel);
+                    vBarProps.InsertScalar(L"maxScroll", maxScrollY);
+                } else {
+                    vBarProps.InsertScalar(L"thumbX", expandedThumbX);
+                    if (std::abs(lastVExprStart - vm.travelStart) > 0.05f
+                        || std::abs(lastVExprTravel - maxTravel) > 0.05f
+                        || std::abs(lastVExprMax - maxScrollY) > 0.05f) {
+                        vBarProps.InsertScalar(L"travelStart", vm.travelStart);
+                        vBarProps.InsertScalar(L"maxTravel", maxTravel);
+                        vBarProps.InsertScalar(L"maxScroll", maxScrollY);
+                    }
+                }
+                lastVExprStart = vm.travelStart;
+                lastVExprTravel = maxTravel;
+                lastVExprMax = maxScrollY;
+                if (!vThumbOffsetExpr) {
+                    vThumbOffsetExpr = compositor.CreateExpressionAnimation(
+                        L"Vector3(p.thumbX, p.travelStart + Clamp((tracker.Position.Y + anchor.Offset.Y) / p.maxScroll, 0.0f, 1.0f) * p.maxTravel, 0.0f)");
+                    vThumbOffsetExpr.SetReferenceParameter(L"tracker", tracker);
+                    vThumbOffsetExpr.SetReferenceParameter(L"anchor", anchorProps);
+                    vThumbOffsetExpr.SetReferenceParameter(L"p", vBarProps);
+                    vThumb.StartAnimation(L"Offset", vThumbOffsetExpr);
+                }
+            } else {
+                vThumb.Offset({expandedThumbX, vm.thumbY, 0.0f});
+            }
+        } else if (vBarShown) {
+            vBarShown = false;
+            vTrack.Opacity(0.0f);
+            vDecArrow.Opacity(0.0f);
+            vIncArrow.Opacity(0.0f);
+            vThumb.Opacity(0.0f);
         }
-        auto correlation = scroller.ScrollTo(x, y, controls::ScrollingScrollOptions(
-            animated ? controls::ScrollingAnimationMode::Enabled : controls::ScrollingAnimationMode::Disabled,
-            controls::ScrollingSnapPointsMode::Ignore));
-        if (state) {
-            state->trackingSyncScrollTo = false;
-            bool completedNow = correlation >= 0 && state->syncCompletedCorrelation == correlation;
-            state->syncCompletedCorrelation = -1;
-            state->pendingJump = (!animated && !completedNow) ? correlation : -1;
-            state->pendingX = std::clamp(x, 0.0, scroller.ScrollableWidth());
-            state->pendingY = std::clamp(y, 0.0, scroller.ScrollableHeight());
+
+        // Horizontal Scrollbar
+        auto hm = computeHorizontalBar();
+        if (hm.shown) {
+            hBarShown = true;
+            hTrack.Offset({hm.trackX, hm.trackY, 0.0f});
+            hTrack.Size({hm.trackW, hm.trackH});
+            updateRoundedClip(hTrackGeom, lastHTrackW, lastHTrackH, hm.trackW, hm.trackH);
+            hTrack.IsVisible(true);
+            hTrack.Opacity(hm.expanded ? 1.0f : 0.0f);
+
+            bool arrowsOn = hm.expanded && hm.showArrows;
+            hDecArrow.Offset({hm.decX, hm.decY, 0.0f});
+            hIncArrow.Offset({hm.incX, hm.incY, 0.0f});
+            hDecArrow.IsVisible(hm.showArrows);
+            hIncArrow.IsVisible(hm.showArrows);
+            hDecArrow.Opacity(arrowsOn ? 1.0f : 0.0f);
+            hIncArrow.Opacity(arrowsOn ? 1.0f : 0.0f);
+
+            // Full expanded 6 DIP thumb geometry anchored on its bottom edge (CenterPoint.Y = 6.0f),
+            // scaling smoothly between 2/6 (collapsed) and 1.0 (expanded) via DirectComposition.
+            constexpr float fullThumbH = 6.0f;
+            float expandedThumbY = hm.trackY + 3.0f;
+            hThumb.Size({hm.thumbW, fullThumbH});
+            hThumb.CenterPoint({0.0f, fullThumbH, 0.0f});
+            updateRoundedClip(hThumbGeom, lastHThumbW, lastHThumbH, hm.thumbW, fullThumbH);
+            hThumb.IsVisible(true);
+            hThumb.Opacity(1.0f);
+            hThumb.Scale({1.0f, hm.expanded ? 1.0f : (2.0f / fullThumbH), 1.0f});
+
+            float maxTravel = std::max(0.0f, hm.travelLen - hm.thumbW);
+            float maxScrollX = static_cast<float>(std::max(1.0, scrollableW()));
+            if (tracker && compositor) {
+                if (!hBarProps) {
+                    hBarProps = compositor.CreatePropertySet();
+                    hBarProps.InsertScalar(L"thumbY", expandedThumbY);
+                    hBarProps.InsertScalar(L"travelStart", hm.travelStart);
+                    hBarProps.InsertScalar(L"maxTravel", maxTravel);
+                    hBarProps.InsertScalar(L"maxScroll", maxScrollX);
+                } else {
+                    hBarProps.InsertScalar(L"thumbY", expandedThumbY);
+                    if (std::abs(lastHExprStart - hm.travelStart) > 0.05f
+                        || std::abs(lastHExprTravel - maxTravel) > 0.05f
+                        || std::abs(lastHExprMax - maxScrollX) > 0.05f) {
+                        hBarProps.InsertScalar(L"travelStart", hm.travelStart);
+                        hBarProps.InsertScalar(L"maxTravel", maxTravel);
+                        hBarProps.InsertScalar(L"maxScroll", maxScrollX);
+                    }
+                }
+                lastHExprStart = hm.travelStart;
+                lastHExprTravel = maxTravel;
+                lastHExprMax = maxScrollX;
+                if (!hThumbOffsetExpr) {
+                    hThumbOffsetExpr = compositor.CreateExpressionAnimation(
+                        L"Vector3(p.travelStart + Clamp((tracker.Position.X + anchor.Offset.X) / p.maxScroll, 0.0f, 1.0f) * p.maxTravel, p.thumbY, 0.0f)");
+                    hThumbOffsetExpr.SetReferenceParameter(L"tracker", tracker);
+                    hThumbOffsetExpr.SetReferenceParameter(L"anchor", anchorProps);
+                    hThumbOffsetExpr.SetReferenceParameter(L"p", hBarProps);
+                    hThumb.StartAnimation(L"Offset", hThumbOffsetExpr);
+                }
+            } else {
+                hThumb.Offset({hm.thumbX, expandedThumbY, 0.0f});
+            }
+        } else if (hBarShown) {
+            hBarShown = false;
+            hTrack.Opacity(0.0f);
+            hDecArrow.Opacity(0.0f);
+            hIncArrow.Opacity(0.0f);
+            hThumb.Opacity(0.0f);
         }
+    }
+
+    void showBarsTemporarily() {
+        if (!barsVisible) {
+            barsVisible = true;
+            updateScrollbars();
+        }
+        scheduleBarAutoHide();
+    }
+
+    void scheduleBarAutoHide() {
+        if (verticalBar == 1 || horizontalBar == 1 || draggingV || draggingH || trackerInteracting) return;
+        auto dq = DispatcherQueue();
+        if (!dq) return;
+        if (!hideTimer) {
+            hideTimer = dq.CreateTimer();
+            hideTimer.Interval(std::chrono::milliseconds(1100));
+            hideTimer.IsRepeating(false);
+            auto weak = get_weak();
+            hideTimer.Tick([weak](auto const &, auto const &) {
+                if (auto self = weak.get()) {
+                    if (!self->barsHoveringV && !self->barsHoveringH
+                        && !self->draggingV && !self->draggingH && !self->trackerInteracting) {
+                        self->barsVisible = false;
+                        self->updateScrollbars();
+                    }
+                }
+            });
+        }
+        hideTimer.Stop();
+        hideTimer.Start();
+    }
+
+    void notifyObservers() {
+        IInspectable projected = *this;
+        updateAcrylicScroller(projected.as<xaml::FrameworkElement>());
+        for (auto &fn : changeObservers) {
+            if (fn) fn();
+        }
+    }
+
+    double snapValue(double v, double stride, double maxV) const {
+        if (stride == 0.0 || !std::isfinite(stride)) return std::clamp(v, 0.0, maxV);
+        if (stride < 0.0) {
+            double step = -stride;
+            return std::clamp(maxV - std::round((maxV - v) / step) * step, 0.0, maxV);
+        }
+        return std::clamp(std::round(v / stride) * stride, 0.0, maxV);
+    }
+
+    void setOffsetInternal(double nextX, double nextY, bool notifySwift, bool showBars) {
+        double clampedX = std::clamp(std::isfinite(nextX) ? nextX : 0.0, 0.0, scrollableW());
+        double clampedY = std::clamp(std::isfinite(nextY) ? nextY : 0.0, 0.0, scrollableH());
+        bool changed = std::abs(clampedX - scrollX) > 1e-4 || std::abs(clampedY - scrollY) > 1e-4;
+        scrollX = clampedX;
+        scrollY = clampedY;
+        wheelTargetX = clampedX;
+        wheelTargetY = clampedY;
+        wheelAnimating = false;
+        programmaticAnimating = false;
+        hasFlight = false;
+        trackerInCustomAnim = false;
+        if (bounceTimer) bounceTimer.Stop();
+        if (reportedHeld && !trackerInteracting && !trackerInInertia) {
+            reportedHeld = false;
+            callbacks.held(view, false);
+        }
+
+        if (tracker) {
+            pendingFoldRequestId = 0;
+            anchorOffsetX = 0.0;
+            anchorOffsetY = 0.0;
+            syncAnchorProps();
+            syncTrackerBounds();
+            suppressTrackerCallback = true;
+            tracker.TryUpdatePosition(
+                {static_cast<float>(scrollX), static_cast<float>(scrollY), 0.0f},
+                interactions::InteractionTrackerClampingOption::Auto);
+            suppressTrackerCallback = false;
+        } else if (content) {
+            hosting::ElementCompositionPreview::SetIsTranslationEnabled(content, true);
+            content.Translation({static_cast<float>(-scrollX), static_cast<float>(-scrollY), 0.0f});
+        }
+        if (exprSource && !tracker) {
+            exprSource.InsertVector3(L"Position", {static_cast<float>(scrollX), static_cast<float>(scrollY), 0.0f});
+        }
+
+        if (showBars && changed) showBarsTemporarily();
+        else updateScrollbars();
+
+        if (changed) {
+            notifyObservers();
+            if (notifySwift) {
+                callbacks.scrolled(view, scrollX, scrollY);
+            }
+        }
+    }
+
+    void scheduleSpringBounceBack(double clampedX, double clampedY) {
+        auto dq = DispatcherQueue();
+        if (!dq || !tracker || !compositor) return;
+        if (!bounceTimer) {
+            bounceTimer = dq.CreateTimer();
+            bounceTimer.Interval(std::chrono::milliseconds(110));
+            bounceTimer.IsRepeating(false);
+        }
+        bounceTimer.Stop();
+        auto weak = get_weak();
+        bounceTimer.Tick([weak, clampedX, clampedY](auto const &, auto const &) {
+            auto self = weak.get();
+            if (!self || !self->tracker || !self->compositor) return;
+            auto spring = self->compositor.CreateSpringVector3Animation();
+            spring.FinalValue(winrt::Windows::Foundation::Numerics::float3{
+                static_cast<float>(clampedX - self->anchorOffsetX),
+                static_cast<float>(clampedY - self->anchorOffsetY), 0.0f});
+            spring.DampingRatio(0.82f);
+            spring.Period(std::chrono::milliseconds(55));
+            self->tracker.TryUpdatePositionWithAnimation(spring);
+        });
+        bounceTimer.Start();
+    }
+
+    void animateTo(double targetX, double targetY, bool allowOverpanBounce = false) {
+        double maxX = scrollableW();
+        double maxY = scrollableH();
+        double clampedX = snapValue(targetX, snapStride[0], maxX);
+        double clampedY = snapValue(targetY, snapStride[1], maxY);
+
+        // Optional rubber-band overpan when mouse wheel hits an edge with bounce enabled.
+        double destX = clampedX;
+        double destY = clampedY;
+        bool bounced = false;
+        if (allowOverpanBounce && swiftomniui_winui_animations_enabled()) {
+            auto rubberBand = [](double overshoot) -> double {
+                double mag = std::abs(overshoot);
+                double damped = std::min(48.0, mag / (1.0 + mag / 96.0));
+                return overshoot < 0.0 ? -damped : damped;
+            };
+            if (canBounceHorizontal() && (targetX < -0.5 || targetX > maxX + 0.5)) {
+                double over = targetX < 0.0 ? targetX : (targetX - maxX);
+                destX = clampedX + rubberBand(over);
+                bounced = true;
+            }
+            if (canBounceVertical() && (targetY < -0.5 || targetY > maxY + 0.5)) {
+                double over = targetY < 0.0 ? targetY : (targetY - maxY);
+                destY = clampedY + rubberBand(over);
+                bounced = true;
+            }
+        }
+
+        wheelTargetX = clampedX;
+        wheelTargetY = clampedY;
+
+        if (!swiftomniui_winui_animations_enabled() || !tracker || !compositor
+            || (!bounced && std::abs(destX - scrollX) < 0.5 && std::abs(destY - scrollY) < 0.5)) {
+            setOffsetInternal(clampedX, clampedY, true, true);
+            return;
+        }
+
+        wheelAnimating = allowOverpanBounce;
+        programmaticAnimating = !allowOverpanBounce;
+        hasFlight = true;
+        flightX = clampedX;
+        flightY = clampedY;
+        trackerInCustomAnim = true;
+        if (!reportedHeld) {
+            reportedHeld = true;
+            callbacks.held(view, true);
+        }
+        callbacks.scrolling(view, scrollX, scrollY, clampedX, clampedY);
+        auto anim = compositor.CreateVector3KeyFrameAnimation();
+        double dist = std::hypot(destX - scrollX, destY - scrollY);
+        bool longJump = !allowOverpanBounce && !bounced && dist > 600.0;
+        int64_t durationMs = bounced
+            ? 110
+            : (longJump
+                ? std::clamp<int64_t>(static_cast<int64_t>(240.0 + dist * 0.45), 240, 2500)
+                : std::clamp<int64_t>(static_cast<int64_t>(140.0 + dist * 0.08), 140, 220));
+        anim.Duration(std::chrono::milliseconds(durationMs));
+        auto ease = longJump
+            ? compositor.CreateCubicBezierEasingFunction({0.42f, 0.0f}, {0.58f, 1.0f})
+            : compositor.CreateCubicBezierEasingFunction({0.1f, 0.9f}, {0.2f, 1.0f});
+        anim.InsertKeyFrame(
+            1.0f,
+            {static_cast<float>(destX - anchorOffsetX), static_cast<float>(destY - anchorOffsetY), 0.0f},
+            ease);
+        tracker.TryUpdatePositionWithAnimation(anim);
+        showBarsTemporarily();
+
+        if (bounced) {
+            scheduleSpringBounceBack(clampedX, clampedY);
+        }
+    }
+
+    // MARK: - Pointer & Wheel Input
+
+    void handleWheel(input::PointerRoutedEventArgs const &args) {
+        if (inputDisabled) return;
+        auto pt = args.GetCurrentPoint(*this);
+        auto props = pt.Properties();
+        int32_t delta = props.MouseWheelDelta();
+        if (delta == 0) return;
+
+        bool isHorizWheel = props.IsHorizontalMouseWheel();
+        bool shiftHeld = (args.KeyModifiers() & winrt::Windows::System::VirtualKeyModifiers::Shift)
+            != winrt::Windows::System::VirtualKeyModifiers::None;
+        bool routeHorizontal = isHorizWheel
+            || (shiftHeld && canScrollHorizontal())
+            || (!canScrollVertical() && canScrollHorizontal());
+
+        double lines = systemWheelScrollLines();
+        double unitStep = (lines < 0.0)
+            ? ((routeHorizontal ? viewportW : viewportH) * 0.85)
+            : (lines * 36.0);
+        double step = -(static_cast<double>(delta) / 120.0) * unitStep;
+
+        auto now = std::chrono::steady_clock::now();
+        bool recentWheel = wheelAnimating
+            && std::chrono::duration_cast<std::chrono::milliseconds>(now - lastWheelTime).count() < 240;
+        lastWheelTime = now;
+
+        double baseX = recentWheel ? wheelTargetX : scrollX;
+        double baseY = recentWheel ? wheelTargetY : scrollY;
+        double nextX = baseX;
+        double nextY = baseY;
+        bool handled = false;
+
+        if (routeHorizontal) {
+            if (canScrollHorizontal() && (scrollableW() > 0.5 || canBounceHorizontal())) {
+                nextX = baseX + step;
+                handled = true;
+            }
+        } else if (canScrollVertical() && (scrollableH() > 0.5 || canBounceVertical())) {
+            nextY = baseY + step;
+            handled = true;
+        }
+
+        if (handled) {
+            args.Handled(true);
+            animateTo(nextX, nextY, true);
+        }
+    }
+
+    BarHit hitTestScrollbars(winrt::Windows::Foundation::Point pos) const {
+        if (hasVerticalBarPotentially() && pos.X >= static_cast<float>(viewportW) - 14.0f) {
+            auto vm = computeVerticalBar();
+            if (vm.shown && pos.Y >= vm.trackY && pos.Y <= vm.trackY + vm.trackH) {
+                if (vm.showArrows && pos.Y <= vm.decY + 12.0f) return BarHit::VDecArrow;
+                if (vm.showArrows && pos.Y >= vm.incY) return BarHit::VIncArrow;
+                if (pos.Y >= vm.thumbY && pos.Y <= vm.thumbY + vm.thumbH) return BarHit::VThumb;
+                return BarHit::VTrack;
+            }
+        }
+        if (hasHorizontalBarPotentially() && pos.Y >= static_cast<float>(viewportH) - 14.0f) {
+            auto hm = computeHorizontalBar();
+            if (hm.shown && pos.X >= hm.trackX && pos.X <= hm.trackX + hm.trackW) {
+                if (hm.showArrows && pos.X <= hm.decX + 12.0f) return BarHit::HDecArrow;
+                if (hm.showArrows && pos.X >= hm.incX) return BarHit::HIncArrow;
+                if (pos.X >= hm.thumbX && pos.X <= hm.thumbX + hm.thumbW) return BarHit::HThumb;
+                return BarHit::HTrack;
+            }
+        }
+        return BarHit::None;
+    }
+
+    void stepByArrow(int32_t dir) {
+        constexpr double step = 48.0;
+        switch (dir) {
+        case 1: animateTo(scrollX, scrollY - step, false); break;
+        case 2: animateTo(scrollX, scrollY + step, false); break;
+        case 3: animateTo(scrollX - step, scrollY, false); break;
+        case 4: animateTo(scrollX + step, scrollY, false); break;
+        default: break;
+        }
+    }
+
+    void startArrowRepeat(int32_t dir) {
+        repeatingArrowDir = dir;
+        stepByArrow(dir);
+        auto dq = DispatcherQueue();
+        if (!dq) return;
+        if (!arrowRepeatTimer) {
+            arrowRepeatTimer = dq.CreateTimer();
+        }
+        arrowRepeatTimer.Stop();
+        arrowRepeatTimer.Interval(std::chrono::milliseconds(400));
+        arrowRepeatTimer.IsRepeating(false);
+        auto weak = get_weak();
+        arrowRepeatTimer.Tick([weak](auto const &, auto const &) {
+            auto self = weak.get();
+            if (!self || self->repeatingArrowDir == 0) return;
+            self->stepByArrow(self->repeatingArrowDir);
+            self->arrowRepeatTimer.Interval(std::chrono::milliseconds(50));
+            self->arrowRepeatTimer.IsRepeating(true);
+            self->arrowRepeatTimer.Start();
+        });
+        arrowRepeatTimer.Start();
+    }
+
+    void stopArrowRepeat() {
+        repeatingArrowDir = 0;
+        if (arrowRepeatTimer) arrowRepeatTimer.Stop();
+    }
+
+    void handlePointerPressed(input::PointerRoutedEventArgs const &args) {
+        if (inputDisabled) return;
+        auto pt = args.GetCurrentPoint(*this);
+
+        // Redirect touch manipulations directly to DWM InteractionTracker.
+        if (args.Pointer().PointerDeviceType() == uiinput::PointerDeviceType::Touch && interactionSource) {
+            try {
+                interactionSource.TryRedirectForManipulation(pt);
+            } catch (...) {}
+            return;
+        }
+
+        if (!pt.Properties().IsLeftButtonPressed()) return;
+        auto pos = pt.Position();
+        auto hit = hitTestScrollbars(pos);
+        if (hit == BarHit::None) return;
+
+        pressedPart = hit;
+        switch (hit) {
+        case BarHit::VDecArrow:
+            CapturePointer(args.Pointer());
+            dragPointerId = args.Pointer().PointerId();
+            startArrowRepeat(1);
+            updateScrollbarColors();
+            args.Handled(true);
+            return;
+        case BarHit::VIncArrow:
+            CapturePointer(args.Pointer());
+            dragPointerId = args.Pointer().PointerId();
+            startArrowRepeat(2);
+            updateScrollbarColors();
+            args.Handled(true);
+            return;
+        case BarHit::HDecArrow:
+            CapturePointer(args.Pointer());
+            dragPointerId = args.Pointer().PointerId();
+            startArrowRepeat(3);
+            updateScrollbarColors();
+            args.Handled(true);
+            return;
+        case BarHit::HIncArrow:
+            CapturePointer(args.Pointer());
+            dragPointerId = args.Pointer().PointerId();
+            startArrowRepeat(4);
+            updateScrollbarColors();
+            args.Handled(true);
+            return;
+        case BarHit::VThumb:
+            draggingV = true;
+            dragPointerId = args.Pointer().PointerId();
+            dragStartPointer = pos.Y;
+            dragStartOffset = scrollY;
+            CapturePointer(args.Pointer());
+            callbacks.held(view, true);
+            updateScrollbars();
+            args.Handled(true);
+            return;
+        case BarHit::VTrack: {
+            auto vm = computeVerticalBar();
+            double frac = std::clamp(
+                (pos.Y - vm.travelStart - vm.thumbH * 0.5) / std::max(1.0f, vm.travelLen - vm.thumbH),
+                0.0, 1.0);
+            double targetY = frac * scrollableH();
+            int32_t corr = nextCorrelation++;
+            pendingJump = corr;
+            pendingX = scrollX;
+            pendingY = targetY;
+            callbacks.scrollPreparing(view, scrollX, targetY, corr);
+            pendingJump = -1;
+            setOffsetInternal(scrollX, targetY, true, true);
+            pressedPart = BarHit::None;
+            args.Handled(true);
+            return;
+        }
+        case BarHit::HThumb:
+            draggingH = true;
+            dragPointerId = args.Pointer().PointerId();
+            dragStartPointer = pos.X;
+            dragStartOffset = scrollX;
+            CapturePointer(args.Pointer());
+            callbacks.held(view, true);
+            updateScrollbars();
+            args.Handled(true);
+            return;
+        case BarHit::HTrack: {
+            auto hm = computeHorizontalBar();
+            double frac = std::clamp(
+                (pos.X - hm.travelStart - hm.thumbW * 0.5) / std::max(1.0f, hm.travelLen - hm.thumbW),
+                0.0, 1.0);
+            double targetX = frac * scrollableW();
+            int32_t corr = nextCorrelation++;
+            pendingJump = corr;
+            pendingX = targetX;
+            pendingY = scrollY;
+            callbacks.scrollPreparing(view, targetX, scrollY, corr);
+            pendingJump = -1;
+            setOffsetInternal(targetX, scrollY, true, true);
+            pressedPart = BarHit::None;
+            args.Handled(true);
+            return;
+        }
+        default:
+            break;
+        }
+    }
+
+    void handlePointerMoved(input::PointerRoutedEventArgs const &args) {
+        auto pos = args.GetCurrentPoint(*this).Position();
+        if (draggingV && args.Pointer().PointerId() == dragPointerId) {
+            auto vm = computeVerticalBar();
+            double travel = std::max(1.0, static_cast<double>(vm.travelLen - vm.thumbH));
+            double nextY = dragStartOffset + (pos.Y - dragStartPointer) / travel * scrollableH();
+            setOffsetInternal(scrollX, nextY, true, true);
+            args.Handled(true);
+            return;
+        }
+        if (draggingH && args.Pointer().PointerId() == dragPointerId) {
+            auto hm = computeHorizontalBar();
+            double travel = std::max(1.0, static_cast<double>(hm.travelLen - hm.thumbW));
+            double nextX = dragStartOffset + (pos.X - dragStartPointer) / travel * scrollableW();
+            setOffsetInternal(nextX, scrollY, true, true);
+            args.Handled(true);
+            return;
+        }
+
+        bool nearV = hasVerticalBarPotentially()
+            && pos.X >= static_cast<float>(viewportW) - 14.0f
+            && pos.Y >= static_cast<float>(insets.Top)
+            && pos.Y <= static_cast<float>(viewportH - insets.Bottom);
+        bool nearH = hasHorizontalBarPotentially()
+            && pos.Y >= static_cast<float>(viewportH) - 14.0f
+            && pos.X >= static_cast<float>(insets.Left)
+            && pos.X <= static_cast<float>(viewportW - insets.Right);
+
+        bool hoverChanged = (nearV != barsHoveringV) || (nearH != barsHoveringH);
+        barsHoveringV = nearV;
+        barsHoveringH = nearH;
+        if (nearV || nearH) barsVisible = true;
+
+        BarHit nextPart = (nearV || nearH) ? hitTestScrollbars(pos) : BarHit::None;
+        bool partChanged = (nextPart != hoveredPart);
+        hoveredPart = nextPart;
+
+        if (hoverChanged) {
+            updateScrollbars();
+            if (!barsHoveringV && !barsHoveringH) scheduleBarAutoHide();
+        } else if (partChanged) {
+            updateScrollbarColors();
+        }
+    }
+
+    void endDragAndArrowRepeat() {
+        stopArrowRepeat();
+        bool wasDragging = draggingV || draggingH;
+        bool wasPressed = pressedPart != BarHit::None;
+        draggingV = false;
+        draggingH = false;
+        pressedPart = BarHit::None;
+        if (wasDragging) {
+            callbacks.held(view, false);
+        }
+        if (wasDragging || wasPressed) {
+            updateScrollbars();
+            scheduleBarAutoHide();
+        }
+    }
+
+    void handlePointerReleased(input::PointerRoutedEventArgs const &args) {
+        if ((draggingV || draggingH || pressedPart != BarHit::None)
+            && args.Pointer().PointerId() == dragPointerId) {
+            ReleasePointerCapture(args.Pointer());
+            endDragAndArrowRepeat();
+            args.Handled(true);
+        }
+    }
+
+    void flushPendingViewports() {
+        if (!hasArrangedOnce) return;
+        if (pendingViewports.empty()) return;
+        auto queued = std::move(pendingViewports);
+        pendingViewports.clear();
+        for (auto const &entry : queued) {
+            if (auto fe = entry.get()) {
+                callbacks.scrolled(view, scrollX, scrollY);
+                break;
+            }
+        }
+    }
+
+    // MARK: - SwiftUI-Aligned Measure & Arrange
+
+    winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size available) {
+        float availW = std::isfinite(available.Width) ? std::max(0.0f, available.Width) : 1e6f;
+        float availH = std::isfinite(available.Height) ? std::max(0.0f, available.Height) : 1e6f;
+        float childW = availW;
+        float childH = availH;
+        if (orientation == 0 || orientation == 2) childH = INFINITY;
+        if (orientation == 1 || orientation == 2) childW = INFINITY;
+        if (!std::isfinite(available.Width)) childW = INFINITY;
+        if (!std::isfinite(available.Height)) childH = INFINITY;
+
+        float desiredW = 0.0f;
+        float desiredH = 0.0f;
+        if (content) {
+            content.Measure({childW, childH});
+            auto ds = content.DesiredSize();
+            desiredW = std::isfinite(ds.Width) ? ds.Width : 0.0f;
+            desiredH = std::isfinite(ds.Height) ? ds.Height : 0.0f;
+        }
+        if (barHost) barHost.Measure({0.0f, 0.0f});
+
+        // Respect finite viewport allocation from WinUIScrollView (never shrink to a narrow child).
+        float outW = std::isfinite(available.Width) ? availW : desiredW;
+        float outH = std::isfinite(available.Height) ? availH : desiredH;
+        return {outW, outH};
+    }
+
+    winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
+        float w = std::max(0.0f, final.Width);
+        float h = std::max(0.0f, final.Height);
+        bool viewportChanged = std::abs(viewportW - w) > 0.1 || std::abs(viewportH - h) > 0.1;
+        viewportW = w;
+        viewportH = h;
+
+        // Capture active scroll anchor (CanBeScrollAnchor) before re-arranging content.
+        // Run even during wheel animations, touch drag, and inertia so lazy rows realizing
+        // above the viewport while scrolling up from a bottom-anchored list never shift visible rows.
+        pendingAnchorShiftX = 0.0;
+        pendingAnchorShiftY = 0.0;
+        xaml::FrameworkElement trackedAnchor{nullptr};
+        winrt::Windows::Foundation::Point anchorBefore{0.0f, 0.0f};
+        if (content && hasArrangedOnce && (scrollX > 0.5 || scrollY > 0.5)
+            && !registeredScrollAnchors().empty() && pendingJump < 0 && !programmaticAnimating) {
+            auto &anchors = registeredScrollAnchors();
+            double bestDist = 1e18;
+            xaml::FrameworkElement fallbackAnchor{nullptr};
+            winrt::Windows::Foundation::Point fallbackBefore{0.0f, 0.0f};
+            double fallbackDist = 1e18;
+            for (auto it = anchors.begin(); it != anchors.end(); ) {
+                auto fe = it->second.get();
+                if (!fe || !fe.CanBeScrollAnchor()) {
+                    it = anchors.erase(it);
+                    continue;
+                }
+                ++it;
+                if (!fe.IsLoaded() || !isDescendantOf(fe, content)) continue;
+                try {
+                    auto pt = fe.TransformToVisual(content).TransformPoint({0.0f, 0.0f});
+                    double ah = fe.ActualHeight();
+                    double aw = fe.ActualWidth();
+                    if (!std::isfinite(pt.X) || !std::isfinite(pt.Y)) continue;
+                    double dist = (orientation == 1)
+                        ? std::abs(static_cast<double>(pt.X) - scrollX)
+                        : std::abs(static_cast<double>(pt.Y) - scrollY);
+                    bool inY = (orientation == 1) || (pt.Y + ah > scrollY && pt.Y < scrollY + viewportH);
+                    bool inX = (orientation == 0) || (pt.X + aw > scrollX && pt.X < scrollX + viewportW);
+                    if (inX && inY) {
+                        if (dist < bestDist) {
+                            bestDist = dist;
+                            trackedAnchor = fe;
+                            anchorBefore = pt;
+                        }
+                    } else if (dist < fallbackDist) {
+                        fallbackDist = dist;
+                        fallbackAnchor = fe;
+                        fallbackBefore = pt;
+                    }
+                } catch (...) {}
+            }
+            if (!trackedAnchor && fallbackAnchor) {
+                trackedAnchor = fallbackAnchor;
+                anchorBefore = fallbackBefore;
+            }
+        }
+
+        double docW = w;
+        double docH = h;
+        if (content) {
+            auto ds = content.DesiredSize();
+            double dsW = std::isfinite(ds.Width) ? static_cast<double>(ds.Width) : 0.0;
+            double dsH = std::isfinite(ds.Height) ? static_cast<double>(ds.Height) : 0.0;
+            if (orientation == 0) {
+                docW = w;
+                docH = std::max<double>(h, dsH);
+            } else if (orientation == 1) {
+                docW = std::max<double>(w, dsW);
+                docH = h;
+            } else if (orientation == 2) {
+                docW = std::max<double>(w, dsW);
+                docH = std::max<double>(h, dsH);
+            } else {
+                docW = w;
+                docH = h;
+            }
+            content.Arrange({0.0f, 0.0f, static_cast<float>(docW), static_cast<float>(docH)});
+        }
+        if (barHost) barHost.Arrange({0.0f, 0.0f, w, h});
+
+        bool anchorShifted = false;
+        double anchorDx = 0.0;
+        double anchorDy = 0.0;
+        // Re-check CanBeScrollAnchor() AFTER Arrange: WinUILazyView unregisters its
+        // anchorStandIn before moving it to a different row so row-switch movement is
+        // never mistaken for content displacement.
+        if (trackedAnchor && trackedAnchor.CanBeScrollAnchor() && content && !programmaticAnimating) {
+            try {
+                auto anchorAfter = trackedAnchor.TransformToVisual(content).TransformPoint({0.0f, 0.0f});
+                if (std::isfinite(anchorAfter.X) && std::isfinite(anchorAfter.Y)) {
+                    double dx = static_cast<double>(anchorAfter.X) - static_cast<double>(anchorBefore.X);
+                    double dy = static_cast<double>(anchorAfter.Y) - static_cast<double>(anchorBefore.Y);
+                    if ((orientation == 1 || orientation == 2) && std::abs(dx) > 0.1) { anchorDx = dx; anchorShifted = true; }
+                    if ((orientation == 0 || orientation == 2) && std::abs(dy) > 0.1) { anchorDy = dy; anchorShifted = true; }
+                }
+            } catch (...) {}
+        }
+        if (!anchorShifted && hasArrangedOnce && pendingJump < 0 && !programmaticAnimating
+            && (scrollX > 0.5 || scrollY > 0.5)) {
+            if ((orientation == 1 || orientation == 2) && std::abs(pendingAnchorShiftX) > 0.1) {
+                anchorDx = pendingAnchorShiftX;
+                anchorShifted = true;
+            }
+            if ((orientation == 0 || orientation == 2) && std::abs(pendingAnchorShiftY) > 0.1) {
+                anchorDy = pendingAnchorShiftY;
+                anchorShifted = true;
+            }
+        }
+        pendingAnchorShiftX = 0.0;
+        pendingAnchorShiftY = 0.0;
+
+        bool extentChanged = std::abs(docW - extentW) > 0.1 || std::abs(docH - extentH) > 0.1;
+        extentW = docW;
+        extentH = docH;
+        hasArrangedOnce = true;
+
+        ensureComposition();
+        bindContentVisual();
+
+        // Apply anchor compensation and clamp offset after extent updates.
+        // While InteractionTracker is active (Interacting, Inertia, or wheel/custom animation),
+        // absorb the anchor delta into anchorOffset (DWM ExpressionAnimation) rather than calling
+        // TryUpdatePosition/By — TryUpdatePositionBy is ignored during Interacting and kills Inertia!
+        double prevScrollX = scrollX;
+        double prevScrollY = scrollY;
+        double desiredX = scrollX + anchorDx;
+        double desiredY = scrollY + anchorDy;
+        double nextX = std::clamp(desiredX, 0.0, scrollableW());
+        double nextY = std::clamp(desiredY, 0.0, scrollableH());
+        double appliedDx = nextX - prevScrollX;
+        double appliedDy = nextY - prevScrollY;
+        bool offsetChanged = std::abs(appliedDx) > 1e-4 || std::abs(appliedDy) > 1e-4;
+        scrollX = nextX;
+        scrollY = nextY;
+        bool trackerActive = trackerInteracting || trackerInInertia || wheelAnimating || trackerInCustomAnim;
+        if (offsetChanged && tracker) {
+            if (trackerActive) {
+                anchorOffsetX += appliedDx;
+                anchorOffsetY += appliedDy;
+                if (wheelAnimating) {
+                    wheelTargetX = std::clamp(wheelTargetX + appliedDx, 0.0, scrollableW());
+                    wheelTargetY = std::clamp(wheelTargetY + appliedDy, 0.0, scrollableH());
+                }
+                if (hasFlight) {
+                    flightX = std::clamp(flightX + appliedDx, 0.0, scrollableW());
+                    flightY = std::clamp(flightY + appliedDy, 0.0, scrollableH());
+                }
+                syncAnchorProps();
+                syncTrackerBounds();
+            } else {
+                anchorOffsetX = 0.0;
+                anchorOffsetY = 0.0;
+                syncAnchorProps();
+                syncTrackerBounds();
+                suppressTrackerCallback = true;
+                tracker.TryUpdatePosition(
+                    {static_cast<float>(scrollX), static_cast<float>(scrollY), 0.0f},
+                    interactions::InteractionTrackerClampingOption::Auto);
+                suppressTrackerCallback = false;
+            }
+        } else {
+            syncTrackerBounds();
+        }
+        updateScrollbars();
+
+        if (extentChanged || offsetChanged || viewportChanged) {
+            notifyObservers();
+        }
+        if (offsetChanged) {
+            callbacks.scrolled(view, scrollX, scrollY);
+        }
+        if (!pendingViewports.empty()) {
+            flushPendingViewports();
+        }
+
+        // Fire layoutWatchCallback ONLY when viewport or extent actually changed (never on no-op Arrange).
+        if (layoutWatchCallback) {
+            bool watchedChanged = !hasWatchedOnce
+                || std::abs(lastWatchedViewportW - viewportW) > 0.1
+                || std::abs(lastWatchedViewportH - viewportH) > 0.1
+                || std::abs(lastWatchedExtentW - extentW) > 0.1
+                || std::abs(lastWatchedExtentH - extentH) > 0.1;
+            if (watchedChanged) {
+                hasWatchedOnce = true;
+                lastWatchedViewportW = viewportW;
+                lastWatchedViewportH = viewportH;
+                lastWatchedExtentW = extentW;
+                lastWatchedExtentH = extentH;
+                layoutWatchCallback(layoutWatchView);
+            }
+        }
+        flushPendingViewports();
+        return final;
+    }
+
+    void setContentElement(xaml::UIElement const &next) {
+        if (content == next) return;
+        if (content) {
+            uint32_t idx = 0;
+            if (Children().IndexOf(content, idx)) Children().RemoveAt(idx);
+            if (contentTranslationBound) {
+                try {
+                    auto visual = hosting::ElementCompositionPreview::GetElementVisual(content);
+                    visual.Properties().StopAnimation(L"Translation");
+                    visual.Properties().InsertVector3(L"Translation", {0.0f, 0.0f, 0.0f});
+                } catch (...) {}
+                contentTranslationBound = false;
+            }
+        }
+        content = next;
+        if (content) {
+            if (auto parent = media::VisualTreeHelper::GetParent(content).try_as<controls::Panel>()) {
+                uint32_t pi = 0;
+                if (parent.Children().IndexOf(content, pi)) parent.Children().RemoveAt(pi);
+            }
+            Children().InsertAt(0, content);
+            bindContentVisual();
+        }
+        InvalidateMeasure();
+        InvalidateArrange();
+    }
+};
+
+void DirectScrollTrackerOwner::CustomAnimationStateEntered(
+    interactions::InteractionTracker const &,
+    interactions::InteractionTrackerCustomAnimationStateEnteredArgs const &
+) {
+    if (owner) owner->onTrackerCustomAnimationEntered();
+}
+
+void DirectScrollTrackerOwner::IdleStateEntered(
+    interactions::InteractionTracker const &,
+    interactions::InteractionTrackerIdleStateEnteredArgs const &
+) {
+    if (owner) owner->onTrackerIdleEntered();
+}
+
+void DirectScrollTrackerOwner::InertiaStateEntered(
+    interactions::InteractionTracker const &,
+    interactions::InteractionTrackerInertiaStateEnteredArgs const &args
+) {
+    if (owner) {
+        auto mrp = args.ModifiedRestingPosition();
+        auto resting = mrp ? mrp.Value() : args.NaturalRestingPosition();
+        owner->onTrackerInertiaEntered(resting);
     }
 }
 
+void DirectScrollTrackerOwner::InteractingStateEntered(
+    interactions::InteractionTracker const &,
+    interactions::InteractionTrackerInteractingStateEnteredArgs const &
+) {
+    if (owner) owner->onTrackerInteractingEntered();
+}
+
+void DirectScrollTrackerOwner::RequestIgnored(
+    interactions::InteractionTracker const &,
+    interactions::InteractionTrackerRequestIgnoredArgs const &args
+) {
+    if (owner) owner->onTrackerRequestIgnored(args.RequestId());
+}
+
+void DirectScrollTrackerOwner::ValuesChanged(
+    interactions::InteractionTracker const &,
+    interactions::InteractionTrackerValuesChangedArgs const &args
+) {
+    if (owner) {
+        auto pos = args.Position();
+        owner->onTrackerValuesChanged(pos.x, pos.y, args.RequestId());
+    }
+}
+
+DirectScrollPanel *tryDirectScroll(xaml::DependencyObject const &obj) {
+    if (!obj) return nullptr;
+    auto overrides = obj.try_as<xaml::IFrameworkElementOverrides>();
+    if (!overrides) return nullptr;
+    auto &map = liveDirectScrollers();
+    auto it = map.find(winrt::get_abi(overrides));
+    return it == map.end() ? nullptr : it->second;
+}
+
+DirectScrollPanel *requireDirectScroll(SwiftOmniUIObjectRef handle) {
+    auto *sp = tryDirectScroll(borrow<controls::Panel>(handle));
+    if (!sp) throw winrt::hresult_invalid_argument();
+    return sp;
+}
+
+// Pure algebraic viewport computation relative to sp.content (which never carries the
+// compositor-thread scroll Translation), eliminating async TransformToVisual desync & white screens.
+SwiftOmniUIViewportStatus computeViewport(
+    DirectScrollPanel &sp, xaml::FrameworkElement const &element, double *out
+) {
+    if (!sp.hasArrangedOnce || sp.viewportW <= 0.0 || sp.viewportH <= 0.0) {
+        return SwiftOmniUIViewportNotReady;
+    }
+    if (!sp.content || !isDescendantOf(element, sp.content)) {
+        return SwiftOmniUIViewportNotReady;
+    }
+
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
+    double originX = 0.0, originY = 0.0;
+
+    if (element == sp.content) {
+        x0 = sp.scrollX;
+        y0 = sp.scrollY;
+        x1 = sp.scrollX + sp.viewportW;
+        y1 = sp.scrollY + sp.viewportH;
+        originX = -sp.scrollX;
+        originY = -sp.scrollY;
+    } else {
+        // Transform the exact logical viewport rect in sp.content space into element's local space.
+        // sp.content and element share sp.content's scroll Translation so contentToElem cancels it out.
+        try {
+            auto contentToElem = sp.content.TransformToVisual(element);
+            auto r = contentToElem.TransformBounds({
+                static_cast<float>(sp.scrollX), static_cast<float>(sp.scrollY),
+                static_cast<float>(sp.viewportW), static_cast<float>(sp.viewportH)
+            });
+            x0 = r.X;
+            y0 = r.Y;
+            x1 = r.X + r.Width;
+            y1 = r.Y + r.Height;
+
+            auto elemInContent = element.TransformToVisual(sp.content).TransformPoint({0.0f, 0.0f});
+            originX = static_cast<double>(elemInContent.X) - sp.scrollX;
+            originY = static_cast<double>(elemInContent.Y) - sp.scrollY;
+        } catch (...) {
+            return SwiftOmniUIViewportNotReady;
+        }
+    }
+
+    // Intersect with any ancestor scrollers (also using exact algebraic coordinates for DirectScrollPanel).
+    IInspectable projected = sp;
+    auto selfEl = projected.as<xaml::FrameworkElement>();
+    for (auto at = media::VisualTreeHelper::GetParent(selfEl); at; at = media::VisualTreeHelper::GetParent(at)) {
+        auto fe = at.try_as<xaml::FrameworkElement>();
+        if (!fe) continue;
+        if (auto *anc = tryDirectScroll(fe)) {
+            if (anc->content && anc->hasArrangedOnce && anc->viewportW > 0.0 && anc->viewportH > 0.0) {
+                auto ancRect = anc->content.TransformToVisual(element).TransformBounds({
+                    static_cast<float>(anc->scrollX), static_cast<float>(anc->scrollY),
+                    static_cast<float>(anc->viewportW), static_cast<float>(anc->viewportH)
+                });
+                x0 = std::max<double>(x0, ancRect.X);
+                y0 = std::max<double>(y0, ancRect.Y);
+                x1 = std::min<double>(x1, ancRect.X + ancRect.Width);
+                y1 = std::min<double>(y1, ancRect.Y + ancRect.Height);
+            }
+        } else if (fe.try_as<controls::ScrollView>()) {
+            auto ar = fe.TransformToVisual(element).TransformBounds(
+                {0.0f, 0.0f, static_cast<float>(fe.ActualWidth()), static_cast<float>(fe.ActualHeight())});
+            x0 = std::max<double>(x0, ar.X);
+            y0 = std::max<double>(y0, ar.Y);
+            x1 = std::min<double>(x1, ar.X + ar.Width);
+            y1 = std::min<double>(y1, ar.Y + ar.Height);
+        }
+    }
+
+    double values[6] = {
+        x0, y0, std::max(0.0, x1 - x0), std::max(0.0, y1 - y0),
+        originX, originY
+    };
+    for (double v : values) {
+        if (!std::isfinite(v)) return SwiftOmniUIViewportNotReady;
+    }
+    std::copy(std::begin(values), std::end(values), out);
+    return SwiftOmniUIViewportReady;
+}
+
+} // namespace
+
+// MARK: - C++ Internal DirectScroll Helpers
+
+bool swiftomniui::isDirectScrollPanel(xaml::DependencyObject const &obj) {
+    return tryDirectScroll(obj) != nullptr;
+}
+
+std::pair<double, double> swiftomniui::directScrollOffset(xaml::DependencyObject const &obj) {
+    if (auto *sp = tryDirectScroll(obj)) return {sp->scrollX, sp->scrollY};
+    return {0.0, 0.0};
+}
+
+std::pair<double, double> swiftomniui::directScrollScrollable(xaml::DependencyObject const &obj) {
+    if (auto *sp = tryDirectScroll(obj)) return {sp->scrollableW(), sp->scrollableH()};
+    return {0.0, 0.0};
+}
+
+std::pair<double, double> swiftomniui::directScrollViewportSize(xaml::DependencyObject const &obj) {
+    if (auto *sp = tryDirectScroll(obj)) return {sp->viewportW, sp->viewportH};
+    return {0.0, 0.0};
+}
+
+xaml::UIElement swiftomniui::directScrollContent(xaml::DependencyObject const &obj) {
+    if (auto *sp = tryDirectScroll(obj)) return sp->content;
+    return nullptr;
+}
+
+void swiftomniui::directScrollSetContent(xaml::DependencyObject const &obj, xaml::UIElement const &content) {
+    if (auto *sp = tryDirectScroll(obj)) sp->setContentElement(content);
+}
+
+void swiftomniui::directScrollMoveBy(xaml::DependencyObject const &obj, double dx, double dy) {
+    if (auto *sp = tryDirectScroll(obj)) {
+        sp->setOffsetInternal(sp->scrollX + dx, sp->scrollY + dy, true, true);
+    }
+}
+
+void swiftomniui::directScrollSetInsets(xaml::DependencyObject const &obj, xaml::Thickness const &insets) {
+    if (auto *sp = tryDirectScroll(obj)) {
+        sp->insets = insets;
+        sp->updateScrollbars();
+    }
+}
+
+xaml::Thickness swiftomniui::directScrollInsets(xaml::DependencyObject const &obj) {
+    if (auto *sp = tryDirectScroll(obj)) return sp->insets;
+    return {};
+}
+
+composition::CompositionPropertySet swiftomniui::directScrollExpressionSource(xaml::DependencyObject const &obj) {
+    if (auto *sp = tryDirectScroll(obj)) {
+        sp->ensureComposition();
+        return sp->exprSource;
+    }
+    return nullptr;
+}
+
+void swiftomniui::directScrollObserveChanged(xaml::DependencyObject const &obj, std::function<void()> onChange) {
+    if (auto *sp = tryDirectScroll(obj)) {
+        sp->changeObservers.push_back(std::move(onChange));
+    }
+}
+
+std::optional<std::string> swiftomniui::readDirectScrollPanel(xaml::DependencyObject const &obj, std::string_view what) {
+    auto *sp = tryDirectScroll(obj);
+    if (!sp) return std::nullopt;
+    auto flag = [](bool on) -> std::string { return on ? "1" : "0"; };
+    auto num = [](int32_t v) -> std::string { return std::to_string(v); };
+    if (what == "verticalBar") return num(sp->verticalBar);
+    if (what == "horizontalBar") return num(sp->horizontalBar);
+    if (what == "scrollViewVerticalBar" || what == "scrollViewHorizontalBar") {
+        bool vert = (what == "scrollViewVerticalBar");
+        bool axisEnabled = vert ? (sp->orientation == 0 || sp->orientation == 2)
+                                : (sp->orientation == 1 || sp->orientation == 2);
+        int32_t bar = axisEnabled ? (vert ? sp->verticalBar : sp->horizontalBar) : 2;
+        switch (bar) {
+            case 1: return "visible";
+            case 2: return "hidden";
+            default: return "automatic";
+        }
+    }
+    if (what == "verticalMode") return num(sp->verticalMode);
+    if (what == "horizontalMode") return num(sp->horizontalMode);
+    if (what == "scrollInputDisabled") return flag(sp->inputDisabled);
+    if (what == "scrollComputedModes") {
+        return flag(sp->canScrollHorizontal()) + flag(sp->canScrollVertical());
+    }
+    if (what == "scrollContentOrientation") return num(sp->orientation);
+    return std::nullopt;
+}
+
+// MARK: - C ABI Exports
+
 extern "C" SwiftOmniUIObjectRef swiftomniui_winui_scroller_make(int64_t view) {
     try {
-        controls::ScrollView scroller;
-        registerAcrylicScroller(scroller);
-        auto insets = std::make_shared<ScrollerInsets>();
-        insets->view = view;
-        for (auto at = insetStates.begin(); at != insetStates.end();) {
-            if (at->second.expired()) at = insetStates.erase(at); else ++at;
-        }
-        insetStates[winrt::get_abi(scroller)] = insets;
-        scroller.ScrollCompleted(guarded("completing a prepared scroll jump",
-            [view, insets](controls::ScrollView const &scroller, controls::ScrollingScrollCompletedEventArgs const &args) {
-            if (insets->trackingSyncScrollTo) {
-                insets->syncCompletedCorrelation = args.CorrelationId();
-                callbacks.scrolled(view, scroller.HorizontalOffset(), scroller.VerticalOffset());
-                return;
-            }
-            if (insets->pendingJump == -1 || insets->pendingJump != args.CorrelationId()) return;
-            insets->pendingJump = -1;
-            // Completion includes cancellation. Reconcile with the actual
-            // viewport, never replay the old target after a newer input.
-            callbacks.scrolled(view, scroller.HorizontalOffset(), scroller.VerticalOffset());
-        }));
-        scroller.Loaded(guarded("preparing scroller margins", [insets](IInspectable const &sender, auto const &) {
-            auto scroller = sender.as<controls::ScrollView>();
-            queueInsets(scroller, insets);
-            updateAcrylicScroller(scroller, insets->region);
-            resumeViewportRequests(scroller, insets);
-        }));
-        scroller.RegisterPropertyChangedCallback(controls::Control::TemplateProperty(),
-            guarded("refreshing scroller template margins", [insets](xaml::DependencyObject const &sender,
-                xaml::DependencyProperty const &) { templateInsets(sender.as<controls::ScrollView>(), insets); }));
-        scroller.ActualThemeChanged(guarded("refreshing themed scroller margins",
-            [insets](xaml::FrameworkElement const &sender, auto const &) {
-                templateInsets(sender.as<controls::ScrollView>(), insets);
-            }));
-        auto flight = std::make_shared<ScrollerFlight>();
-        scroller.ZoomMode(controls::ScrollingZoomMode::Disabled);
-        // The InteractionTracker's word of the view, every frame it moves: the
-        // ear hears where it stands now paired with where an animation lands.
-        scroller.ViewChanged(guarded("handling ViewChanged",
-            [view, flight](controls::ScrollView const &scroller, IInspectable const &) {
-            double x = scroller.HorizontalOffset(), y = scroller.VerticalOffset();
-            callbacks.scrolling(view, x, y,
-                std::isnan(flight->x) ? x : flight->x, std::isnan(flight->y) ? y : flight->y);
-        }));
-        scroller.ExtentChanged(guarded("updating scroll extent",
-            [insets](controls::ScrollView const &scroller, IInspectable const &) {
-                updateAcrylicScroller(scroller, insets->region);
-                if (insets->snapStride != std::array<double, 2>{}) applySnapStride(scroller, *insets);
-            }));
-        // An animation - inertia's or a move the program animated - names its
-        // landing as it starts. That endpoint is metadata, not a visible window.
-        scroller.ScrollAnimationStarting(guarded("handling ScrollAnimationStarting",
-            [view, flight](controls::ScrollView const &scroller,
-                controls::ScrollingScrollAnimationStartingEventArgs const &args) {
-            auto end = args.EndPosition();
-            flight->x = end.x;
-            flight->y = end.y;
-            // The animation runs from the next frame, before StateChanged says so:
-            // the scroller is held now; realization retains a moving look-ahead.
-            if (!flight->held) {
-                flight->held = true;
-                callbacks.held(view, true);
-            }
-            callbacks.scrolling(view,
-                scroller.HorizontalOffset(), scroller.VerticalOffset(), end.x, end.y);
-        }));
-        // Idle is the view at rest: anything else - the user's hand, the throw
-        // after it, or a driven animation - is the scroller held.
-        scroller.StateChanged(guarded("handling StateChanged",
-            [view, flight](controls::ScrollView const &scroller, IInspectable const &) {
-            auto state = scroller.State();
-            bool held = state != controls::ScrollingInteractionState::Idle;
-            if (held != flight->held) {
-                flight->held = held;
-                callbacks.held(view, held);
-            }
-            if (state == controls::ScrollingInteractionState::Interaction)
-                flight->x = flight->y = std::nan("");
-            if (state == controls::ScrollingInteractionState::Idle) {
-                flight->x = flight->y = std::nan("");
-                callbacks.scrolled(view, scroller.HorizontalOffset(), scroller.VerticalOffset());
-            }
-        }));
-        return detach(scroller);
+        auto impl = winrt::make_self<DirectScrollPanel>(view);
+        auto panel = impl.as<controls::Panel>();
+        auto overrides = panel.as<xaml::IFrameworkElementOverrides>();
+        void *key = winrt::get_abi(overrides);
+        impl->registeredKey = key;
+        liveDirectScrollers()[key] = impl.get();
+        return detach(panel);
     } catch (...) {
-        report("making a scroller");
+        report("making a direct scroll panel");
         return nullptr;
     }
 }
 
 extern "C" void swiftomniui_winui_scroller_set(
-    SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef content, int32_t orientation, int32_t verticalBar, int32_t horizontalBar
+    SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef content, int32_t orientation,
+    int32_t verticalBar, int32_t horizontalBar
 ) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        auto down = orientation == 0 || orientation == 2;
-        auto across = orientation == 1 || orientation == 2;
-        modes(scroller, down ? 1 : 0, across ? 1 : 0);
-        scroller.ContentOrientation(contentOrientation(orientation));
-        scroller.VerticalScrollBarVisibility(visibility(down, verticalBar));
-        scroller.HorizontalScrollBarVisibility(visibility(across, horizontalBar));
-        auto element = content ? as<xaml::UIElement>(content) : xaml::UIElement{nullptr};
-        if (scroller.Content() != element) scroller.Content(element);
+        auto *sp = requireDirectScroll(handle);
+        bool layoutChanged = (sp->orientation != orientation);
+        sp->orientation = orientation;
+        sp->verticalBar = verticalBar;
+        sp->horizontalBar = horizontalBar;
+        auto nextContent = content ? as<xaml::UIElement>(content) : xaml::UIElement{nullptr};
+        sp->setContentElement(nextContent);
+        sp->syncInteractionModes();
+        sp->updateScrollbars();
+        if (layoutChanged) {
+            sp->InvalidateMeasure();
+            sp->InvalidateArrange();
+        }
     } catch (...) {
-        report("setting a scroller");
+        report("configuring a direct scroll panel");
     }
 }
 
 extern "C" void swiftomniui_winui_scroller_modes(
-    SwiftOmniUIObjectRef handle, int32_t verticalMode, int32_t horizontalMode, bool inputDisabled) {
+    SwiftOmniUIObjectRef handle, int32_t verticalMode, int32_t horizontalMode, bool inputDisabled
+) {
     try {
-        modes(borrow<controls::ScrollView>(handle), verticalMode, horizontalMode, inputDisabled);
+        auto *sp = requireDirectScroll(handle);
+        sp->verticalMode = verticalMode;
+        sp->horizontalMode = horizontalMode;
+        sp->inputDisabled = inputDisabled;
+        sp->syncInteractionModes();
     } catch (...) {
-        report("setting a scroller's modes");
+        report("setting direct scroll modes");
+    }
+}
+
+extern "C" void swiftomniui_winui_scroller_invalidate_presenter(SwiftOmniUIObjectRef handle) {
+    try {
+        auto *sp = requireDirectScroll(handle);
+        sp->InvalidateMeasure();
+    } catch (...) {
+        report("invalidating a direct scroller");
+    }
+}
+
+extern "C" void swiftomniui_winui_scroller_read_modes(SwiftOmniUIObjectRef handle, int32_t *modes) {
+    try {
+        auto *sp = requireDirectScroll(handle);
+        modes[0] = sp->verticalMode;
+        modes[1] = sp->horizontalMode;
+    } catch (...) {
+        report("reading direct scroll modes");
     }
 }
 
 extern "C" void swiftomniui_winui_scroller_snap_stride(SwiftOmniUIObjectRef handle, double x, double y) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        auto found = insetStates.find(winrt::get_abi(scroller));
-        if (found == insetStates.end()) return;
-        if (auto state = found->second.lock()) {
-            std::array<double, 2> stride{x, y};
-            if (state->snapStride == stride) return;
-            state->snapStride = stride;
-            applySnapStride(scroller, *state);
-        }
+        auto *sp = requireDirectScroll(handle);
+        sp->snapStride = {std::isfinite(x) ? x : 0.0, std::isfinite(y) ? y : 0.0};
+        sp->syncSnapModifiers();
     } catch (...) {
-        report("setting the scroller's landing grid");
+        report("setting direct scroll snap stride");
     }
 }
 
 extern "C" bool swiftomniui_winui_scroller_request_snapped(SwiftOmniUIObjectRef handle, double x, double y) {
     try {
-        return borrow<controls::ScrollView>(handle).ScrollTo(x, y, controls::ScrollingScrollOptions(
-            controls::ScrollingAnimationMode::Disabled, controls::ScrollingSnapPointsMode::Default)) >= 0;
+        auto *sp = requireDirectScroll(handle);
+        double sx = sp->snapValue(x, sp->snapStride[0], sp->scrollableW());
+        double sy = sp->snapValue(y, sp->snapStride[1], sp->scrollableH());
+        sp->setOffsetInternal(sx, sy, true, true);
+        return true;
     } catch (...) {
-        report("requesting a native snapped destination for testing");
+        report("requesting snapped direct scroll");
         return false;
     }
 }
 
 extern "C" void swiftomniui_winui_scroller_move(SwiftOmniUIObjectRef handle, double x, double y, bool animated) {
     try {
-        scrollTo(borrow<controls::ScrollView>(handle), x, y, animated);
-    } catch (...) {
-        report("moving a scroller");
-    }
-}
-
-extern "C" bool swiftomniui_winui_scroller_request_from_controller(
-    SwiftOmniUIObjectRef handle, bool horizontal, double value, bool relative, bool animated) {
-    try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        auto presenter = scroller.ScrollPresenter();
-        auto found = insetStates.find(winrt::get_abi(scroller));
-        if (!presenter || found == insetStates.end()) return false;
-        auto state = found->second.lock();
-        if (!state) return false;
-        auto &installed = state->testingControllers[horizontal ? 0 : 1];
-        if (!installed) {
-            installed = winrt::make<RequestedScrollController>();
-            if (horizontal) presenter.HorizontalScrollController(installed);
-            else presenter.VerticalScrollController(installed);
-            watchControllers(scroller, state);
+        auto *sp = requireDirectScroll(handle);
+        if (animated) {
+            sp->animateTo(x, y, false);
+        } else {
+            sp->setOffsetInternal(x, y, true, false);
         }
-        auto controller = winrt::get_self<RequestedScrollController>(installed);
-        controls::ScrollingScrollOptions options(
-            animated ? controls::ScrollingAnimationMode::Enabled : controls::ScrollingAnimationMode::Disabled,
-            controls::ScrollingSnapPointsMode::Ignore);
-        if (relative) {
-            RequestedScrollController::ByArgs args(value, options);
-            controller->by(installed, args);
-            return args.CorrelationId() >= 0;
-        }
-        RequestedScrollController::ToArgs args(value, options);
-        controller->to(installed, args);
-        return args.CorrelationId() >= 0;
     } catch (...) {
-        report("requesting a native controller scroll for testing");
-        return false;
+        report("moving a direct scroller");
     }
 }
 
@@ -689,169 +2216,183 @@ extern "C" bool swiftomniui_winui_scroller_jump_pending(SwiftOmniUIObjectRef han
 
 extern "C" int32_t swiftomniui_winui_scroller_pending_jump_id(SwiftOmniUIObjectRef handle) {
     try {
-        auto found = insetStates.find(winrt::get_abi(borrow<controls::ScrollView>(handle)));
-        if (found == insetStates.end()) return -1;
-        auto state = found->second.lock();
-        return state ? state->pendingJump : -1;
+        auto *sp = requireDirectScroll(handle);
+        return sp->pendingJump;
     } catch (...) {
-        report("reading a pending scroll jump");
+        report("reading pending direct scroll jump");
         return -1;
     }
 }
 
-extern "C" void swiftomniui_winui_scroller_invalidate_presenter(SwiftOmniUIObjectRef handle) {
+extern "C" bool swiftomniui_winui_scroller_request_from_controller(
+    SwiftOmniUIObjectRef handle, bool horizontal, double value, bool relative, bool animated
+) {
     try {
-        if (auto presenter = borrow<controls::ScrollView>(handle).ScrollPresenter()) presenter.InvalidateMeasure();
+        auto *sp = requireDirectScroll(handle);
+        double targetX = sp->scrollX;
+        double targetY = sp->scrollY;
+        if (horizontal) targetX = relative ? targetX + value : value;
+        else targetY = relative ? targetY + value : value;
+        targetX = std::clamp(targetX, 0.0, sp->scrollableW());
+        targetY = std::clamp(targetY, 0.0, sp->scrollableH());
+        if (!animated) {
+            int32_t corr = sp->nextCorrelation++;
+            sp->pendingJump = corr;
+            sp->pendingX = targetX;
+            sp->pendingY = targetY;
+            callbacks.scrollPreparing(sp->view, targetX, targetY, corr);
+            sp->pendingJump = -1;
+            sp->setOffsetInternal(targetX, targetY, true, true);
+        } else {
+            sp->animateTo(targetX, targetY, false);
+        }
+        return true;
     } catch (...) {
-        report("invalidating a scroller's presenter");
-    }
-}
-
-extern "C" void swiftomniui_winui_scroller_read_modes(SwiftOmniUIObjectRef handle, int32_t *modes) {
-    try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        modes[0] = scrollModeBack(scroller.VerticalScrollMode());
-        modes[1] = scrollModeBack(scroller.HorizontalScrollMode());
-    } catch (...) {
-        report("reading a scroller's modes");
+        report("requesting controller scroll on direct scroller");
+        return false;
     }
 }
 
 extern "C" void swiftomniui_winui_scroller_anchor(SwiftOmniUIObjectRef element, bool enabled) {
     try {
-        // The framework registers every flagged descendant with the anchor
-        // provider above it, whichever scroller that is.
-        as<xaml::UIElement>(element).CanBeScrollAnchor(enabled);
-    } catch (...) { report("registering a scroll anchor"); }
+        auto ui = as<xaml::UIElement>(element);
+        ui.CanBeScrollAnchor(enabled);
+        if (auto fe = ui.try_as<xaml::FrameworkElement>()) {
+            void *key = winrt::get_abi(fe);
+            if (enabled) {
+                registeredScrollAnchors()[key] = winrt::make_weak(fe);
+            } else {
+                registeredScrollAnchors().erase(key);
+            }
+        }
+    } catch (...) {
+        report("registering a scroll anchor");
+    }
 }
 
 extern "C" void swiftomniui_winui_scroller_invalidate_anchor_layout(SwiftOmniUIObjectRef handle) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        if (auto presenter = scroller.ScrollPresenter()) presenter.InvalidateArrange();
-    } catch (...) { report("arranging scroll anchors after row measurement"); }
+        auto *sp = requireDirectScroll(handle);
+        sp->InvalidateArrange();
+    } catch (...) {
+        report("invalidating direct scroller anchor layout");
+    }
+}
+
+extern "C" void swiftomniui_winui_scroller_compensate_anchor(SwiftOmniUIObjectRef handle, double dx, double dy) {
+    try {
+        auto *sp = requireDirectScroll(handle);
+        if (std::isfinite(dx)) sp->pendingAnchorShiftX += dx;
+        if (std::isfinite(dy)) sp->pendingAnchorShiftY += dy;
+    } catch (...) {
+        report("compensating direct scroller anchor shift");
+    }
 }
 
 extern "C" void swiftomniui_winui_scroller_place_for(
     SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef descendant, double anchorX, double anchorY,
-    int32_t *found, double *place)
-{
+    int32_t *found, double *place
+) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
+        auto *sp = requireDirectScroll(handle);
         auto element = as<xaml::FrameworkElement>(descendant);
-        auto content = scroller.Content().try_as<xaml::UIElement>();
-        double viewport[6]{};
-        if (!element || !content || readViewport(scroller, element, viewport) != SwiftOmniUIViewportReady) {
-            *found = 0; return;
+        double vp[6]{};
+        if (!element || !sp->content || computeViewport(*sp, element, vp) != SwiftOmniUIViewportReady) {
+            *found = 0;
+            return;
         }
-        // Arrange can publish the new row bounds before ScrollPresenter has
-        // committed its new range. Clamping against that old range would
-        // incorrectly complete a reader request at yesterday's document end.
-        auto document = content.try_as<xaml::FrameworkElement>();
-        auto sameExtent = [](double extent, double actual, double room) {
-            return std::abs(std::max(extent, room) - std::max(actual, room)) <= 0.5;
-        };
-        if (document && (!sameExtent(scroller.ExtentWidth(), document.ActualWidth(), scroller.ViewportWidth())
-            || !sameExtent(scroller.ExtentHeight(), document.ActualHeight(), scroller.ViewportHeight()))) {
-            *found = 0; return;
-        }
-
-        auto bounds = element.TransformToVisual(content).TransformBounds(
+        auto bounds = element.TransformToVisual(sp->content).TransformBounds(
             winrt::Windows::Foundation::Rect(
-                0, 0, (float)element.ActualWidth(), (float)element.ActualHeight()));
+                0, 0, static_cast<float>(element.ActualWidth()), static_cast<float>(element.ActualHeight())));
 
-        xaml::Thickness insets{};
-        if (auto found = insetStates.find(winrt::get_abi(scroller)); found != insetStates.end())
-            if (auto state = found->second.lock()) insets = state->region;
         auto nearest = [](double start, double length, double room, double now) {
-            // Oversized content cannot fit between both safe edges. Keep the
-            // trailing alignment stable: after reaching it, choosing `start`
-            // on the next observation would alternate between the two edges.
             if (length > room) return start + length - room;
             if (start >= now && start + length <= now + room) return now;
             return start + length > now + room ? start + length - room : start;
         };
 
-        double x = scroller.HorizontalOffset();
-        double y = scroller.VerticalOffset();
-        auto orientation = scroller.ContentOrientation();
-        using Orientation = controls::ScrollingContentOrientation;
-        // A reader destination belongs to the content's scrollable dimensions, not to input.
-        if ((orientation == Orientation::Horizontal || orientation == Orientation::Both)
-            && scroller.ScrollableWidth() > 0) {
+        double x = sp->scrollX;
+        double y = sp->scrollY;
+        if ((sp->orientation == 1 || sp->orientation == 2) && sp->scrollableW() > 0.0) {
+            double room = std::max(0.0, sp->viewportW - sp->insets.Left - sp->insets.Right);
             x = std::isnan(anchorX)
-                ? nearest(bounds.X - insets.Left, bounds.Width,
-                    std::max(0.0, scroller.ViewportWidth() - insets.Left - insets.Right), x)
-                : bounds.X - insets.Left + anchorX * bounds.Width
-                    - anchorX * std::max(0.0, scroller.ViewportWidth() - insets.Left - insets.Right);
+                ? nearest(bounds.X - sp->insets.Left, bounds.Width, room, x)
+                : bounds.X - sp->insets.Left + anchorX * bounds.Width - anchorX * room;
         }
-        if ((orientation == Orientation::Vertical || orientation == Orientation::Both)
-            && scroller.ScrollableHeight() > 0) {
+        if ((sp->orientation == 0 || sp->orientation == 2) && sp->scrollableH() > 0.0) {
+            double room = std::max(0.0, sp->viewportH - sp->insets.Top - sp->insets.Bottom);
             y = std::isnan(anchorY)
-                ? nearest(bounds.Y - insets.Top, bounds.Height,
-                    std::max(0.0, scroller.ViewportHeight() - insets.Top - insets.Bottom), y)
-                : bounds.Y - insets.Top + anchorY * bounds.Height
-                    - anchorY * std::max(0.0, scroller.ViewportHeight() - insets.Top - insets.Bottom);
+                ? nearest(bounds.Y - sp->insets.Top, bounds.Height, room, y)
+                : bounds.Y - sp->insets.Top + anchorY * bounds.Height - anchorY * room;
         }
-        place[0] = x;
-        place[1] = y;
+        place[0] = std::clamp(x, 0.0, sp->scrollableW());
+        place[1] = std::clamp(y, 0.0, sp->scrollableH());
         *found = 1;
     } catch (...) {
-        report("placing for a descendant");
+        report("placing for a descendant in direct scroller");
         *found = 0;
     }
 }
 
 extern "C" void swiftomniui_winui_scroller_offset(SwiftOmniUIObjectRef handle, double *offset) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        offset[0] = scroller.HorizontalOffset();
-        offset[1] = scroller.VerticalOffset();
-        offset[2] = scroller.ScrollableWidth();
-        offset[3] = scroller.ScrollableHeight();
+        auto *sp = requireDirectScroll(handle);
+        offset[0] = sp->scrollX;
+        offset[1] = sp->scrollY;
+        offset[2] = sp->scrollableW();
+        offset[3] = sp->scrollableH();
     } catch (...) {
-        report("reading a scroller");
+        report("reading a direct scroller offset");
     }
 }
 
 extern "C" void swiftomniui_winui_scroller_watch_layout(
-    SwiftOmniUIObjectRef handle, int64_t view, void (*callback)(int64_t)) {
+    SwiftOmniUIObjectRef handle, int64_t view, void (*callback)(int64_t)
+) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        auto found = insetStates.find(winrt::get_abi(scroller));
-        if (found == insetStates.end()) return;
-        auto state = found->second.lock();
-        if (!state) return;
-        if (state->readerLayout.value) scroller.LayoutUpdated(std::exchange(state->readerLayout, {}));
-        if (state->readerExtent.value) scroller.ExtentChanged(std::exchange(state->readerExtent, {}));
-        if (state->readerCompleted.value) scroller.ScrollCompleted(std::exchange(state->readerCompleted, {}));
-        if (callback) {
-            state->readerLayout = scroller.LayoutUpdated(guarded("resolving a reader destination",
-                [view, callback](auto const &, auto const &) { callback(view); }));
-            state->readerExtent = scroller.ExtentChanged(guarded("resolving a changed reader extent",
-                [view, callback](auto const &, auto const &) { callback(view); }));
-            state->readerCompleted = scroller.ScrollCompleted(guarded("completing a reader destination",
-                [view, callback](auto const &, auto const &) { callback(view); }));
+        auto *sp = requireDirectScroll(handle);
+        sp->layoutWatchView = view;
+        sp->layoutWatchCallback = callback;
+        sp->hasWatchedOnce = false;
+        if (callback && sp->hasArrangedOnce) {
+            auto dq = sp->DispatcherQueue();
+            if (dq) {
+                auto weak = winrt::make_weak(borrow<xaml::FrameworkElement>(handle));
+                dq.TryEnqueue([weak, view, callback]() {
+                    if (auto strong = weak.get()) {
+                        if (auto *live = tryDirectScroll(strong); live && live->layoutWatchCallback == callback) {
+                            live->hasWatchedOnce = true;
+                            callback(view);
+                        }
+                    }
+                });
+            }
         }
-    } catch (...) { report("observing a reader destination's layout"); }
+    } catch (...) {
+        report("watching direct scroller layout");
+    }
 }
 
 extern "C" void swiftomniui_winui_scroller_insets(
     SwiftOmniUIObjectRef handle, double top, double right, double bottom, double left
 ) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        auto found = insetStates.find(winrt::get_abi(scroller));
-        if (found == insetStates.end()) return;
-        if (auto state = found->second.lock()) {
-            auto region = xaml::Thickness{left, top, right, bottom};
-            if (sameMargin(state->region, region)) return;
-            state->region = region;
-            updateAcrylicScroller(scroller, region);
-            queueInsets(scroller, state);
+        auto *sp = requireDirectScroll(handle);
+        auto region = xaml::Thickness{left, top, right, bottom};
+        if (std::abs(sp->insets.Left - region.Left) < 0.01
+            && std::abs(sp->insets.Top - region.Top) < 0.01
+            && std::abs(sp->insets.Right - region.Right) < 0.01
+            && std::abs(sp->insets.Bottom - region.Bottom) < 0.01) {
+            return;
         }
+        sp->insets = region;
+        sp->updateScrollbars();
+        IInspectable projected = *sp;
+        auto selfEl = projected.as<xaml::FrameworkElement>();
+        registerAcrylicScroller(selfEl);
+        updateAcrylicScroller(selfEl, region);
     } catch (...) {
-        report("insetting a scroller's bars");
+        report("insetting direct scroller bars");
     }
 }
 
@@ -859,29 +2400,27 @@ extern "C" bool swiftomniui_winui_scroller_anchor_viewport(
     SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef descendant, double *viewport
 ) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
-        auto presenter = scroller.ScrollPresenter();
+        auto *sp = requireDirectScroll(handle);
         auto element = as<xaml::FrameworkElement>(descendant);
-        auto content = scroller.Content().try_as<xaml::UIElement>();
-        if (!presenter || !element.IsLoaded() || !content || !isDescendantOf(element, content)) return false;
-        auto width = presenter.ViewportWidth(), height = presenter.ViewportHeight();
-        if (width <= 0 || height <= 0) return false;
-        // Match ScrollPresenter's candidate test in document coordinates.
-        // Transforming from the presenter instead would read the visual
-        // viewport, which can lag its logical offset during native inertia.
-        auto zoom = presenter.ZoomFactor();
-        auto rect = content.TransformToVisual(element).TransformBounds({
-            static_cast<float>(presenter.HorizontalOffset() / zoom),
-            static_cast<float>(presenter.VerticalOffset() / zoom),
-            static_cast<float>(width / zoom), static_cast<float>(height / zoom)
+        if (!sp->content || !element.IsLoaded() || !isDescendantOf(element, sp->content)) return false;
+        if (sp->viewportW <= 0.0 || sp->viewportH <= 0.0) return false;
+        if (element == sp->content) {
+            viewport[0] = sp->scrollX;
+            viewport[1] = sp->scrollY;
+            viewport[2] = sp->viewportW;
+            viewport[3] = sp->viewportH;
+            return true;
+        }
+        auto rect = sp->content.TransformToVisual(element).TransformBounds({
+            static_cast<float>(sp->scrollX), static_cast<float>(sp->scrollY),
+            static_cast<float>(sp->viewportW), static_cast<float>(sp->viewportH)
         });
         double values[]{rect.X, rect.Y, rect.Width, rect.Height};
-        if (!std::all_of(std::begin(values), std::end(values), [](double value) { return std::isfinite(value); }))
-            return false;
+        for (double v : values) if (!std::isfinite(v)) return false;
         std::copy(std::begin(values), std::end(values), viewport);
         return true;
     } catch (...) {
-        report("reading the layout viewport for a scroll anchor");
+        report("reading direct scroller anchor viewport");
         return false;
     }
 }
@@ -890,13 +2429,15 @@ extern "C" SwiftOmniUIViewportStatus swiftomniui_winui_scroller_viewport(
     SwiftOmniUIObjectRef handle, SwiftOmniUIObjectRef descendant, double *viewport
 ) {
     try {
-        auto scroller = borrow<controls::ScrollView>(handle);
+        auto *sp = requireDirectScroll(handle);
         auto element = as<xaml::FrameworkElement>(descendant);
-        auto status = readViewport(scroller, element, viewport);
-        if (status == SwiftOmniUIViewportNotReady) awaitViewport(scroller, element);
+        auto status = computeViewport(*sp, element, viewport);
+        if (status == SwiftOmniUIViewportNotReady && element) {
+            sp->pendingViewports.push_back(winrt::make_weak(element));
+        }
         return status;
     } catch (...) {
-        report("reading a descendant's scroll viewport");
+        report("reading direct scroller viewport");
         return SwiftOmniUIViewportFailed;
     }
 }

@@ -54,4 +54,8 @@ namespace swiftomniui {
     void updateAcrylicScroller(xaml::FrameworkElement const &scroller, std::optional<xaml::Thickness> insets = {});
     void setAcrylicContentRoot(xaml::FrameworkElement const &root, xaml::FrameworkElement const &content);
     void acrylicStructureChanged(xaml::FrameworkElement const &element) noexcept;
+    std::optional<std::string> readSplitPanel(xaml::DependencyObject const &object, std::string_view what);
+    std::optional<winrt::Windows::Foundation::Rect> splitPanelSlotVisibleBounds(
+        xaml::FrameworkElement const &parent, xaml::FrameworkElement const &element, xaml::FrameworkElement const &root);
+    controls::Panel splitPanelColumnOwner(xaml::DependencyObject const &at, xaml::FrameworkElement const &column);
 }

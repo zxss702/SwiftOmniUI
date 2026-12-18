@@ -52,6 +52,9 @@ namespace swiftomniui {
             auto self = projected.as<xaml::FrameworkElement>();
             material.source(source);
             auto size = self.ActualSize();
+            if ((size.x <= 0 || size.y <= 0) && !self.IsLoaded()) {
+                if (auto owner = nativeOwner.get()) size = owner.ActualSize();
+            }
             if (size.x <= 0 || size.y <= 0) return;
             if (self.IsLoaded()) {
                 material.resolve(self);
@@ -94,7 +97,13 @@ namespace swiftomniui {
                     const auto scopeRoot = acrylicSceneRoot(scope);
                     auto mapping = scopeRoot.TransformToVisual(self);
                     for (auto &band : regions) {
-                        band.rect = mapping.TransformBounds(band.rect);
+                        auto r = mapping.TransformBounds(band.rect);
+                        float x0 = std::clamp(r.X, 0.0f, size.x);
+                        float y0 = std::clamp(r.Y, 0.0f, size.y);
+                        float x1 = std::clamp(r.X + r.Width, 0.0f, size.x);
+                        float y1 = std::clamp(r.Y + r.Height, 0.0f, size.y);
+                        band.rect = {x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+                        if (band.rect.Width <= 0.0f || band.rect.Height <= 0.0f) band.active = false;
                     }
                 }
             }
@@ -107,6 +116,7 @@ namespace swiftomniui {
     struct ChromeAcrylic : controls::PanelT<ChromeAcrylic> {
         std::array<winrt::com_ptr<ColumnAcrylic>, 3> columns;
         std::array<winrt::Windows::Foundation::Numerics::float2, 3> lastColumnSizes{};
+        std::array<winrt::Windows::Foundation::Numerics::float3, 3> lastColumnOffsets{};
         winrt::Windows::Foundation::Numerics::float2 lastGridSize{};
         uint64_t lastMaterialGeneration = 0;
         std::vector<ChromeMaterialRegion> lastChrome;
@@ -217,7 +227,8 @@ namespace swiftomniui {
                             auto &column = *columns[index].get();
                             auto owner = column.nativeOwner.get();
                             auto currentSize = owner ? owner.ActualSize() : winrt::Windows::Foundation::Numerics::float2{};
-                            if (currentSize != lastColumnSizes[index]) {
+                            auto currentOffset = owner ? owner.ActualOffset() : winrt::Windows::Foundation::Numerics::float3{};
+                            if (currentSize != lastColumnSizes[index] || currentOffset != lastColumnOffsets[index]) {
                                 columnSizeChanged = true;
                                 break;
                             }
@@ -242,6 +253,7 @@ namespace swiftomniui {
                         mount(column, owner);
                         auto ownerSize = owner.ActualSize();
                         lastColumnSizes[index] = ownerSize;
+                        lastColumnOffsets[index] = owner.ActualOffset();
                         if (ownerSize.x <= 0 || ownerSize.y <= 0) allColumnsReady = false;
                         column.refresh(grid, source, chrome, afterLayout);
                         if (!column.drawing.regions.empty()) {

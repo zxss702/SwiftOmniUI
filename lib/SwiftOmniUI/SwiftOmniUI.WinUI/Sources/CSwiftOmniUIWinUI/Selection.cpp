@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Native window commands and edge autoscrolling for custom text selections.
 #include "Relay.h"
+#include "DirectScroll.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -180,15 +181,20 @@ namespace {
             lastTick = now;
             if (pendingScroll) return;
             for (auto node = xaml::Media::VisualTreeHelper::GetParent(view); node; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-                auto native = node.try_as<controls::ScrollView>(); auto legacy = node.try_as<controls::ScrollViewer>();
-                if (!native && !legacy) continue;
+                bool isDirect = isDirectScrollPanel(node);
+                auto native = isDirect ? controls::ScrollView{nullptr} : node.try_as<controls::ScrollView>();
+                auto legacy = (isDirect || native) ? controls::ScrollViewer{nullptr} : node.try_as<controls::ScrollViewer>();
+                if (!isDirect && !native && !legacy) continue;
                 auto visual = node.as<xaml::UIElement>();
-                double oldX = native ? native.HorizontalOffset() : legacy.HorizontalOffset();
-                double oldY = native ? native.VerticalOffset() : legacy.VerticalOffset();
-                double width = native ? native.ViewportWidth() : legacy.ViewportWidth();
-                double height = native ? native.ViewportHeight() : legacy.ViewportHeight();
-                double limitX = native ? native.ScrollableWidth() : legacy.ScrollableWidth();
-                double limitY = native ? native.ScrollableHeight() : legacy.ScrollableHeight();
+                auto [oldX, oldY] = isDirect ? directScrollOffset(node)
+                    : std::pair<double, double>{native ? native.HorizontalOffset() : legacy.HorizontalOffset(),
+                                                native ? native.VerticalOffset() : legacy.VerticalOffset()};
+                auto [width, height] = isDirect ? directScrollViewportSize(node)
+                    : std::pair<double, double>{native ? native.ViewportWidth() : legacy.ViewportWidth(),
+                                                native ? native.ViewportHeight() : legacy.ViewportHeight()};
+                auto [limitX, limitY] = isDirect ? directScrollScrollable(node)
+                    : std::pair<double, double>{native ? native.ScrollableWidth() : legacy.ScrollableWidth(),
+                                                native ? native.ScrollableHeight() : legacy.ScrollableHeight()};
                 auto p = view.TransformToVisual(visual).TransformPoint(point);
                 auto step = [elapsed](double position, double extent) {
                     constexpr double edge = 32, speed = 360; // DIPs per second at the edge.
@@ -201,6 +207,15 @@ namespace {
                 double nextX = std::clamp(oldX + step(p.X, width), 0.0, std::max(0.0, limitX));
                 double nextY = std::clamp(oldY + step(p.Y, height), 0.0, std::max(0.0, limitY));
                 if (nextX == oldX && nextY == oldY) continue;
+                if (isDirect) {
+                    directScrollMoveBy(node, nextX - oldX, nextY - oldY);
+                    auto inverse = view.TransformToVisual(visual).Inverse();
+                    if (inverse) {
+                        point = inverse.TransformPoint(p);
+                        input(number, 3, point.X, point.Y);
+                    }
+                    return;
+                }
                 follow(native, legacy); viewportPoint = p; pendingScroll = true;
                 if (native) {
                     if (native.ScrollTo(nextX, nextY, controls::ScrollingScrollOptions(

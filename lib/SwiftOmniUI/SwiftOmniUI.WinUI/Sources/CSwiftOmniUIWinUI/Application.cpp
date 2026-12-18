@@ -470,7 +470,9 @@ extern "C" void swiftomniui_winui_pump(double seconds) {
             while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
+                if (std::chrono::steady_clock::now() >= until) break;
             }
+            if (std::chrono::steady_clock::now() >= until) break;
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 5, QS_ALLINPUT);
         } while (std::chrono::steady_clock::now() < until);
     } catch (...) {
