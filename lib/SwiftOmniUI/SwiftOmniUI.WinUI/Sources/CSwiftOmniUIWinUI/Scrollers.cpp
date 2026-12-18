@@ -229,11 +229,13 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     // Win11 Fluent Scrollbar visuals
     composition::ContainerVisual barRoot{nullptr};
     composition::SpriteVisual vTrack{nullptr};
-    composition::SpriteVisual vThumb{nullptr};
+    composition::ShapeVisual vThumb{nullptr};
+    composition::CompositionSpriteShape vThumbShape{nullptr};
     composition::SpriteVisual vDecArrow{nullptr};
     composition::SpriteVisual vIncArrow{nullptr};
     composition::SpriteVisual hTrack{nullptr};
-    composition::SpriteVisual hThumb{nullptr};
+    composition::ShapeVisual hThumb{nullptr};
+    composition::CompositionSpriteShape hThumbShape{nullptr};
     composition::SpriteVisual hDecArrow{nullptr};
     composition::SpriteVisual hIncArrow{nullptr};
 
@@ -248,8 +250,6 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
 
     composition::CompositionRoundedRectangleGeometry vTrackGeom{nullptr};
     composition::CompositionRoundedRectangleGeometry hTrackGeom{nullptr};
-    composition::CompositionRoundedRectangleGeometry vThumbGeom{nullptr};
-    composition::CompositionRoundedRectangleGeometry hThumbGeom{nullptr};
 
     // Scrollbar thumb ExpressionAnimations bound to tracker.Position + live PropertySets
     // (mutating a PropertySet scalar forces immediate DirectComposition re-evaluation even while idle)
@@ -273,8 +273,6 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     bool hBarShown = false;
     float lastVTrackW = -1.0f, lastVTrackH = -1.0f;
     float lastHTrackW = -1.0f, lastHTrackH = -1.0f;
-    float lastVThumbW = -1.0f, lastVThumbH = -1.0f;
-    float lastHThumbW = -1.0f, lastHThumbH = -1.0f;
     float lastVExprStart = -1e9f, lastVExprTravel = -1e9f, lastVExprMax = -1e9f;
     float lastHExprStart = -1e9f, lastHExprTravel = -1e9f, lastHExprMax = -1e9f;
 
@@ -393,7 +391,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         return horizontalMode == 1 || (horizontalMode == 2 && scrollableW() > 0.5);
     }
 
-    void attachImplicitBarAnimations(composition::Visual const &v, int ms, bool withScale) {
+    void attachImplicitBarAnimations(composition::Visual const &v, int ms, composition::CompositionSpriteShape const &shape = nullptr) {
         if (!compositor || !v || !swiftomniui_winui_animations_enabled()) return;
         auto ease = compositor.CreateCubicBezierEasingFunction({0.1f, 0.9f}, {0.2f, 1.0f});
         auto opacityAnim = compositor.CreateScalarKeyFrameAnimation();
@@ -402,14 +400,16 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         opacityAnim.InsertExpressionKeyFrame(1.0f, L"this.FinalValue", ease);
         auto col = compositor.CreateImplicitAnimationCollection();
         col.Insert(L"Opacity", opacityAnim);
-        if (withScale) {
-            auto scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-            scaleAnim.Target(L"Scale");
-            scaleAnim.Duration(std::chrono::milliseconds(ms));
-            scaleAnim.InsertExpressionKeyFrame(1.0f, L"this.FinalValue", ease);
-            col.Insert(L"Scale", scaleAnim);
-        }
         v.ImplicitAnimations(col);
+        if (shape) {
+            auto inset = compositor.CreateVector2KeyFrameAnimation();
+            inset.Target(L"Offset");
+            inset.Duration(std::chrono::milliseconds(ms));
+            inset.InsertExpressionKeyFrame(1.0f, L"this.FinalValue", ease);
+            auto animations = compositor.CreateImplicitAnimationCollection();
+            animations.Insert(L"Offset", inset);
+            shape.ImplicitAnimations(animations);
+        }
     }
 
     void ensureComposition() {
@@ -468,37 +468,57 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             barRoot.IsHitTestVisible(false);
             hosting::ElementCompositionPreview::SetElementChildVisual(barHost, barRoot);
 
-            auto makeSprite = [&](composition::CompositionColorBrush &brushOut, bool withScale) {
+            auto makeSprite = [&](composition::CompositionColorBrush &brushOut) {
                 auto s = compositor.CreateSpriteVisual();
                 brushOut = compositor.CreateColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0});
                 s.Brush(brushOut);
                 s.IsHitTestVisible(false);
                 s.Opacity(0.0f);
                 s.IsVisible(false);
-                attachImplicitBarAnimations(s, 167, withScale);
+                attachImplicitBarAnimations(s, 167);
                 barRoot.Children().InsertAtTop(s);
                 return s;
             };
 
-            vTrack = makeSprite(vTrackBrush, false);
-            vDecArrow = makeSprite(vDecArrowBrush, false);
-            vIncArrow = makeSprite(vIncArrowBrush, false);
-            vThumb = makeSprite(vThumbBrush, true);
+            auto makeThumb = [&](composition::CompositionColorBrush &brushOut, composition::CompositionSpriteShape &shape) {
+                auto thumb = compositor.CreateShapeVisual();
+                auto geom = compositor.CreateRoundedRectangleGeometry();
+                shape = compositor.CreateSpriteShape(geom);
+                brushOut = compositor.CreateColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0});
+                shape.FillBrush(brushOut);
+                thumb.Shapes().Append(shape);
 
-            hTrack = makeSprite(hTrackBrush, false);
-            hDecArrow = makeSprite(hDecArrowBrush, false);
-            hIncArrow = makeSprite(hIncArrowBrush, false);
-            hThumb = makeSprite(hThumbBrush, true);
+                // Animate only the inner edge. Draw the caps at their final on-screen aspect ratio.
+                auto size = compositor.CreateExpressionAnimation(L"thumb.Size - inset.Offset");
+                size.SetReferenceParameter(L"thumb", thumb);
+                size.SetReferenceParameter(L"inset", shape);
+                geom.StartAnimation(L"Size", size);
+                auto radius = compositor.CreateExpressionAnimation(L"Vector2(0.5f, 0.5f) * Min(rect.Size.X, rect.Size.Y)");
+                radius.SetReferenceParameter(L"rect", geom);
+                geom.StartAnimation(L"CornerRadius", radius);
+
+                thumb.IsHitTestVisible(false);
+                thumb.Opacity(0.0f);
+                thumb.IsVisible(false);
+                attachImplicitBarAnimations(thumb, 167, shape);
+                barRoot.Children().InsertAtTop(thumb);
+                return thumb;
+            };
+
+            vTrack = makeSprite(vTrackBrush);
+            vDecArrow = makeSprite(vDecArrowBrush);
+            vIncArrow = makeSprite(vIncArrowBrush);
+            vThumb = makeThumb(vThumbBrush, vThumbShape);
+
+            hTrack = makeSprite(hTrackBrush);
+            hDecArrow = makeSprite(hDecArrowBrush);
+            hIncArrow = makeSprite(hIncArrowBrush);
+            hThumb = makeThumb(hThumbBrush, hThumbShape);
 
             vTrackGeom = compositor.CreateRoundedRectangleGeometry();
             vTrack.Clip(compositor.CreateGeometricClip(vTrackGeom));
             hTrackGeom = compositor.CreateRoundedRectangleGeometry();
             hTrack.Clip(compositor.CreateGeometricClip(hTrackGeom));
-
-            vThumbGeom = compositor.CreateRoundedRectangleGeometry();
-            vThumb.Clip(compositor.CreateGeometricClip(vThumbGeom));
-            hThumbGeom = compositor.CreateRoundedRectangleGeometry();
-            hThumb.Clip(compositor.CreateGeometricClip(hThumbGeom));
 
             vDecArrow.Size({12.0f, 12.0f});
             vIncArrow.Size({12.0f, 12.0f});
@@ -997,16 +1017,12 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             vDecArrow.Opacity(arrowsOn ? 1.0f : 0.0f);
             vIncArrow.Opacity(arrowsOn ? 1.0f : 0.0f);
 
-            // Full expanded 6 DIP thumb geometry anchored on its right edge (CenterPoint.X = 6.0f),
-            // scaling smoothly between 2/6 (collapsed) and 1.0 (expanded) via DirectComposition.
             constexpr float fullThumbW = 6.0f;
             float expandedThumbX = vm.trackX + 3.0f;
             vThumb.Size({fullThumbW, vm.thumbH});
-            vThumb.CenterPoint({fullThumbW, 0.0f, 0.0f});
-            updateRoundedClip(vThumbGeom, lastVThumbW, lastVThumbH, fullThumbW, vm.thumbH);
+            vThumbShape.Offset({fullThumbW - vm.thumbW, 0.0f});
             vThumb.IsVisible(true);
             vThumb.Opacity(1.0f);
-            vThumb.Scale({vm.expanded ? 1.0f : (2.0f / fullThumbW), 1.0f, 1.0f});
 
             float maxTravel = std::max(0.0f, vm.travelLen - vm.thumbH);
             float maxScrollY = static_cast<float>(std::max(1.0, scrollableH()));
@@ -1067,16 +1083,12 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             hDecArrow.Opacity(arrowsOn ? 1.0f : 0.0f);
             hIncArrow.Opacity(arrowsOn ? 1.0f : 0.0f);
 
-            // Full expanded 6 DIP thumb geometry anchored on its bottom edge (CenterPoint.Y = 6.0f),
-            // scaling smoothly between 2/6 (collapsed) and 1.0 (expanded) via DirectComposition.
             constexpr float fullThumbH = 6.0f;
             float expandedThumbY = hm.trackY + 3.0f;
             hThumb.Size({hm.thumbW, fullThumbH});
-            hThumb.CenterPoint({0.0f, fullThumbH, 0.0f});
-            updateRoundedClip(hThumbGeom, lastHThumbW, lastHThumbH, hm.thumbW, fullThumbH);
+            hThumbShape.Offset({0.0f, fullThumbH - hm.thumbH});
             hThumb.IsVisible(true);
             hThumb.Opacity(1.0f);
-            hThumb.Scale({1.0f, hm.expanded ? 1.0f : (2.0f / fullThumbH), 1.0f});
 
             float maxTravel = std::max(0.0f, hm.travelLen - hm.thumbW);
             float maxScrollX = static_cast<float>(std::max(1.0, scrollableW()));
