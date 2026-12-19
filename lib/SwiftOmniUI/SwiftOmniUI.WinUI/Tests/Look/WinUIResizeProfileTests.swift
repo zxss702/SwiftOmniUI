@@ -117,7 +117,10 @@ final class WinUIResizeProfileTests: XCTestCase {
                 slowest = max(slowest, elapsed)
             }
             let breakdown = ResizeWork.finish()
-            XCTFail("RESIZE_PROFILE wrapped=\(wrapped) mounted=\(lazy.mounted.count) live=\(liveBefore) avgms=\(total / Double(steps)) slowestms=\(slowest) coreTurnMs=\(turnMs) updateLayoutMs=\(layoutMs) | \(breakdown)")
+            let summary = "RESIZE_PROFILE wrapped=\(wrapped) mounted=\(lazy.mounted.count) live=\(liveBefore) avgms=\(total / Double(steps)) slowestms=\(slowest) coreTurnMs=\(turnMs) updateLayoutMs=\(layoutMs) | \(breakdown)"
+            print(summary)
+            XCTAssertGreaterThan(lazy.mounted.count, 0, summary)
+            XCTAssertGreaterThan(liveBefore, 0, summary)
         }
     }
 }
