@@ -297,12 +297,12 @@ enum WinUICallbacks {
             windowClosed: { window in
                 MainActor.assumeIsolated { WinUIRenderer.shared?.windowClosed(number: window) }
             },
-            itemCell: nil,
-            itemHeld: nil,
-            itemLetGo: nil,
-            itemsChose: nil,
-            itemInvoked: nil,
-            itemsShowing: nil,
+            itemCell: { _, _, _ in nil },
+            itemHeld: { _, _, _ in },
+            itemLetGo: { _, _ in },
+            itemsChose: { _, _ in },
+            itemInvoked: { _, _ in },
+            itemsShowing: { _, _, _ in },
             urlOpened: { utf8 in
                 guard let url = utf8.map({ String(cString: $0) }) else { return }
                 MainActor.assumeIsolated { WinUIRenderer.shared?.urlOpened(url) }
