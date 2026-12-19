@@ -68,6 +68,12 @@ namespace {
             sharp.Children().Append(control);
             Children().Append(surface);
             Children().Append(sharp);
+            Loaded([this](auto const &, auto const &) {
+                material.requestsChanged = true;
+                markAcrylicMaterialDirty();
+                acrylicStructureChanged(control);
+                scheduleAcrylicMaterialCommit(control);
+            });
             Unloaded([this](auto const &, auto const &) {
                 hasArranged = false;
                 lastArranged = {0, 0};

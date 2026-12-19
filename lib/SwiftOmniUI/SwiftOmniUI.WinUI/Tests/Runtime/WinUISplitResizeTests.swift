@@ -186,4 +186,78 @@ final class WinUISplitResizeTests: XCTestCase {
             }
         }
     }
+
+    func testRapidSidebarResizeLeavesNoTopBarBlurResidue() throws {
+        try onUIThread {
+            let columns = State(wrappedValue: NavigationSplitViewVisibility.all)
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 1200, height: 760)) {
+                NavigationSplitView(columnVisibility: columns.projectedValue) {
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(0..<40) { idx in
+                                Color(idx.isMultiple(of: 2) ? "#FF0000" : "#00FF00")
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 28)
+                            }
+                        }
+                    }
+                    .id("rapidSidebarScroll")
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        HStack(spacing: 4) {
+                            Text("Tab")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(height: 44)
+                        .background(Color("#FFFFFF"))
+                    }
+                    .navigationSplitViewColumnWidth(min: 180, ideal: 260, max: 560)
+                } detail: {
+                    ScrollView {
+                        Color("#FFFFFF").frame(height: 1200)
+                    }
+                    .id("rapidDetailScroll")
+                }
+            }
+            let window = try XCTUnwrap(host.window)
+            let split = try XCTUnwrap(host.views(WinUISplitView.self).first)
+            let sidebarScroll = try XCTUnwrap(host.view(id: .manual("rapidSidebarScroll")))
+            let detailScroll = try XCTUnwrap(host.view(id: .manual("rapidDetailScroll")))
+            for _ in 0..<8 { host.step(); host.frame() }
+
+            // Simulate very fast back-and-forth dragging (~600pt swings, multiple cycles).
+            var currentWidth = 260.0
+            for _ in 0..<6 {
+                for target in [560.0, 180.0] {
+                    let steps = 4
+                    let delta = (target - currentWidth) / Double(steps)
+                    for _ in 0..<steps {
+                        swiftomniui_winui_split_resize(split.sidebar.handle, delta)
+                        currentWidth += delta
+                        host.layOut()
+                    }
+                }
+            }
+            // Return to 260 and settle.
+            swiftomniui_winui_split_resize(split.sidebar.handle, 260.0 - currentWidth)
+            currentWidth = 260.0
+            for _ in 0..<12 { host.step(); host.frame() }
+
+            // Sample pixels in the top bar right of the settled sidebar (must be pure detail white, no red/green blur residue).
+            let checkPoints: [(Double, Double)] = [(300, 18), (360, 18), (440, 18), (520, 18)]
+            let pixels = window.titleBar.presentedPixels(at: checkPoints, in: window)
+            if !pixels.isEmpty {
+                for (index, pixel) in pixels.enumerated() {
+                    let r = Int((pixel >> 16) & 0xFF)
+                    let g = Int((pixel >> 8) & 0xFF)
+                    let b = Int(pixel & 0xFF)
+                    XCTAssertTrue(
+                        abs(r - g) <= 20 && abs(r - b) <= 20,
+                        "Expected neutral detail background at \(checkPoints[index]), got \(String(format: "0x%08X", pixel)) (sidebar w=\(sidebarScroll.laidOutFrame.width), detail x=\(detailScroll.origin.x))"
+                    )
+                }
+            }
+            XCTAssertEqual(sidebarScroll.laidOutFrame.width, 260.0, accuracy: 2.0)
+            XCTAssertGreaterThanOrEqual(detailScroll.origin.x + 0.5, sidebarScroll.origin.x + sidebarScroll.laidOutFrame.width - 1.0)
+        }
+    }
 }
