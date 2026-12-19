@@ -1066,27 +1066,6 @@ class WinUIView {
     func prepareMeasure(width: Double, height: Double? = nil) {
         guard !isLayoutOnly else { return }
         precondition(!isNativeArranging, "an arranging view cannot measure itself")
-        if cachesIntrinsicMeasurements, !nativeMeasurePending, let last = lastNativeMeasure,
-           last.revision == measurementRevision, last.hierarchy == hierarchyRevision {
-            let w = Double(Float(width))
-            let h = height.map { Double(Float($0)) }
-            let attachedNow = isAttached
-            if last.attached == attachedNow {
-                if last.width == w && last.height == h {
-                    return
-                }
-                if attachedNow, supportsMonotonicWidthCache, (last.size.width > 0 || last.size.height > 0) {
-                    let widthMatches = last.width == w
-                        || (last.size.width <= w && (last.width == nil || w <= last.width!))
-                    let heightMatches = last.height == h
-                        || ((last.height == nil || (h != nil && last.height! >= h!))
-                            && h != nil && last.size.height <= h!)
-                    if widthMatches && heightMatches {
-                        return
-                    }
-                }
-            }
-        }
         _ = measureNative(width: width, height: height, preparing: true)
     }
 
