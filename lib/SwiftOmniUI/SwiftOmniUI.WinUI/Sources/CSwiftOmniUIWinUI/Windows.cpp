@@ -973,6 +973,44 @@ extern "C" void swiftomniui_winui_window_set_chrome(
     }
 }
 
+extern "C" void swiftomniui_winui_window_set_passthrough_rects(
+    SwiftOmniUIObjectRef handle, double const *xywh, int32_t count
+) {
+    try {
+        auto window = borrow<xaml::Window>(handle);
+        auto source = winrt::Microsoft::UI::Input::InputNonClientPointerSource::GetForWindowId(window.AppWindow().Id());
+        if (!xywh || count <= 0) {
+            source.ClearRegionRects(winrt::Microsoft::UI::Input::NonClientRegionKind::Passthrough);
+            return;
+        }
+        auto scale = window.Content() && window.Content().XamlRoot()
+            ? window.Content().XamlRoot().RasterizationScale()
+            : 1.0;
+        std::vector<winrt::Windows::Graphics::RectInt32> rects;
+        rects.reserve(static_cast<size_t>(count));
+        for (int32_t i = 0; i < count; ++i) {
+            double x = xywh[i * 4 + 0] * scale;
+            double y = xywh[i * 4 + 1] * scale;
+            double w = xywh[i * 4 + 2] * scale;
+            double h = xywh[i * 4 + 3] * scale;
+            if (w <= 0 || h <= 0) continue;
+            rects.push_back({
+                static_cast<int32_t>(std::lround(x)),
+                static_cast<int32_t>(std::lround(y)),
+                static_cast<int32_t>(std::lround(w)),
+                static_cast<int32_t>(std::lround(h)),
+            });
+        }
+        if (rects.empty()) {
+            source.ClearRegionRects(winrt::Microsoft::UI::Input::NonClientRegionKind::Passthrough);
+        } else {
+            source.SetRegionRects(winrt::Microsoft::UI::Input::NonClientRegionKind::Passthrough, rects);
+        }
+    } catch (...) {
+        report("setting title bar passthrough regions");
+    }
+}
+
 extern "C" void swiftomniui_winui_window_activate(SwiftOmniUIObjectRef handle) {
     try {
         requestWindowShow(borrow<xaml::Window>(handle), true);
