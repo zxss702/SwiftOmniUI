@@ -342,6 +342,8 @@ void swiftomniui_winui_window_set_chrome(SwiftOmniUIObjectRef window, SwiftOmniU
                                      SwiftOmniUIObjectRef tabs);
 /// Restores and shows the window, then requests native foreground activation, including redirected launches.
 void swiftomniui_winui_window_activate(SwiftOmniUIObjectRef window);
+/// Marks DIP (x, y, w, h) rectangles as non-client Passthrough so overlapping controls receive clicks while the rest of the titlebar stays draggable.
+void swiftomniui_winui_window_set_passthrough_rects(SwiftOmniUIObjectRef window, double const *xywh, int32_t count);
 void swiftomniui_winui_window_close(SwiftOmniUIObjectRef window);
 /// Minimizes the window when minimizable.
 void swiftomniui_winui_window_minimize(SwiftOmniUIObjectRef window);
