@@ -151,11 +151,26 @@ final class WinUIRenderer {
         }
     }
 
-    /// The platform activated the application with a URL: every `onOpenURL` listener hears it.
+    /// Application subscriptions and mounted view handlers are separate. Route a URL to one window.
     func urlOpened(_ url: String) {
-        SwiftOmniUIWinUI.traceActivation("activation stage=core.raise outcome=begin")
         runtime.core.raise(AppContract.urlOpened, url)
-        SwiftOmniUIWinUI.traceActivation("activation stage=core.raise outcome=success")
+        var targets = windows
+        let front = userWindow
+        if let index = targets.firstIndex(where: { $0.window === front }) {
+            let active = targets.remove(at: index)
+            targets.insert(active, at: 0)
+        }
+        for controller in targets {
+            guard let root = controller.element else { continue }
+            var pending = [root]
+            while let element = pending.popLast() {
+                if let handler = element.handler(AppContract.urlOpened.token) {
+                    runtime.pump.dispatch(handler, payload: [.string(url)])
+                    return
+                }
+                pending.append(contentsOf: element.children.reversed())
+            }
+        }
         runtime.pump.turn()
     }
 
