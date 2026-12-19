@@ -1976,12 +1976,18 @@ bool pushD2DClip(ID2D1DeviceContext *dc, GpuDevices &dev, EncodedDisplayCommands
                 dc->PushLayer(D2D1::LayerParameters1(spec.rect, geo.get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), nullptr);
                 return false;
             }
-        } else if (spec.kind == 3 && spec.pathCount > 0 && spec.pathDoubleOffset + spec.pathCount <= cmd.doubles.size()) {
-            if (auto geo = makePathGeometry(dev.d2dFactory.get(), spec.rect,
-                                            cmd.doubles.data() + spec.pathDoubleOffset,
-                                            spec.pathCount, spec.evenOdd)) {
-                dc->PushLayer(D2D1::LayerParameters1(spec.rect, geo.get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), nullptr);
-                return false;
+        } else if (spec.kind == 3) {
+            if (spec.pathCount == 0) {
+                dc->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED);
+                return true;
+            }
+            if (spec.pathDoubleOffset + spec.pathCount <= cmd.doubles.size()) {
+                if (auto geo = makePathGeometry(dev.d2dFactory.get(), spec.rect,
+                                                cmd.doubles.data() + spec.pathDoubleOffset,
+                                                spec.pathCount, spec.evenOdd)) {
+                    dc->PushLayer(D2D1::LayerParameters1(spec.rect, geo.get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), nullptr);
+                    return false;
+                }
             }
         }
     }
