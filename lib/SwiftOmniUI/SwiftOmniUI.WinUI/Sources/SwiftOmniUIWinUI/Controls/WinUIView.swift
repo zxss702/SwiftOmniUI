@@ -36,7 +36,14 @@ class WinUIView {
 
     /// Hook for zero-COM subclasses to push cached properties to a freshly
     /// materialized native handle when `.handle` is accessed while `isLayoutOnly`.
-    func didMaterializeNativeHandle() {}
+    func didMaterializeNativeHandle() {
+        let frame = laidOutFrame
+        if frame.width > 0 || frame.height > 0 {
+            var measured = [0.0, 0.0]
+            swiftomniui_winui_measure(handle, frame.width, frame.height, &measured)
+            swiftomniui_winui_arrange(handle, frame.x, frame.y, frame.width, frame.height)
+        }
+    }
 
     /// Parents attach the drawing boundary when one is needed; control APIs
     /// continue to use `handle`, preserving the actual native control identity.

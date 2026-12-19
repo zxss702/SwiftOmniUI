@@ -1103,9 +1103,13 @@ static int32_t readInlineRunGeometry(
     auto visualFe = visual.try_as<xaml::FrameworkElement>();
     auto availW = visualFe ? visualFe.ActualWidth() : 0.0;
     auto availH = visualFe ? visualFe.ActualHeight() : 0.0;
+    if (availW <= 0 && visualFe) availW = visualFe.DesiredSize().Width;
+    if (availH <= 0 && visualFe) availH = visualFe.DesiredSize().Height;
     auto coordFe = coordinates.try_as<xaml::FrameworkElement>();
     auto coordW = coordFe ? coordFe.ActualWidth() : static_cast<double>(coordinates.ActualSize().x);
     auto coordH = coordFe ? coordFe.ActualHeight() : static_cast<double>(coordinates.ActualSize().y);
+    if (coordW <= 0 && coordFe) coordW = coordFe.DesiredSize().Width;
+    if (coordH <= 0 && coordFe) coordH = coordFe.DesiredSize().Height;
     if (availW <= 0 || availH <= 0 || coordW <= 0 || coordH <= 0)
         return 0;
 
@@ -1336,9 +1340,16 @@ static int32_t readInlineRunGeometry(
     layout->GetLineMetrics(nullptr, 0, &dwLineCount);
     std::vector<DWRITE_LINE_METRICS> lines(dwLineCount);
     if (dwLineCount > 0) winrt::check_hresult(layout->GetLineMetrics(lines.data(), dwLineCount, &dwLineCount));
-    if (lineCount) *lineCount = static_cast<int32_t>(std::max<UINT32>(1, dwLineCount));
-
     auto advance = rich ? rich.LineHeight() : block.LineHeight();
+    UINT32 visibleLines = 0;
+    FLOAT y = 0.0f;
+    for (UINT32 i = 0; i < dwLineCount; ++i) {
+        if (i > 0 && contentH > 0.0f && y + lines[i].height > contentH + 0.5f) break;
+        FLOAT step = (advance > 0) ? std::max(lines[i].height, static_cast<FLOAT>(advance)) : lines[i].height;
+        y += step;
+        ++visibleLines;
+    }
+    if (lineCount) *lineCount = static_cast<int32_t>(std::max<UINT32>(1, visibleLines));
     bool hasExplicitNewline = fullText.find(L'\n') != std::wstring::npos || fullText.find(L'\r') != std::wstring::npos;
     int32_t explicitLines = 1;
     for (size_t i = 0; i < fullText.size(); ++i) {
@@ -1378,7 +1389,14 @@ static int32_t readInlineRunGeometry(
             layout->GetLineMetrics(nullptr, 0, &dwLineCount);
             lines.resize(dwLineCount);
             if (dwLineCount > 0) winrt::check_hresult(layout->GetLineMetrics(lines.data(), dwLineCount, &dwLineCount));
-            if (lineCount) *lineCount = static_cast<int32_t>(std::max<UINT32>(1, dwLineCount));
+            UINT32 visibleLines = 0;
+    FLOAT y = 0.0f;
+    for (UINT32 i = 0; i < dwLineCount; ++i) {
+        if (i > 0 && contentH > 0.0f && y + lines[i].height > contentH + 0.5f) break;
+        y += lines[i].height;
+        ++visibleLines;
+    }
+    if (lineCount) *lineCount = static_cast<int32_t>(std::max<UINT32>(1, visibleLines));
         } else if (expectedLines > explicitLines && dwLineCount > static_cast<UINT32>(expectedLines)) {
             constexpr FLOAT tolerances[] = {2.0f, 6.0f, 12.0f, 24.0f};
             bool matched = false;
@@ -1390,7 +1408,14 @@ static int32_t readInlineRunGeometry(
                     dwLineCount = candidateLines;
                     lines.resize(dwLineCount);
                     if (dwLineCount > 0) winrt::check_hresult(layout->GetLineMetrics(lines.data(), dwLineCount, &dwLineCount));
-                    if (lineCount) *lineCount = static_cast<int32_t>(std::max<UINT32>(1, dwLineCount));
+                    UINT32 visibleLines = 0;
+    FLOAT y = 0.0f;
+    for (UINT32 i = 0; i < dwLineCount; ++i) {
+        if (i > 0 && contentH > 0.0f && y + lines[i].height > contentH + 0.5f) break;
+        y += lines[i].height;
+        ++visibleLines;
+    }
+    if (lineCount) *lineCount = static_cast<int32_t>(std::max<UINT32>(1, visibleLines));
                     matched = true;
                     break;
                 }
@@ -1644,6 +1669,14 @@ extern "C" int32_t swiftomniui_winui_text_character_rects(
 extern "C" int32_t swiftomniui_winui_text_character_geometry(
     SwiftOmniUIObjectRef handle, double *rectangles, int32_t capacity, int32_t *lineCount
 ) {
+    try {
+        auto block = labelWords(handle);
+        auto rich = richWords(handle);
+        auto visual = rich ? rich.as<xaml::UIElement>() : block.as<xaml::UIElement>();
+        auto count = readInlineRunGeometry(
+            block, rich, visual, as<xaml::UIElement>(handle), rectangles, capacity, lineCount);
+        if (count == capacity && count > 0) return count;
+    } catch (...) { report("reading DirectWrite character geometry"); }
     return selectionGeometry(handle, rectangles, capacity, lineCount, true);
 }
 

@@ -17,11 +17,7 @@ final class WinUIDividerView: WinUIView {
     private static let themeDividerColorSentinel: UInt32 = 0x0100_0001
 
     init(gpuOnly: Bool = false) {
-        if gpuOnly {
-            super.init(gpuLeafReportsAllocationFromArrange: true) { _ in swiftomniui_winui_divider_make() }
-        } else {
-            super.init(reportsAllocationFromArrange: true) { _ in swiftomniui_winui_divider_make() }
-        }
+        super.init(reportsAllocationFromArrange: true) { _ in swiftomniui_winui_divider_make() }
     }
 
     override var canRecycle: Bool {

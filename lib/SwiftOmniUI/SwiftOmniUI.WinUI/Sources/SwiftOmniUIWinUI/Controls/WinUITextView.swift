@@ -427,6 +427,9 @@ class WinUITextView: WinUIView {
         if isLayoutOnly && !hasNativeHandle {
             discardMeasurementResults()
             invalidateTextLayout()
+            if WinUIView.arranging == 0 && WinUIView.measuring == 0 {
+                invalidateMeasure()
+            }
             invalidateHostDisplayList()
             return
         }
@@ -527,6 +530,9 @@ class WinUITextView: WinUIView {
         if isLayoutOnly && !hasNativeHandle {
             discardMeasurementResults()
             invalidateTextLayout()
+            if WinUIView.arranging == 0 && WinUIView.measuring == 0 {
+                invalidateMeasure()
+            }
             invalidateHostDisplayList()
             return
         }
@@ -541,6 +547,9 @@ class WinUITextView: WinUIView {
         if isLayoutOnly && !hasNativeHandle {
             discardMeasurementResults()
             invalidateTextLayout()
+            if WinUIView.arranging == 0 && WinUIView.measuring == 0 {
+                invalidateMeasure()
+            }
             invalidateHostDisplayList()
             return
         }
@@ -553,6 +562,9 @@ class WinUITextView: WinUIView {
         if isLayoutOnly && !hasNativeHandle {
             discardMeasurementResults()
             invalidateTextLayout()
+            if WinUIView.arranging == 0 && WinUIView.measuring == 0 {
+                invalidateMeasure()
+            }
             invalidateHostDisplayList()
             return
         }

@@ -31,6 +31,9 @@ extension WinUIView {
         writtenForegroundArgb = argb
         if isLayoutOnly {
             invalidateHostDisplayList()
+            if hasNativeHandle {
+                swiftomniui_winui_set_foreground(handle, argb != nil, argb ?? 0)
+            }
             return
         }
         swiftomniui_winui_set_foreground(handle, argb != nil, argb ?? 0)

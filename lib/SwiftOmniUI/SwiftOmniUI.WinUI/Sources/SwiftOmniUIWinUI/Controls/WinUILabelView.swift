@@ -120,6 +120,21 @@ final class WinUILabelView: WinUITextView {
         } else {
             super.setText(ownText)
         }
+        let frame = laidOutFrame
+        if frame.width > 0 || frame.height > 0 {
+            var measuredSize = [Double](repeating: 0, count: 2)
+            swiftomniui_winui_measure(handle, frame.width, frame.height, &measuredSize)
+            swiftomniui_winui_arrange(handle, frame.x, frame.y, frame.width, frame.height)
+        }
+    }
+
+    override func commitGeometry(in place: Rect) {
+        super.commitGeometry(in: place)
+        if isLayoutOnly, hasNativeHandle, (place.width > 0 || place.height > 0) {
+            var measuredSize = [Double](repeating: 0, count: 2)
+            swiftomniui_winui_measure(handle, place.width, place.height, &measuredSize)
+            swiftomniui_winui_arrange(handle, place.x, place.y, place.width, place.height)
+        }
     }
 
     override func layoutOnlyChanged() {
@@ -526,16 +541,19 @@ final class WinUILabelView: WinUITextView {
         runsLook = look
         hasStaleNativeText = false
         if !syncingMaterializedHandle, isLayoutOnly, canDrawInDisplayList {
-            if paintOnly {
+            if !hasNativeHandle {
+                if paintOnly {
+                    invalidateHostDisplayList()
+                    return false
+                }
+                discardMeasurementResults()
+                invalidateMeasure()
                 invalidateHostDisplayList()
-                return false
+                return true
             }
-            discardMeasurementResults()
-            invalidateMeasure()
             invalidateHostDisplayList()
-            return true
         }
-        if !syncingMaterializedHandle, isLayoutOnly { setLayoutOnly(false) }
+        if !syncingMaterializedHandle, isLayoutOnly, !canDrawInDisplayList { setLayoutOnly(false) }
         guard let runs else {
             super.setText(ownText)
             invalidateMeasure()

@@ -332,12 +332,30 @@ final class WinUIImageView: WinUIView {
     }
 
     override func commitGeometry(in place: Rect) {
-        guard !isLayoutOnly else { return }
+        guard !isLayoutOnly || hasNativeHandle else { return }
         draw(in: place)
     }
 
+    override func didMaterializeNativeHandle() {
+        if measuresAsNativeContent { swiftomniui_winui_image_set_native_content(handle, true) }
+        if let source = lastAppliedSource {
+            loaded = nil
+            writtenTint = nil
+            apply(source: source, aspect: aspect, resizable: lastAppliedResizable, font: lastAppliedFont)
+        }
+        let size = laidOutFrame
+        if size.width > 0, size.height > 0 {
+            draw(in: Rect(0, 0, size.width, size.height))
+            var measured = [0.0, 0.0]
+            swiftomniui_winui_measure(handle, size.width, size.height, &measured)
+            swiftomniui_winui_arrange(handle, size.x, size.y, size.width, size.height)
+        } else if let declared, declared.width > 0, declared.height > 0 {
+            draw(in: Rect(0, 0, declared.width, declared.height))
+        }
+    }
+
     override func prepareMeasure(width: Double, height: Double? = nil) {
-        guard !isLayoutOnly else { return }
+        guard !isLayoutOnly || hasNativeHandle else { return }
         if width.isFinite, let height, height.isFinite {
             // Supply final-size SVG pixels before native Measure. Replacing
             // Image.Source during Arrange dirties layout just like writing
@@ -368,6 +386,11 @@ final class WinUIImageView: WinUIView {
         if picturePlace != size {
             swiftomniui_winui_image_place(handle, size.width, size.height)
             picturePlace = size
+        }
+        if isLayoutOnly, hasNativeHandle {
+            var measured = [0.0, 0.0]
+            swiftomniui_winui_measure(handle, room.width, room.height, &measured)
+            swiftomniui_winui_arrange(handle, room.x, room.y, room.width, room.height)
         }
         guard !symbol else { return }
         swiftomniui_winui_image_draw(handle, size.width, size.height)
