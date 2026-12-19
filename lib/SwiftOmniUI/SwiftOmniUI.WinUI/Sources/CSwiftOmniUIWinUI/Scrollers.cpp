@@ -536,13 +536,12 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     void bindContentVisual() {
         if (!content || !compositor || !tracker || !anchorProps) return;
         if (contentTranslationBound) return;
-        hosting::ElementCompositionPreview::SetIsTranslationEnabled(content, true);
-        auto contentVisual = hosting::ElementCompositionPreview::GetElementVisual(content);
         auto expr = compositor.CreateExpressionAnimation(
             L"Vector3(-(tracker.Position.X + anchor.Offset.X), -(tracker.Position.Y + anchor.Offset.Y), 0)");
+        expr.Target(L"Translation");
         expr.SetReferenceParameter(L"tracker", tracker);
         expr.SetReferenceParameter(L"anchor", anchorProps);
-        contentVisual.Properties().StartAnimation(L"Translation", expr);
+        content.StartAnimation(expr);
         contentTranslationBound = true;
     }
 
@@ -639,13 +638,16 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
                 auto mod = interactions::InteractionTrackerInertiaRestingValue::Create(compositor);
                 mod.Condition(compositor.CreateExpressionAnimation(L"true"));
                 composition::ExpressionAnimation rest{nullptr};
+                const wchar_t *natural = horizontal
+                    ? L"this.Target.NaturalRestingPosition.X"
+                    : L"this.Target.NaturalRestingPosition.Y";
                 if (stride > 0.0) {
                     rest = compositor.CreateExpressionAnimation(
-                        L"Clamp(Round(this.NaturalRestingPosition / stride) * stride, 0.0f, maxPos)");
+                        std::wstring(L"Clamp(Round(") + natural + L" / stride) * stride, 0.0, maxPos)");
                     rest.SetScalarParameter(L"stride", static_cast<float>(stride));
                 } else {
                     rest = compositor.CreateExpressionAnimation(
-                        L"Clamp(maxPos - Round((maxPos - this.NaturalRestingPosition) / stride) * stride, 0.0f, maxPos)");
+                        std::wstring(L"Clamp(maxPos - Round((maxPos - ") + natural + L") / stride) * stride, 0.0, maxPos)");
                     rest.SetScalarParameter(L"stride", static_cast<float>(-stride));
                 }
                 rest.SetScalarParameter(L"maxPos", static_cast<float>(maxPos));
@@ -1854,9 +1856,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             if (Children().IndexOf(content, idx)) Children().RemoveAt(idx);
             if (contentTranslationBound) {
                 try {
-                    auto visual = hosting::ElementCompositionPreview::GetElementVisual(content);
-                    visual.Properties().StopAnimation(L"Translation");
-                    visual.Properties().InsertVector3(L"Translation", {0.0f, 0.0f, 0.0f});
+                    content.Translation({0.0f, 0.0f, 0.0f});
                 } catch (...) {}
                 contentTranslationBound = false;
             }
