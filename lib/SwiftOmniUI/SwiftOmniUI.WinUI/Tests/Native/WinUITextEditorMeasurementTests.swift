@@ -950,7 +950,7 @@ final class WinUITextEditorMeasurementTests: XCTestCase {
                     let composer = try XCTUnwrap(host.view(id: .manual("composer-row")))
                     let orientation = value.isEmpty ? "horizontal" : "vertical"
                     for name in ["attach", "send"] {
-                        let control = try XCTUnwrap(host.view(id: .manual("\(name)-\(orientation)")) as? WinUIButtonView)
+                        let control = try XCTUnwrap(host.view(id: .manual("\(name)-\(orientation)")) as? WinUIPlainButtonView)
                         XCTAssertTrue(control.isAttached)
                         XCTAssertEqual(control.laidOutFrame.width, 40, accuracy: 1)
                         XCTAssertEqual(control.laidOutFrame.height, 40, accuracy: 1)

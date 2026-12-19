@@ -203,7 +203,7 @@ final class WinUINativeAllocationTests: XCTestCase {
             XCTAssertEqual(WinUILayoutView.sizings, sizings)
             XCTAssertTrue(host.view(id: .manual("start")) === button)
 
-            let nativeStart = try XCTUnwrap(host.views(WinUIButtonView.self).first)
+            let nativeStart = try XCTUnwrap(host.views(WinUIPlainButtonView.self).first)
             let firstPage = try XCTUnwrap(navigation.presentedPage)
             nativeStart.invoke()
             host.settle {

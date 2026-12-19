@@ -160,7 +160,7 @@ final class WinUIGridViewTests: XCTestCase {
                     }
                 }
                 let labels = host.views(WinUILabelView.self)
-                let faces = host.views(WinUIZStackView.self).filter { $0.nativeContentOwner is WinUIButtonView }
+                let faces = host.views(WinUIPlainButtonView.self)
                 XCTAssertEqual(labels.map { WinUIView.words(of: $0.handle) }, expected)
                 XCTAssertEqual(faces.count, expected.count)
                 guard labels.count == expected.count, faces.count == expected.count else { return }

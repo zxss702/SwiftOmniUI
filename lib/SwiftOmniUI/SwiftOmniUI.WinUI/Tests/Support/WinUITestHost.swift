@@ -298,7 +298,10 @@ extension WinUIView {
 
     /// Presses the view as assistive technology does, through its automation peer; whether it could be pressed.
     func press() -> Bool {
-        swiftomniui_winui_press(handle)
+        if hasNativeHandle, swiftomniui_winui_press(handle) { return true }
+        guard hearing.contains(.taps) else { return false }
+        heard(.tap(run: 1))
+        return true
     }
 
     /// Whether a click at (`x`, `y`), in DIPs of the view, would reach the view itself.

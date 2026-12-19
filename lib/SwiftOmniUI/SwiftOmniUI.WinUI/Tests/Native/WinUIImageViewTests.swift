@@ -121,7 +121,7 @@ final class WinUIImageViewTests: XCTestCase {
                     return
                 }
                 let slots = try icons.map { try XCTUnwrap($0.placingLayout?.placingLayout) }
-                let buttons = host.views(WinUIButtonView.self)
+                let buttons: [WinUIView] = host.views(WinUIButtonView.self) + host.views(WinUIPlainButtonView.self)
                 guard !usesButtons || buttons.count == icons.count else {
                     XCTFail("each icon must have one native button")
                     return
@@ -150,7 +150,11 @@ final class WinUIImageViewTests: XCTestCase {
                     capture("before-click", from: previous, to: next, elapsed: 0)
                     if usesButtons {
                         let button = try XCTUnwrap(buttons.indices.contains(next) ? buttons[next] : nil)
-                        swiftomniui_winui_button_invoke(button.handle)
+                        if let plain = button as? WinUIPlainButtonView {
+                            plain.invoke()
+                        } else {
+                            swiftomniui_winui_button_invoke(button.handle)
+                        }
                     } else {
                         selection.wrappedValue = next
                     }
