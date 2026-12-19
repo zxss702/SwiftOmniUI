@@ -142,7 +142,7 @@ final class WinUIRendererTests: XCTestCase {
 
         let expected: Set<String> = [
             "launched", "turn", "frame", "measure", "arrange", "layoutCommitted", "viewportChanged",
-            "clicked", "toggled", "valueChanged", "textChanged", "transformPaste", "submitted", "scrolling", "scrollPreparing",
+            "clicked", "toggled", "valueChanged", "textChanged", "selectionChanged", "transformPaste", "submitted", "scrolling", "scrollPreparing",
             "scrolled", "held", "chosen", "presented", "environmentChanged", "heard", "answered",
             "filesChosen", "fileRead", "launchAnswered", "canvasPressed", "picked", "menuChosen", "focused",
             "windowStateChanged", "windowClosed", "itemCell", "itemHeld", "itemLetGo", "itemsChose", "itemInvoked",
