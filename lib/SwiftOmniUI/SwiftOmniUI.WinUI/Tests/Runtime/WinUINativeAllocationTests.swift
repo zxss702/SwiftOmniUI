@@ -18,7 +18,7 @@ private final class NativeAllocationContent: WinUILayoutView {
     var arrangedHeights: [Double] = []
 
     override func measure(width: Double, height: Double) -> LayoutSize {
-        nativeMeasures += 1
+        if WinUILayoutView.queryingSize == 0 { nativeMeasures += 1 }
         return super.measure(width: width, height: height)
     }
 
@@ -144,7 +144,7 @@ final class WinUINativeAllocationTests: XCTestCase {
             XCTAssertEqual(detailContent.naturalSize(width: nil), LayoutSize(width: 80, height: 40))
             XCTAssertEqual(paneContent.naturalSize(width: nil), LayoutSize(width: 80, height: 40))
             let cold = split.naturalSize(proposal: first)
-            XCTAssertEqual(cold, split.sidebar.measure(width: 480, height: 240),
+            XCTAssertEqual(cold, WinUILayoutView.querySize { split.sidebar.measure(width: 480, height: 240) },
                            "before attachment the split may report that its native template isn't ready")
             XCTAssertEqual(detailContent.nativeMeasures, 0)
             XCTAssertTrue(detailContent.arrangedHeights.isEmpty)
