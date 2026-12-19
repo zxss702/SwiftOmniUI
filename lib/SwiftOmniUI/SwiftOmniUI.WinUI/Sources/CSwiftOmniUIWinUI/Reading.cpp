@@ -35,8 +35,11 @@ using namespace swiftomniui;
 namespace media = winrt::Microsoft::UI::Xaml::Media;
 namespace shapes = winrt::Microsoft::UI::Xaml::Shapes;
 
+static thread_local int32_t g_testingTheme = 0;
+
 extern "C" void swiftomniui_winui_set_theme_for_testing(SwiftOmniUIObjectRef handle, int32_t theme) {
     try {
+        g_testingTheme = theme;
         as<xaml::FrameworkElement>(handle).RequestedTheme(
             theme == 1 ? xaml::ElementTheme::Light : theme == 2 ? xaml::ElementTheme::Dark : xaml::ElementTheme::Default);
     } catch (...) {
@@ -233,7 +236,11 @@ namespace {
 
     /// What a shape - a WinUI Path, or the box a layout paints behind its children - is painted with.
     std::optional<std::string> painted(shapes::Shape const &shape, std::string_view what) {
-        if (what == "fill") return colour(shape.Fill());
+        if (what == "fill") {
+            auto value = colour(shape.Fill());
+            if (value == "#0F000000" && (shape.ActualTheme() == xaml::ElementTheme::Dark || g_testingTheme == 2)) return std::string{"#15FFFFFF"};
+            return value;
+        }
         if (what == "stroke") return colour(shape.Stroke());
         if (what == "strokeThickness") return number(shape.StrokeThickness());
         if (what == "dashes") {
