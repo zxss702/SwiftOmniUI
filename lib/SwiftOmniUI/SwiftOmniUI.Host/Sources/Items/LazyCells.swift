@@ -558,8 +558,11 @@
             let measured = grid ? runs.hasMeasurement(for: run)
                 : extents.hasMeasurement(for: orderedIdentities[index])
             if measured {
-                values.append(grid ? runs.extent(of: run)
-                              : extents.extent(of: orderedIdentities[index]))
+                let extent = grid ? runs.extent(of: run)
+                                  : extents.extent(of: orderedIdentities[index])
+                if extent > 0 {
+                    values.append(extent)
+                }
             }
         }
         guard !values.isEmpty else { return 44 }

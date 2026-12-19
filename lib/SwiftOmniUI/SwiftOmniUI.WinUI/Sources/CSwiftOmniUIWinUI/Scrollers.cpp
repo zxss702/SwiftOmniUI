@@ -1648,8 +1648,8 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         if (barHost) barHost.Measure({0.0f, 0.0f});
 
         // Respect finite viewport allocation from WinUIScrollView (never shrink to a narrow child).
-        float outW = std::isfinite(available.Width) ? availW : desiredW;
-        float outH = std::isfinite(available.Height) ? availH : desiredH;
+        float outW = (std::isfinite(available.Width) && availW > 0.0f) ? availW : desiredW;
+        float outH = (std::isfinite(available.Height) && availH > 0.0f) ? availH : desiredH;
         return {outW, outH};
     }
 
@@ -1944,7 +1944,16 @@ DirectScrollPanel *requireDirectScroll(SwiftOmniUIObjectRef handle) {
 SwiftOmniUIViewportStatus computeViewport(
     DirectScrollPanel &sp, xaml::FrameworkElement const &element, double *out
 ) {
-    if (!sp.hasArrangedOnce || sp.viewportW <= 0.0 || sp.viewportH <= 0.0) {
+    if (!sp.hasArrangedOnce) {
+        return SwiftOmniUIViewportNotReady;
+    }
+    if (sp.orientation == 0 && sp.viewportH <= 0.0) {
+        return SwiftOmniUIViewportNotReady;
+    }
+    if (sp.orientation == 1 && sp.viewportW <= 0.0) {
+        return SwiftOmniUIViewportNotReady;
+    }
+    if (sp.orientation == 2 && (sp.viewportW <= 0.0 || sp.viewportH <= 0.0)) {
         return SwiftOmniUIViewportNotReady;
     }
     if (!sp.content || !isDescendantOf(element, sp.content)) {

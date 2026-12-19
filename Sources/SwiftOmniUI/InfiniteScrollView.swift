@@ -333,8 +333,15 @@ public struct InfiniteScrollView<Content: View, Header: View, Ruler: View>: View
     private func makeViewport(width: Double, height: Double, startingAt position: InfiniteScrollPosition? = nil) -> InfiniteScrollViewport {
         func range(_ index: Int64, stride: Double, room: Double, bounds: Range<Int64>?, axis: Axis.Set) -> Range<Int64> {
             guard axes.contains(axis) else { return 0..<1 }
-            let start = max(bounds?.lowerBound ?? Int64.min, index == Int64.min ? index : index - 1)
-            let count = Int64((max(0, room) / stride).rounded(.up)) + 2
+            #if os(Windows)
+            let before: Int64 = 2
+            let after: Int64 = 4
+            #else
+            let before: Int64 = 1
+            let after: Int64 = 2
+            #endif
+            let start = max(bounds?.lowerBound ?? Int64.min, index <= Int64.min + before ? Int64.min : index - before)
+            let count = Int64((max(0, room) / stride).rounded(.up)) + after
             let (end, overflow) = index.addingReportingOverflow(count)
             return start..<max(start, min(bounds?.upperBound ?? Int64.max, overflow ? Int64.max : end))
         }

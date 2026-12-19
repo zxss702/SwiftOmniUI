@@ -587,6 +587,7 @@ final class WinUIScrollView: WinUILayoutView {
         if let target = programTarget {
             if !ScrollArithmetic.differs(target, standing) {
                 programTarget = nil
+                if waitingForDefaultAnchor { resolveDefaultAnchor() }
                 return
             }
             if !held && swiftomniui_winui_scroller_jump_pending(scroller.handle) {
@@ -736,6 +737,9 @@ final class WinUIScrollView: WinUILayoutView {
         }
         if pinnedEdge != nil {
             resolvePositionRequest()
+        }
+        if waitingForDefaultAnchor {
+            resolveDefaultAnchor()
         }
         for report in movement.frame(now: now) {
             switch report {

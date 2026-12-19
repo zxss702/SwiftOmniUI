@@ -372,7 +372,7 @@ class WinUILazyView: WinUITravellingLayout {
     private var preparedViewport: Rect?
     /// ScrollTo without animation is still asynchronous. Keep its prepared
     /// window until that native operation completes or is cancelled.
-    private var jumpViewport: Rect?
+    fileprivate var jumpViewport: Rect?
     private var jumpNeedsNeighbours = true
     /// ScrollTo is asynchronous. Keep already placed rows covering the old
     /// viewport until the native request completes; never build the gap between
@@ -692,7 +692,7 @@ class WinUILazyView: WinUITravellingLayout {
             || (jumpViewport != nil && jumpNeedsNeighbours && initialStackEdge == nil)
     }
 
-    private var motionDirection: FloatingPointSign? {
+    fileprivate var motionDirection: FloatingPointSign? {
         if scrollVelocity != 0 { return scrollVelocity > 0 ? .plus : .minus }
         // ScrollAnimationStarting precedes the first compositor movement.
         // Its endpoints only supply a direction for the bounded buffer;
@@ -1034,9 +1034,6 @@ class WinUILazyView: WinUITravellingLayout {
                     }
                 } else if let avg = (grid ? cells.runs.measuredAverage : cells.extents.measuredAverage), avg > 0 {
                     let needed = Int((targetExtent / avg).rounded(.up))
-                    expansionRuns = min(64, max(1, needed))
-                } else if !grid, let est = (self as? WinUILazyStackView)?.estimatedItemHeight, est > 0 {
-                    let needed = Int((targetExtent / est).rounded(.up))
                     expansionRuns = min(64, max(1, needed))
                 } else {
                     expansionRuns = 1
@@ -2390,7 +2387,8 @@ final class WinUILazyStackView: WinUILazyView {
                              includesNeighbours: Bool, measureFromEnd: Bool,
                              visibleSpan: Range<Double>? = nil) {
         let targetCheck = demand ?? span
-        let prefetch = includesNeighbours && hasBuiltVisibleWindow(in: targetCheck) && hasMountedWindow(in: span)
+        let prefetch = includesNeighbours && (motionDirection != nil || jumpViewport != nil)
+            && hasBuiltVisibleWindow(in: targetCheck) && hasMountedWindow(in: span)
         cells.show(span, realize: prefetch ? realize : targetCheck, measureBeforeExpanding: !prefetch,
                    keeping: travellingIdentities, prefetch: prefetch, demand: demand, unknownRuns: expansionRuns,
                    retaining: includesNeighbours ? realize : nil, includesNeighbours: includesNeighbours,
