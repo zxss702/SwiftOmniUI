@@ -25,7 +25,9 @@ final class WinUINavigationView: WinUILayoutView {
     private var presentationSerial: Int64 = 0
     private var departures: [Int64: () -> Void] = [:]
     private var outgoingPages: [Int64: WinUIView] = [:]
-    private var activeItems: [WinUILayoutItem] { items.filter { !$0.departing } }
+    private var activeItems: [WinUILayoutItem] {
+        items.filter { !$0.departing || $0.view.sourceElement?.isDeparting == false }
+    }
 
     func beginDeparture(of page: WinUIView, finished: @escaping () -> Void) -> Bool {
         let serial = page === presentedPage ? presentationSerial : outgoingPages.first { $0.value === page }?.key
@@ -38,6 +40,7 @@ final class WinUINavigationView: WinUILayoutView {
         if page === presentedPage { departures.removeValue(forKey: presentationSerial) }
         for (serial, outgoing) in outgoingPages where outgoing === page {
             departures.removeValue(forKey: serial)
+            outgoingPages.removeValue(forKey: serial)
         }
     }
 
@@ -93,12 +96,16 @@ final class WinUINavigationView: WinUILayoutView {
         // The first native proposal must already include the inset bar's safe area.
         if let page { bindPageLayout(page) }
         let animated = depth > 0 && page !== presentedPage && sourceElement?.winUI.host?.runtime.reducesMotion() != true
+        var outgoingSerial: Int64 = 0
         if presentedPage !== page {
-            if let previous = presentedPage { outgoingPages[presentationSerial] = previous }
+            if let previous = presentedPage {
+                outgoingSerial = presentationSerial
+                outgoingPages[outgoingSerial] = previous
+            }
             presentationSerial += 1
         }
         let direction = swiftomniui_winui_navigation_set(handle, boxView?.presentationHandle, page?.presentationHandle,
-                                                         animated, pages.count < depth, presentationSerial) { number, page in
+                                                         animated, pages.count < depth, outgoingSerial) { number, page in
             MainActor.assumeIsolated {
                 (WinUIView.find(number) as? WinUINavigationView)?.finishedDeparture(of: page)
             }
