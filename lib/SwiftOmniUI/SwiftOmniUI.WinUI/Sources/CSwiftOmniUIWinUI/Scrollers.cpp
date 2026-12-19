@@ -2109,7 +2109,13 @@ std::optional<std::string> swiftomniui::readDirectScrollPanel(xaml::DependencyOb
     if (what == "scrollComputedModes") {
         return flag(sp->canScrollHorizontal()) + flag(sp->canScrollVertical());
     }
-    if (what == "scrollContentOrientation") return num(sp->orientation);
+    if (what == "scrollContentOrientation") {
+        switch (sp->orientation) {
+            case 0: return "vertical";
+            case 1: return "horizontal";
+            default: return "verticalAndHorizontal";
+        }
+    }
     return std::nullopt;
 }
 
