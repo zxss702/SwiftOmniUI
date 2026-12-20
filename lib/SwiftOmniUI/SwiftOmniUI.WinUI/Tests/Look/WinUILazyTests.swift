@@ -864,6 +864,8 @@ final class WinUILazyTests: XCTestCase {
             for item in lazy.mounted.values {
                 XCTAssertEqual(item.view.presentationHandle, item.view.handle,
                                "initial rows do not need a native blur presenter")
+                XCTAssertTrue(item.view.isLayoutOnly,
+                              "idle lazy rows with a blur transition must stay flattened")
             }
             withAnimation(.eased(200, .linear)) { rows.wrappedValue.insert(99, at: 1) }
             for _ in 0..<8 { host.step() }
@@ -3204,7 +3206,7 @@ final class WinUILazyTests: XCTestCase {
                 return -bounds[1]
             }
             let offset = scroll.scroller.standing.offset.y
-            let localY = nativeY(outgoing.handle)
+            let localY = outgoing.placedFrame.y - offset
             XCTAssertGreaterThanOrEqual(localY, 0)
             XCTAssertLessThanOrEqual(localY + outgoing.laidOutFrame.height, 340 - 112)
             withAnimation(.eased(200, .linear)) { rows.wrappedValue.removeSubrange(74..<76) }
@@ -3214,6 +3216,7 @@ final class WinUILazyTests: XCTestCase {
             XCTAssertEqual(after.reach.y - after.offset.y, 24, accuracy: 1)
             XCTAssertEqual(after.offset.y, offset, accuracy: 1, "the viewport still fits above the bottom bar")
             XCTAssertTrue(lazy.mounted.values.contains { $0.view === outgoing && $0.departing })
+            XCTAssertNotEqual(outgoing.presentationHandle, outgoing.handle)
             XCTAssertEqual(nativeY(outgoing.presentationHandle), localY, accuracy: 2,
                            "seeing the last row must not pin the animation to the scroll end")
             clock.now += 75
@@ -3271,6 +3274,9 @@ final class WinUILazyTests: XCTestCase {
             let tailIdentity = try XCTUnwrap(lazy.cells.orderedIdentities.last)
             XCTAssertTrue(lazy.mounted[tailIdentity]?.view === tail)
             @MainActor func pose(_ view: WinUIView) -> Double {
+                if view.isLayoutOnly, !view.hasNativeHandle {
+                    return view.placedFrame.y - scroll.scroller.standing.offset.y + view.drawing.translationY
+                }
                 var viewport = [0.0, 0.0, 0.0, 0.0]
                 XCTAssertTrue(swiftomniui_winui_scroller_anchor_viewport(
                     scroll.scroller.handle, view.presentationHandle, &viewport))
