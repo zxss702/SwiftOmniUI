@@ -1734,23 +1734,26 @@ class WinUIView {
         if isLayoutOnly {
             let next: WinUIMenu? = empty ? nil : menu
             let changed = (flattenedContextMenu != nil) != (next != nil)
+            let redraw = !changed && flattenedContextMenu.map { !menu.draws(like: $0) } == true
             flattenedContextMenu = next
             if hasNativeContextMenu, hasNativeHandle {
                 hasNativeContextMenu = false
                 swiftomniui_winui_set_context_menu(handle, number, nil, nil, nil, nil, nil, 0)
             }
             if changed { nearestNativeHost?.invalidateArrange() }
-            return
+            // A deferred submenu can change while the row's transient flyout is open.
+            guard redraw || (changed && empty) else { return }
+        } else {
+            flattenedContextMenu = nil
+            if empty && !hasNativeContextMenu { return }
+            hasNativeContextMenu = !empty
         }
-        flattenedContextMenu = nil
-        if empty && !hasNativeContextMenu { return }
-        hasNativeContextMenu = !empty
         WinUIStrings.withCStrings(menu.titles) { titles in
             WinUIStrings.withCStrings(menu.identifiers) { identifiers in
                 menu.kinds.withUnsafeBufferPointer { kinds in
                     menu.enabled.withUnsafeBufferPointer { enabled in
                         swiftomniui_winui_set_context_menu(
-                            handle, number, kinds.baseAddress, titles, enabled.baseAddress, identifiers,
+                            isLayoutOnly ? nil : handle, number, kinds.baseAddress, titles, enabled.baseAddress, identifiers,
                             menu.mounts, Int32(kinds.count))
                     }
                 }
