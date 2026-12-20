@@ -129,6 +129,68 @@ final class WinUIWindowLayoutTests: XCTestCase {
         }
     }
 
+    func testPopoverCreatedAlreadyPresentedShowsBesideItsAnchor() throws {
+        try onUIThread {
+            let showing = State(wrappedValue: false)
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Event")
+                        .frame(width: 160, height: 24)
+                        .overlay {
+                            if showing.wrappedValue {
+                                Color.clear
+                                    .popover(isPresented: showing.projectedValue, arrowEdge: .trailing) {
+                                        Text("Details").frame(width: 120, height: 40)
+                                    }
+                            }
+                        }
+                        .id("month-event")
+                }
+            }
+            for _ in 0..<8 { host.step() }
+            showing.wrappedValue = true
+            host.runtime.pump.turn()
+            host.layOut()
+            let card = try XCTUnwrap(host.views(WinUIPopoverView.self).first)
+            host.settle { card.showsCard }
+            XCTAssertTrue(card.showsCard, "a popover inserted already presented must show beside its new anchor")
+            XCTAssertTrue(card.isAttached)
+        }
+    }
+
+    func testMonthEventPopoverShowsBesideTheTappedEvent() throws {
+        try onUIThread {
+            let showing = State(wrappedValue: false)
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Color.clear.frame(height: 80)
+                        Text("提醒")
+                            .frame(width: 160, height: 24)
+                            .background(showing.wrappedValue ? Color.accentColor : Color.clear)
+                            .onTapGesture { showing.wrappedValue = true }
+                            .popover(isPresented: showing.projectedValue, arrowEdge: .trailing) {
+                                Text("Details").frame(width: 320, height: 352)
+                            }
+                            .id("month-event")
+                    }
+                    .offset(y: -40)
+                }
+            }
+            for _ in 0..<8 { host.step() }
+            showing.wrappedValue = true
+            host.runtime.pump.turn()
+            host.layOut()
+            let card = try XCTUnwrap(host.views(WinUIPopoverView.self).first)
+            host.settle { card.showsCard }
+            XCTAssertTrue(card.showsCard, "a month event popover must show beside the tapped event")
+            XCTAssertTrue(card.isAttached)
+            let event = try XCTUnwrap(host.view(id: .manual("month-event")))
+            XCTAssertGreaterThan(card.laidOutFrame.width, 0)
+            XCTAssertGreaterThan(event.laidOutFrame.width, 0)
+        }
+    }
+
     func testExplicitTranslucencySurvivesTheFirstNativeShow() {
         onUIThread {
             let window = WinUIWindow()

@@ -277,6 +277,7 @@ final class WinUIRenderer {
         guard !committingLayout, WinUIView.arranging == 0, WinUIView.measuring == 0 else { return }
         WinUILayoutEngine.shared.flushDirtyRoots()
         WinUIDoorbell.commitInitialLayout()
+        WinUIPopoverView.retryPendingShows()
         guard runtime.frames.hasPendingReports else {
             consecutiveLayoutCommits = 0
             lastCommittedLayoutPassGen = WinUILayoutEngine.shared.passGeneration
@@ -316,6 +317,7 @@ extension WinUIRenderer: TurnPresenter {
         LazyCells.realizing = false
         if WinUIView.arranging == 0, WinUIView.measuring == 0 {
             WinUILayoutEngine.shared.flushDirtyRoots()
+            WinUIPopoverView.retryPendingShows()
             if let rootHost = window?.rootHost {
                 WinUILayoutEngine.shared.commitPlatformViews(to: rootHost)
             }

@@ -6,7 +6,10 @@
 
 #include "Relay.h"
 
+#include <functional>
 #include <limits>
+#include <memory>
+#include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 #include <unordered_map>
 
 #include <winrt/Windows.UI.Xaml.Interop.h>
@@ -51,7 +54,17 @@ namespace {
         }
     }
 
+    // IsOpen falls before Closed. Queue a new ShowAt until WinUI has retired the old popup.
+    std::unordered_map<SwiftOmniUIObjectRef, std::function<void()>> closing;
+
     void open(controls::Flyout const &flyout, xaml::FrameworkElement const &anchor, int32_t edge) {
+        auto key = reinterpret_cast<SwiftOmniUIObjectRef>(winrt::get_abi(flyout));
+        if (auto it = closing.find(key); it != closing.end()) {
+            it->second = [weak = winrt::make_weak(flyout), anchor, edge] {
+                if (auto current = weak.get()) open(current, anchor, edge);
+            };
+            return;
+        }
         primitives::FlyoutShowOptions options;
         options.Placement(placement(edge));
         options.ShowMode(primitives::FlyoutShowMode::Standard);
@@ -131,12 +144,70 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_popover_make(int64_t view, Swi
             }));
         // The card opening and closing over what it was made beside: the views under it hold their hover while it stands.
         auto flyoutKey = reinterpret_cast<SwiftOmniUIObjectRef>(winrt::get_abi(flyout));
+        namespace animation = xaml::Media::Animation;
+        auto fade = std::make_shared<animation::Storyboard>(nullptr);
         flyout.Opened(guarded("handling a popover's Opened",
-            [view](IInspectable const &, IInspectable const &) { callbacks.presented(view, true); }));
+            [view, flyoutKey, fade](IInspectable const &sender, IInspectable const &) {
+                if (!sender.as<controls::Flyout>().IsOpen()) return;
+                // A newly opened presentation owns its own dismissal, even if the old Closed is late.
+                if (closing.erase(flyoutKey) && *fade) {
+                    (*fade).Stop();
+                    *fade = nullptr;
+                }
+                callbacks.presented(view, true);
+            }));
+        flyout.Closing(guarded("handling a popover's Closing",
+            [weak = winrt::make_weak(card), fade, view, flyoutKey](IInspectable const &sender,
+                primitives::FlyoutBaseClosingEventArgs const &args) {
+                if (closing.count(flyoutKey)) return;
+                if (*fade) {
+                    args.Cancel(true);
+                    return;
+                }
+                auto flyout = sender.as<controls::Flyout>();
+                auto card = weak.get();
+                if (!card || !card.IsLoaded() || !swiftomniui_winui_animations_enabled()) {
+                    closing.try_emplace(flyoutKey);
+                    callbacks.presented(view, false);
+                    return;
+                }
+                // Animate the whole presenter, including its background, before releasing the card.
+                xaml::DependencyObject target = card;
+                xaml::DependencyObject parent = card;
+                while ((parent = xaml::Media::VisualTreeHelper::GetParent(parent))) {
+                    if (parent.try_as<controls::FlyoutPresenter>()) {
+                        target = parent;
+                        break;
+                    }
+                }
+                animation::Storyboard storyboard;
+                animation::DoubleAnimation opacity;
+                opacity.To(0.0);
+                opacity.Duration(xaml::Duration{std::chrono::milliseconds(120), xaml::DurationType::TimeSpan});
+                animation::Storyboard::SetTarget(opacity, target);
+                animation::Storyboard::SetTargetProperty(opacity, L"Opacity");
+                storyboard.Children().Append(opacity);
+                storyboard.Completed(guarded("finishing a popover dismissal",
+                    [weak = winrt::make_weak(flyout), view, flyoutKey](IInspectable const &, IInspectable const &) {
+                        auto flyout = weak.get();
+                        if (!flyout || !flyout.IsOpen()) return;
+                        closing.try_emplace(flyoutKey);
+                        flyout.Hide();
+                        callbacks.presented(view, false);
+                    }));
+                storyboard.Begin();
+                *fade = storyboard;
+                args.Cancel(true);
+            }));
         flyout.Closed(guarded("handling a popover's Closed",
-            [view, flyoutKey](IInspectable const &, IInspectable const &) {
+            [view, flyoutKey, fade](IInspectable const &sender, IInspectable const &) {
+                if (sender.as<controls::Flyout>().IsOpen()) return;
+                if (*fade) (*fade).Stop();
+                *fade = nullptr;
+                auto pending = closing.extract(flyoutKey);
+                if (pending && pending.mapped()) return pending.mapped()();
                 clearProxy(flyoutKey);
-                callbacks.presented(view, false);
+                if (!pending) callbacks.presented(view, false);
             }));
         return detach(flyout);
     } catch (...) {
@@ -203,7 +274,7 @@ extern "C" void swiftomniui_winui_popover_show_at_rect(
 extern "C" void swiftomniui_winui_popover_hide(SwiftOmniUIObjectRef handle) {
     try {
         waiting.erase(handle);
-        clearProxy(handle);
+        if (auto it = closing.find(handle); it != closing.end()) it->second = {};
         borrow<controls::Flyout>(handle).Hide();
     } catch (...) {
         report("closing a popover");

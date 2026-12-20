@@ -13,6 +13,9 @@ import CSwiftOmniUIWinUI
 /// layout - which no parent's layout places: the card is its room.
 @MainActor
 final class WinUIPopoverView: WinUISingleChildView {
+    /// Open cards whose first show ran before the anchor had a native host.
+    private static var pendingShows: [WinUIPopoverView] = []
+
     /// The flyout showing the card, made the first time it opens.
     private var flyout: SwiftOmniUIObjectRef?
 
@@ -27,6 +30,9 @@ final class WinUIPopoverView: WinUISingleChildView {
 
     /// Whether the card is to show, as the element last said.
     private(set) var isOpen = false
+
+    /// The first show ran before layout attached the anchor.
+    private var awaitingAnchor = false
 
     /// Popovers stay zero-COM (`isLayoutOnly`) while closed so attaching
     /// `.popover(isPresented:)` to rows in a lazy list allocates zero WinRT
@@ -46,24 +52,54 @@ final class WinUIPopoverView: WinUISingleChildView {
         if open {
             if isLayoutOnly { setLayoutOnly(false) }
             show()
-        } else if let flyout {
-            swiftomniui_winui_popover_hide(flyout)
+        } else {
+            awaitingAnchor = false
+            Self.pendingShows.removeAll { $0 === self }
+            if let flyout {
+                swiftomniui_winui_popover_hide(flyout)
+            }
+        }
+    }
+
+    /// After layout, retry cards that opened before their anchors had a host.
+    static func retryPendingShows() {
+        guard !pendingShows.isEmpty else { return }
+        let pending = pendingShows
+        pendingShows.removeAll(keepingCapacity: true)
+        for popover in pending where popover.isOpen {
+            popover.show()
         }
     }
 
     private func show() {
+        guard isOpen else { return }
         guard let anchor = anchor(),
-              let flyout = flyout ?? swiftomniui_winui_popover_make(number, presentationHandle) else { return }
+              let flyout = flyout ?? swiftomniui_winui_popover_make(number, presentationHandle) else {
+            awaitAnchor()
+            return
+        }
         self.flyout = flyout
         if anchor.isLayoutOnly {
-            guard let host = anchor.nearestNativeHost else { return }
+            guard let host = anchor.nearestNativeHost else {
+                awaitAnchor()
+                return
+            }
             let origin = anchor.flattenedOriginInHost
             let size = anchor.laidOutFrame
+            awaitingAnchor = false
             swiftomniui_winui_popover_show_at_rect(
                 flyout, host.handle, Int32(edge.rawValue),
                 origin.x, origin.y, size.width, size.height)
         } else {
+            awaitingAnchor = false
             swiftomniui_winui_popover_show(flyout, anchor.handle, Int32(edge.rawValue))
+        }
+    }
+
+    private func awaitAnchor() {
+        awaitingAnchor = true
+        if !Self.pendingShows.contains(where: { $0 === self }) {
+            Self.pendingShows.append(self)
         }
     }
 
@@ -83,6 +119,8 @@ final class WinUIPopoverView: WinUISingleChildView {
         super.presented(open)
         guard !open, isOpen else { return }
         isOpen = false
+        awaitingAnchor = false
+        Self.pendingShows.removeAll { $0 === self }
         onDismissed?()
     }
 
@@ -97,6 +135,8 @@ final class WinUIPopoverView: WinUISingleChildView {
         super.detach()
         onDismissed = nil
         anchor = { nil }
+        awaitingAnchor = false
+        Self.pendingShows.removeAll { $0 === self }
         if isOpen, let flyout {
             isOpen = false
             swiftomniui_winui_popover_hide(flyout)

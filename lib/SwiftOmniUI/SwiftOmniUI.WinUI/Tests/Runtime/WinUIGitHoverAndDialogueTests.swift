@@ -472,7 +472,7 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                 XCTAssertTrue(button.isLayoutOnly && !button.hasNativeHandle, "Plain tool popover buttons in LazyVStack must stay Zero-COM")
             }
 
-            for i in 0..<3 {
+            for i in [0, 0, 1, 2, 0] {
                 let center = Point(
                     buttons[i].flattenedOriginInHost.x + buttons[i].laidOutFrame.width * 0.5,
                     buttons[i].flattenedOriginInHost.y + buttons[i].laidOutFrame.height * 0.5)
@@ -484,9 +484,18 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                 XCTAssertEqual(toggled.last?.0, i, "Row \(i) button must fire toggle")
                 XCTAssertEqual(toggled.last?.1, true, "Row \(i) button must set isExpanded = true")
                 let openPopover = try XCTUnwrap(host.views(WinUIPopoverView.self).first { $0.showsCard })
+                // ShowAt and Loaded can both precede Opened. Dismiss the visible card.
+                host.settle { WinUIHoverHold.isStanding && swiftomniui_winui_is_attached(openPopover.presentationHandle) }
+                XCTAssertTrue(WinUIHoverHold.isStanding)
+                XCTAssertTrue(swiftomniui_winui_is_attached(openPopover.presentationHandle))
                 openPopover.dismissAsUser()
+                if swiftomniui_winui_animations_enabled() {
+                    XCTAssertTrue(openPopover.showsCard, "Keep the presenter visible for its exit animation")
+                }
                 host.runtime.pump.turn()
                 host.settle { !openPopover.showsCard }
+                XCTAssertFalse(openPopover.showsCard)
+                XCTAssertFalse(openPopover.isOpen, "A hidden flyout must accept the next tap as an open")
             }
         }
     }
