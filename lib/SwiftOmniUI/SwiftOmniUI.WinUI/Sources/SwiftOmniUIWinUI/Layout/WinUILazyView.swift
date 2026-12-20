@@ -2068,6 +2068,13 @@ class WinUILazyView: WinUITravellingLayout {
         }
     }
 
+    /// Flattened rows stay in `mounted` without joining `attachedChildren`.
+    private func holdsMountedRow(_ view: WinUIView) -> Bool {
+        guard view.placingLayout === self else { return false }
+        if attachedChildren.contains(where: { $0 === view }) { return true }
+        return mounted.values.contains { $0.view === view }
+    }
+
     func captureDepartureSeat(for view: WinUIView) -> DepartureSeat? {
         guard usesVisibleRowAnchor, let scroll = watching, !scroll.held,
               let documentItem = scroll.document.items.first, documentItem.view === self,
@@ -2076,8 +2083,7 @@ class WinUILazyView: WinUITravellingLayout {
               let item = mounted[tail], item.view.number == sample.view,
               item.view !== view, item.view.placingLayout === self, view.placingLayout === self,
               item.view.isAttached, view.isAttached, item.isShown, !item.departing,
-              attachedChildren.contains(where: { $0 === item.view }),
-              attachedChildren.contains(where: { $0 === view }) else { return nil }
+              holdsMountedRow(item.view), holdsMountedRow(view) else { return nil }
         let standing = scroll.scroller.standing
         guard standing.reach.y > 0, abs(standing.offset.y - standing.reach.y) < 0.5 else { return nil }
         let tailFrame = item.view.laidOutFrame
@@ -2102,8 +2108,7 @@ class WinUILazyView: WinUITravellingLayout {
                     if cells.orderedIdentities.last == seat.identity,
                        let peer = mounted[seat.identity], peer.view === anchor,
                        !peer.departing, peer.isShown, anchor.isAttached,
-                       anchor.placingLayout === self,
-                       attachedChildren.contains(where: { $0 === anchor }) {
+                       holdsMountedRow(anchor) {
                         let frame = anchor.laidOutFrame
                         if frame.width > 0, frame.height > 0 {
                             seat.local.y = frame.y + seat.separation
