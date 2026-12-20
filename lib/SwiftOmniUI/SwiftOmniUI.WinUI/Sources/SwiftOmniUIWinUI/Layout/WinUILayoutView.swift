@@ -362,12 +362,19 @@ class WinUILayoutView: WinUIView {
                     ox += p.x
                     oy += p.y
                 }
+                // `.offset` moves drawing without changing `placed`. Infinite
+                // documents park their tiles with that translation, so the
+                // GPU viewport must follow the same origin as the pixels.
+                ox += inner.drawing.translationX
+                oy += inner.drawing.translationY
                 cursor = inner.placingLayout
             } else {
                 if let p = v.placed {
                     ox += p.x
                     oy += p.y
                 }
+                ox += v.drawing.translationX
+                oy += v.drawing.translationY
                 cursor = v.placingLayout
             }
         }

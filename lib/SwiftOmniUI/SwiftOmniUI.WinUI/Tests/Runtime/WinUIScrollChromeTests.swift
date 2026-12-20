@@ -156,4 +156,45 @@ final class WinUIScrollChromeTests: XCTestCase {
             XCTAssertEqual(root.presentedPixels(at: points, in: window), scrolled)
         }
     }
+
+    func testOffsetDocumentKeepsPaintedTilesAfterHorizontalScroll() throws {
+        try onUIThread {
+            let position = State(wrappedValue: ScrollPosition())
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                ScrollView([.horizontal, .vertical]) {
+                    Color.clear.frame(width: 3600, height: 1800)
+                        .overlay(alignment: .topLeading) {
+                            Grid {
+                                Color("#FF0000").frame(width: 240, height: 240)
+                            }
+                            .frame(width: 2400, height: 1200, alignment: .topLeading)
+                            .offset(x: 1600, y: 400)
+                            .id("offset-tile")
+                        }
+                }
+                .scrollPosition(position.projectedValue)
+                .scrollIndicators(.hidden)
+                .frame(width: 320, height: 240)
+                .id("offset-scroll")
+            }
+            let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
+            let root = try XCTUnwrap(host.view(id: .manual("offset-scroll")))
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            position.wrappedValue.scrollTo(point: .init(x: 1600, y: 400))
+            host.settle {
+                abs(scroll.scroller.standing.offset.x - 1600) < 0.5
+                    && abs(scroll.scroller.standing.offset.y - 400) < 0.5
+            }
+            host.step()
+            let points: [(Double, Double)] = [(40, 40), (120, 80)]
+            let red: [UInt32] = [0xFFFF_0000, 0xFFFF_0000]
+            host.settle { root.presentedPixels(at: points, in: window) == red }
+            XCTAssertEqual(
+                root.presentedPixels(at: points, in: window), red,
+                "an offset document must keep its painted tiles in the scrolled viewport: \(root.presentedPixels(at: points, in: window))"
+            )
+        }
+    }
 }
