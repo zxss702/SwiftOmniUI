@@ -176,23 +176,17 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     bool trackerInInertia = false;
     bool trackerInCustomAnim = false;
     bool reportedHeld = false;
-    bool suppressTrackerCallback = false;
+
     double lastMaxScrollX = -1.0;
     double lastMaxScrollY = -1.0;
     double lastMinTrackerX = 1e9;
     double lastMinTrackerY = 1e9;
     double lastMaxTrackerX = -1e9;
     double lastMaxTrackerY = -1e9;
-    // Anchor offset absorbed purely in DWM ExpressionAnimations (effectiveScroll = tracker.Position + anchorOffset)
-    // so scroll anchoring during Interacting or Inertia NEVER calls TryUpdatePosition/By, preserving
-    // 1:1 touchpad tracking and uninterrupted native inertia while eliminating all layout-shift jumps.
+    // The tracker owns input. Reflow shifts the document origin, never the tracker position.
+    // Logical position = tracker.Position + anchorOffset, including while idle.
     double anchorOffsetX = 0.0;
     double anchorOffsetY = 0.0;
-    int32_t pendingFoldRequestId = 0;
-    double foldSavedAnchorX = 0.0;
-    double foldSavedAnchorY = 0.0;
-    double foldTargetX = 0.0;
-    double foldTargetY = 0.0;
     // Cached VisualInteractionSource mode state to avoid redundant DWM commits on every ArrangeOverride.
     bool interactionModesInitialized = false;
     bool cachedAllowV = false;
@@ -208,6 +202,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     // Jump correlation for controller / programmatic jumps
     int32_t nextCorrelation = 1;
     int32_t pendingJump = -1;
+    int32_t latestPositionRequest = 0;
     double pendingX = 0.0;
     double pendingY = 0.0;
     // Anchor displacement reported directly by lazy rows during content Arrange
@@ -661,20 +656,17 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             if (stride != 0.0 && std::isfinite(stride) && maxPos > 0.5) {
                 auto mod = interactions::InteractionTrackerInertiaRestingValue::Create(compositor);
                 mod.Condition(compositor.CreateExpressionAnimation(L"true"));
-                composition::ExpressionAnimation rest{nullptr};
-                const wchar_t *natural = horizontal
-                    ? L"this.Target.NaturalRestingPosition.X"
-                    : L"this.Target.NaturalRestingPosition.Y";
-                if (stride > 0.0) {
-                    rest = compositor.CreateExpressionAnimation(
-                        std::wstring(L"Clamp(Round(") + natural + L" / stride) * stride, 0.0, maxPos)");
-                    rest.SetScalarParameter(L"stride", static_cast<float>(stride));
-                } else {
-                    rest = compositor.CreateExpressionAnimation(
-                        std::wstring(L"Clamp(maxPos - Round((maxPos - ") + natural + L") / stride) * stride, 0.0, maxPos)");
-                    rest.SetScalarParameter(L"stride", static_cast<float>(-stride));
-                }
-                rest.SetScalarParameter(L"maxPos", static_cast<float>(maxPos));
+                // Snap in document coordinates. Tracker limits move with the document origin.
+                std::wstring axis = horizontal ? L".X" : L".Y";
+                auto natural = L"this.Target.NaturalRestingPosition" + axis;
+                auto minimum = L"this.Target.MinPosition" + axis;
+                auto maximum = L"this.Target.MaxPosition" + axis;
+                auto snapped = stride > 0.0
+                    ? minimum + L" + Round((" + natural + L" - " + minimum + L") / stride) * stride"
+                    : maximum + L" - Round((" + maximum + L" - " + natural + L") / stride) * stride";
+                auto rest = compositor.CreateExpressionAnimation(
+                    L"Clamp(" + snapped + L", " + minimum + L", " + maximum + L")");
+                rest.SetScalarParameter(L"stride", static_cast<float>(std::abs(stride)));
                 mod.RestingValue(rest);
                 mods.push_back(mod);
             }
@@ -715,50 +707,9 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         }
     }
 
-    void foldAnchorOffsetIntoTracker() {
-        if (std::abs(anchorOffsetX) <= 1e-4 && std::abs(anchorOffsetY) <= 1e-4) return;
-        double finalX = std::clamp(scrollX, 0.0, scrollableW());
-        double finalY = std::clamp(scrollY, 0.0, scrollableH());
-        foldSavedAnchorX = anchorOffsetX;
-        foldSavedAnchorY = anchorOffsetY;
-        foldTargetX = finalX;
-        foldTargetY = finalY;
-        anchorOffsetX = 0.0;
-        anchorOffsetY = 0.0;
-        syncAnchorProps();
-        syncTrackerBounds();
-        if (tracker) {
-            suppressTrackerCallback = true;
-            pendingFoldRequestId = tracker.TryUpdatePosition(
-                {static_cast<float>(finalX), static_cast<float>(finalY), 0.0f},
-                interactions::InteractionTrackerClampingOption::Auto);
-            suppressTrackerCallback = false;
-        }
-    }
-
-    void onTrackerRequestIgnored(int32_t requestId) {
-        if (pendingFoldRequestId != 0 && requestId == pendingFoldRequestId) {
-            pendingFoldRequestId = 0;
-            anchorOffsetX += foldSavedAnchorX;
-            anchorOffsetY += foldSavedAnchorY;
-            syncAnchorProps();
-            syncTrackerBounds();
-        }
-    }
-
     // MARK: - InteractionTracker Owner Callbacks
 
-    void onTrackerValuesChanged(float px, float py, int32_t requestId) {
-        if (suppressTrackerCallback) return;
-        if (pendingFoldRequestId != 0) {
-            if (requestId == pendingFoldRequestId
-                || (std::abs(static_cast<double>(px) - foldTargetX) < 1.0
-                    && std::abs(static_cast<double>(py) - foldTargetY) < 1.0)) {
-                pendingFoldRequestId = 0;
-            } else {
-                return;
-            }
-        }
+    void onTrackerValuesChanged(float px, float py) {
         double nextX = (std::isfinite(px) ? static_cast<double>(px) : 0.0) + anchorOffsetX;
         double nextY = (std::isfinite(py) ? static_cast<double>(py) : 0.0) + anchorOffsetY;
         double clampedX = std::clamp(nextX, 0.0, scrollableW());
@@ -820,7 +771,6 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         wheelAnimating = false;
         programmaticAnimating = false;
         hasFlight = false;
-        foldAnchorOffsetIntoTracker();
         if (reportedHeld) {
             reportedHeld = false;
             callbacks.held(view, false);
@@ -1225,16 +1175,10 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         }
 
         if (tracker) {
-            pendingFoldRequestId = 0;
-            anchorOffsetX = 0.0;
-            anchorOffsetY = 0.0;
-            syncAnchorProps();
             syncTrackerBounds();
-            suppressTrackerCallback = true;
-            tracker.TryUpdatePosition(
-                {static_cast<float>(scrollX), static_cast<float>(scrollY), 0.0f},
+            latestPositionRequest = tracker.TryUpdatePosition(
+                {static_cast<float>(scrollX - anchorOffsetX), static_cast<float>(scrollY - anchorOffsetY), 0.0f},
                 interactions::InteractionTrackerClampingOption::Auto);
-            suppressTrackerCallback = false;
         } else if (content) {
             hosting::ElementCompositionPreview::SetIsTranslationEnabled(content, true);
             content.Translation({static_cast<float>(-scrollX), static_cast<float>(-scrollY), 0.0f});
@@ -1273,7 +1217,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
                 static_cast<float>(clampedY - self->anchorOffsetY), 0.0f});
             spring.DampingRatio(0.82f);
             spring.Period(std::chrono::milliseconds(55));
-            self->tracker.TryUpdatePositionWithAnimation(spring);
+            self->latestPositionRequest = self->tracker.TryUpdatePositionWithAnimation(spring);
         });
         bounceTimer.Start();
     }
@@ -1342,7 +1286,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             1.0f,
             {static_cast<float>(destX - anchorOffsetX), static_cast<float>(destY - anchorOffsetY), 0.0f},
             ease);
-        tracker.TryUpdatePositionWithAnimation(anim);
+        latestPositionRequest = tracker.TryUpdatePositionWithAnimation(anim);
         showBarsTemporarily();
 
         if (bounced) {
@@ -1790,6 +1734,9 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         pendingAnchorShiftY = 0.0;
 
         bool extentChanged = std::abs(docW - extentW) > 0.1 || std::abs(docH - extentH) > 0.1;
+        double baseX = scrollX;
+        double baseY = scrollY;
+        if (anchorShifted || extentChanged || viewportChanged) displayedScroll(baseX, baseY);
         extentW = docW;
         extentH = docH;
         hasArrangedOnce = true;
@@ -1797,50 +1744,29 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         ensureComposition();
         bindContentVisual();
 
-        // Apply anchor compensation and clamp offset after extent updates.
-        // While InteractionTracker is active (Interacting, Inertia, or wheel/custom animation),
-        // absorb the anchor delta into anchorOffset (DWM ExpressionAnimation) rather than calling
-        // TryUpdatePosition/By — TryUpdatePositionBy is ignored during Interacting and kills Inertia!
-        double prevScrollX = scrollX;
-        double prevScrollY = scrollY;
-        double desiredX = scrollX + anchorDx;
-        double desiredY = scrollY + anchorDy;
-        double nextX = std::clamp(desiredX, 0.0, scrollableW());
-        double nextY = std::clamp(desiredY, 0.0, scrollableH());
-        double appliedDx = nextX - prevScrollX;
-        double appliedDy = nextY - prevScrollY;
-        bool offsetChanged = std::abs(appliedDx) > 1e-4 || std::abs(appliedDy) > 1e-4;
+        // Only reflow moves the origin. Range changes belong to tracker bounds,
+        // not to the displacement of the anchored row.
+        if (anchorShifted && tracker) {
+            anchorDx = std::clamp(anchorDx, -baseX, std::max(0.0, scrollableW() - baseX));
+            anchorDy = std::clamp(anchorDy, -baseY, std::max(0.0, scrollableH() - baseY));
+            anchorOffsetX += anchorDx;
+            anchorOffsetY += anchorDy;
+            syncAnchorProps();
+        }
+        syncTrackerBounds();
+        if (wheelAnimating) {
+            wheelTargetX = std::clamp(wheelTargetX + anchorDx, 0.0, scrollableW());
+            wheelTargetY = std::clamp(wheelTargetY + anchorDy, 0.0, scrollableH());
+        }
+        if (hasFlight) {
+            flightX = std::clamp(flightX + anchorDx, 0.0, scrollableW());
+            flightY = std::clamp(flightY + anchorDy, 0.0, scrollableH());
+        }
+        double nextX = std::clamp(baseX + anchorDx, 0.0, scrollableW());
+        double nextY = std::clamp(baseY + anchorDy, 0.0, scrollableH());
+        bool offsetChanged = std::abs(nextX - scrollX) > 1e-4 || std::abs(nextY - scrollY) > 1e-4;
         scrollX = nextX;
         scrollY = nextY;
-        bool trackerActive = trackerInteracting || trackerInInertia || wheelAnimating || trackerInCustomAnim;
-        if (offsetChanged && tracker) {
-            if (trackerActive) {
-                anchorOffsetX += appliedDx;
-                anchorOffsetY += appliedDy;
-                if (wheelAnimating) {
-                    wheelTargetX = std::clamp(wheelTargetX + appliedDx, 0.0, scrollableW());
-                    wheelTargetY = std::clamp(wheelTargetY + appliedDy, 0.0, scrollableH());
-                }
-                if (hasFlight) {
-                    flightX = std::clamp(flightX + appliedDx, 0.0, scrollableW());
-                    flightY = std::clamp(flightY + appliedDy, 0.0, scrollableH());
-                }
-                syncAnchorProps();
-                syncTrackerBounds();
-            } else {
-                anchorOffsetX = 0.0;
-                anchorOffsetY = 0.0;
-                syncAnchorProps();
-                syncTrackerBounds();
-                suppressTrackerCallback = true;
-                tracker.TryUpdatePosition(
-                    {static_cast<float>(scrollX), static_cast<float>(scrollY), 0.0f},
-                    interactions::InteractionTrackerClampingOption::Auto);
-                suppressTrackerCallback = false;
-            }
-        } else {
-            syncTrackerBounds();
-        }
         updateScrollbars();
 
         if (extentChanged || offsetChanged || viewportChanged) {
@@ -1933,18 +1859,20 @@ void DirectScrollTrackerOwner::InteractingStateEntered(
 
 void DirectScrollTrackerOwner::RequestIgnored(
     interactions::InteractionTracker const &,
-    interactions::InteractionTrackerRequestIgnoredArgs const &args
-) {
-    if (owner) owner->onTrackerRequestIgnored(args.RequestId());
-}
+    interactions::InteractionTrackerRequestIgnoredArgs const &
+) {}
 
 void DirectScrollTrackerOwner::ValuesChanged(
     interactions::InteractionTracker const &,
     interactions::InteractionTrackerValuesChangedArgs const &args
 ) {
     if (owner) {
+        // Commands publish their destinations synchronously. An older acknowledgement
+        // must not rewind a newer command. Direct manipulation has request ID zero.
+        auto request = args.RequestId();
+        if (request > 0 && request < owner->latestPositionRequest) return;
         auto pos = args.Position();
-        owner->onTrackerValuesChanged(pos.x, pos.y, args.RequestId());
+        owner->onTrackerValuesChanged(pos.x, pos.y);
     }
 }
 

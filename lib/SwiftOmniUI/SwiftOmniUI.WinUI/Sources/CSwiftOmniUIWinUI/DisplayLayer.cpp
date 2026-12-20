@@ -3510,6 +3510,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     }
 
     void collapseAllTiles() {
+        hasPaintedTileGrid = false;
         for (auto &slot : tileSlots) {
             if (slot.rasterGen) slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
             slot.active = false;
@@ -3749,17 +3750,9 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         }
 
         if (needed.empty()) {
-            // The window can move into a region whose lazy rows are not in the
-            // display list yet. Keep the last painted tiles in document space
-            // so the compositor can still slide that content; collapsing here
-            // blanks the whole viewport until the incoming rows commit.
-            bool showing = hasPaintedTileGrid;
-            if (!showing) {
-                for (auto const &slot : tileSlots) {
-                    if (slot.visible && slot.drawnOnce) { showing = true; break; }
-                }
-            }
-            if (showing && !indexedCommands.empty()) {
+            // A scroll-only window can outrun the mounted rows. Never carry
+            // that fallback across a replacement display list.
+            if (hasPaintedTileGrid) {
                 dirty = true;
                 return false;
             }
@@ -3880,7 +3873,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             // Core visible viewport tiles are ALWAYS painted synchronously (zero white seams);
             // outer overscan tiles exceeding the frame budget defer to the next idle frame.
             bool inCoreViewport = (nt.originY + nt.cellDipH > coreTopY) && (nt.originY < coreBotY);
-            if (!clean && !inCoreViewport && (perfNowMs() - tileBatchStartMs) > overscanBudgetMs) {
+            if (!clean && !slot.visible && !inCoreViewport && (perfNowMs() - tileBatchStartMs) > overscanBudgetMs) {
                 deferredOverscan = true;
                 continue;
             }
@@ -4069,29 +4062,13 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             }
         }
 
-        // Hide a tile only after the replacement grid has painted. A partial
-        // lazy window must not erase document tiles the compositor is still
-        // sliding through the viewport.
+        // Empty bins in a committed grid are transparent. Leaving their old
+        // sprites visible would duplicate content that moved to another strip.
         if (!anyFailed) {
             size_t idleCount = 0;
             for (size_t s = 0; s < tileSlots.size(); ++s) {
                 if (slotUsed[s]) continue;
                 auto &slot = tileSlots[s];
-                bool coveredByNeeded = false;
-                for (auto const &nt : needed) {
-                    if (nt.tx == slot.tx && nt.ty == slot.ty && slot.singleColX == singleColX) {
-                        coveredByNeeded = true;
-                        break;
-                    }
-                }
-                const float slotRight = slot.arrangedX + slot.arrangedW;
-                const float slotBottom = slot.arrangedY + slot.arrangedH;
-                const bool intersectsWindow = slot.arrangedW > 0.0f && slot.arrangedH > 0.0f
-                    && slot.arrangedX < tileOriginX + tileWidth && slotRight > tileOriginX
-                    && slot.arrangedY < tileOriginY + tileHeight && slotBottom > tileOriginY;
-                if (!coveredByNeeded && slot.drawnOnce && slot.visible && intersectsWindow) {
-                    continue;
-                }
                 slot.active = false;
                 slot.arrangedW = 0.0f;
                 slot.arrangedH = 0.0f;
@@ -4566,6 +4543,7 @@ void DisplayLayer::setViewportCommands(EncodedDisplayCommands commands,
     impl->tileHeight = tileH;
     impl->commands = std::move(commands);
     impl->indexedCommands = buildIndexedCommands(impl->commands, impl->indexedClips);
+    impl->hasPaintedTileGrid = false;
     impl->dirty = true;
     if (insideArrange) return;
     impl->paintTiled(owner, false);
