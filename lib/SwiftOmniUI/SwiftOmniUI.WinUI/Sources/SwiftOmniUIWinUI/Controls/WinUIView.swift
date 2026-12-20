@@ -655,9 +655,11 @@ class WinUIView {
     // MARK: - What every view takes
 
     /// Whether this view has no active transform, placed drawing, opacity, or blur presenter.
+    /// A declared transition may reserve blur room while the row is idle; that
+    /// reserve is not an active drawing effect.
     var hasIdentityDrawing: Bool {
         transform == .identity && placedDrawing == nil && blurPresenter == nil
-            && opacity == 1 && placedOpacity == 1 && blur == 0 && transitionBlurReserve == 0
+            && opacity == 1 && placedOpacity == 1 && blur == 0
     }
 
     /// Whether this view's drawing transform can be emitted directly into a
@@ -678,7 +680,7 @@ class WinUIView {
     /// layout can draw on the host GPU DisplayLayer when it contains no native children.
     var hasDisplayListFlattenableEffects: Bool {
         hasDisplayListCompatibleTransform
-            && blurPresenter == nil && blur == 0 && transitionBlurReserve == 0 && !multiplyBlend
+            && blurPresenter == nil && blur == 0 && !multiplyBlend
     }
 
     /// Whether this view needs GPU DisplayList wrappers (opacity or 2D transform)
@@ -690,7 +692,7 @@ class WinUIView {
     /// Whether this view has no transform, blur, or multiply blend preventing GPU DisplayList rendering.
     var hasDisplayListCompatibleEffects: Bool {
         hasDisplayListCompatibleTransform && blurPresenter == nil
-            && blur == 0 && transitionBlurReserve == 0 && !multiplyBlend
+            && blur == 0 && !multiplyBlend
     }
 
     /// Combined opacity used by both native XAML and GPU `DisplayList` rendering.
@@ -2010,6 +2012,7 @@ class WinUIView {
         nativeMeasurePending = false
         flattenedContextMenu = nil
         menuActions = []
+        transitionBlurReserve = 0
         setFocusChanged(nil)
         discardMeasurementResults()
     }

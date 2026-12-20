@@ -785,7 +785,6 @@ final class WinUIElement: NativeElement {
     func departureChanged() {
         if let view {
             if element.isDeparting {
-                if view.isLayoutOnly, view is WinUILayoutView { view.setLayoutOnly(false) }
                 recordMatchedGeometrySourceIfNeeded()
                 var frame = view.placedFrame
                 var ancestor = element.parent
@@ -797,7 +796,11 @@ final class WinUIElement: NativeElement {
                     ancestor = parent.parent
                 }
                 view.departureFrame = frame
+                // Capture the seat while a flattened row is still mounted in
+                // the lazy host. Promoting it first detaches the native handle
+                // and loses the scroll-end departure anchor.
                 view.departureSeat = (view.placingLayout as? WinUILazyView)?.captureDepartureSeat(for: view)
+                if view.isLayoutOnly, view is WinUILayoutView { view.setLayoutOnly(false) }
             } else {
                 view.departureFrame = nil
                 view.departureSeat = nil
