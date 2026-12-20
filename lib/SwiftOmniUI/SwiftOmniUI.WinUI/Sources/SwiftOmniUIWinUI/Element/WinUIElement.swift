@@ -28,7 +28,11 @@ final class WinUIElement: NativeElement {
 
     /// Whether the view was last given a context menu, and whether its menu changed in this patch.
     var hadContextMenu = false
-    var contextMenuChanged = false
+    var contextMenuChanged = false {
+        didSet {
+            if contextMenuChanged && !oldValue { host?.pendingContextMenus.append(element) }
+        }
+    }
     var scrollGeometryReportPending = false
     var hasActiveCompositorAnimation = false
     var lastReportedLayoutGen: UInt64 = .max
