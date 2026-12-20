@@ -337,6 +337,53 @@ final class WinUILazyInvalidationTests: XCTestCase {
         }
     }
 
+    func testPaddedLazyBatchSharesOneTransitionAndCommitsVariableRowOffsets() throws {
+        try onUIThread {
+            let rows = State(wrappedValue: [0, 9])
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: LayoutSize(width: 320, height: 300)) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows.wrappedValue, id: \.self) { index in
+                            Text("File \(index)").frame(height: index.isMultiple(of: 2) ? 20 : 28)
+                        }
+                        .transition(.blur.combined(with: .offset(y: -48)))
+                    }
+                    .padding(.all, 8)
+                }
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            let tail = try XCTUnwrap(lazy.mounted[lazy.cells.orderedIdentities[1]]?.view)
+            withAnimation(.eased(200, .linear)) { rows.wrappedValue = Array(0...9) }
+            for _ in 0..<12 { host.step(); host.frame() }
+            clock.now = 100
+            for _ in 0..<4 { host.frame(); host.step() }
+            for index in 1...8 {
+                let row = try XCTUnwrap(lazy.mounted[lazy.cells.orderedIdentities[index]]?.view)
+                XCTAssertEqual(row.drawing.translationY, -24, accuracy: 2, "row \(index)")
+            }
+            XCTAssertEqual(tail.placedFrame.y, 116, accuracy: 1)
+            clock.now = 200
+            for _ in 0..<8 { host.frame(); host.step() }
+            var y = 0.0
+            for index in 0...9 {
+                let row = try XCTUnwrap(lazy.mounted[lazy.cells.orderedIdentities[index]]?.view)
+                XCTAssertEqual(row.placedFrame.y, y, accuracy: 0.5)
+                XCTAssertEqual(row.drawing.translationY, 0, accuracy: 0.5)
+                y += index.isMultiple(of: 2) ? 20 : 28
+            }
+            withAnimation(.eased(200, .linear)) { rows.wrappedValue = [0, 9] }
+            for _ in 0..<12 { host.step(); host.frame() }
+            clock.now = 300
+            for _ in 0..<4 { host.frame(); host.step() }
+            XCTAssertEqual(tail.placedFrame.y, 116, accuracy: 1)
+            clock.now = 400
+            for _ in 0..<8 { host.frame(); host.step() }
+            XCTAssertEqual(tail.placedFrame.y, 20, accuracy: 0.5)
+        }
+    }
+
     func testInsertedLazyRowsMoveSurvivingFollowersThroughIntermediatePositions() throws {
         try onUIThread {
             let rows = State(wrappedValue: Array(0..<40))

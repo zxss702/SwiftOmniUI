@@ -1755,25 +1755,46 @@ final class WinUILazyTests: XCTestCase {
                     XCTAssertEqual(lazy.cells.built, built)
                     let document = try XCTUnwrap(lazy.placingLayout as? WinUIScrollDocument)
                     let documentMeasure = document.measurementRevision
-                    let beforeBoundary = lazy.cells.measurements
-                    let next = extent * 21 + 5
-                    scroll.scroller.move(to: Point(horizontal ? next : 0, horizontal ? 0 : next))
-                    host.settle {
-                        let offset = scroll.scroller.standing.offset
-                        return !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle)
-                            && abs((horizontal ? offset.x : offset.y) - next) < 1
-                            && lazy.span.map { lazy.hasMountedWindow(in: $0) } == true
+                    var entered = 0
+                    // The wider grid buffer may already contain the next run. Check every
+                    // crossing until a new run actually enters the built window.
+                    for run in 21...23 {
+                        let beforeBoundary = lazy.cells.measurements
+                        let previous = lazy.cells.built
+                        let next = extent * Double(run) + 5
+                        scroll.scroller.move(to: Point(horizontal ? next : 0, horizontal ? 0 : next))
+                        host.settle {
+                            let offset = scroll.scroller.standing.offset
+                            return !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle)
+                                && abs((horizontal ? offset.x : offset.y) - next) < 1
+                                && lazy.span.map { lazy.hasMountedWindow(in: $0) } == true
+                        }
+                        XCTAssertFalse(swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle))
+                        // Completion queues the actual viewport reconciliation.
+                        WinUIDoorbell.commitPending()
+                        try checkVisibleRows(at: next)
+                        let incoming = lazy.cells.built.filter { !previous.contains($0) }
+                        let newRows = lazy.mounted.keys.filter { retained[$0] == nil }
+                        XCTAssertEqual(Set(newRows), Set(incoming.map { lazy.cells.orderedIdentities[$0] }))
+                        XCTAssertEqual(lazy.cells.measurements - beforeBoundary, incoming.count,
+                                       "measure each incoming row once per proposal: count \(count), kind \(kind)")
+                        if !incoming.isEmpty {
+                            entered = incoming.count
+                            break
+                        }
                     }
-                    XCTAssertFalse(swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle))
-                    // Completion queues the actual viewport reconciliation.
-                    WinUIDoorbell.commitPending()
-                    try checkVisibleRows(at: next)
-                    let incoming = lazy.mounted.keys.filter { retained[$0] == nil }
-                    XCTAssertEqual(incoming.count, perRun)
-                    XCTAssertEqual(lazy.cells.measurements - beforeBoundary, incoming.count,
-                                   "measure each incoming row once per proposal: count \(count), kind \(kind)")
+                    XCTAssertEqual(entered, perRun, "crossing the built window adds exactly one run")
                     XCTAssertEqual(document.measurementRevision, documentMeasure,
                                    "recycling measured rows must not remeasure the entire scroll document")
+                    // Optional lookahead follows the required boundary work on a later frame.
+                    let beforeLookahead = lazy.cells.built
+                    let lookaheadMeasurements = lazy.cells.measurements
+                    host.step()
+                    host.settle { !host.runtime.lazyPrefetch.isPending && !WinUIDoorbell.hasPendingWork }
+                    let lookaheadRows = lazy.cells.built.filter { !beforeLookahead.contains($0) }
+                    XCTAssertEqual(lazy.cells.measurements - lookaheadMeasurements, lookaheadRows.count,
+                                   "optional lookahead also measures only newly built rows")
+                    XCTAssertEqual(document.measurementRevision, documentMeasure)
                     let idle = [lazy.cells.searches, lazy.cells.requests, lazy.cells.measurements]
                     for _ in 0..<20 { host.step() }
                     XCTAssertEqual([lazy.cells.searches, lazy.cells.requests, lazy.cells.measurements], idle)
@@ -3121,6 +3142,45 @@ final class WinUILazyTests: XCTestCase {
     /// Cold-opening a lazy sidebar whose initial row build exceeds the 8ms frame
     /// slice must still complete the visible viewport in one fill instead of
     /// painting one folder over a blank white pane.
+    func testFirstFileBatchFillsViewportBeforeDocumentRearranges() throws {
+        try onUIThread {
+            let rows = State(wrappedValue: [0])
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 280, height: 600)) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows.wrappedValue) { index in
+                            Text("File \(index)").frame(height: 28)
+                        }
+                    }
+                    .padding(8)
+                }
+                .frame(width: 280, height: 600)
+            }
+            for _ in 0..<12 { host.step() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            guard case .ready(let viewport) = scroll.scroller.viewport(of: lazy) else {
+                return XCTFail("need the native first viewport before growing the list")
+            }
+            let oldHeight = lazy.laidOutFrame.height
+            XCTAssertGreaterThan(oldHeight, 0)
+            XCTAssertLessThan(oldHeight, 84)
+
+            // One directory enumeration publishes the whole batch, without
+            // waiting for another native Measure or Arrange to request its rows.
+            rows.wrappedValue = Array(0..<400)
+            host.runtime.pump.turn()
+            XCTAssertEqual(lazy.cells.orderedIdentities.count, 400)
+            XCTAssertEqual(lazy.laidOutFrame.height, oldHeight, accuracy: 1)
+            WinUIDoorbell.commitPending()
+
+            let span = max(0, viewport.y)..<viewport.y + viewport.height
+            XCTAssertTrue(lazy.hasBuiltVisibleWindow(in: span), "the old one-row allocation must not truncate demand")
+            XCTAssertGreaterThanOrEqual(lazy.cells.built.count, 20)
+            XCTAssertLessThan(lazy.cells.built.count, 40, "unrelated rows must still be lazy")
+        }
+    }
+
     func testColdOpenWithSlowInitialRowFillsEntireVisibleViewportWithoutWhiteGap() throws {
         try onUIThread {
             let slept = State(wrappedValue: false)
@@ -3647,6 +3707,92 @@ final class WinUILazyTests: XCTestCase {
             ])
             XCTAssertTrue(landedSample.allSatisfy { $0 >> 24 != 0 },
                           "a controller jump must paint the landing conversation window, got \(landedSample)")
+        }
+    }
+
+    /// Inserting or removing a flattened conversation row must move the
+    /// surviving rows and paint them at those new places, without overlap.
+    func testLazyInsertAndRemoveKeepRowPlacesAndPaintInSync() throws {
+        try onUIThread {
+            let rows = State(wrappedValue: Array(0..<12))
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: LayoutSize(width: 320, height: 240)) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows.wrappedValue, id: \.self) { index in
+                            Text("Record \(index)")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: 38)
+                                .background(Color(red: 20 + index * 15, green: 40, blue: 180 - index * 10))
+                        }
+                        .transition(.blur.combined(with: .offset(y: -48)))
+                    }
+                }
+                .frame(width: 320, height: 240)
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            @MainActor func mountedPlaces() -> [(id: String, y: Double, height: Double)] {
+                lazy.mounted.compactMap { identity, item in
+                    guard !item.departing, let place = item.view.placed else { return nil }
+                    return (identity, place.y, place.height)
+                }.sorted { $0.y < $1.y }
+            }
+            @MainActor func assertNoOverlap(_ label: String) {
+                let places = mountedPlaces()
+                for index in 1..<places.count {
+                    XCTAssertGreaterThanOrEqual(
+                        places[index].y, places[index - 1].y + places[index - 1].height - 0.5,
+                        "\(label): \(places[index - 1].id) overlaps \(places[index].id) at \(places)")
+                }
+            }
+            assertNoOverlap("settled")
+            let firstIdentity = lazy.cells.orderedIdentities[0]
+            let firstBefore = try XCTUnwrap(lazy.mounted[firstIdentity]?.view)
+
+            _ = withAnimation(.eased(200, .linear)) { rows.wrappedValue.insert(-1, at: 0) }
+            for _ in 0..<12 { host.step(); host.frame() }
+            clock.now = 100
+            for _ in 0..<4 { host.frame(); host.step() }
+            let insertedIdentity = try XCTUnwrap(lazy.cells.element?.lazyRows?.inserted.first)
+            let inserted = try XCTUnwrap(lazy.mounted[insertedIdentity]?.view)
+            let moving = try XCTUnwrap(lazy.mounted[firstIdentity]?.view)
+            XCTAssertTrue(moving === firstBefore)
+            let insertTrace = "inserted layoutOnly=\(inserted.isLayoutOnly) ty=\(inserted.drawing.translationY) y=\(inserted.placed?.y ?? -1) moving y=\(moving.placed?.y ?? -1) ty=\(moving.drawing.translationY)"
+            XCTAssertEqual(moving.placedFrame.y, 19, accuracy: 2, insertTrace)
+            let movingPaint = lazy.pixels(at: [(24, moving.placedFrame.y + 19)])
+            XCTAssertTrue(movingPaint.contains { $0 >> 24 != 0 },
+                          "surviving row must paint at its travelling place, \(insertTrace) sample \(movingPaint)")
+            clock.now = 200
+            for _ in 0..<12 { host.step(); host.frame() }
+            assertNoOverlap("insert settled")
+            let afterInsert = mountedPlaces()
+            XCTAssertEqual(afterInsert.first?.y ?? -1, 0, accuracy: 1)
+            for place in afterInsert where place.y + 19 < 240 {
+                let sample = lazy.pixels(at: [(24, place.y + 19)])
+                XCTAssertTrue(sample.contains { $0 >> 24 != 0 },
+                              "insert settled row \(place.id) must paint at y=\(place.y), got \(sample)")
+            }
+
+            _ = withAnimation(.eased(200, .linear)) { rows.wrappedValue.removeFirst() }
+            for _ in 0..<12 { host.step(); host.frame() }
+            clock.now = 300
+            for _ in 0..<4 { host.frame(); host.step() }
+            let remaining = try XCTUnwrap(lazy.mounted[firstIdentity]?.view)
+            let removeTrace = "remaining y=\(remaining.placed?.y ?? -1) ty=\(remaining.drawing.translationY) layoutOnly=\(remaining.isLayoutOnly)"
+            let remainingPaint = lazy.pixels(at: [(24, remaining.placedFrame.y + 19)])
+            XCTAssertTrue(remainingPaint.contains { $0 >> 24 != 0 },
+                          "remaining row must paint at its travelling place, \(removeTrace) sample \(remainingPaint)")
+            clock.now = 400
+            for _ in 0..<12 { host.step(); host.frame() }
+            assertNoOverlap("remove settled")
+            let afterRemove = mountedPlaces()
+            XCTAssertEqual(afterRemove.first?.y ?? -1, 0, accuracy: 1)
+            for place in afterRemove where place.y + 19 < 240 {
+                let sample = lazy.pixels(at: [(24, place.y + 19)])
+                XCTAssertTrue(sample.contains { $0 >> 24 != 0 },
+                              "remove settled row \(place.id) must paint at y=\(place.y), got \(sample)")
+            }
         }
     }
 }

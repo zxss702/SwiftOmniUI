@@ -137,7 +137,7 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
                             })
                             .scrollIndicators(.hidden)
                             .defaultScrollAnchor(.bottom)
-                            .transition(.offset(x: -320))
+                            .transition(.move(edge: .leading).combined(with: .blur))
                         } else {
                             AnyView(ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 8) {
@@ -148,12 +148,12 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
                                     }
                                 }
                                 .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
-                                .padding(.horizontal, 4)
+                                .padding(.all, 4)
                             })
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .scrollIndicators(.hidden)
                             .defaultScrollAnchor(.bottom)
-                            .transition(.offset(x: -24))
+                            .transition(.move(edge: .leading).combined(with: .blur))
                         }
                     }
                     .frame(width: hovered.wrappedValue ? 304 : 24)
@@ -180,10 +180,20 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
                 lhs.laidOutFrame.width * lhs.laidOutFrame.height < rhs.laidOutFrame.width * rhs.laidOutFrame.height
             }, "ZStacks: \(overlays.map { $0.laidOutFrame })")
             let dot = try XCTUnwrap(dots.first { $0.laidOutFrame.width >= 6 && $0.laidOutFrame.height >= 6 })
-            let dotCenter = (dot.origin.x + dot.laidOutFrame.width / 2, dot.origin.y + dot.laidOutFrame.height / 2)
-            XCTAssertNotEqual(
-                overlay.pixels(at: [dotCenter]), [0xFF00_00FF],
-                "the translucent command dot must paint above the opaque scroll view")
+            let dotCenter = (dot.origin.x - overlay.origin.x + dot.laidOutFrame.width / 2, dot.origin.y - overlay.origin.y + dot.laidOutFrame.height / 2)
+            let window = try XCTUnwrap(hoverSurface.sourceElement?.winUI.owningWindow)
+            // The lazy display layer is a Composition visual, not part of the XAML bitmap.
+            let points = [dotCenter, (dotCenter.0 + 24, dotCenter.1)]
+            host.settle {
+                let colors = overlay.presentedPixels(at: points, in: window)
+                return colors.count == 2 && (colors[0] & 255) < (colors[1] & 255)
+            }
+            let colors = overlay.presentedPixels(at: points, in: window)
+            let ink = try XCTUnwrap(colors.first)
+            let background = try XCTUnwrap(colors.last)
+            XCTAssertGreaterThan(ink & 255, 0)
+            XCTAssertLessThan(ink & 255, background & 255,
+                           "the translucent command dot must paint above the opaque scroll view")
 
             hoverSurface.heard(.pointer(.pointerEntered, .zero))
             XCTAssertTrue(hovered.wrappedValue, "pointer entry must reach the onHover handler")
@@ -227,6 +237,29 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
             XCTAssertGreaterThan(
                 cmdCenterY, geoH * 0.2,
                 "3 short cards inside .frame(minHeight: geometry.size.height, alignment: .center) must be vertically centered (cmdY=\(command.origin.y), geoH=\(geoH))")
+
+            // The estimated column overflows, but all 23 measured dots fit centered.
+            commands.wrappedValue = Array(0..<23)
+            host.frame()
+            host.step()
+            host.layOut()
+            withAnimation(.snappy.speed(2)) { hovered.wrappedValue = false }
+            host.frame()
+            host.step()
+            host.layOut()
+            var firstY: Double?
+            for time in [1016, 1032, 1064, 1500] {
+                clock.now = Double(time)
+                host.frame()
+                host.step()
+                host.layOut()
+                let returning = host.views(WinUIPathView.self).filter(\.drawsInk)
+                XCTAssertEqual(returning.count, 23)
+                let y = try XCTUnwrap(returning.map { $0.origin.y }.min())
+                if firstY == nil { firstY = y }
+                XCTAssertEqual(y, try XCTUnwrap(firstY), accuracy: 0.5,
+                               "leading movement must not animate the correction from estimated to measured row heights")
+            }
         }
     }
 

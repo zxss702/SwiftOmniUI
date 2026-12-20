@@ -9,6 +9,7 @@ import CSwiftOmniUIWinUI
 import Foundation
 import JsonData
 import SwiftOmniUIJsonData
+import SwiftOmniUIConformance
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
 @testable import SwiftOmniUIWinUI
@@ -78,7 +79,69 @@ private struct PickerModelSettings: View {
     }
 }
 
+private struct QueryRecordList: View {
+    @Query(sort: [SortDescriptor<PickerModel>(\.name)], animation: .eased(200, .linear)) private var records: [PickerModel]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(records) { record in
+                    Button {} label: { Text(record.name).frame(height: 40) }.buttonStyle(.plain)
+                }
+                .transition(.blur.combined(with: .offset(y: -48)))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.all, 8)
+        }
+    }
+}
+
 final class WinUIPickerModelDeletionTests: XCTestCase {
+    func testQueryDeletionMovesVisibleLazyRecordsWithoutAnExplicitWriteAnimation() throws {
+        try onUIThread {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SOUI-records-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let container = try ModelContainer(for: Schema([PickerModel.self]),
+                                               configurations: [ModelConfiguration(url: directory.appendingPathComponent("records.sqlite"))])
+            let context = container.mainContext
+            let first = PickerModel(name: "A")
+            context.insert(first)
+            for index in 0..<20 { context.insert(PickerModel(name: "B\(index)")) }
+            try context.save()
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: LayoutSize(width: 320, height: 300)) {
+                QueryRecordList().modelContainer(container)
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            XCTAssertEqual(lazy.cells.orderedIdentities.count, 21)
+            let firstID = lazy.cells.orderedIdentities[0]
+            let secondID = lazy.cells.orderedIdentities[1]
+            let second = try XCTUnwrap(lazy.mounted[secondID]?.view)
+            let before = second.placedFrame.y
+            XCTAssertGreaterThan(before, 0)
+            context.delete(first)
+            try context.save()
+            for _ in 0..<100 where lazy.cells.orderedIdentities.count != 20 {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+                host.step(); host.frame()
+            }
+            for _ in 0..<8 { host.step(); host.frame() }
+            XCTAssertEqual(lazy.cells.orderedIdentities.first, secondID)
+            XCTAssertTrue(lazy.mounted[secondID]?.view === second)
+            clock.now = 100
+            for _ in 0..<4 { host.frame(); host.step() }
+            XCTAssertEqual(second.placedFrame.y, before / 2, accuracy: 1)
+            let departing = try XCTUnwrap(lazy.mounted[firstID]?.view)
+            XCTAssertEqual(departing.drawing.translationY, -24, accuracy: 2)
+            clock.now = 200
+            for _ in 0..<8 { host.frame(); host.step() }
+            XCTAssertEqual(second.placedFrame.y, 0, accuracy: 1)
+            XCTAssertNil(lazy.mounted[firstID])
+        }
+    }
+
     func testCopyingAndDeletingModelsWhileSettingsRowsAnimate() throws {
         try onUIThread {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SOUI-picker-\(UUID().uuidString)")

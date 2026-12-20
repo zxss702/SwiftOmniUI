@@ -705,12 +705,32 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
         }
     }
 
+    private struct GitChangeHoverBackground: ViewModifier {
+        let onChanged: (Bool) -> Void
+        @State private var isHovered = false
+
+        func body(content: Content) -> some View {
+            content
+                .background {
+                    Capsule()
+                        .foregroundStyle(Color("#FF0000"))
+                        .opacity(isHovered ? 0.05 : 0.000001)
+                }
+                .onHover { hover in
+                    isHovered = hover
+                    onChanged(hover)
+                }
+        }
+    }
+
     private struct GitChangeHoverMenuRow: View {
         let title: String
         let onOpen: () -> Void
         let onStage: () -> Void
         let onDiscard: () -> Void
         let onIgnore: () -> Void
+        var onToolsHover: (Bool) -> Void = { _ in }
+        var onBackgroundHover: (Bool) -> Void = { _ in }
         @State private var isHovered = false
 
         var body: some View {
@@ -744,10 +764,8 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                 }
                 .frame(height: 28)
                 .padding(.horizontal, 8)
-                .background {
-                    Capsule(style: .continuous)
-                        .foregroundStyle(isHovered ? Color.gray.opacity(0.1) : Color.clear)
-                }
+                .modifier(GitChangeHoverBackground(onChanged: onBackgroundHover))
+                .contentShape(Rectangle())
             }
             .contextMenu {
                 Button("添加到 .gitignore") {
@@ -756,6 +774,7 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             }
             .onHover { hover in
                 isHovered = hover
+                onToolsHover(hover)
             }
         }
     }
@@ -822,6 +841,104 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             host.step()
             XCTAssertEqual(ignoredCount, 1)
             XCTAssertTrue(rowButton.isLayoutOnly && !rowButton.hasNativeHandle)
+        }
+    }
+
+    func testGitChangeRowsMoveHoverToolsAndBackgroundTogetherBeforeAndAfterScrolling() throws {
+        try onUIThread {
+            var tools: [Int: [Bool]] = [:]
+            var backgrounds: [Int: [Bool]] = [:]
+            let host = WinUIRenderer.running() {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(0..<80, id: \.self) { row in
+                            GitChangeHoverMenuRow(
+                                title: "Row \(row)", onOpen: {}, onStage: {}, onDiscard: {}, onIgnore: {},
+                                onToolsHover: { tools[row, default: []].append($0) },
+                                onBackgroundHover: { backgrounds[row, default: []].append($0) }
+                            )
+                        }
+                        .transition(.blur.combined(with: .offset(y: -48)))
+                    }
+                    .padding(.all, 8)
+                }
+                .buttonStyle(.plain)
+            }
+            for _ in 0..<10 { host.step() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
+            var visited: Set<Int> = []
+            for target in [0.0, 360.0] {
+                scroll.scroller.move(to: Point(0, target))
+                for _ in 0..<10 { host.step() }
+                let offset = scroll.scroller.standing.offset.y
+                if target == 0 {
+                    XCTAssertEqual(offset, 0, accuracy: 1)
+                } else {
+                    XCTAssertGreaterThan(offset, 240)
+                }
+                let visible = host.views(WinUIPlainButtonView.self).compactMap { button -> (Int, Point)? in
+                    guard let label = button.sourceElement?.first(type: .text)?.string(.text), label.hasPrefix("Row "),
+                          let row = Int(label.dropFirst(4)), let origin = button.layoutOffset(relativeTo: lazy),
+                          origin.y >= offset + 24, origin.y < offset + min(150, scroll.laidOutFrame.height) else { return nil }
+                    return (row, Point(origin.x + 100, origin.y + button.laidOutFrame.height / 2))
+                }.sorted { $0.1.y < $1.1.y }
+                let rows = visible.prefix(2).map(\.0)
+                XCTAssertEqual(rows.count, 2)
+                guard rows.count == 2 else { return }
+                XCTAssertTrue(visited.isDisjoint(with: rows), "Scrolling must expose different rows")
+                visited.formUnion(rows)
+                let points = visible.prefix(2).map { ($0.1.x, $0.1.y) }
+                let lazyOrigin = try XCTUnwrap(lazy.layoutOffset(relativeTo: scroll))
+                let idle = lazy.pixels(at: points)
+                let samples = points.map { ($0.0 + lazyOrigin.x, $0.1 + lazyOrigin.y - offset) }
+                var idlePresented: [UInt32] = []
+                host.settle {
+                    idlePresented = scroll.presentedPixels(at: samples, in: window)
+                    return idlePresented.count == 2
+                }
+                XCTAssertEqual(idlePresented.count, 2, "The test window must be unobscured at \(samples)")
+                guard idlePresented.count == 2 else { return }
+
+                for (index, row) in rows.enumerated() {
+                    let (x, y) = points[index]
+                    lazy.heard(.pointer(.pointerMoved, Point(x, y - 1)))
+                    host.runtime.pump.turn()
+                    host.frame()
+                    XCTAssertEqual(tools[row], [true])
+                    XCTAssertEqual(backgrounds[row], [true])
+                    let current = lazy.pixels(at: points)
+                    XCTAssertNotEqual(current[index], idle[index], "Row \(row) must paint the capsule on the first rendered frame")
+                    XCTAssertEqual(current[1 - index], idle[1 - index], "The other row must not have a painted hover capsule")
+                    var presented: [UInt32] = []
+                    host.settle {
+                        presented = scroll.presentedPixels(at: samples, in: window)
+                        return presented.count == 2 && presented[index] != idlePresented[index]
+                            && presented[1 - index] == idlePresented[1 - index]
+                    }
+                    XCTAssertEqual(presented.count, 2)
+                    if presented.count == 2 {
+                        XCTAssertNotEqual(presented[index], idlePresented[index], "The capsule must reach the desktop compositor")
+                        XCTAssertEqual(presented[1 - index], idlePresented[1 - index])
+                    }
+
+                    lazy.heard(.pointer(.pointerMoved, Point(x, y)))
+                    host.step()
+                    XCTAssertEqual(tools[row], [true], "A small move inside the row must not emit a second enter")
+                    XCTAssertEqual(backgrounds[row], [true])
+                }
+                lazy.heard(.pointer(.pointerExited, Point(-1, -1)))
+                host.runtime.pump.turn()
+                host.frame()
+                XCTAssertEqual(lazy.pixels(at: points), idle)
+                host.settle { scroll.presentedPixels(at: samples, in: window) == idlePresented }
+                XCTAssertEqual(scroll.presentedPixels(at: samples, in: window), idlePresented)
+            }
+            XCTAssertEqual(tools, Dictionary(uniqueKeysWithValues: visited.map { ($0, [true, false]) }))
+            XCTAssertEqual(backgrounds, tools)
         }
     }
 
