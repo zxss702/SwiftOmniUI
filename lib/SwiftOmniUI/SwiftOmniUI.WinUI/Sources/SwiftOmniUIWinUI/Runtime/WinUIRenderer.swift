@@ -14,6 +14,9 @@ import CSwiftOmniUIWinUI
 /// Design: docs/design/platforms/winui/runtime.md#the-winui-runtime
 @MainActor
 final class WinUIRenderer {
+    // A patch confined to a deferred submenu need not visit its owner.
+    var pendingContextMenus: [MountedElement] = []
+
     /// The one runtime of the process, made when WinUI stands.
     static var shared: WinUIRenderer?
 
@@ -298,6 +301,11 @@ final class WinUIRenderer {
 
 extension WinUIRenderer: TurnPresenter {
     func presentRendered() {
+        let owners = pendingContextMenus
+        pendingContextMenus = []
+        for owner in owners where !owner.isDeparting && owner.winUI.contextMenuChanged {
+            owner.winUI.refreshContextMenu()
+        }
         if !committingLayout { consecutiveLayoutCommits = 0 }
         // Commit the logical open-window roster before closing native windows
         // or scheduling shutdown after the last one.
