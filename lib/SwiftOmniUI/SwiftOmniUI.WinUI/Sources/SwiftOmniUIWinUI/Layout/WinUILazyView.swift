@@ -351,6 +351,7 @@ class WinUILazyView: WinUITravellingLayout {
     var geometryChanged = false
     var pendingArrangeForGeometry = false
     var measuredExtent = 0.0
+    var correctingEstimatedExtent = false
     private var contentExtentRevision = 0
     override var parentMeasurementRevision: Int { contentExtentRevision }
 
@@ -399,7 +400,7 @@ class WinUILazyView: WinUITravellingLayout {
     private var pendingViewport = false
     private var fillingWindow = false
     private var pendingContentExtent = false
-    private var placedFirstWindow = false
+    private(set) var placedFirstWindow = false
     private(set) var expansionRuns = 1
     var pendingDepartingShift = Point.zero
 
@@ -589,8 +590,15 @@ class WinUILazyView: WinUITravellingLayout {
                 measurementRows.insert(item.identity)
             }
             if cells.inserting.contains(item.identity),
-               item.item.element?.transition?.insertion.blur != nil {
-                item.item.view.prepareBlur()
+               let phase = item.item.element?.transition?.insertion {
+                // Translation needs a native transform. Resolve ownership before
+                // setChildren, not inside the first insertion frame in Arrange.
+                if phase.blur != nil {
+                    item.item.view.prepareBlur()
+                } else if phase.offset != nil || phase.move != nil,
+                          places.willAnimate(arrivalMotion: arrivalMotion) {
+                    item.item.view.setLayoutOnly(false)
+                }
             }
             item.item.view.placingLayout = self
             if mounted[item.identity]?.view !== item.item.view
@@ -880,9 +888,9 @@ class WinUILazyView: WinUITravellingLayout {
         let initialBaseTotal = grid
             ? cells.runs.total(count: cells.runs.count(items: cells.orderedIdentities.count, perRun: cells.window?.perRun ?? 1))
             : cells.total
-        func initialWindow() -> (rect: Rect, extent: Double) {
+        func initialWindow() -> (rect: Rect, extent: Double?) {
             var rect = unshifted
-            var extent = initialAllocatedExtent
+            var extent: Double?
             var bottom = standing?.reach.y ?? 0
             if let scroll, let directItem, let allocation, let documentWidth {
                 let plan = Self.querySize {
@@ -911,6 +919,8 @@ class WinUILazyView: WinUITravellingLayout {
         }
         let initial = initialWindow()
         target = initial.rect
+        let end = axis == .vertical ? target.y + target.height : target.x + target.width
+        let mayMeasurePastAllocation = !grid && edge == nil && end > initialAllocatedExtent
         let revision = grid ? cells.runs.revision : cells.extents.revision
         if WinUIView.arranging == 0, WinUIView.measuring == 0 {
             selectViewportAnchor(in: viewport)
@@ -1081,15 +1091,15 @@ class WinUILazyView: WinUITravellingLayout {
                 needsArrangement = true
             }
             let after = grid ? cells.runs.revision : cells.extents.revision
-            if edge != nil || directItem != nil {
-                if after != before { forgetMeasurements() }
+            if edge != nil || directItem != nil || (mayMeasurePastAllocation && after != before) {
+                if (edge != nil || directItem != nil), after != before { forgetMeasurements() }
                 let next = initialWindow()
                 lastTargetViewport = next.rect
                 incoming = windowSpan(in: next.rect, extent: next.extent)
                 visibleReportSpan = safeVisibleSpan(in: next.rect, extent: next.extent) ?? incoming
                 span = edge != nil ? incoming : self.span ?? incoming
                 realize = neighbours ? realizationSpan(in: next.rect) : incoming
-                demand = incoming
+                demand = edge != nil ? incoming : immediateDemandSpan(in: next.rect, incoming: incoming, realize: realize)
             }
             let windowChanged = cells.window?.span != (span ?? 0..<0)
             let visibleReady = hasBuiltVisibleWindow(in: incoming ?? 0..<0)
@@ -1110,7 +1120,7 @@ class WinUILazyView: WinUITravellingLayout {
             // not another synchronous attempt. Reentrant viewport changes are
             // handled by the existing pendingViewport handoff above.
             let progressed = measuredWindows.insert(cells.built).inserted
-                || (!neighbours && (after != before || windowChanged)
+                || ((!neighbours && (after != before || windowChanged) || mayMeasurePastAllocation && windowChanged)
                     && retriedWindows.insert(cells.built).inserted)
             guard !pendingViewport, progressed else {
                 retell()
@@ -1123,6 +1133,7 @@ class WinUILazyView: WinUITravellingLayout {
         axis == .vertical
             ? (placed?.height ?? laidOutFrame.height) : (placed?.width ?? laidOutFrame.width)
     }
+
 
     /// The safe visible portion of `rect` inside the scroller (excluding top toolbar
     /// and bottom safe-area bars), clipped to this run's document extent.
@@ -1154,7 +1165,14 @@ class WinUILazyView: WinUITravellingLayout {
         // a sixty-fourth, one place stands either in or out of it, not both.
         let grain = 1.0 / 64.0
         let low = (max(0, start) / grain).rounded() * grain
-        let high = (min(extent ?? allocatedExtent, start + room) / grain).rounded() * grain
+        let end = start + room
+        var limit = extent ?? allocatedExtent
+        // Changing a stack's source can grow past its old allocation before
+        // XAML measures again. Read that live tail only when demand reaches it.
+        if extent == nil, limit > 0, end > limit, self is WinUILazyStackView, initialStackEdge == nil {
+            limit = max(limit, cells.total)
+        }
+        let high = (min(limit, end) / grain).rounded() * grain
         guard high > low else { return nil }
         return low..<high
     }
@@ -1417,9 +1435,8 @@ class WinUILazyView: WinUITravellingLayout {
         let standing = scroll.scroller.standing
         let vertical = axis == .vertical
         let grid = self is WinUILazyGridView
-        let perRun = cells.window?.perRun ?? 1
         func isMeasured(_ identity: String, index: Int) -> Bool {
-            grid ? cells.runs.hasMeasurement(for: index / max(1, perRun))
+            grid ? cells.runs.hasMeasurement(for: cells.runs.location(of: index).run)
                  : cells.extents.hasMeasurement(for: identity)
         }
         let reachAlong = vertical ? standing.reach.y : standing.reach.x
@@ -1458,9 +1475,12 @@ class WinUILazyView: WinUITravellingLayout {
             tailAnchorSample = sample
             return
         }
+        // A grid edit can invalidate the run's measurement before the still-arranged
+        // anchor has moved. Keep that row through Arrange so its displacement is visible
+        // to the scroller; a fresh nomination still needs a measured run.
         if !fromBottom, let existing = viewportAnchor, let item = mounted[existing],
            item.isShown, !item.departing, let index = cells.position(of: existing),
-           isMeasured(existing, index: index), let frame = item.view.placed,
+           ((grid && cells.animatesChanges) || isMeasured(existing, index: index)), let frame = item.view.placed,
            !pendingAnchors.contains(item.view.number), frame.height > 0, frame.width > 0,
            frame.y < rect.y + rect.height, frame.y + frame.height > rect.y,
            frame.x < rect.x + rect.width, frame.x + frame.width > rect.x {
@@ -2153,6 +2173,9 @@ class WinUILazyView: WinUITravellingLayout {
         }
         for proposal in plan {
             guard let view = proposal.view else { continue }
+            // An insertion has no standing frame. Its first presentation belongs
+            // to the ready arrangement, alongside the displacement of its siblings.
+            if let identity = identitiesByView[view.number], cells.inserting.contains(identity) { continue }
             if let placed = view.placed {
                 view.layout(placed)
                 continue
@@ -2377,6 +2400,7 @@ final class WinUILazyStackView: WinUILazyView {
             ? width.map { max(0, $0 - padding.left - padding.right) } : nil
         if isPreparingRows {
             let revision = cells.extents.revision
+            var measuredEstimate = false
             let widest = acrossWidest.maximum
             if measuredAcross != across {
                 // Retain offscreen extents as estimates. Resetting them all to 44
@@ -2390,6 +2414,7 @@ final class WinUILazyStackView: WinUILazyView {
             }
             // Empty fragments are acknowledged once per window, not per measure.
             for identity in takeEmptyRows() {
+                measuredEstimate = measuredEstimate || !cells.extents.hasMeasurement(for: identity)
                 cells.extents.measure(identity, extent: 0)
             }
             for item in mounted.values where item.departing {
@@ -2408,6 +2433,7 @@ final class WinUILazyStackView: WinUILazyView {
                 let extent = axis == .vertical
                     ? size.height + margin.top + margin.bottom
                     : size.width + margin.left + margin.right
+                measuredEstimate = measuredEstimate || !cells.extents.hasMeasurement(for: identity)
                 cells.extents.measure(identity, extent: extent)
                 acrossWidest[identity] = acrossSize
                 completedMeasurement(identity)
@@ -2428,6 +2454,7 @@ final class WinUILazyStackView: WinUILazyView {
             }
             let total = cells.total
             commitAnchor(extent: total)
+            if total != measuredExtent { correctingEstimatedExtent = measuredEstimate && !cells.animatesChanges }
             if cells.extents.revision != revision || total != measuredExtent {
                 geometryChanged = true
                 pendingArrangeForGeometry = true

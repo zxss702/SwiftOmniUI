@@ -128,6 +128,13 @@ class WinUITravellingLayout: WinUILayoutView {
             }
         }
         var immediate = immediateLanes
+        // A short row can expose another batch after the first window was placed.
+        // Align each estimate correction immediately, without moving the rows twice.
+        if let lazy = item.view as? WinUILazyView,
+           !lazy.placedFirstWindow || lazy.correctingEstimatedExtent {
+            lazy.correctingEstimatedExtent = false
+            immediate.formUnion(lazy.axis == .vertical ? [.y, .height] : [.x, .width])
+        }
         if item.element?.wrapsTransitioningGeometryReader == true {
             let current = item.view.placedFrame
             if place.width > current.width + 0.5 { immediate.insert(.width) }

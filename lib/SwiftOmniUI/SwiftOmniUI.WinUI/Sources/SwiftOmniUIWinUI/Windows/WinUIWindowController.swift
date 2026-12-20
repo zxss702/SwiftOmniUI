@@ -98,14 +98,14 @@ final class WinUIWindowController {
         let isMinSizedSplit = (resizability == nil
             || resizability == WindowResizability.automatic.rawValue
             || resizability == WindowResizability.contentMinSize.rawValue)
-            && presentation.arrangement?.winUI.layoutItem?.view is WinUISplitView
+            && presentation.arrangement?.visibleSplitView != nil
         let unchanged = sizingDependencies.allSatisfy { $0.view?.measurementRevision == $0.revision }
         if quiet, resizability == sizedResizability, currentBounds == sizedWindowBounds,
            keepingSizing || unchanged || isMinSizedSplit, let sized { sizing = sized } else {
             var asked: [Double?: [ObjectIdentifier: LayoutSize]] = [:]
             var dependencies: [Int64: SizingDependency] = [:]
             sizing = WindowContentSizing(of: element, content: presentation.arrangement, measureMinimum: { node in
-                guard let item = node.winUI.layoutItem, item.view is WinUISplitView else { return nil }
+                guard let item = node.winUI.layoutItem, node.visibleSplitView != nil else { return nil }
                 // A split's native columns clip or scroll inside their slot.
                 // A width-only minimum probe is unbounded in height and can
                 // turn a scroll document's ideal extent into the window's
