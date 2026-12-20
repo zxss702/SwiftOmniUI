@@ -7,6 +7,9 @@
 //
 
 import Foundation
+#if os(Windows)
+import WinSDK
+#endif
 
 
 extension Text {
@@ -300,11 +303,13 @@ extension Text {
                 let formatter = DateFormatter()
                 formatter.dateStyle = .none
                 formatter.timeStyle = .short
+                applyLocalTimeZone(for: value, formatter: formatter)
                 return formatter.string(from: value)
             case .date:
                 let formatter = DateFormatter()
                 formatter.dateStyle = .medium
                 formatter.timeStyle = .none
+                applyLocalTimeZone(for: value, formatter: formatter)
                 return formatter.string(from: value)
             case .relative, .offset:
                 let delta = Int(now.timeIntervalSince(value).rounded())
@@ -369,4 +374,33 @@ extension Text {
     var wordsKey: LocalizedStringKey? {
         node.props[TextElementContract.textKey.token].flatMap(LocalizedStringKey.init(propValue:))
     }
+}
+
+/// Foundation reports GMT on Windows; ask the OS for the offset at this date.
+private func applyLocalTimeZone(for date: Date, formatter: DateFormatter) {
+    #if os(Windows)
+    let utcDate = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let components = calendar.dateComponents([.era, .year, .month, .day, .hour, .minute, .second], from: utcDate)
+    if components.era == 1, let year = components.year, let month = components.month,
+       let day = components.day, let hour = components.hour, let minute = components.minute,
+       let second = components.second, let windowsYear = UInt16(exactly: year) {
+        var utc = SYSTEMTIME(wYear: windowsYear, wMonth: UInt16(month), wDayOfWeek: 0,
+                             wDay: UInt16(day), wHour: UInt16(hour), wMinute: UInt16(minute),
+                             wSecond: UInt16(second), wMilliseconds: 0)
+        var local = SYSTEMTIME()
+        if SystemTimeToTzSpecificLocalTimeEx(nil, &utc, &local),
+           let localDate = calendar.date(from: DateComponents(year: Int(local.wYear), month: Int(local.wMonth),
+                                                              day: Int(local.wDay), hour: Int(local.wHour),
+                                                              minute: Int(local.wMinute), second: Int(local.wSecond))),
+           let timeZone = TimeZone(secondsFromGMT: Int(localDate.timeIntervalSince(utcDate))),
+           formatter.timeZone != timeZone {
+            formatter.timeZone = timeZone
+        }
+    }
+    #else
+    _ = date
+    _ = formatter
+    #endif
 }
