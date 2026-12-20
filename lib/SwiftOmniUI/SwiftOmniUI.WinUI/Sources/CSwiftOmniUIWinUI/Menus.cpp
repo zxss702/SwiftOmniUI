@@ -26,6 +26,7 @@ using Entries = winrt::Windows::Foundation::Collections::IVector<controls::MenuF
 
 namespace {
     std::unordered_set<int64_t> contextMenuViews;
+    std::unordered_map<int64_t, winrt::weak_ref<controls::MenuFlyout>> flattenedMenus;
 }
 
 bool swiftomniui::hasContextMenu(int64_t view) {
@@ -228,6 +229,19 @@ extern "C" void swiftomniui_winui_set_context_menu(
     char const *const *identifiers, uint64_t const *mounts, int32_t count
 ) {
     try {
+        if (!handle) {
+            auto found = flattenedMenus.find(view);
+            if (found == flattenedMenus.end()) return;
+            auto flyout = found->second.get();
+            if (!flyout) return;
+            if (!count) { flyout.Hide(); return; }
+            Writer writer{view, nullptr, {flyout.Items()}};
+            for (int32_t index = 0; index < count; ++index) {
+                writer.write(kinds[index], titles[index], enabled[index], identifiers[index], mounts[index]);
+            }
+            writer.finish();
+            return;
+        }
         auto element = as<xaml::UIElement>(handle);
         if (count == 0) {
             if (contextMenuViews.erase(view) > 0) {
@@ -284,7 +298,11 @@ extern "C" void swiftomniui_winui_show_context_menu_at(
         flyout.Opened(guarded("handling a flattened context menu's Opened",
             [targetView](auto const &, auto const &) { callbacks.presented(targetView, true); }));
         flyout.Closed(guarded("handling a flattened context menu's Closed",
-            [targetView](auto const &, auto const &) { callbacks.presented(targetView, false); }));
+            [targetView](IInspectable const &sender, auto const &) {
+                auto found = flattenedMenus.find(targetView);
+                if (found != flattenedMenus.end() && found->second.get() == sender) flattenedMenus.erase(found);
+                callbacks.presented(targetView, false);
+            }));
         Writer writer{targetView, nullptr, {flyout.Items()}};
         for (int32_t index = 0; index < count; ++index) {
             writer.write(kinds[index], titles[index], enabled[index], identifiers[index], mounts[index]);
@@ -293,6 +311,7 @@ extern "C" void swiftomniui_winui_show_context_menu_at(
         controls::Primitives::FlyoutShowOptions options;
         options.Position(winrt::Windows::Foundation::Point{static_cast<float>(x), static_cast<float>(y)});
         options.ShowMode(controls::Primitives::FlyoutShowMode::Standard);
+        flattenedMenus.insert_or_assign(targetView, winrt::make_weak(flyout));
         flyout.ShowAt(host, options);
     } catch (...) {
         report("opening a flattened context menu");
@@ -494,6 +513,27 @@ extern "C" uint64_t swiftomniui_winui_menu_identity_for_testing(SwiftOmniUIObjec
         auto flyout = as<controls::Button>(handle).Flyout();
         return reinterpret_cast<uint64_t>(winrt::get_abi(flyout));
     } catch (...) { report("reading a menu identity for testing"); return 0; }
+}
+
+extern "C" bool swiftomniui_winui_flattened_menu_expand_for_testing(int64_t view) {
+    try {
+        auto flyout = flattenedMenus.at(view).get();
+        if (!flyout || !flyout.Items().Size()) return false;
+        auto sub = flyout.Items().GetAt(0).as<controls::MenuFlyoutSubItem>();
+        pattern<provider::IExpandCollapseProvider>(sub, PatternInterface::ExpandCollapse).Expand();
+        return true;
+    } catch (...) { report("expanding a flattened submenu for testing"); return false; }
+}
+
+extern "C" bool swiftomniui_winui_flattened_menu_choose_for_testing(int64_t view, int32_t index) {
+    try {
+        auto flyout = flattenedMenus.at(view).get();
+        if (!flyout) return false;
+        auto chosen = item(flyout.Items(), index);
+        if (!chosen || !chosen.IsEnabled()) return false;
+        pattern<provider::IInvokeProvider>(chosen, PatternInterface::Invoke).Invoke();
+        return true;
+    } catch (...) { report("choosing a flattened menu item for testing"); return false; }
 }
 
 extern "C" bool swiftomniui_winui_menu_open_submenu_for_testing(SwiftOmniUIObjectRef handle, uint64_t mount) {

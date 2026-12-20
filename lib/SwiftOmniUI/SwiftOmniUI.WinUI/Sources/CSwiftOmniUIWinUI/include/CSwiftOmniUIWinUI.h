@@ -722,6 +722,7 @@ bool swiftomniui_winui_popover_is_open(SwiftOmniUIObjectRef popover);
 /// A view's context menu: `count` entries, each `kinds`' 0 an item, 1 a separator, 2 a submenu opening, 3 it closing,
 /// with its caption, whether it can be chosen and the identifier automation finds it by (empty for none); an item's
 /// choice told through `menuChosen` by its place among the items. None takes the menu away.
+/// A null element updates only the transient flyout currently open for a flattened row.
 void swiftomniui_winui_set_context_menu(SwiftOmniUIObjectRef element, int64_t view, int32_t const *kinds,
                                     char const *const *titles, bool const *enabled, char const *const *identifiers,
                                     uint64_t const *mounts, int32_t count);
@@ -756,6 +757,8 @@ void swiftomniui_winui_menu_open_for_testing(SwiftOmniUIObjectRef button);
 /// Closes the menu a menu button opens, as the user's Escape does - what a test does.
 void swiftomniui_winui_menu_close_for_testing(SwiftOmniUIObjectRef button);
 uint64_t swiftomniui_winui_menu_identity_for_testing(SwiftOmniUIObjectRef button);
+bool swiftomniui_winui_flattened_menu_expand_for_testing(int64_t view);
+bool swiftomniui_winui_flattened_menu_choose_for_testing(int64_t view, int32_t index);
 bool swiftomniui_winui_menu_open_submenu_for_testing(SwiftOmniUIObjectRef button, uint64_t mount);
 
 /// The entries the press opens, written as a context menu's are, the flyout the button's `Flyout`. None takes it
