@@ -2800,6 +2800,59 @@ final class WinUILazyTests: XCTestCase {
         }
     }
 
+    /// A live animated offset must expose the same window the compositor is
+    /// showing. Realization that still follows a lagged UI-thread copy leaves
+    /// the incoming edge empty until the next notice catches up.
+    func testLiveAnimatedScrollKeepsLazyViewportAlignedWithDisplayedOffset() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(room: LayoutSize(width: 320, height: 480)) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(0..<400) { index in
+                            Text("Row \(index)")
+                                .frame(height: 28)
+                                .background(Color(red: 40, green: 80, blue: 160))
+                        }
+                    }
+                }
+                .frame(width: 320, height: 480)
+            }
+            for _ in 0..<12 { host.step() }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            guard case .ready(let initialViewport) = scroll.scroller.viewport(of: lazy) else {
+                return XCTFail("the lazy stack must report its initial viewport")
+            }
+            let origin = scroll.scroller.standing.offset.y - initialViewport.y
+            swiftomniui_winui_scroller_move(scroll.scroller.handle, 0, 2_400, true)
+            var sawMotion = false
+            for _ in 0..<48 {
+                host.step()
+                let standing = scroll.scroller.standing.offset.y
+                guard case .ready(let viewport) = scroll.scroller.viewport(of: lazy),
+                      viewport.height > 0 else { continue }
+                XCTAssertEqual(viewport.y + origin, standing, accuracy: 2,
+                               "lazy viewport \(viewport.y) must follow displayed offset \(standing)")
+                if standing > 8, standing < 2_390 {
+                    sawMotion = true
+                    let visible = viewport.y..<(viewport.y + viewport.height)
+                    let wanted = lazy.cells.places(in: visible, overscan: 0)
+                    XCTAssertFalse(wanted.isEmpty, "offset \(standing) must name visible rows")
+                    XCTAssertLessThanOrEqual(lazy.cells.built.lowerBound, wanted.lowerBound,
+                                             "incoming rows must already be built at offset \(standing)")
+                    XCTAssertGreaterThanOrEqual(lazy.cells.built.upperBound, wanted.upperBound,
+                                                "incoming rows must already be built at offset \(standing)")
+                }
+                if standing >= 2_399, !swiftomniui_winui_scroller_jump_pending(scroll.scroller.handle) {
+                    break
+                }
+            }
+            XCTAssertTrue(sawMotion, "the animated move must display intermediate offsets")
+            host.settle { abs(scroll.scroller.standing.offset.y - 2_400) < 1 }
+            XCTAssertEqual(scroll.scroller.standing.offset.y, 2_400, accuracy: 1)
+        }
+    }
+
     func testNaturalCompositeRowsScrollDeleteAndChangeHeightWithoutBlankChildren() throws {
         try onUIThread {
             let rows = State(wrappedValue: Array(0..<1_000))
@@ -3332,6 +3385,268 @@ final class WinUILazyTests: XCTestCase {
             clock.now += 125
             for _ in 0..<12 { host.step(); host.frame() }
             XCTAssertFalse(outgoing.isAttached)
+        }
+    }
+
+    /// File-tree rows already flatten inside a lazy stack. First-time incoming
+    /// rows must keep that path, including hover and a context menu.
+    func testFirstScrollIncomingFileRowsStayFlattened() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(room: LayoutSize(width: 280, height: 600)) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(0..<200, id: \.self) { index in
+                            Button {} label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "\u{E8A5}").frame(width: 16, height: 16)
+                                    Text("File_\(index).swift").lineLimit(1)
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: 28)
+                                .onHover { _ in }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Open") {}
+                            }
+                        }
+                    }
+                }
+                .frame(width: 280, height: 600)
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            let initial = Set(lazy.mounted.keys)
+            scroll.scroller.move(to: Point(0, 1_400))
+            host.settle {
+                abs(scroll.scroller.standing.offset.y - 1_400) < 1
+                    && lazy.span.map { lazy.hasMountedWindow(in: $0) } == true
+            }
+            let incoming = lazy.mounted.filter { !initial.contains($0.key) }
+            XCTAssertFalse(incoming.isEmpty, "the scrolled window must mount first-time rows")
+            var native: [String] = []
+            @MainActor func walk(_ view: WinUIView) {
+                if !view.isLayoutOnly || view.hasNativeHandle {
+                    native.append("\(type(of: view)) layoutOnly=\(view.isLayoutOnly) native=\(view.hasNativeHandle)")
+                }
+                if let layout = view as? WinUILayoutView {
+                    for item in layout.items { walk(item.view) }
+                }
+            }
+            for item in incoming.values { walk(item.view) }
+            XCTAssertTrue(native.isEmpty, "first-time file rows must stay flattened:\n" + native.joined(separator: "\n"))
+        }
+    }
+
+    /// A compositor move can expose first-time rows that the fill has measured
+    /// but not yet arranged. Those rows must be arranged and painted in the
+    /// same display-cycle turn, without waiting for a later XAML layout pass.
+    func testFirstScrollIncomingRowsArrangeInTheSameDisplayCycle() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(room: LayoutSize(width: 320, height: 480)) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(0..<400) { index in
+                            Text("Row \(index)")
+                                .frame(height: 28)
+                                .background(Color(red: 40, green: 80, blue: 160))
+                        }
+                    }
+                }
+                .frame(width: 320, height: 480)
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            XCTAssertTrue(lazy.hasMountedWindow(in: try XCTUnwrap(lazy.span)))
+            scroll.scroller.move(to: Point(0, 960))
+            host.runtime.displayCycle.frame(now: host.frameClock.now())
+            let visible = try XCTUnwrap(lazy.span)
+            XCTAssertTrue(lazy.hasBuiltVisibleWindow(in: visible),
+                          "the display cycle must fill first-time visible rows")
+            XCTAssertTrue(lazy.hasMountedWindow(in: visible),
+                          "first-time visible rows must be arranged in the same display cycle")
+            for identity in lazy.cells.orderedIdentities[lazy.cells.places(in: visible, overscan: 0)] {
+                let row = try XCTUnwrap(lazy.mounted[identity])
+                XCTAssertGreaterThan(row.view.laidOutFrame.height, 0)
+            }
+        }
+    }
+
+    /// A fling exposes first-time conversation-like rows. Each display frame
+    /// must fill and arrange the visible window before that frame composes.
+    func testFlingKeepsConversationRowsMountedOnEachDisplayFrame() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(room: LayoutSize(width: 320, height: 640)) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(0..<400, id: \.self) { index in
+                            Button {} label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Record \(index)").lineLimit(1)
+                                        Text("/C:/Users/zxs20/Logorythia").font(.footnote).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text("12:0\(index % 10)")
+                                }
+                                .padding(.horizontal, 8)
+                                .frame(height: 38)
+                                .background(Color(red: 40, green: 80, blue: 160))
+                                .onHover { _ in }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu { Button("Open") {} }
+                            .transition(.blur.combined(with: .offset(y: -48)))
+                        }
+                    }
+                }
+                .frame(width: 320, height: 640)
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            XCTAssertTrue(lazy.hasMountedWindow(in: try XCTUnwrap(lazy.span)))
+            let settled = try XCTUnwrap(lazy.span)
+            let settledSample = lazy.pixels(at: [(24, settled.lowerBound + 24),
+                                                 (24, settled.lowerBound + 320),
+                                                 (24, settled.lowerBound + 600)])
+            XCTAssertTrue(settledSample.contains { $0 >> 24 != 0 },
+                          "settled conversation rows must paint, got \(settledSample)")
+            for step in 1...8 {
+                let offset = Double(step) * 480
+                swiftomniui_winui_scroller_move(scroll.scroller.handle, 0, offset, false)
+                host.runtime.displayCycle.frame(now: host.frameClock.now())
+                let visible = try XCTUnwrap(lazy.span)
+                XCTAssertTrue(lazy.hasBuiltVisibleWindow(in: visible),
+                              "fling frame \(step) must build the visible conversation rows")
+                XCTAssertTrue(lazy.hasMountedWindow(in: visible),
+                              "fling frame \(step) must arrange the visible conversation rows")
+                for identity in lazy.cells.orderedIdentities[lazy.cells.places(in: visible, overscan: 0)] {
+                    let row = try XCTUnwrap(lazy.mounted[identity])
+                    XCTAssertTrue(row.view.isLayoutOnly,
+                                  "fling frame \(step) must keep conversation rows flattened")
+                }
+                let top = visible.lowerBound
+                let sample = lazy.pixels(at: [(24, top + 24), (24, top + 320), (24, top + 600)])
+                XCTAssertTrue(sample.allSatisfy { $0 >> 24 != 0 },
+                              "fling frame \(step) must paint visible conversation rows, got \(sample) settled \(settledSample)")
+            }
+            // The compositor can keep moving while the UI thread misses frames.
+            // The catch-up frame must paint the landing window, not one row.
+            for offset in stride(from: 4_320.0, through: 8_000.0, by: 480) {
+                swiftomniui_winui_scroller_move(scroll.scroller.handle, 0, offset, false)
+            }
+            host.runtime.displayCycle.frame(now: host.frameClock.now())
+            let jumped = try XCTUnwrap(lazy.span)
+            let wanted = lazy.cells.places(in: jumped, overscan: 0)
+            XCTAssertGreaterThan(wanted.count, 8, "the jumped viewport must name a full conversation window")
+            XCTAssertTrue(lazy.hasBuiltVisibleWindow(in: jumped),
+                          "one catch-up frame must build every visible row, built \(lazy.cells.built) wanted \(wanted)")
+            XCTAssertTrue(lazy.hasMountedWindow(in: jumped),
+                          "one catch-up frame must arrange every visible row")
+            for identity in lazy.cells.orderedIdentities[wanted] {
+                let row = try XCTUnwrap(lazy.mounted[identity])
+                XCTAssertTrue(row.view.isLayoutOnly,
+                              "the catch-up window must keep conversation rows flattened")
+            }
+            let jumpTop = jumped.lowerBound
+            let jumpSample = lazy.pixels(at: [(24, jumpTop + 24), (24, jumpTop + 320), (24, jumpTop + 600)])
+            XCTAssertTrue(jumpSample.allSatisfy { $0 >> 24 != 0 },
+                          "one catch-up frame must paint the landed conversation window, got \(jumpSample)")
+        }
+    }
+
+    /// A compositor or thumb move can land before the next display-frame fill.
+    /// The already painted conversation window must stay on screen until that fill.
+    func testScrollMoveKeepsPaintedConversationRowsBeforeCatchUpFrame() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(room: LayoutSize(width: 320, height: 640)) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(0..<400, id: \.self) { index in
+                            Button {} label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Record \(index)").lineLimit(1)
+                                        Text("/C:/Users/zxs20/Logorythia").font(.footnote).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text("12:0\(index % 10)")
+                                }
+                                .padding(.horizontal, 8)
+                                .frame(height: 38)
+                                .background(Color(red: 40, green: 80, blue: 160))
+                                .onHover { _ in }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu { Button("Open") {} }
+                            .transition(.blur.combined(with: .offset(y: -48)))
+                        }
+                    }
+                }
+                .frame(width: 320, height: 640)
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            for _ in 0..<8 { host.step(); host.frame() }
+            let settled = try XCTUnwrap(lazy.span)
+            @MainActor func sample(_ span: Range<Double>) -> [UInt32] {
+                lazy.pixels(at: [(24, span.lowerBound + 24),
+                                 (24, span.lowerBound + min(320, max(24, (span.upperBound - span.lowerBound) * 0.5))),
+                                 (24, max(span.lowerBound + 24, span.upperBound - 24))])
+            }
+            let settledSample = sample(settled)
+            XCTAssertTrue(settledSample.contains { $0 >> 24 != 0 },
+                          "settled conversation rows must paint, got \(settledSample)")
+
+            // Thumb-like steps report on the scroll callback. Until the catch-up
+            // frame, the compositor still translates the previous paint.
+            scroll.scroller.held(true)
+            for step in 1...6 {
+                let offset = Double(step) * 90
+                swiftomniui_winui_scroller_move(scroll.scroller.handle, 0, offset, false)
+                let top = scroll.scroller.standing.offset.y
+                let height = max(scroll.laidOutFrame.height, 640)
+                let span = top..<(top + height)
+                let moved = lazy.pixels(at: [
+                    (24, span.lowerBound + 24),
+                    (24, span.lowerBound + min(320, max(24, (span.upperBound - span.lowerBound) * 0.5))),
+                    (24, max(span.lowerBound + 24, span.upperBound - 24)),
+                ])
+                XCTAssertTrue(moved.contains { $0 >> 24 != 0 },
+                              "thumb step \(step) must keep painted rows before the catch-up frame, got \(moved)")
+            }
+            scroll.scroller.held(false)
+
+            host.runtime.displayCycle.frame(now: host.frameClock.now())
+            let caught = try XCTUnwrap(lazy.span)
+            XCTAssertTrue(lazy.hasMountedWindow(in: caught),
+                          "the catch-up frame must arrange the visible conversation rows")
+            let caughtSample = lazy.pixels(at: [
+                (24, caught.lowerBound + 24),
+                (24, caught.lowerBound + min(320, max(24, (caught.upperBound - caught.lowerBound) * 0.5))),
+                (24, max(caught.lowerBound + 24, caught.upperBound - 24)),
+            ])
+            XCTAssertTrue(caughtSample.allSatisfy { $0 >> 24 != 0 },
+                          "the catch-up frame must paint the visible conversation rows, got \(caughtSample)")
+
+            XCTAssertTrue(swiftomniui_winui_scroller_request_from_controller(
+                scroll.scroller.handle, false, 2_400, false, false))
+            host.runtime.displayCycle.frame(now: host.frameClock.now())
+            let landed = try XCTUnwrap(lazy.span)
+            XCTAssertTrue(lazy.hasBuiltVisibleWindow(in: landed),
+                          "a controller jump must build the landing conversation window")
+            let landedSample = lazy.pixels(at: [
+                (24, landed.lowerBound + 24),
+                (24, landed.lowerBound + min(320, max(24, (landed.upperBound - landed.lowerBound) * 0.5))),
+                (24, max(landed.lowerBound + 24, landed.upperBound - 24)),
+            ])
+            XCTAssertTrue(landedSample.allSatisfy { $0 >> 24 != 0 },
+                          "a controller jump must paint the landing conversation window, got \(landedSample)")
         }
     }
 }

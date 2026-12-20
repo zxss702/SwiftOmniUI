@@ -692,9 +692,9 @@ final class WinUIScrollView: WinUILayoutView {
         }
     }
 
-    /// Native ViewChanged offsets can lead the transform exposed by XAML by
-    /// 1-2 frames during active scrolling. Read that live lead in document
-    /// coordinates so lazy viewports never lag behind the compositor.
+    /// DirectScroll now reports the compositor tracker position while a gesture
+    /// is live. Any remaining difference between that offset and the document
+    /// viewport is the TransformToVisual lead lazy realization still applies.
     func liveObservationLead() -> Point {
         guard held else { return Point(0, 0) }
         if inFrameTick {

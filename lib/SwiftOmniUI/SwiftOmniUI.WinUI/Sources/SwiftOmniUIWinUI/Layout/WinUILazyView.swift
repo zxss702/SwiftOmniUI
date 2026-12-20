@@ -83,6 +83,10 @@ class WinUILazyView: WinUITravellingLayout {
 
     private static let maxTileCoverageSpan = 12288.0
     private var lastMountedGPUContentBounds: Rect?
+    /// Last document bounds actually committed to the viewport DisplayLayer.
+    /// A transient arrange can unmount the old window before the incoming rows
+    /// are placed; clearing then blanks the compositor's live scroll.
+    private var lastCommittedGPUContentBounds: Rect?
 
     private func clampedTileWindow(within content: Rect, liveViewport: Rect?) -> Rect {
         var x = content.x
@@ -132,7 +136,7 @@ class WinUILazyView: WinUITravellingLayout {
 
     private func refreshDisplayViewportWindowIfNeeded(for liveViewport: Rect) {
         guard hasNativeDisplayList,
-              let content = lastMountedGPUContentBounds,
+              let content = lastCommittedGPUContentBounds ?? lastMountedGPUContentBounds,
               let current = lastDisplayViewport else { return }
         let axisExtent = axis == .vertical ? liveViewport.height : liveViewport.width
         let margin = max(256.0, axisExtent * 0.4)
@@ -162,6 +166,12 @@ class WinUILazyView: WinUITravellingLayout {
             maxY = max(maxY, place.y + place.height)
         }
         guard minX.isFinite, minY.isFinite, maxX > minX, maxY > minY else {
+            if hasNativeDisplayList, let previous = lastCommittedGPUContentBounds,
+               !cells.orderedIdentities.isEmpty {
+                lastMountedGPUContentBounds = previous
+                return clampedTileWindow(within: previous,
+                                         liveViewport: jumpViewport ?? announcedRect ?? lastTargetViewport ?? effectiveViewport)
+            }
             lastMountedGPUContentBounds = nil
             return nil
         }
@@ -191,7 +201,8 @@ class WinUILazyView: WinUITravellingLayout {
         }
         let content = Rect(x: x, y: y, width: w, height: h)
         lastMountedGPUContentBounds = content
-        return clampedTileWindow(within: content, liveViewport: jumpViewport ?? lastTargetViewport ?? announcedRect ?? effectiveViewport)
+        return clampedTileWindow(within: content,
+                                 liveViewport: jumpViewport ?? announcedRect ?? lastTargetViewport ?? effectiveViewport)
     }
     /// The direction the children stack in.
     let axis: StackArithmetic.Axis
@@ -749,9 +760,9 @@ class WinUILazyView: WinUITravellingLayout {
         switch result {
         case .ready(var rect):
             isWaitingForViewport = false
-            // WinUI's TransformToVisual lags ScrollView's live offset by 1-2
-            // frames during active scrolling. Shift by the live compositor lead
-            // so visible realization always tracks the real on-screen viewport.
+            // DirectScroll viewport reads now follow the compositor tracker.
+            // Any remaining TransformToVisual lead is still applied so visible
+            // realization tracks the on-screen window rather than a stale notice.
             if scroll.held {
                 let lead = scroll.liveObservationLead()
                 if axis == .vertical { rect.y += lead.y }
@@ -1550,6 +1561,31 @@ class WinUILazyView: WinUITravellingLayout {
                 viewportChanged(viewport, effective: false, fillingVisible: fill)
             }
         }
+        arrangeVisibleRowsIfNeeded()
+    }
+
+    /// First-time visible rows are measured in the fill, but `placeWhileMeasuring`
+    /// only records their slots. Flattened children emit DisplayList commands
+    /// during Arrange, and that paint is what the compositor needs before the
+    /// next frame. Arrange here once the visible window is built, instead of
+    /// waiting for the following XAML pass.
+    private func arrangeVisibleRowsIfNeeded() {
+        guard placedFirstWindow, !cells.animatesChanges,
+              WinUIView.arranging == 0, WinUIView.measuring == 0,
+              let visible = span, hasBuiltVisibleWindow(in: visible) else { return }
+        let grid = self is WinUILazyGridView
+        let perRun = cells.window?.perRun ?? 1
+        let count = cells.orderedIdentities.count
+        let wanted = grid
+            ? cells.runs.places(in: visible, overscan: 0, count: cells.runs.count(items: count, perRun: perRun))
+            : cells.places(in: visible, overscan: 0)
+        let requested = grid ? cells.runs.items(in: wanted, count: count) : wanted
+        // Arrange only when the visible window itself still has unplaced rows.
+        guard hasUnplacedRows(in: requested) else { return }
+        let actual = allocatedBounds.width > 0 && allocatedBounds.height > 0
+            ? allocatedBounds : laidOutFrame
+        guard actual.width > 0, actual.height > 0 else { return }
+        arrange(width: actual.width, height: actual.height)
     }
 
     private func retell() {
@@ -1708,15 +1744,91 @@ class WinUILazyView: WinUITravellingLayout {
         // On a CompositionTarget.Rendering frame tick, initial viewport ready, or
         // whenever a fast compositor-thread scroll exposes unbuilt visible rows,
         // realize incoming rows synchronously on this frame so the viewport never flashes white.
+        // A live thumb drag or fling reports every pointer/scroll sample on the
+        // UI thread. Building the incoming window inside that callback stalls
+        // the thumb; the display frame fills it while the previous paint stays up.
         let visibleStart = axis == .vertical ? rect.y : rect.x
         let visibleEnd = visibleStart + (axis == .vertical ? rect.height : rect.width)
-        let hasUnbuiltVisible = visibleEnd > visibleStart && !hasBuiltVisibleWindow(in: visibleStart..<visibleEnd)
-        if (onFrame || !placedFirstWindow || hasUnbuiltVisible),
+        let visibleSpan = visibleStart..<visibleEnd
+        let hasUnbuiltVisible = visibleEnd > visibleStart
+            && (!hasBuiltVisibleWindow(in: visibleSpan) || !hasMountedWindow(in: visibleSpan))
+        let holding = watching?.held == true
+        let paintCoversLive = lastCommittedGPUContentBounds.map { covers($0, rect) } ?? false
+        // While the compositor still shows painted rows, a held thumb or fling
+        // must not build the next window inside the pointer callback. Fill as
+        // soon as that paint no longer covers the live viewport.
+        if (onFrame || !placedFirstWindow || (hasUnbuiltVisible && (!holding || !paintCoversLive))),
            WinUIView.arranging == 0, WinUIView.measuring == 0, !inViewportChange {
             runRetell(knownViewport: rect)
         } else {
             retell()
         }
+    }
+
+    /// Keep the last committed viewport paint when this arrange has not yet
+    /// placed a window that covers what the compositor is showing.
+    override func commitViewportDisplayList(_ list: DisplayList, viewport: Rect?) {
+        if shouldHoldPreviousViewportPaint(list: list, viewport: viewport) {
+            // displayListViewport already recorded the partial window. The
+            // compositor is still showing the last committed bounds.
+            lastMountedGPUContentBounds = lastCommittedGPUContentBounds
+            return
+        }
+        super.commitViewportDisplayList(list, viewport: viewport)
+        lastCommittedGPUContentBounds = hasNativeDisplayList ? lastMountedGPUContentBounds : nil
+    }
+
+    private func shouldHoldPreviousViewportPaint(list: DisplayList, viewport: Rect?) -> Bool {
+        guard hasNativeDisplayList, !cells.orderedIdentities.isEmpty else { return false }
+        let live = jumpViewport ?? announcedRect ?? currentNativeViewport() ?? lastTargetViewport ?? effectiveViewport
+        let replacementReady = !list.isEmpty
+            && viewport.map { $0.width > 0 && $0.height > 0 } == true
+            && placedRowsCover(live)
+        if replacementReady { return false }
+        if list.isEmpty || viewport == nil { return true }
+        guard let live, let previous = lastCommittedGPUContentBounds else { return false }
+        return intersects(previous, live)
+    }
+
+    private func placedRowsCover(_ live: Rect?) -> Bool {
+        guard let live else { return false }
+        var low = Double.infinity
+        var high = -Double.infinity
+        for item in mounted.values {
+            guard item.isShown, !item.departing, item.view.isLayoutOnly, let place = item.view.placed else { continue }
+            if axis == .vertical {
+                low = min(low, place.y)
+                high = max(high, place.y + place.height)
+            } else {
+                low = min(low, place.x)
+                high = max(high, place.x + place.width)
+            }
+        }
+        guard low.isFinite, high > low else { return false }
+        return covers(Rect(x: axis == .vertical ? live.x : low,
+                           y: axis == .vertical ? low : live.y,
+                           width: axis == .vertical ? live.width : high - low,
+                           height: axis == .vertical ? high - low : live.height),
+                      live)
+    }
+
+    private func covers(_ content: Rect, _ viewport: Rect) -> Bool {
+        let contentStart = axis == .vertical ? content.y : content.x
+        let contentEnd = contentStart + (axis == .vertical ? content.height : content.width)
+        let liveStart = axis == .vertical ? viewport.y : viewport.x
+        let liveEnd = liveStart + (axis == .vertical ? viewport.height : viewport.width)
+        let start = max(liveStart, 0)
+        let end = min(liveEnd, allocatedExtent > 0 ? allocatedExtent : liveEnd)
+        guard end > start else { return true }
+        return contentStart <= start + 1 && contentEnd >= end - 1
+    }
+
+    private func intersects(_ frame: Rect, _ viewport: Rect) -> Bool {
+        let start = axis == .vertical ? frame.y : frame.x
+        let end = start + (axis == .vertical ? frame.height : frame.width)
+        let leading = axis == .vertical ? viewport.y : viewport.x
+        let trailing = leading + (axis == .vertical ? viewport.height : viewport.width)
+        return start < trailing && end > leading
     }
 
     private func hasUnplacedRows(in range: Range<Int>? = nil) -> Bool {

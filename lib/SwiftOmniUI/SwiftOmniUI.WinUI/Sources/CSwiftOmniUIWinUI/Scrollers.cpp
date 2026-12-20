@@ -369,6 +369,30 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     double scrollableW() const { return std::max(0.0, extentW - viewportW); }
     double scrollableH() const { return std::max(0.0, extentH - viewportH); }
 
+    // The compositor translates content from tracker.Position. ValuesChanged
+    // copies that position into scrollX/scrollY on the UI thread, which can
+    // trail the visual by one or more frames while lazy rows are being built.
+    // Viewport and offset reads during a live gesture must use the displayed
+    // tracker position so realization aims at what is actually on screen.
+    bool trackerDrivingDisplay() const {
+        return tracker && (reportedHeld || trackerInteracting || trackerInInertia
+            || trackerInCustomAnim || wheelAnimating || programmaticAnimating);
+    }
+
+    void displayedScroll(double &x, double &y) const {
+        x = scrollX;
+        y = scrollY;
+        if (!trackerDrivingDisplay()) return;
+        try {
+            auto pos = tracker.Position();
+            if (std::isfinite(pos.x) && std::isfinite(pos.y)) {
+                x = std::clamp(static_cast<double>(pos.x) + anchorOffsetX, 0.0, scrollableW());
+                y = std::clamp(static_cast<double>(pos.y) + anchorOffsetY, 0.0, scrollableH());
+            }
+        } catch (...) {
+        }
+    }
+
     bool canScrollVertical() const {
         if (inputDisabled || orientation == 1 || orientation == 3 || verticalMode == 0) return false;
         if (verticalMode == 2) return scrollableH() > 0.5;
@@ -1939,8 +1963,9 @@ DirectScrollPanel *requireDirectScroll(SwiftOmniUIObjectRef handle) {
     return sp;
 }
 
-// Pure algebraic viewport computation relative to sp.content (which never carries the
-// compositor-thread scroll Translation), eliminating async TransformToVisual desync & white screens.
+// Viewport computation relative to sp.content. During a live gesture the
+// rectangle uses the compositor tracker position, not the last UI-thread
+// ValuesChanged copy, so lazy realization follows the displayed window.
 SwiftOmniUIViewportStatus computeViewport(
     DirectScrollPanel &sp, xaml::FrameworkElement const &element, double *out
 ) {
@@ -1962,21 +1987,23 @@ SwiftOmniUIViewportStatus computeViewport(
 
     double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
     double originX = 0.0, originY = 0.0;
+    double scrollX = 0.0, scrollY = 0.0;
+    sp.displayedScroll(scrollX, scrollY);
 
     if (element == sp.content) {
-        x0 = sp.scrollX;
-        y0 = sp.scrollY;
-        x1 = sp.scrollX + sp.viewportW;
-        y1 = sp.scrollY + sp.viewportH;
-        originX = -sp.scrollX;
-        originY = -sp.scrollY;
+        x0 = scrollX;
+        y0 = scrollY;
+        x1 = scrollX + sp.viewportW;
+        y1 = scrollY + sp.viewportH;
+        originX = -scrollX;
+        originY = -scrollY;
     } else {
         // Transform the exact logical viewport rect in sp.content space into element's local space.
         // sp.content and element share sp.content's scroll Translation so contentToElem cancels it out.
         try {
             auto contentToElem = sp.content.TransformToVisual(element);
             auto r = contentToElem.TransformBounds({
-                static_cast<float>(sp.scrollX), static_cast<float>(sp.scrollY),
+                static_cast<float>(scrollX), static_cast<float>(scrollY),
                 static_cast<float>(sp.viewportW), static_cast<float>(sp.viewportH)
             });
             x0 = r.X;
@@ -1985,8 +2012,8 @@ SwiftOmniUIViewportStatus computeViewport(
             y1 = r.Y + r.Height;
 
             auto elemInContent = element.TransformToVisual(sp.content).TransformPoint({0.0f, 0.0f});
-            originX = static_cast<double>(elemInContent.X) - sp.scrollX;
-            originY = static_cast<double>(elemInContent.Y) - sp.scrollY;
+            originX = static_cast<double>(elemInContent.X) - scrollX;
+            originY = static_cast<double>(elemInContent.Y) - scrollY;
         } catch (...) {
             return SwiftOmniUIViewportNotReady;
         }
@@ -2000,8 +2027,10 @@ SwiftOmniUIViewportStatus computeViewport(
         if (!fe) continue;
         if (auto *anc = tryDirectScroll(fe)) {
             if (anc->content && anc->hasArrangedOnce && anc->viewportW > 0.0 && anc->viewportH > 0.0) {
+                double ancScrollX = 0.0, ancScrollY = 0.0;
+                anc->displayedScroll(ancScrollX, ancScrollY);
                 auto ancRect = anc->content.TransformToVisual(element).TransformBounds({
-                    static_cast<float>(anc->scrollX), static_cast<float>(anc->scrollY),
+                    static_cast<float>(ancScrollX), static_cast<float>(ancScrollY),
                     static_cast<float>(anc->viewportW), static_cast<float>(anc->viewportH)
                 });
                 x0 = std::max<double>(x0, ancRect.X);
@@ -2364,8 +2393,10 @@ extern "C" void swiftomniui_winui_scroller_place_for(
 extern "C" void swiftomniui_winui_scroller_offset(SwiftOmniUIObjectRef handle, double *offset) {
     try {
         auto *sp = requireDirectScroll(handle);
-        offset[0] = sp->scrollX;
-        offset[1] = sp->scrollY;
+        double scrollX = 0.0, scrollY = 0.0;
+        sp->displayedScroll(scrollX, scrollY);
+        offset[0] = scrollX;
+        offset[1] = scrollY;
         offset[2] = sp->scrollableW();
         offset[3] = sp->scrollableH();
     } catch (...) {
@@ -2431,15 +2462,17 @@ extern "C" bool swiftomniui_winui_scroller_anchor_viewport(
         auto element = as<xaml::FrameworkElement>(descendant);
         if (!sp->content || !element.IsLoaded() || !isDescendantOf(element, sp->content)) return false;
         if (sp->viewportW <= 0.0 || sp->viewportH <= 0.0) return false;
+        double scrollX = 0.0, scrollY = 0.0;
+        sp->displayedScroll(scrollX, scrollY);
         if (element == sp->content) {
-            viewport[0] = sp->scrollX;
-            viewport[1] = sp->scrollY;
+            viewport[0] = scrollX;
+            viewport[1] = scrollY;
             viewport[2] = sp->viewportW;
             viewport[3] = sp->viewportH;
             return true;
         }
         auto rect = sp->content.TransformToVisual(element).TransformBounds({
-            static_cast<float>(sp->scrollX), static_cast<float>(sp->scrollY),
+            static_cast<float>(scrollX), static_cast<float>(scrollY),
             static_cast<float>(sp->viewportW), static_cast<float>(sp->viewportH)
         });
         double values[]{rect.X, rect.Y, rect.Width, rect.Height};

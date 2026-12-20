@@ -3749,6 +3749,20 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         }
 
         if (needed.empty()) {
+            // The window can move into a region whose lazy rows are not in the
+            // display list yet. Keep the last painted tiles in document space
+            // so the compositor can still slide that content; collapsing here
+            // blanks the whole viewport until the incoming rows commit.
+            bool showing = hasPaintedTileGrid;
+            if (!showing) {
+                for (auto const &slot : tileSlots) {
+                    if (slot.visible && slot.drawnOnce) { showing = true; break; }
+                }
+            }
+            if (showing && !indexedCommands.empty()) {
+                dirty = true;
+                return false;
+            }
             collapseAllTiles();
             dirty = false;
             return true;
@@ -3777,10 +3791,23 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (nt.assignedSlot >= 0) continue;
             int32_t bestCompat = -1;
             int32_t bestAny = -1;
+            int32_t bestOnscreen = -1;
             for (size_t s = 0; s < tileSlots.size(); ++s) {
                 if (slotUsed[s]) continue;
-                if (bestAny < 0) bestAny = static_cast<int32_t>(s);
                 auto const &slot = tileSlots[s];
+                const float slotRight = slot.arrangedX + slot.arrangedW;
+                const float slotBottom = slot.arrangedY + slot.arrangedH;
+                const bool onscreen = slot.drawnOnce && slot.visible
+                    && slot.arrangedW > 0.0f && slot.arrangedH > 0.0f
+                    && slot.arrangedX < tileOriginX + tileWidth && slotRight > tileOriginX
+                    && slot.arrangedY < tileOriginY + tileHeight && slotBottom > tileOriginY;
+                // Keep a painted tile the viewport still shows until a later
+                // pass can hide it. Recycle offscreen slots first.
+                if (onscreen) {
+                    if (bestOnscreen < 0) bestOnscreen = static_cast<int32_t>(s);
+                    continue;
+                }
+                if (bestAny < 0) bestAny = static_cast<int32_t>(s);
                 if (slot.surface && slot.deviceGen == dev.generation
                     && nt.cellPxW <= slot.pixelW && nt.cellPxH == slot.pixelH
                     && nt.cellPxW * 2 >= slot.pixelW) {
@@ -3788,6 +3815,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     break;
                 }
             }
+            if (bestCompat < 0 && bestAny < 0) bestAny = bestOnscreen;
             int32_t chosen = bestCompat >= 0 ? bestCompat : bestAny;
             if (chosen >= 0) {
                 nt.assignedSlot = chosen;
@@ -3797,30 +3825,6 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 nt.assignedSlot = static_cast<int32_t>(tileSlots.size());
                 tileSlots.push_back(std::move(fresh));
                 slotUsed.push_back(true);
-            }
-        }
-
-        // Hide unused slots purely via SpriteVisual.IsVisible(false) (zero XAML layout invalidation).
-        size_t idleCount = 0;
-        for (size_t s = 0; s < tileSlots.size(); ++s) {
-            if (slotUsed[s]) continue;
-            auto &slot = tileSlots[s];
-            slot.active = false;
-            slot.arrangedW = 0.0f;
-            slot.arrangedH = 0.0f;
-            if (slot.visible && slot.visual) {
-                slot.visual.IsVisible(false);
-                slot.visible = false;
-            }
-            ++idleCount;
-            if (idleCount > 16) {
-                slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
-                if (slot.visual) slot.visual.Brush(nullptr);
-                slot.brush = nullptr;
-                slot.surface = nullptr;
-                slot.pixelW = slot.pixelH = 0;
-                slot.paintedHash = 0;
-                slot.drawnOnce = false;
             }
         }
 
@@ -4062,6 +4066,49 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             if (!slot.visible) {
                 slot.visual.IsVisible(true);
                 slot.visible = true;
+            }
+        }
+
+        // Hide a tile only after the replacement grid has painted. A partial
+        // lazy window must not erase document tiles the compositor is still
+        // sliding through the viewport.
+        if (!anyFailed) {
+            size_t idleCount = 0;
+            for (size_t s = 0; s < tileSlots.size(); ++s) {
+                if (slotUsed[s]) continue;
+                auto &slot = tileSlots[s];
+                bool coveredByNeeded = false;
+                for (auto const &nt : needed) {
+                    if (nt.tx == slot.tx && nt.ty == slot.ty && slot.singleColX == singleColX) {
+                        coveredByNeeded = true;
+                        break;
+                    }
+                }
+                const float slotRight = slot.arrangedX + slot.arrangedW;
+                const float slotBottom = slot.arrangedY + slot.arrangedH;
+                const bool intersectsWindow = slot.arrangedW > 0.0f && slot.arrangedH > 0.0f
+                    && slot.arrangedX < tileOriginX + tileWidth && slotRight > tileOriginX
+                    && slot.arrangedY < tileOriginY + tileHeight && slotBottom > tileOriginY;
+                if (!coveredByNeeded && slot.drawnOnce && slot.visible && intersectsWindow) {
+                    continue;
+                }
+                slot.active = false;
+                slot.arrangedW = 0.0f;
+                slot.arrangedH = 0.0f;
+                if (slot.visible && slot.visual) {
+                    slot.visual.IsVisible(false);
+                    slot.visible = false;
+                }
+                ++idleCount;
+                if (idleCount > 16) {
+                    slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
+                    if (slot.visual) slot.visual.Brush(nullptr);
+                    slot.brush = nullptr;
+                    slot.surface = nullptr;
+                    slot.pixelW = slot.pixelH = 0;
+                    slot.paintedHash = 0;
+                    slot.drawnOnce = false;
+                }
             }
         }
 
@@ -4517,7 +4564,6 @@ void DisplayLayer::setViewportCommands(EncodedDisplayCommands commands,
     impl->tileOriginY = originY;
     impl->tileWidth = tileW;
     impl->tileHeight = tileH;
-    impl->hasPaintedTileGrid = false;
     impl->commands = std::move(commands);
     impl->indexedCommands = buildIndexedCommands(impl->commands, impl->indexedClips);
     impl->dirty = true;
