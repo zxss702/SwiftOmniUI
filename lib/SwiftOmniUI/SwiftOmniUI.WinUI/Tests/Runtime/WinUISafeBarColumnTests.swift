@@ -6,6 +6,7 @@
 //
 
 import CSwiftOmniUIWinUI
+import SwiftOmniUI
 @_spi(Host) import SwiftOmniUICore
 @_spi(Host) import SwiftOmniUIHost
 @testable import SwiftOmniUIWinUI
@@ -806,6 +807,112 @@ final class WinUISafeBarColumnTests: XCTestCase {
             expect([true, true, true, false])
             left.scroller.move(to: .zero)
             expect([false, true, true, false])
+        }
+    }
+
+    func testReplacingAScrolledViewportKeepsTopBlurOnTheFirstLayout() throws {
+        try onUIThread {
+            let mode = State(wrappedValue: 0)
+            let title = State(wrappedValue: "Week")
+            let position = State(wrappedValue: InfiniteScrollPosition(y: .init(offset: 240)))
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                NavigationStack {
+                    HStack(spacing: 0) {
+                        if mode.wrappedValue == 1 {
+                            Color("#EEEEEE").frame(width: 180).id("mode-sidebar")
+                        }
+                        InfiniteScrollView(
+                            axes: mode.wrappedValue == 2 ? .vertical : [.horizontal, .vertical],
+                            tileWidth: 120, tileHeight: 88,
+                            position: position.projectedValue,
+                            headerHeight: mode.wrappedValue == 0 ? 48 : 0,
+                            rulerWidth: mode.wrappedValue == 2 ? 0 : 56,
+                            horizontalHeader: { _ in Color("#FF0000").frame(height: 48) },
+                            verticalRuler: { _ in Color("#FF0000") }
+                        ) { _ in
+                            Color("#FF0000")
+                        }
+                        .id(mode.wrappedValue)
+                        .id("mode-scroll")
+                        .safeAreaChrome(edge: .top, spacing: 0) {
+                            Text(title.wrappedValue)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: mode.wrappedValue == 0 ? 48 : (mode.wrappedValue == 1 ? 88 : 96))
+                                .id("mode-bar")
+                        }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .principal) {
+                            Button("Day") { mode.wrappedValue = 1 }
+                                .id("mode-day")
+                        }
+                    }
+                }
+            }
+            let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
+            host.runtime.pump.turn()
+            host.layOut()
+            if let firstBar = host.view(id: .manual("mode-bar")) {
+                XCTAssertTrue(
+                    swiftomniui_winui_window_material_covers(window.handle, firstBar.presentationHandle),
+                    "the top blur must cover the bar on the first layout of a scrolled InfiniteScrollView"
+                )
+            }
+            for _ in 0..<16 { host.step(); host.frame() }
+            let bar = try XCTUnwrap(host.view(id: .manual("mode-bar")))
+            let points = [(24.0, 20.0), (48.0, 20.0)]
+            host.settle {
+                swiftomniui_winui_window_material_covers(window.handle, bar.presentationHandle)
+                    && bar.presentedPixels(at: points, in: window).allSatisfy { $0 != 0xffff0000 }
+            }
+            XCTAssertTrue(swiftomniui_winui_window_material_covers(window.handle, bar.presentationHandle))
+            XCTAssertTrue(
+                bar.presentedPixels(at: points, in: window).allSatisfy { $0 != 0xffff0000 },
+                "settled week chrome must blur the red viewport: \(bar.presentedPixels(at: points, in: window))"
+            )
+
+            title.wrappedValue = "Week hover"
+            host.runtime.pump.turn()
+            host.layOut()
+            let hovered = try XCTUnwrap(host.view(id: .manual("mode-bar")))
+            XCTAssertTrue(
+                swiftomniui_winui_window_material_covers(window.handle, hovered.presentationHandle),
+                "updating the title must keep the top blur without waiting for another scroll"
+            )
+            XCTAssertTrue(
+                hovered.presentedPixels(at: points, in: window).allSatisfy { $0 != 0xffff0000 },
+                "title updates must keep blurred pixels: \(hovered.presentedPixels(at: points, in: window))"
+            )
+
+            for next in [1, 2] {
+                mode.wrappedValue = next
+                host.runtime.pump.turn()
+                host.layOut()
+                let nextBar = try XCTUnwrap(host.view(id: .manual("mode-bar")))
+                XCTAssertTrue(
+                    swiftomniui_winui_window_material_covers(window.handle, nextBar.presentationHandle),
+                    "the top blur must cover the bar on the replacement viewport's first layout for mode \(next)"
+                )
+                XCTAssertTrue(
+                    nextBar.presentedPixels(at: points, in: window).allSatisfy { $0 != 0xffff0000 },
+                    "the replacement viewport must blur under the bar on the first layout for mode \(next): \(nextBar.presentedPixels(at: points, in: window))"
+                )
+                for _ in 0..<8 {
+                    host.step()
+                    host.frame()
+                    let current = try XCTUnwrap(host.view(id: .manual("mode-bar")))
+                    XCTAssertTrue(
+                        swiftomniui_winui_window_material_covers(window.handle, current.presentationHandle),
+                        "the top blur must stay attached while the replacement viewport settles for mode \(next)"
+                    )
+                    XCTAssertTrue(
+                        current.presentedPixels(at: points, in: window).allSatisfy { $0 != 0xffff0000 },
+                        "the replacement viewport must keep blurred pixels while it settles for mode \(next): \(current.presentedPixels(at: points, in: window))"
+                    )
+                }
+            }
         }
     }
 

@@ -184,7 +184,19 @@ namespace swiftomniui {
             IsHitTestVisible(false);
             UseLayoutRounding(false);
             Loaded([this](auto const &, auto const &) { refresh(); });
-            Unloaded([this](auto const &, auto const &) { material.reset(); drawing.clear(); observed.reset(); });
+            Unloaded([this](auto const &, auto const &) {
+                IInspectable projected = *this;
+                auto self = projected.as<xaml::FrameworkElement>();
+                // Restacking a safe bar can deliver Unloaded after Loaded.
+                // Clearing here would drop the blur until the next scroll.
+                if (self.IsLoaded()) {
+                    refresh();
+                    return;
+                }
+                material.reset();
+                drawing.clear();
+                observed.reset();
+            });
         }
         void refresh() {
             try {

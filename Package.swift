@@ -203,7 +203,7 @@ case "WinUI"?:
         .testTarget(
             name: "SwiftOmniUIWinUITests",
             dependencies: [
-                "SwiftOmniUIWinUI", "CSwiftOmniUIWinUI", "SwiftOmniUICore",
+                "SwiftOmniUI", "SwiftOmniUIWinUI", "CSwiftOmniUIWinUI", "SwiftOmniUICore",
                 "SwiftOmniUIWebViewWinUI",
                 "SwiftOmniUIHost",
                 "SwiftOmniUIConformance",

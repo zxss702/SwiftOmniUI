@@ -72,9 +72,16 @@ namespace {
                 material.requestsChanged = true;
                 markAcrylicMaterialDirty();
                 acrylicStructureChanged(control);
+                if (!material.requests.empty()) {
+                    try { material.paint(control, sharp, surface); }
+                    catch (...) { report("painting the loaded scroll-edge blur"); }
+                }
                 scheduleAcrylicMaterialCommit(control);
             });
             Unloaded([this](auto const &, auto const &) {
+                // A restack can deliver Unloaded after the same viewport has
+                // already loaded again. Keep the live blur in that case.
+                if (IsLoaded()) return;
                 hasArranged = false;
                 lastArranged = {0, 0};
                 hasAvailable = false;
@@ -817,7 +824,8 @@ bool swiftomniui::setViewportMaterial(xaml::FrameworkElement const &viewport, vo
     auto host = winrt::get_self<HostedViewport>(owner.as<xaml::IFrameworkElementOverrides>());
     if (host->control != viewport) return false;
     auto &requests = host->material.requests;
-    if (rects.empty()) {
+    const bool clearing = rects.empty();
+    if (clearing) {
         if (requests.erase(key)) host->material.requestsChanged = true;
     } else {
         auto found = requests.find(key);
@@ -827,6 +835,12 @@ bool swiftomniui::setViewportMaterial(xaml::FrameworkElement const &viewport, vo
         }
     }
     try {
+        if (!clearing) {
+            const auto extent = viewport.ActualSize();
+            // The host exists, but the viewport cannot sample yet. Keep the
+            // request and let the caller paint a fallback blur on this frame.
+            if (!viewport.XamlRoot() || extent.x <= 0 || extent.y <= 0) return false;
+        }
         host->material.paint(viewport, host->sharp, host->surface);
         return true;
     } catch (...) {

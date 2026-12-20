@@ -555,9 +555,15 @@ namespace swiftomniui {
             // Calculate the mask there, even when that subtree is sliding into the window.
             auto transform = marker.TransformToVisual(owner);
             auto inverse = transform.Inverse();
-            if (!inverse) return {};
-            auto bands = scrollBands(owner, owner, transform.TransformBounds(bounds), entry.edge, true, true);
-            for (auto &band : bands) band.rect = inverse.TransformBounds(band.rect);
+            std::vector<AcrylicBand> bands;
+            if (inverse) {
+                bands = scrollBands(owner, owner, transform.TransformBounds(bounds), entry.edge, true, true);
+                for (auto &band : bands) band.rect = inverse.TransformBounds(band.rect);
+            }
+            // The bar is registered and arranged. A missing scroller or a
+            // transform that is not ready yet must still keep the blur on
+            // this frame; tint and the separator can follow the scroll.
+            if (bands.empty() && bounds.Width > 0 && bounds.Height > 0) bands.push_back({bounds});
             return bands;
         }
         return {};

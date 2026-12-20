@@ -131,7 +131,11 @@ namespace swiftomniui {
     void ViewportAcrylic::paint(Element const &scroller, controls::Grid const &sharp, controls::Border const &surface) {
         const auto extent = scroller.ActualSize();
         auto root = scroller.XamlRoot();
-        if (requests.empty() || !root || extent.x <= 0 || extent.y <= 0) { clear(sharp, surface); return; }
+        if (requests.empty()) { clear(sharp, surface); return; }
+        // A replacement viewport can receive its bar rectangles before XAML
+        // has given it a size. Keep the last blur and let Arrange paint again
+        // instead of presenting a sharp frame.
+        if (!root || extent.x <= 0 || extent.y <= 0) return;
         std::pair<bool, bool> under{};
         if (isDirectScrollPanel(scroller)) {
             double offY = directScrollOffset(scroller).second;
