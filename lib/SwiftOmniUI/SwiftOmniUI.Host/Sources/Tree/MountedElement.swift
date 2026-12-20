@@ -742,6 +742,10 @@ import CRT
 
     /// Completes a parent that was NOT dirty itself, when one of its direct children had a measured/zIndex/viewless change.
     func finishNotifiedChildren(arena: SlotArena) {
+        // This parent did not enter applySlotDelta. Only its current children's
+        // notifications can carry an arrangement or order change into this pass.
+        childOrderChanged = childOrderSerial == notifiedSerial
+        childrenNeedArranging = childArrangeSerial == notifiedSerial
         let previouslyShown = isPagePresented ? shownChildren : []
         if restack() { childOrderChanged = true }
         framesRead = events[.frameChanged] != nil || children.contains { $0.framesRead }

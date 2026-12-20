@@ -41,9 +41,8 @@
     private var itemsRevision = -1
     private var positions: [String: Int] = [:]
     private var source: HostLazySource?
-    /// Held only until the changed viewport is requested. New rows outside
-    /// that window must not allocate transition bookkeeping or animate later
-    /// merely because the user scrolled to them.
+    /// Measurement can expand the edited window several times before placement.
+    /// Stop classifying insertions when the viewport leaves it or placement commits.
     private var insertionPredecessor: HostLazySource?
     private var changePredecessor: (source: HostLazySource, extents: LazyExtents, runs: LazyRunExtents, perRun: Int)?
     private var prefetchPlan: (demand: Range<Double>, target: Range<Double>, perRun: Int, grid: Bool)?
@@ -453,11 +452,11 @@
         let clampedLower = max(0, min(lower, identities.count))
         let clampedUpper = max(clampedLower, min(upper, identities.count))
         let within = clampedLower < clampedUpper && !wanted.isEmpty ? clampedLower..<clampedUpper : 0..<0
+        if !built.isEmpty, !within.isEmpty, !built.overlaps(within) { insertionPredecessor = nil }
         if let previous = insertionPredecessor, !within.isEmpty {
             for identity in identities[within] where previous.position(of: identity) == nil {
                 inserting.insert(identity)
             }
-            if !needsMeasurement { insertionPredecessor = nil }
         }
         if !needsMeasurement { inserting.formIntersection(identities[within]) }
         // When the incoming batch is already queued and visible rows remain
@@ -731,6 +730,7 @@
         animatesChanges = false
         anchorShift = 0
         inserting.removeAll(keepingCapacity: true)
+        insertionPredecessor = nil
         changePredecessor = nil
     }
 

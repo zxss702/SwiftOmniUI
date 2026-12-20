@@ -301,9 +301,20 @@ final class LazyGeometryTests: XCTestCase {
         XCTAssertFalse(cells.inserting.isEmpty)
         XCTAssertLessThan(cells.inserting.count, 32)
 
+        // The first estimate covered the viewport. Measuring short rows now
+        // exposes more of the same edit, before the first ready arrangement.
+        let initial = cells.built
+        for index in initial { cells.extents.measure(expanded.sequence[index], extent: 12) }
+        cells.show(0..<240)
+        XCTAssertGreaterThan(cells.built.upperBound, initial.upperBound)
+        XCTAssertEqual(cells.inserting, Set(expanded.sequence[cells.built]))
+
         cells.show(100_000..<100_240)
         XCTAssertTrue(cells.inserting.isEmpty,
                       "rows first encountered by scrolling after the edit do not animate as new")
+        cells.consumeAnimationChange()
+        cells.show(0..<240)
+        XCTAssertTrue(cells.inserting.isEmpty)
     }
 
     func testZeroMeasurementsKeepProvisionalRoomForUnseenRows() {
