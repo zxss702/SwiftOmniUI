@@ -300,7 +300,8 @@ extension LayoutChild {
             return bounded(available, minimum: minimum, maximum: maximum)
         }
 
-        return bounded(option == 3 ? available : natural, minimum: minimum, maximum: maximum, available: available)
+        return bounded(option == 3 ? available : natural, minimum: minimum, maximum: maximum,
+                       available: allowsOverflow ? nil : available)
     }
 
     /// Where a child of `extent` starts in its slot; a filling child that stops short stands in the middle.

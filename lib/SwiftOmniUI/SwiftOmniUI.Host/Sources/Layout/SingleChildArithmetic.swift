@@ -51,28 +51,29 @@
         let availableHeight = max(0, content.height - margin.top - margin.bottom)
         let expandsAcross = values.flex != nil || values.expandingAxes == .horizontal || values.expandingAxes == .both
         let expandsDown = values.flex != nil || values.expandingAxes == .vertical || values.expandingAxes == .both
-        let frame = values.isFrameContent
+        // A decoration receives the primary size as a proposal, not a maximum.
+        let allowsOverflow = values.isFrameContent || values.isLayoutDecoration
         let needsNatural = (!expandsAcross && values.horizontal != 3 && values.width == nil)
             || (!expandsDown && values.vertical != 3 && values.height == nil)
         let natural = if !needsNatural {
             LayoutSize.zero
-        } else if frame {
+        } else if allowsOverflow {
             item.size(offered: ProposedViewSize(width: availableWidth, height: availableHeight))
         } else {
             item.size(offered: availableWidth)
         }
         let width = Extent.of(
             option: expandsAcross ? 3 : values.horizontal, stated: values.width, natural: natural.width,
-            available: availableWidth, minimum: values.minimumWidth, maximum: values.maximumWidth, allowsOverflow: frame)
+            available: availableWidth, minimum: values.minimumWidth, maximum: values.maximumWidth, allowsOverflow: allowsOverflow)
         let height = Extent.of(
             option: expandsDown ? 3 : values.vertical, stated: values.height, natural: natural.height,
-            available: availableHeight, minimum: values.minimumHeight, maximum: values.maximumHeight, allowsOverflow: frame)
+            available: availableHeight, minimum: values.minimumHeight, maximum: values.maximumHeight, allowsOverflow: allowsOverflow)
 
         return Rect(
             x: Extent.start(option: values.horizontal, extent: width, start: content.x + margin.left,
-                            available: availableWidth, allowsOverflow: frame),
+                            available: availableWidth, allowsOverflow: allowsOverflow),
             y: Extent.start(option: values.vertical, extent: height, start: content.y + margin.top,
-                            available: availableHeight, allowsOverflow: frame),
+                            available: availableHeight, allowsOverflow: allowsOverflow),
             width: width,
             height: height)
     }
