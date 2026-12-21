@@ -47,6 +47,27 @@ final class WinUIViewportClippingTests: XCTestCase {
         }
     }
 
+    func testTravellingClipIsNeverInstalled() {
+        onUIThread {
+            let panel = WinUIStackView(axis: .vertical)
+            panel.arrange(width: 200, height: 100)
+            @MainActor func clipped() -> String {
+                WinUIStrings.read { swiftomniui_winui_read(panel.handle, "clipped", $0, $1) }
+            }
+            panel.travels(to: Rect(0, 0, 260, 120))
+            XCTAssertEqual(clipped(), "0")
+            panel.travels(to: nil)
+            XCTAssertEqual(clipped(), "0")
+
+            panel.travels(to: Rect(0, 0, 260, 100))
+            XCTAssertEqual(clipped(), "0")
+            panel.travels(to: Rect(0, 0, 200, 120))
+            XCTAssertEqual(clipped(), "0")
+            panel.travels(to: Rect(0, 0, 200, 100))
+            XCTAssertEqual(clipped(), "0")
+        }
+    }
+
     func testReadingAndClearingAnUnauthoredClipLeavesNativeScaleAvailable() {
         onUIThread {
             let panel = WinUIGridView()

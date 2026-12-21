@@ -1260,7 +1260,7 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
                     var clipBottom = Double.infinity
                     var parent = label.placingLayout
                     while let current = parent {
-                        if current.box.clips || current.clipsTravellingOverflow,
+                        if current.box.clips,
                            let frame = current.placed {
                             let ancestorTop = absoluteTop(current)
                             clipTop = max(clipTop, ancestorTop)

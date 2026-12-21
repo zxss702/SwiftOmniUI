@@ -1963,6 +1963,261 @@ final class WinUILayoutMotionTests: XCTestCase {
             _ = collapsed
         }
     }
+
+    func testCommandLineLimitRewrapsNativeLayout() throws {
+        try onUIThread {
+            let text = String(repeating: "调整 C:/Users/SwiftOmniUI/截图.png ", count: 6)
+            let count = text.utf16.count
+            var rects = Array(repeating: 0.0, count: count * 4)
+            for width in [120.0, 4096.0, 240.0] {
+                let n = swiftomniui_winui_dwrite_selection_geometry(text, "", 16, 700, false, 0, 4, 2, 0,
+                    width, .infinity, &rects, Int32(count))
+                let rows = Set((0..<Int(n)).filter { rects[$0 * 4 + 3] > 0 }.map { rects[$0 * 4 + 1] })
+                XCTAssertEqual(rows.count, width == 4096 ? 1 : 4)
+            }
+        }
+    }
+
+    func testBottomOverlayKeepsFixedHeight() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(clock: TestClock()) {
+                VStack(spacing: 0) {
+                    Spacer()
+                    Color.gray.frame(width: 360, height: 40).id("bar")
+                        .overlay(alignment: .bottom) {
+                            Text("将文件拖拽到此处以添加到对话").bold()
+                                .frame(height: 128).frame(maxWidth: .infinity).id("drop")
+                        }
+                }
+            }
+            for _ in 0..<4 { host.step(); host.frame(); host.layOut() }
+            let bar = try XCTUnwrap(host.view(id: .manual("bar")))
+            let drop = try XCTUnwrap(host.view(id: .manual("drop")))
+            XCTAssertEqual(bar.frame.height, 40, accuracy: 0.5)
+            XCTAssertEqual(drop.frame.height, 128, accuracy: 0.5)
+            XCTAssertEqual(drop.origin.y + 128, bar.origin.y + 40, accuracy: 0.5)
+        }
+    }
+
+    func testTitleWrapThresholdAfterNarrowMeasure() throws {
+        try onUIThread {
+            var size = [0.0, 0.0]
+            var whole = false
+            swiftomniui_winui_dwrite_measure("今天干什么？", "", 32, 700, false, 0, 0, 0, 720, .infinity, &size, &whole)
+            let width = size[0]
+            let height = size[1]
+            swiftomniui_winui_dwrite_measure("今天干什么？", "", 32, 700, false, 0, 0, 0, width - 0.008, .infinity, &size, &whole)
+            XCTAssertGreaterThan(size[1], height)
+            swiftomniui_winui_dwrite_measure("今天干什么？", "", 32, 700, false, 0, 0, 0, width, .infinity, &size, &whole)
+            XCTAssertEqual(size[1], height)
+        }
+    }
+
+    func testTransitionStandsAtDestinationAndDepartsFromOldPosition() throws {
+        try onUIThread {
+            let clock = TestClock()
+            let shown = State(wrappedValue: false)
+            let host = WinUIRenderer.running(clock: clock) {
+                HStack(spacing: 0) {
+                    if shown.wrappedValue { Color.gray.frame(width: 180) }
+                    VStack {
+                        Text("Standing")
+                        if shown.wrappedValue {
+                            Text("Joining").transition(.opacity).id("joining")
+                        }
+                    }.frame(width: 240)
+                }.frame(width: 600).animation(.snappy, value: shown.wrappedValue)
+            }
+            for _ in 0..<4 { host.step(); host.frame(); host.layOut() }
+            shown.wrappedValue = true
+            host.step()
+            var positions: [Double] = []
+            for _ in 0..<50 {
+                clock.now += 16
+                host.frame(); host.layOut()
+                positions.append(try XCTUnwrap(host.view(id: .manual("joining"))).origin.x)
+            }
+            let final = try XCTUnwrap(positions.last)
+            for x in positions { XCTAssertEqual(x, final, accuracy: 1) }
+            let leaving = try XCTUnwrap(host.view(id: .manual("joining")))
+            shown.wrappedValue = false
+            host.step()
+            for _ in 0..<5 {
+                clock.now += 16
+                host.frame(); host.layOut()
+                XCTAssertEqual(leaving.origin.x, final, accuracy: 1)
+            }
+        }
+    }
+
+    func testShorterTipKeepsTitleVisible() throws {
+        try onUIThread {
+            let clock = TestClock()
+            let short = State(wrappedValue: false)
+            let available = State(wrappedValue: 720.0)
+            let host = WinUIRenderer.running(clock: clock, room: WinUITestHost.wideRoom) {
+                ScrollView {
+                    LazyVStack {
+                        VStack(spacing: 16) {
+                            Text("神衍·智能").font(.system(size: 24))
+                            Text("今天干什么？").font(.system(size: 32).bold())
+                            HStack(spacing: 6) {
+                                Text("i")
+                                Text(short.wrappedValue ? "辅助模型越快、越便宜越好。" : "请直接要求专家组制作文档、表格或幻灯片而无需其他选项")
+                                    .id(short.wrappedValue)
+                                    .transition(.opacity.animation(.snappy))
+                            }
+                            .font(.footnote)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(height: 320)
+                    }
+                }
+                .frame(width: available.wrappedValue)
+                .animation(.snappy, value: short.wrappedValue)
+            }
+            for _ in 0..<6 { host.step(); host.layOut(); host.frame() }
+            let title = try XCTUnwrap(host.views(WinUILabelView.self).first { $0.text == "今天干什么？" })
+            let width = title.frame.width
+            XCTAssertGreaterThan(width, 170)
+            for tick in 0..<150 {
+                if tick < 60 {
+                    available.wrappedValue = tick.isMultiple(of: 2) ? 360 : 720
+                    if tick.isMultiple(of: 7) { short.wrappedValue.toggle() }
+                    host.step()
+                }
+                clock.now += 16
+                host.frame()
+                host.layOut()
+                XCTAssertGreaterThanOrEqual(title.frame.width, width - 1)
+                var parent = title.placingLayout
+                while let layout = parent {
+                    XCTAssertEqual(WinUIStrings.read { swiftomniui_winui_read(layout.handle, "clipped", $0, $1) }, "0", "\(layout.frame) -> \(String(describing: layout.arrangementRoom))")
+                    parent = layout.placingLayout
+                }
+            }
+        }
+    }
+
+    func testWelcomeTypingLeavesTheExpandedInputAndButtonsUnclipped() throws {
+        try onUIThread {
+            let clock = TestClock()
+            let prompt = State(wrappedValue: "")
+            let host = WinUIRenderer.running(clock: clock, room: WinUITestHost.wideRoom) {
+                HStack(spacing: 0) {
+                    if prompt.wrappedValue.isEmpty {
+                        Text("Recent")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(.blur.combined(with: .offset(x: -272)))
+                    }
+                    VStack(spacing: 16) {
+                        Text("神衍·智能").font(.system(size: 24))
+                        Text("今天干什么?").font(.system(size: 32))
+                        HStack(alignment: .bottom, spacing: 0) {
+                            TextEditor(text: Binding(get: { prompt.wrappedValue }, set: { prompt.wrappedValue = $0 }))
+                                .scrollContentBackground(.hidden)
+                                .safeAreaPadding(.vertical, 12)
+                                .safeAreaPadding(.leading, 12)
+                                .frame(height: prompt.wrappedValue.isEmpty ? 80 : 128)
+                            VStack(spacing: 0) {
+                                Button("Mic") {}.frame(width: 40, height: 40).id("welcome-mic")
+                                Button("Model") {}.frame(width: 40, height: 40).id("welcome-model")
+                                if !prompt.wrappedValue.isEmpty {
+                                    Button("Send") {}.frame(width: 40, height: 40)
+                                        .transition(.blur)
+                                        .id("welcome-send")
+                                }
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 22))
+                        .id("welcome-input")
+                        if prompt.wrappedValue.isEmpty {
+                            HStack(spacing: 16) {
+                                Button("Open") {}.frame(width: 72, height: 48).id("welcome-open")
+                                Button("Clone") {}.frame(width: 48, height: 48)
+                            }
+                            .transition(.blur.combined(with: .scale(scale: 0.98)))
+                        }
+                    }
+                    .padding(.horizontal, 48)
+                    .frame(width: prompt.wrappedValue.isEmpty ? 448 : 640)
+                    .frame(maxHeight: .infinity)
+                }
+                .animation(.snappy, value: prompt.wrappedValue)
+            }
+            for _ in 0..<4 { host.step(); host.layOut(); host.frame() }
+
+            let editor = try XCTUnwrap(host.views(WinUITextEditorView.self).first)
+            editor.type("hello welcome clip")
+            host.step()
+            host.frame()
+            host.layOut()
+
+            var settled = 0
+            for _ in 0..<180 {
+                clock.now += 16
+                host.frame()
+                host.layOut()
+                var parent = editor.placingLayout
+                while let layout = parent {
+                    XCTAssertEqual(WinUIStrings.read { swiftomniui_winui_read(layout.handle, "clipped", $0, $1) }, layout.box.clips ? "1" : "0", "Unexpected input mask at \(layout.frame)")
+                    parent = layout.placingLayout
+                }
+                WinUITestHost.pump(0.002)
+                if host.runtime.animator.isMoving { settled = 0 } else { settled += 1 }
+                if settled >= 8 { break }
+            }
+            host.step()
+            host.frame()
+            host.layOut()
+
+            let input = try XCTUnwrap(host.view(id: .manual("welcome-input")) as? WinUILayoutView)
+            let mic = try XCTUnwrap(host.view(id: .manual("welcome-mic")))
+            let model = try XCTUnwrap(host.view(id: .manual("welcome-model")))
+            let send = try XCTUnwrap(host.view(id: .manual("welcome-send")))
+            XCTAssertFalse(host.runtime.animator.isMoving, "welcome expansion must settle")
+            let inputFrame = input.frame
+            XCTAssertGreaterThan(inputFrame.width, 500, "expanded input stayed at the compact welcome width: \(inputFrame)")
+            XCTAssertEqual(inputFrame.height, 128, accuracy: 1.5, "expanded input stayed at the compact welcome height: \(inputFrame)")
+            XCTAssertNil(input.arrangementRoom, "arrangement room remained after the welcome animation")
+            XCTAssertEqual(WinUIStrings.read { swiftomniui_winui_read(input.handle, "clipped", $0, $1) }, "1", "explicit rounded input clip must survive the welcome animation")
+            XCTAssertNil(host.view(id: .manual("welcome-open")), "departing welcome actions remained after the animation")
+
+            @MainActor func frameInInput(_ view: WinUIView) -> (x: Double, y: Double, width: Double, height: Double) {
+                var frame = view.frame
+                var parent = view.placingLayout
+                while let layout = parent, layout !== input {
+                    frame.x += layout.frame.x
+                    frame.y += layout.frame.y
+                    parent = layout.placingLayout
+                }
+                XCTAssertTrue(parent === input)
+                return frame
+            }
+
+            @MainActor func assertInside(_ view: WinUIView, name: String) {
+                let frame = frameInInput(view)
+                let opacity = view.effectiveOpacity
+                let inputFrame = input.frame
+                XCTAssertGreaterThan(frame.width, 20, "\(name) lost its width: \(frame)")
+                XCTAssertGreaterThan(frame.height, 20, "\(name) lost its height: \(frame)")
+                XCTAssertGreaterThan(opacity, 0.95, "\(name) stayed faded: \(opacity)")
+                XCTAssertGreaterThanOrEqual(frame.x, -0.5, "\(name) sits left of the input: \(frame) in \(inputFrame)")
+                XCTAssertGreaterThanOrEqual(frame.y, -0.5, "\(name) sits above the input: \(frame) in \(inputFrame)")
+                XCTAssertLessThanOrEqual(frame.x + frame.width, inputFrame.width + 0.5,
+                                         "\(name) is clipped on the right: \(frame) in \(inputFrame)")
+                XCTAssertLessThanOrEqual(frame.y + frame.height, inputFrame.height + 0.5,
+                                         "\(name) is clipped on the bottom: \(frame) in \(inputFrame)")
+            }
+            assertInside(mic, name: "mic")
+            assertInside(model, name: "model")
+            assertInside(send, name: "send")
+            let editorFrame = frameInInput(editor)
+            let micFrame = frameInInput(mic)
+            XCTAssertLessThan(editorFrame.x + editorFrame.width, micFrame.x + 1,
+                              "editor covered the welcome buttons: editor \(editorFrame) mic \(micFrame)")
+        }
+    }
 }
 
 private struct WelcomeWindowTestApp: App {
