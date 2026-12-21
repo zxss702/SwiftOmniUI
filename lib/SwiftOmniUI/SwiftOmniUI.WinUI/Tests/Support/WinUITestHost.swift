@@ -265,6 +265,18 @@ extension WinUIView {
         swiftomniui_winui_transform(presentationHandle, &values)
         return (values[0], values[1], values[2], values[3], values[4], values[5], values[6])
     }
+
+    var compositorTranslation: (x: Double, y: Double) {
+        var values = [0.0, 0.0]
+        swiftomniui_winui_compositor_read_translation(presentationHandle, &values)
+        return (values[0], values[1])
+    }
+
+    var compositorScale: (x: Double, y: Double) {
+        var values = [1.0, 1.0]
+        swiftomniui_winui_compositor_read_scale(presentationHandle, &values)
+        return (values[0], values[1])
+    }
 }
 
 extension WinUIView {

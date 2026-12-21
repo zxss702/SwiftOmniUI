@@ -224,4 +224,134 @@ final class WinUIPickerModelDeletionTests: XCTestCase {
             }
         }
     }
+
+    func testDeletingOneSettingsRowDoesNotBlurSurvivingSiblings() throws {
+        try onUIThread {
+            let names = State(wrappedValue: ["Codex", "Codex 3", "Gemini", "TokenDance", "d fd"])
+            let host = WinUIRenderer.running(room: LayoutSize(width: 520, height: 640)) {
+                ScrollView {
+                    LazyVStack {
+                        Text("管理模型及账户")
+                        VStack(spacing: 4) {
+                            ForEach(names.wrappedValue, id: \.self) { name in
+                                Text(name)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .frame(height: 40)
+                                    .transition(.blur.combined(with: .scale(scale: 0.8, anchor: .top)).animation(.snappy.speed(2)))
+                            }
+                        }
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 16)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        Text("变更快照")
+                    }
+                    .padding(16)
+                }
+            }
+            let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
+            for _ in 0..<10 { host.step(); host.frame() }
+
+            @MainActor func edgeEnergy(_ label: WinUILabelView) -> Double {
+                let frame = label.laidOutFrame
+                var points: [(Double, Double)] = []
+                for y in stride(from: 2.0, to: max(3.0, frame.height - 2), by: 2) {
+                    for x in stride(from: 2.0, to: min(frame.width - 2, 80), by: 2) {
+                        points.append((x, y))
+                    }
+                }
+                let pixels = label.presentedPixels(at: points, in: window)
+                guard pixels.count == points.count, pixels.count > 4 else { return 0 }
+                var energy = 0.0
+                for index in 1..<pixels.count {
+                    let a = pixels[index - 1], b = pixels[index]
+                    energy += abs(Double(Int(a & 0xff) - Int(b & 0xff)))
+                    energy += abs(Double(Int((a >> 8) & 0xff) - Int((b >> 8) & 0xff)))
+                    energy += abs(Double(Int((a >> 16) & 0xff) - Int((b >> 16) & 0xff)))
+                }
+                return energy / Double(pixels.count)
+            }
+
+            let survivor = try XCTUnwrap(host.views(WinUILabelView.self).first { $0.text == "Codex" })
+            let idleEnergy = edgeEnergy(survivor)
+            withAnimation(.snappy) {
+                names.wrappedValue.removeLast()
+            }
+            var siblingBlur: [String] = []
+            var energies: [Double] = []
+            for frame in 0..<12 {
+                host.step()
+                host.frame()
+                let labels = host.views(WinUILabelView.self)
+                for label in labels where label.text != "d fd" && label.blur > 0.2 {
+                    siblingBlur.append("\(label.text)@\(frame)=\(label.blur)")
+                }
+                if let current = labels.first(where: { $0.text == "Codex" }) {
+                    energies.append(edgeEnergy(current))
+                }
+            }
+            XCTAssertTrue(siblingBlur.isEmpty, "surviving settings rows must stay sharp: \(siblingBlur)")
+            XCTAssertGreaterThan(idleEnergy, 1, "the idle Codex row must paint readable edges")
+            XCTAssertTrue(energies.contains { $0 >= idleEnergy * 0.55 },
+                          "surviving Codex row went soft during sibling deletion: idle \(idleEnergy) → \(energies)")
+        }
+    }
+
+    func testDeletingANavigationSettingsRowKeepsSurvivingRowsSharpAndInPlace() throws {
+        try onUIThread {
+            let names = State(wrappedValue: ["Codex", "Codex 3", "Gemini", "TokenDance", "d fd"])
+            let host = WinUIRenderer.running(room: LayoutSize(width: 520, height: 640)) {
+                NavigationStack {
+                    ScrollView {
+                        LazyVStack {
+                            Text("管理模型及账户")
+                            VStack(spacing: 4) {
+                                ForEach(names.wrappedValue, id: \.self) { name in
+                                    NavigationLink {
+                                        Text(name)
+                                    } label: {
+                                        Text(name)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .frame(height: 40)
+                                    }
+                                    .transition(.blur.combined(with: .scale(scale: 0.8, anchor: .top)).animation(.snappy.speed(2)))
+                                }
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 16)
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            Text("变更快照")
+                        }
+                        .padding(16)
+                    }
+                }
+            }
+            let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
+            for _ in 0..<10 { host.step(); host.frame() }
+            let survivor = try XCTUnwrap(host.views(WinUILabelView.self).first { $0.text == "Codex" })
+            let idleY = survivor.origin.y
+            withAnimation(.snappy) { names.wrappedValue.removeLast() }
+            var origins: [Double] = []
+            var siblingBlur: [String] = []
+            for _ in 0..<14 {
+                host.step()
+                host.frame()
+                if let current = host.views(WinUILabelView.self).first(where: { $0.text == "Codex" }) {
+                    origins.append(current.origin.y)
+                }
+                for label in host.views(WinUILabelView.self) where label.text != "d fd" && label.blur > 0.2 {
+                    siblingBlur.append(label.text)
+                }
+            }
+            XCTAssertTrue(siblingBlur.isEmpty, "surviving navigation rows must stay sharp: \(siblingBlur)")
+            XCTAssertFalse(origins.isEmpty)
+            XCTAssertTrue(origins.allSatisfy { abs($0 - idleY) <= 2 },
+                          "surviving Codex row moved during last-row deletion: idle \(idleY) → \(origins)")
+        }
+    }
 }

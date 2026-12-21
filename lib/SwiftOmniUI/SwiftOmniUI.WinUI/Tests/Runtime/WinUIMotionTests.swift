@@ -568,4 +568,124 @@ final class WinUIMotionTests: XCTestCase {
             XCTAssertFalse(host.views(WinUILazyStackView.self).isEmpty)
         }
     }
+
+    func testLiveDiagonalOffsetMovesOnBothAxesTogether() throws {
+        try onUIThread {
+            let rows = State(wrappedValue: ["Anchor row"])
+            let host = WinUIRenderer.running(room: LayoutSize(width: 480, height: 360)) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(rows.wrappedValue, id: \.self) { row in
+                            Text(row)
+                                .id(row)
+                                .transition(.blur.combined(with: .offset(x: -48, y: 80)))
+                        }
+                    }
+                    .padding(16)
+                    .animation(.snappy, value: rows.wrappedValue)
+                }
+            }
+            let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
+            for _ in 0..<10 { host.step(); host.frame() }
+
+            withAnimation(.snappy) { rows.wrappedValue.append("Incoming diagonal") }
+            host.runtime.pump.turn()
+            var samples: [(x: Double, y: Double, blur: Double, layoutOnly: Bool)] = []
+            for _ in 0..<20 {
+                host.step()
+                host.frame()
+                guard let incoming = host.view(id: .manual("Incoming diagonal")) else { continue }
+                samples.append((incoming.drawing.translationX, incoming.drawing.translationY,
+                                incoming.blur, incoming.isLayoutOnly))
+            }
+            let xs = samples.map(\.x)
+            let ys = samples.map(\.y)
+            XCTAssertGreaterThan(samples.count, 4, "the inserted lazy row must mount during its transition")
+            XCTAssertTrue(xs.contains { abs($0) > 8 },
+                          "lazy offset insertion must start translated on X: \(samples)")
+            XCTAssertTrue(ys.contains { abs($0) > 8 },
+                          "lazy offset insertion must start translated on Y: \(samples)")
+            XCTAssertTrue(zip(xs, ys).contains { abs($0.0) > 4 && abs($0.1) > 4 },
+                          "lazy offset insertion must travel on both axes together: \(samples)")
+        }
+    }
+
+    func testLiveNativeDiagonalOffsetKeepsCompositorAxesTogether() throws {
+        try onUIThread {
+            try XCTSkipUnless(swiftomniui_winui_animations_enabled())
+            let shown = State(wrappedValue: false)
+            let host = WinUIRenderer.running(room: LayoutSize(width: 420, height: 280)) {
+                VStack {
+                    if shown.wrappedValue {
+                        Text("Native diagonal")
+                            .padding(12)
+                            .background(Color.white)
+                            .id("native-diagonal")
+                            .transition(.blur.combined(with: .offset(x: -48, y: 80)))
+                    }
+                }
+                .animation(.snappy, value: shown.wrappedValue)
+            }
+            for _ in 0..<8 { host.step(); host.frame() }
+            shown.wrappedValue = true
+            host.runtime.pump.turn()
+            var samples: [(drawX: Double, drawY: Double, compX: Double, compY: Double, compositor: Bool)] = []
+            for _ in 0..<16 {
+                host.step()
+                host.frame()
+                guard let incoming = host.view(id: .manual("native-diagonal")) else { continue }
+                let compositor = incoming.compositorTranslation
+                let active = (incoming.sourceElement?.native as? WinUIElement)?.hasActiveCompositorAnimation ?? false
+                samples.append((incoming.drawing.translationX, incoming.drawing.translationY,
+                                compositor.x, compositor.y, active))
+            }
+            XCTAssertTrue(samples.contains { abs($0.drawX) > 8 && abs($0.drawY) > 8 }
+                          || samples.contains { abs($0.compX) > 8 && abs($0.compY) > 8 },
+                          "native offset insertion must travel on both axes: \(samples)")
+        }
+    }
+
+    func testBottomPinnedLazyInsertKeepsExistingRowsAndTravelsTheNewOffset() throws {
+        try onUIThread {
+            let rows = State(wrappedValue: (0..<16).map { "Row \($0)" })
+            let position = State(wrappedValue: ScrollPosition(edge: .bottom))
+            let host = WinUIRenderer.running(room: LayoutSize(width: 420, height: 320)) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(rows.wrappedValue, id: \.self) { row in
+                            Text(row)
+                                .id(row)
+                                .transition(.blur.combined(with: .offset(x: -48, y: 80)))
+                        }
+                    }
+                    .padding(16)
+                    .animation(.snappy, value: rows.wrappedValue)
+                }
+                .scrollPosition(position.projectedValue)
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let anchor = try XCTUnwrap(host.view(id: .manual("Row 15")))
+            let idleY = anchor.origin.y
+            withAnimation(.snappy) { rows.wrappedValue.append("Incoming diagonal") }
+            host.runtime.pump.turn()
+            var incomingSamples: [(x: Double, y: Double)] = []
+            var anchorYs: [Double] = []
+            for _ in 0..<16 {
+                host.step()
+                host.frame()
+                if let incoming = host.view(id: .manual("Incoming diagonal")) {
+                    incomingSamples.append((incoming.drawing.translationX, incoming.drawing.translationY))
+                }
+                if let current = host.view(id: .manual("Row 15")) {
+                    anchorYs.append(current.origin.y)
+                }
+            }
+            XCTAssertTrue(incomingSamples.contains { abs($0.x) > 8 && abs($0.y) > 8 },
+                          "bottom-pinned lazy insertion must travel on both axes: \(incomingSamples)")
+            XCTAssertTrue(anchorYs.contains { $0 < idleY - 4 },
+                          "the previous last row must travel up as the new row arrives: idle \(idleY) → \(anchorYs)")
+        }
+    }
 }

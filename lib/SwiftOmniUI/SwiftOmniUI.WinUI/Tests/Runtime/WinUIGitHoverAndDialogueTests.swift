@@ -1177,6 +1177,140 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
         }
     }
 
+    func testAnimatedDialogueReplyKeepsTimestampAndSummaryBelowAllParagraphs() throws {
+        try onUIThread {
+            struct ReplyMarkdown: View {
+                let paragraphs: [String]
+
+                var body: some View {
+                    ForEach(paragraphs.indices, id: \.self) { index in
+                        (Text(paragraphs[index].prefix(8)) + Text(paragraphs[index].dropFirst(8)).bold())
+                            .backgroundPreferenceValue(Text.LayoutKey.self) { _ in Color.clear }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+
+            let paragraphs = [
+                "Paragraph one reports which files are changed and confirms that the implementation has been configured and verified in a clean workspace.",
+                "Paragraph two documents the exact order of operations and the changes still pending before the requested release can be prepared.",
+                "Paragraph three notes that no unrelated work was changed and that the verification results are ready for the final review."
+            ]
+            let stamp = "22:54"
+            let summary = "Updated 6 files"
+            let eventTransition = AnyTransition.blur.combined(with: .offset(x: -48, y: 80))
+
+            for startsWithTool in [false, true] {
+                let phase = State(wrappedValue: 0)
+                let host = WinUIRenderer.running(room: LayoutSize(width: 540, height: 520)) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach((startsWithTool ? [-1] : []) + (phase.wrappedValue > 0 ? [0] : [])
+                                    + (phase.wrappedValue > 1 ? [1] : []), id: \.self) { event in
+                                switch event {
+                                case -1:
+                                    Text("Tool completed")
+                                        .transition(eventTransition)
+                                case 0:
+                                    ReplyMarkdown(paragraphs: startsWithTool && phase.wrappedValue < 3
+                                                  ? Array(paragraphs.prefix(1)) : paragraphs)
+                                        .transition(eventTransition)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    HStack {
+                                        Text(stamp)
+                                        Button("Copy") {}.buttonStyle(.plain)
+                                    }
+                                    .font(.footnote)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.bottom, 8)
+                                    .transition(eventTransition)
+                                default:
+                                    VStack(alignment: .leading) {
+                                        Text(summary)
+                                        Text("Undo changes")
+                                    }
+                                    .transition(eventTransition)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            Color.clear.frame(height: 128)
+                        }
+                        .padding(.all, 16)
+                        .padding(.horizontal, 16)
+                        .lineSpacing(12)
+                        .animation(.snappy, value: phase.wrappedValue)
+                    }
+                }
+
+                @MainActor func absoluteTop(_ view: WinUIView) -> Double {
+                    var top = view.placed?.y ?? 0
+                    var parent = view.placingLayout
+                    while let current = parent {
+                        top += current.placed?.y ?? 0
+                        parent = current.placingLayout
+                    }
+                    return top
+                }
+
+                @MainActor func verticalBounds(_ label: WinUILabelView) -> (top: Double, bottom: Double)? {
+                    guard let placement = label.placed, placement.height > 0 else { return nil }
+                    let top = absoluteTop(label)
+                    var clipTop = -Double.infinity
+                    var clipBottom = Double.infinity
+                    var parent = label.placingLayout
+                    while let current = parent {
+                        if current.box.clips || current.clipsTravellingOverflow,
+                           let frame = current.placed {
+                            let ancestorTop = absoluteTop(current)
+                            clipTop = max(clipTop, ancestorTop)
+                            clipBottom = min(clipBottom, ancestorTop + frame.height)
+                        }
+                        parent = current.placingLayout
+                    }
+                    let visibleTop = max(top, clipTop)
+                    let visibleBottom = min(top + placement.height, clipBottom)
+                    guard visibleBottom > visibleTop + 0.5 else { return nil }
+                    return (visibleTop, visibleBottom)
+                }
+
+                for _ in 0..<8 { host.step() }
+                XCTAssertFalse(host.views(WinUILabelView.self).contains { $0.text == stamp })
+                for step in 1...(startsWithTool ? 3 : 2) {
+                    phase.wrappedValue = step
+                    let expectedParagraphs = startsWithTool && step < 3 ? 1 : 3
+                    let expected = Array(paragraphs.prefix(expectedParagraphs)) + [stamp] + (step > 1 ? [summary] : [])
+                    var samples = 0
+                    for frame in 0..<30 {
+                        host.step()
+                        host.frame()
+                        let labels = host.views(WinUILabelView.self)
+                        let bounds = expected.compactMap { text in
+                            labels.first { $0.text == text }.flatMap(verticalBounds)
+                        }
+                        guard bounds.count == expected.count else { continue }
+                        samples += 1
+                        for (index, pair) in zip(bounds, bounds.dropFirst()).enumerated() {
+                            XCTAssertLessThanOrEqual(pair.0.bottom, pair.1.top + 0.5,
+                                                     "tool=\(startsWithTool) phase=\(step) frame=\(frame): \(expected[index]) ends at \(pair.0.bottom), next starts at \(pair.1.top)")
+                        }
+                    }
+                    XCTAssertGreaterThan(samples, 10, "The dynamically published paragraphs, timestamp and summary must all be laid out")
+                    for _ in 0..<12 { host.step(); host.frame() }
+                    let settledLabels = host.views(WinUILabelView.self)
+                    let settled = expected.compactMap { text in
+                        settledLabels.first { $0.text == text }.flatMap(verticalBounds)
+                    }
+                    XCTAssertEqual(settled.count, expected.count, "settled reply must show every paragraph, timestamp and summary")
+                    for (index, pair) in zip(settled, settled.dropFirst()).enumerated() {
+                        XCTAssertLessThanOrEqual(pair.0.bottom, pair.1.top + 0.5,
+                                                 "settled tool=\(startsWithTool) phase=\(step): \(expected[index]) ends at \(pair.0.bottom), next starts at \(pair.1.top)")
+                    }
+                }
+            }
+        }
+    }
+
     func testMarkdownWrappedParagraphWithLineSpacingDoesNotClipBottomLine() throws {
         try onUIThread {
             let box = LineSpacingClipBox()
