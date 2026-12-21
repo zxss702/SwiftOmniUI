@@ -116,7 +116,6 @@ namespace {
     struct TextResource {
         winrt::com_ptr<IDWriteTextFormat> format;
         winrt::com_ptr<IDWriteTextLayout> layout;
-        winrt::com_ptr<ID2D1RectangleGeometry> edges;
     };
 
     struct ReplayResources {
@@ -262,7 +261,7 @@ namespace {
         return reader.whole ? geometry : nullptr;
     }
 
-    /// `text` wrapped in the box `at`, set across it and down it as `across` and `down` say, cut at its edges.
+    /// `text` wrapped in the box `at`, set across it and down it as `across` and `down` say.
     void write(ID2D1DeviceContext *context, ID2D1Brush *brush, Pen const &pen, double const *at, int32_t across,
                int32_t down, std::wstring const &text, TextResource &resource) {
         auto size = pen.size;
@@ -283,22 +282,11 @@ namespace {
                                                            : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             if (FAILED(devices.words->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), next.format.get(),
                                                        static_cast<float>(std::max(0.0, at[2])),
-                                                       static_cast<float>(std::max(0.0, at[3])), next.layout.put()))
-                || FAILED(devices.factory->CreateRectangleGeometry(box(at), next.edges.put())))
+                                                       static_cast<float>(std::max(0.0, at[3])), next.layout.put())))
                 return;
             resource = std::move(next);
         }
-        // Axis-aligned text uses PushAxisAlignedClip directly on the GPU without an offscreen layer;
-        // rotated/skewed text uses a geometry-masked layer.
-        if (pen.transform.m12 == 0.0f && pen.transform.m21 == 0.0f) {
-            context->PushAxisAlignedClip(box(at), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            context->DrawTextLayout(point(at[0], at[1]), resource.layout.get(), brush);
-            context->PopAxisAlignedClip();
-        } else {
-            context->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), resource.edges.get()), nullptr);
-            context->DrawTextLayout(point(at[0], at[1]), resource.layout.get(), brush);
-            context->PopLayer();
-        }
+        context->DrawTextLayout(point(at[0], at[1]), resource.layout.get(), brush);
     }
 
     /// Replays `drawing` on `context`, over `base`, which places the canvas on its surface.

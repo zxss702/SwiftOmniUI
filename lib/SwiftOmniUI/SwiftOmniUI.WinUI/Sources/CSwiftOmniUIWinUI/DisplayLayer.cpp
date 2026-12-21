@@ -308,7 +308,7 @@ struct GpuDevices {
         int32_t clampedWeight = std::clamp(weight, 100, 950);
         uint32_t sizeBits = 0;
         std::memcpy(&sizeBits, &clampedSize, sizeof(sizeBits));
-        bool applyTrimTail = noWrap && !centerParagraph && trimTail;
+        bool applyTrimTail = !centerParagraph && trimTail;
         TextFormatKey key{family.empty() ? defaultFamily : family, sizeBits, clampedWeight, alignment,
                           italic, noWrap, centerParagraph, applyTrimTail};
         if (auto it = textFormats.find(key); it != textFormats.end()) {
@@ -804,12 +804,24 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     useShapedCache = !isSymbol && !customHeadOrMiddle && key.vAlign == 0;
     colorOnlyNormalized = useShapedCache && isColorOnlyShapingRuns(key.runs);
 
+    // Limit the actual DirectWrite layout after wrapping and line spacing are known.
+    auto limitLines = [&](IDWriteTextLayout *layout, DWRITE_TEXT_METRICS &metrics) {
+        if (key.lineLimit <= 1 || metrics.lineCount <= static_cast<UINT32>(key.lineLimit)) return;
+        std::vector<DWRITE_LINE_METRICS> lines(metrics.lineCount);
+        UINT32 count = 0;
+        if (FAILED(layout->GetLineMetrics(lines.data(), metrics.lineCount, &count))) return;
+        float height = 0.0f;
+        for (int32_t i = 0; i < key.lineLimit; ++i) height += lines[i].height;
+        layout->SetMaxHeight(height);
+        layout->GetMetrics(&metrics);
+    };
+
     if (useShapedCache) {
         TextLayoutKey contentKey = makeNormalizedShapingKey(key);
         if (auto it = store.shapedLayouts.find(contentKey); it != store.shapedLayouts.end()) {
             auto &cand = it->second;
             if (cand && cand->layout) {
-                bool sameWidth = std::abs(cand->origMaxW - maxW) <= 0.01f;
+                bool sameWidth = cand->origMaxW == maxW;
                 bool sameBreaksFit = !cand->isTrimmed && key.alignment == 0
                     && cand->layoutWidth <= maxW
                     && (cand->lineCount <= 1 + cand->explicitBreaks || maxW <= cand->origMaxW);
@@ -819,7 +831,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                 float candLineHeight = bitsToFloat(key.lineHeightBits);
                 float candLineSpacing = bitsToFloat(key.lineSpacingBits);
                 if (SUCCEEDED(cand->layout->SetMaxWidth(maxW))) {
-                    if (key.vAlign != 0) cand->layout->SetMaxHeight(maxH);
+                    if (key.lineLimit > 1) cand->layout->SetMaxHeight(maxH);
                     DWRITE_TEXT_METRICS m{};
                     if (SUCCEEDED(cand->layout->GetMetrics(&m))) {
                         bool metricsOk = true;
@@ -845,6 +857,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                             }
                         }
                         if (metricsOk) {
+                            limitLines(cand->layout.get(), m);
                             float trailingGap = (cand->appliedLineSpacing > 0.0f && m.lineCount > 1)
                                 ? cand->appliedLineSpacing : 0.0f;
                             float effectiveH = std::max(0.0f, m.height - trailingGap);
@@ -866,14 +879,6 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                                     } else {
                                         cand->lines.resize(lc);
                                     }
-                                }
-                                if (key.lineLimit > 0 && static_cast<int32_t>(cand->lines.size()) > key.lineLimit) {
-                                    double hSum = 0.0;
-                                    for (int32_t i = 0; i < key.lineLimit; ++i) hSum += cand->lines[static_cast<size_t>(i)].height;
-                                    if (cand->appliedLineSpacing > 0.0f) {
-                                        hSum = std::max(0.0, hSum - static_cast<double>(cand->appliedLineSpacing));
-                                    }
-                                    mh = std::ceil(hSum);
                                 }
                                 for (auto const &ln : cand->lines) {
                                     if (ln.isTrimmed) { trimmed = true; break; }
@@ -1051,7 +1056,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     lock.unlock();
 
     float defaultFontSize = std::max(1.0f, bitsToFloat(key.defaultFontSizeBits));
-    bool trimTail = isSingleLine && !isSymbol && key.truncation == 0;
+    bool trimTail = key.lineLimit > 1 || (key.lineLimit == 1 && key.truncation == 0);
     auto fmt = dev.makeTextFormat(key.defaultFamily, defaultFontSize, key.defaultWeight,
                                   key.defaultItalic, key.alignment, isSingleLine, isSymbol, trimTail);
     if (!fmt) return nullptr;
@@ -1395,6 +1400,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         }
     }
 
+    limitLines(layout.get(), metrics);
     float trailingGap = (entry->appliedLineSpacing > 0.0f && metrics.lineCount > 1)
         ? entry->appliedLineSpacing : 0.0f;
     float effectiveHeight = std::max(0.0f, metrics.height - trailingGap);
@@ -1418,16 +1424,6 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         }
     }
 
-    if (key.lineLimit > 0 && static_cast<int32_t>(entry->lines.size()) > key.lineLimit) {
-        double hSum = 0.0;
-        for (int32_t i = 0; i < key.lineLimit; ++i) {
-            hSum += entry->lines[static_cast<size_t>(i)].height;
-        }
-        if (entry->appliedLineSpacing > 0.0f) {
-            hSum = std::max(0.0, hSum - static_cast<double>(entry->appliedLineSpacing));
-        }
-        measuredH = std::ceil(hSum);
-    }
     entry->measuredW = measuredW;
     entry->measuredH = measuredH;
     entry->origMaxW = maxW;
@@ -1721,14 +1717,19 @@ bool parseOpTextPayload(CmdReader &r, GpuDevices &dev, D2D1_RECT_F &outRect,
     int32_t familyIdx = r.nextInt();
     outKey.defaultFamily = r.stringAt(familyIdx);
     if (outKey.defaultFamily.empty()) outKey.defaultFamily = dev.defaultFamily;
-    outRect = r.nextRect();
+    // Layout uses the encoded extent, not a difference of rounded screen coordinates.
+    float x = static_cast<float>(r.nextDouble());
+    float y = static_cast<float>(r.nextDouble());
+    float w = std::max(0.0f, static_cast<float>(r.nextDouble()));
+    float h = std::max(0.0f, static_cast<float>(r.nextDouble()));
+    outRect = D2D1::RectF(x, y, x + w, y + h);
     outKey.lineSpacingBits = floatBitsNormalized(static_cast<float>(r.nextDouble()));
     outKey.lineHeightBits = floatBitsNormalized(static_cast<float>(r.nextDouble()));
     outKey.charSpacingBits = floatBitsNormalized(static_cast<float>(r.nextDouble()));
     outKey.defaultFontSizeBits = floatBitsNormalized(static_cast<float>(r.nextDouble()));
     outOpacity = static_cast<float>(r.nextDouble());
-    outKey.maxWBits = floatBitsNormalized(std::max(1.0f, outRect.right - outRect.left));
-    outKey.maxHBits = floatBitsNormalized(std::max(1.0f, outRect.bottom - outRect.top));
+    outKey.maxWBits = floatBitsNormalized(std::max(1.0f, w));
+    outKey.maxHBits = floatBitsNormalized(std::max(1.0f, h));
 
     outKey.runs.clear();
     outKey.runs.reserve(std::max<int32_t>(0, runCount));
@@ -2153,7 +2154,6 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 auto *svg = dev.loadSvg(imgPath);
                 if (!svg || !svg->doc || svg->width <= 0 || svg->height <= 0) break;
                 D2D1_RECT_F dest = rect;
-                bool clipDest = false;
                 if (aspect == 0 && rw > 0 && rh > 0) { // fit
                     float s = std::min(rw / svg->width, rh / svg->height);
                     float dw = svg->width * s;
@@ -2166,13 +2166,11 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                     float dh = svg->height * s;
                     dest = D2D1::RectF(rect.left + (rw - dw) * 0.5f, rect.top + (rh - dh) * 0.5f,
                                        rect.left + (rw + dw) * 0.5f, rect.top + (rh + dh) * 0.5f);
-                    clipDest = true;
                 } else if (aspect == 3) { // center
                     float dw = svg->width;
                     float dh = svg->height;
                     dest = D2D1::RectF(rect.left + (rw - dw) * 0.5f, rect.top + (rh - dh) * 0.5f,
                                        rect.left + (rw + dw) * 0.5f, rect.top + (rh + dh) * 0.5f);
-                    clipDest = (dw > rw || dh > rh);
                 }
                 float destW = dest.right - dest.left;
                 float destH = dest.bottom - dest.top;
@@ -2184,7 +2182,6 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 uint32_t pxH = static_cast<uint32_t>(std::ceil(destH * dpiScale));
                 auto *svgBmp = dev.rasterizeSvg(imgPath, pxW, pxH);
                 if (!svgBmp) break;
-                if (clipDest) dc->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 if (hasTint) {
                     winrt::com_ptr<ID2D1SolidColorBrush> tintBrush;
                     if (SUCCEEDED(dc->CreateSolidColorBrush(argbToColorF(tint, opacity), tintBrush.put()))) {
@@ -2196,7 +2193,6 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 } else {
                     dc->DrawBitmap(svgBmp, dest, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
                 }
-                if (clipDest) dc->PopAxisAlignedClip();
                 break;
             }
             ID2D1Bitmap1 *bmp = nullptr;
@@ -2210,7 +2206,6 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
             auto bmpSize = bmp->GetSize();
             if (bmpSize.width <= 0 || bmpSize.height <= 0) break;
             D2D1_RECT_F dest = rect;
-            bool clipDest = false;
             if (aspect == 0 && rw > 0 && rh > 0) { // fit
                 float s = std::min(rw / bmpSize.width, rh / bmpSize.height);
                 float dw = bmpSize.width * s;
@@ -2223,15 +2218,12 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 float dh = bmpSize.height * s;
                 dest = D2D1::RectF(rect.left + (rw - dw) * 0.5f, rect.top + (rh - dh) * 0.5f,
                                    rect.left + (rw + dw) * 0.5f, rect.top + (rh + dh) * 0.5f);
-                clipDest = true;
             } else if (aspect == 3) { // center
                 float dw = bmpSize.width;
                 float dh = bmpSize.height;
                 dest = D2D1::RectF(rect.left + (rw - dw) * 0.5f, rect.top + (rh - dh) * 0.5f,
                                    rect.left + (rw + dw) * 0.5f, rect.top + (rh + dh) * 0.5f);
-                clipDest = (dw > rw || dh > rh);
             }
-            if (clipDest) dc->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             if (hasTint) {
                 winrt::com_ptr<ID2D1SolidColorBrush> tintBrush;
                 if (SUCCEEDED(dc->CreateSolidColorBrush(argbToColorF(tint, opacity), tintBrush.put()))) {
@@ -2243,7 +2235,6 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
             } else {
                 dc->DrawBitmap(bmp, dest, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             }
-            if (clipDest) dc->PopAxisAlignedClip();
             break;
         }
         case Op::Symbol: {
@@ -2329,15 +2320,6 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 entry->brushDeviceGen = dev.generation;
             }
 
-            float rectW = rect.right - rect.left;
-            float rectH = rect.bottom - rect.top;
-            bool needsVertClip = (key.lineLimit > 0 || (rectH > 0.0f && rectH + 0.5f < entry->layoutHeight));
-            bool needsHorizClip = (rectW > 0.0f && rectW + 0.5f < entry->layoutWidth);
-            bool needsTextClip = needsVertClip || needsHorizClip;
-            if (needsTextClip) {
-                dc->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
-            }
-
             for (auto const &bg : entry->bgRects) {
                 if (auto *bgBrush = brushPool.get(bg.argb, opacity)) {
                     dc->FillRectangle(D2D1::RectF(rect.left + bg.rect.left, rect.top + bg.rect.top,
@@ -2399,9 +2381,6 @@ void replayOneCommand(ID2D1DeviceContext *dc, GpuDevices &dev, SolidBrushPool &b
                 }
             }
 
-            if (needsTextClip) {
-                dc->PopAxisAlignedClip();
-            }
             break;
         }
         case Op::PushClip: {
@@ -2909,10 +2888,8 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
                 }
             }
             if (!nonEmpty || opacity <= 0.0) break;
-            // Op::Text renders with D2D1_DRAW_TEXT_OPTIONS_CLIP, so plain text ink
-            // stays within `rect` unless inline/baseline-shifted objects extend it.
-            D2D1_RECT_F tightText = maxPad > 4.0f ? expandRect(rect, maxPad) : rect;
-            pushIndexed(iStart, dStart, expandRect(rect, maxPad), tightText, hasher);
+            auto ink = expandRect(rect, maxPad);
+            pushIndexed(iStart, dStart, ink, ink, hasher);
             break;
         }
         case Op::PushClip: {
