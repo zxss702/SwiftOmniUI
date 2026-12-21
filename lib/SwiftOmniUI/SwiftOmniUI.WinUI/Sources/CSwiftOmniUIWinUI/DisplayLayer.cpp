@@ -3750,9 +3750,16 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         }
 
         if (needed.empty()) {
-            // A scroll-only window can outrun the mounted rows. Never carry
-            // that fallback across a replacement display list.
-            if (hasPaintedTileGrid) {
+            // A scroll-only window can outrun the mounted rows. Keep the last
+            // painted document tiles so the compositor can keep sliding them
+            // until the incoming rows commit. Collapsing here is the white frame.
+            bool showing = hasPaintedTileGrid;
+            if (!showing) {
+                for (auto const &slot : tileSlots) {
+                    if (slot.visible && slot.drawnOnce) { showing = true; break; }
+                }
+            }
+            if (showing) {
                 dirty = true;
                 return false;
             }
@@ -4543,7 +4550,6 @@ void DisplayLayer::setViewportCommands(EncodedDisplayCommands commands,
     impl->tileHeight = tileH;
     impl->commands = std::move(commands);
     impl->indexedCommands = buildIndexedCommands(impl->commands, impl->indexedClips);
-    impl->hasPaintedTileGrid = false;
     impl->dirty = true;
     if (insideArrange) return;
     impl->paintTiled(owner, false);
