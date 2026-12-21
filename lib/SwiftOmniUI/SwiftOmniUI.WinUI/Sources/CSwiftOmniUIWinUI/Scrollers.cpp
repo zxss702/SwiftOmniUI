@@ -213,7 +213,6 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     xaml::UIElement content{nullptr};
     controls::Panel barHost{nullptr};
     composition::Compositor compositor{nullptr};
-    composition::InsetClip viewportClip{nullptr};
     composition::CompositionPropertySet exprSource{nullptr};
     composition::CompositionPropertySet anchorProps{nullptr};
     interactions::InteractionTracker tracker{nullptr};
@@ -437,11 +436,6 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         auto self = projected.as<xaml::UIElement>();
         auto selfVisual = hosting::ElementCompositionPreview::GetElementVisual(self);
         compositor = selfVisual.Compositor();
-
-        if (!viewportClip) {
-            viewportClip = compositor.CreateInsetClip(0.0f, 0.0f, 0.0f, 0.0f);
-            selfVisual.Clip(viewportClip);
-        }
 
         if (!tracker) {
             trackerOwner = winrt::make_self<DirectScrollTrackerOwner>(this);

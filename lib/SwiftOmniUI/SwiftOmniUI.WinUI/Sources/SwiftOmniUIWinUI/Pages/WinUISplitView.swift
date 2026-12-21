@@ -222,7 +222,7 @@ final class WinUISplitView: WinUILayoutView {
         for proposal in preparedLayoutPlan(in: bounds) { proposal.view?.layout(proposal.place) }
 
         // Pure-memory single-pass column arrangement inside WinUILayoutEngine:
-        // drives sidebar & detail page layouts directly with exact window-space origin & clip
+        // drives sidebar & detail page layouts directly with exact window-space origin
         // without waiting for XAML SplitPanel -> MeasureOverride -> ArrangeOverride cascades.
         let engine = WinUILayoutEngine.shared
         guard engine.runningPass, !pages.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
@@ -232,7 +232,6 @@ final class WinUISplitView: WinUILayoutView {
         let paneX = rects[0], paneW = rects[1], detailX = rects[2], detailW = rects[3]
         let isBeside = rects[4] > 0.5, visTrack = rects[5]
         let baseOrigin = engine.currentWindowOrigin
-        let baseClip = engine.currentWindowClip
         let rowH = detailRow?.laidOutFrame.height ?? 0
 
         if let sidebarPage = pages.first?.view as? WinUILayoutView,
@@ -241,12 +240,8 @@ final class WinUISplitView: WinUILayoutView {
             let visiblePaneW = isBeside ? visTrack : (isPresented ? paneW : 0)
             if visiblePaneW > 0.5 {
                 let colOrigin = Point(x: baseOrigin.x + paneX, y: baseOrigin.y + whole.y)
-                let colClip = Rect(x: baseOrigin.x + max(0, paneX), y: baseOrigin.y + whole.y,
-                                   width: visiblePaneW, height: whole.height)
                 let prevOrigin = engine.currentWindowOrigin
-                let prevClip = engine.currentWindowClip
                 engine.currentWindowOrigin = colOrigin
-                engine.currentWindowClip = baseClip.map { Self.intersectRect($0, colClip) } ?? colClip
                 engine.recordGeometry(
                     viewNumber: sidebarPage.number,
                     windowOrigin: colOrigin,
@@ -256,7 +251,6 @@ final class WinUISplitView: WinUILayoutView {
                     engine.markArrangedInCurrentPass(sidebarPage.number, width: paneW, height: whole.height)
                 }
                 engine.currentWindowOrigin = prevOrigin
-                engine.currentWindowClip = prevClip
             }
         }
 
@@ -265,11 +259,8 @@ final class WinUISplitView: WinUILayoutView {
            detailW > 0.5, whole.height > rowH + 0.5 {
             let colH = max(0, whole.height - rowH)
             let colOrigin = Point(x: baseOrigin.x + detailX, y: baseOrigin.y + whole.y + rowH)
-            let colClip = Rect(x: colOrigin.x, y: colOrigin.y, width: detailW, height: colH)
             let prevOrigin = engine.currentWindowOrigin
-            let prevClip = engine.currentWindowClip
             engine.currentWindowOrigin = colOrigin
-            engine.currentWindowClip = baseClip.map { Self.intersectRect($0, colClip) } ?? colClip
             engine.recordGeometry(
                 viewNumber: detailPage.number,
                 windowOrigin: colOrigin,
@@ -279,7 +270,6 @@ final class WinUISplitView: WinUILayoutView {
                 engine.markArrangedInCurrentPass(detailPage.number, width: detailW, height: colH)
             }
             engine.currentWindowOrigin = prevOrigin
-            engine.currentWindowClip = prevClip
         } else if pages.count > 2, detailW > 0.5, whole.height > rowH + 0.5 {
             var midRects = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
             let midH = max(0, whole.height - rowH)
@@ -292,11 +282,8 @@ final class WinUISplitView: WinUILayoutView {
                 if let contentPage = pages[1].view as? WinUILayoutView,
                    !contentPage.isDetached, !contentPage.isPooled, contentW > 0.5 {
                     let colOrigin = Point(x: midBaseX + contentX, y: midBaseY)
-                    let colClip = Rect(x: colOrigin.x, y: colOrigin.y, width: contentW, height: midH)
                     let prevOrigin = engine.currentWindowOrigin
-                    let prevClip = engine.currentWindowClip
                     engine.currentWindowOrigin = colOrigin
-                    engine.currentWindowClip = baseClip.map { Self.intersectRect($0, colClip) } ?? colClip
                     engine.recordGeometry(
                         viewNumber: contentPage.number,
                         windowOrigin: colOrigin,
@@ -306,16 +293,12 @@ final class WinUISplitView: WinUILayoutView {
                         engine.markArrangedInCurrentPass(contentPage.number, width: contentW, height: midH)
                     }
                     engine.currentWindowOrigin = prevOrigin
-                    engine.currentWindowClip = prevClip
                 }
                 if let auxPage = pages[2].view as? WinUILayoutView,
                    !auxPage.isDetached, !auxPage.isPooled, auxW > 0.5, auxVis > 0.5 {
                     let colOrigin = Point(x: midBaseX + auxX, y: midBaseY)
-                    let colClip = Rect(x: colOrigin.x, y: colOrigin.y, width: auxVis, height: midH)
                     let prevOrigin = engine.currentWindowOrigin
-                    let prevClip = engine.currentWindowClip
                     engine.currentWindowOrigin = colOrigin
-                    engine.currentWindowClip = baseClip.map { Self.intersectRect($0, colClip) } ?? colClip
                     engine.recordGeometry(
                         viewNumber: auxPage.number,
                         windowOrigin: colOrigin,
@@ -325,18 +308,9 @@ final class WinUISplitView: WinUILayoutView {
                         engine.markArrangedInCurrentPass(auxPage.number, width: auxW, height: midH)
                     }
                     engine.currentWindowOrigin = prevOrigin
-                    engine.currentWindowClip = prevClip
                 }
             }
         }
-    }
-
-    private static func intersectRect(_ a: Rect, _ b: Rect) -> Rect {
-        let x0 = max(a.x, b.x)
-        let y0 = max(a.y, b.y)
-        let x1 = min(a.x + a.width, b.x + b.width)
-        let y1 = min(a.y + a.height, b.y + b.height)
-        return Rect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
     }
 
     /// A newly created window already knows its client width before activation.

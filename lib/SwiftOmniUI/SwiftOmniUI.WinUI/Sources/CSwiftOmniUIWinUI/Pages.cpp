@@ -325,41 +325,8 @@ namespace {
         controls::Border paneOverlaySurface{nullptr};
         winrt::com_ptr<SplitGrip> gripImpl;
         controls::Panel gripOverlay{nullptr};
-        struct SlotClipCache {
-            media::RectangleGeometry xamlClip{nullptr};
-            float x = -1.0f, w = -1.0f, h = -1.0f;
-        };
-        SlotClipCache paneClipCache;
-        SlotClipCache detailClipCache;
         float lastArrangedVisTrack = -1.0f;
         float lastArrangedDetailW = -1.0f;
-
-        static void applySlotHardClip(
-            controls::Panel const &slot,
-            SlotClipCache &cache,
-            float clipX, float clipW, float slotW, float slotH
-        ) {
-            if (!slot) return;
-            (void)slotW;
-            float clampedX = std::max(0.0f, clipX);
-            float clampedW = std::max(0.0f, clipW);
-            float clampedH = std::max(0.0f, slotH);
-            // Do NOT acquire the handout Visual via ElementCompositionPreview::GetElementVisual(slot)
-            // on paneSlot/detailSlot: that disables XAML's synchronous layout facade and causes
-            // TransformToVisual(nullptr) to lag ActualSize() by 1 frame during resize.
-            // Hardware InsetClip is applied directly on ViewportAcrylic::output and ColumnAcrylic visuals.
-            if (!cache.xamlClip || std::abs(cache.x - clampedX) > 0.01f
-                || std::abs(cache.w - clampedW) > 0.01f || std::abs(cache.h - clampedH) > 0.01f) {
-                if (!cache.xamlClip) {
-                    cache.xamlClip = media::RectangleGeometry();
-                    slot.Clip(cache.xamlClip);
-                }
-                cache.xamlClip.Rect({clampedX, 0.0f, clampedW, clampedH});
-                cache.x = clampedX;
-                cache.w = clampedW;
-                cache.h = clampedH;
-            }
-        }
 
         SwiftOmniUISplitPanel(int64_t view, double expandsAt, bool trailing)
             : view(view), trailing(trailing), expandsAt(expandsAt), beside(expandsAt == 0.0) {}
@@ -629,12 +596,10 @@ namespace {
                     float hidden = std::max(0.0f, paneLen - visPaneW);
                     if (paneSlot) {
                         paneSlot.Arrange({-hidden, 0.0f, paneLen, h});
-                        applySlotHardClip(paneSlot, paneClipCache, hidden, visPaneW, paneLen, h);
                         paneSlot.IsHitTestVisible(visPaneW > 0.5f || (gripImpl && gripImpl->dragging));
                     }
                     if (detailSlot && contentShown) {
                         detailSlot.Arrange({visTrack, 0.0f, detailW, h});
-                        applySlotHardClip(detailSlot, detailClipCache, 0.0f, detailW, detailW, h);
                     }
                     if (gripOverlay && gripOverlay.Visibility() == xaml::Visibility::Visible) {
                         gripOverlay.Arrange({std::max(0.0f, visTrack - 6.0f), 0.0f, 6.0f, h});
@@ -643,11 +608,9 @@ namespace {
                     float visPaneW = alone ? (isPaneOpen ? w : 0.0f) : visTrack;
                     if (detailSlot && contentShown) {
                         detailSlot.Arrange({0.0f, 0.0f, detailW, h});
-                        applySlotHardClip(detailSlot, detailClipCache, 0.0f, detailW, detailW, h);
                     }
                     if (paneSlot) {
                         paneSlot.Arrange({detailW, 0.0f, paneLen, h});
-                        applySlotHardClip(paneSlot, paneClipCache, 0.0f, visPaneW, paneLen, h);
                         paneSlot.IsHitTestVisible(visPaneW > 0.5f || (gripImpl && gripImpl->dragging));
                     }
                     if (gripOverlay && gripOverlay.Visibility() == xaml::Visibility::Visible) {
@@ -658,7 +621,6 @@ namespace {
                 // Narrow overlay mode
                 if (detailSlot && contentShown) {
                     detailSlot.Arrange({0.0f, 0.0f, w, h});
-                    applySlotHardClip(detailSlot, detailClipCache, 0.0f, w, w, h);
                 }
                 float paneX = trailing ? std::max(0.0f, w - paneLen) : 0.0f;
                 if (isPaneOpen) {
@@ -672,7 +634,6 @@ namespace {
                     }
                     if (paneSlot) {
                         paneSlot.Arrange({paneX, 0.0f, paneLen, h});
-                        applySlotHardClip(paneSlot, paneClipCache, 0.0f, paneLen, paneLen, h);
                         paneSlot.IsHitTestVisible(true);
                     }
                 } else {
@@ -680,7 +641,6 @@ namespace {
                     if (paneOverlaySurface) paneOverlaySurface.Visibility(xaml::Visibility::Collapsed);
                     if (paneSlot) {
                         paneSlot.Arrange({-paneLen, 0.0f, paneLen, h});
-                        applySlotHardClip(paneSlot, paneClipCache, paneLen, 0.0f, paneLen, h);
                         paneSlot.IsHitTestVisible(false);
                     }
                 }

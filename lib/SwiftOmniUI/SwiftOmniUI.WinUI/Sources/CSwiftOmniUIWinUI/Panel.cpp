@@ -642,8 +642,6 @@ namespace {
             }
             if (navigationViewport) {
                 auto bounds = Rect(0, -navigationTop, final.Width, final.Height + navigationTop + navigationBottom);
-                auto clip = Rect(0, 0, bounds.Width, bounds.Height);
-                if (navigationClip.Rect() != clip) navigationClip.Rect(clip);
                 navigationViewport.Arrange(bounds);
             }
             return final;
@@ -658,7 +656,6 @@ namespace {
         // A stable ancestor clips both pages and XAML's unloading transition
         // visuals to this navigation column, independently of authored clips.
         controls::Grid navigationViewport{nullptr};
-        xaml::Media::RectangleGeometry navigationClip{nullptr};
         float navigationTop = 0;
         float navigationBottom = 0;
         xaml::UIElement navigationContent{nullptr};
@@ -867,8 +864,6 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_navigation_make(int64_t view) 
         owner->navigation = controls::Frame();
         owner->navigationViewport = controls::Grid();
         owner->navigationViewport.UseLayoutRounding(false);
-        owner->navigationClip = xaml::Media::RectangleGeometry();
-        owner->navigationViewport.Clip(owner->navigationClip);
         owner->navigationViewport.Children().Append(owner->navigation);
         owner->navigation.IsNavigationStackEnabled(false);
         owner->navigation.HorizontalContentAlignment(xaml::HorizontalAlignment::Stretch);
@@ -1030,7 +1025,6 @@ extern "C" void swiftomniui_winui_navigation_clear(SwiftOmniUIObjectRef handle) 
         owner->navigationPageID = 0;
         owner->navigation = nullptr;
         owner->navigationViewport = nullptr;
-        owner->navigationClip = nullptr;
         held.Children().Clear();
     } catch (...) { report("releasing a navigation viewport"); }
 }
