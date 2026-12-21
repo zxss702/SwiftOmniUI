@@ -146,7 +146,16 @@ class WinUITravellingLayout: WinUILayoutView {
         // Destination-sized children stay stacked while this layout's presented
         // frame is still growing. Interpolating only the older siblings would
         // slide a timestamp through newly inserted paragraphs.
-        if clipsTravellingOverflow { immediate.formUnion(.all) }
+        if let stack = self as? WinUIStackView, stack.axis == .vertical,
+           allocatedBounds.width > 0, allocatedBounds.height > 0,
+           (arrangementRoom?.height ?? 0) > allocatedBounds.height + 0.5
+            || (placingLayout is WinUILazyView && place.y > item.view.placedFrame.y + 0.5) {
+            immediate.formUnion([.y, .height])
+        }
+        if resolvedOrigin == nil, item.fadeIn != nil, item.element?.transition != nil,
+           places.layoutMotion?.hasSeat(for: item.mount) == false {
+            item.view.arrivingAtDestination = true
+        }
         places.place(item.view, mount: item.mount, at: place, values: item.values,
                      fadeIn: item.fadeIn, arrivedFrom: resolvedOrigin, immediateLanes: immediate,
                      childFramesRead: item.element?.framesRead)

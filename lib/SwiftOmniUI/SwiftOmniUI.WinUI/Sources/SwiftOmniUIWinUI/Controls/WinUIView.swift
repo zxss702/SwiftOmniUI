@@ -503,6 +503,7 @@ class WinUIView {
 
     /// Where the view was last placed, in DIPs of its parent; nil before its first place.
     private(set) var placed: Rect?
+    var arrivingAtDestination = false
     var departureFrame: Rect?
     var departureSeat: WinUILazyView.DepartureSeat?
 
@@ -1233,6 +1234,20 @@ class WinUIView {
                 ancestor = element.parent
             }
             place = frozen
+        } else if arrivingAtDestination {
+            // The insertion phase is relative to the settled layout. Cancel only
+            // ancestor placement motion, never the transition's own transform.
+            arrivingAtDestination = false
+            var ancestor = placingLayout
+            while let layout = ancestor {
+                if let target = layout.destinationOrigin {
+                    place.x += target.x - layout.placedFrame.x
+                    place.y += target.y - layout.placedFrame.y
+                    arrivingAtDestination = true
+                }
+                if layout.arrivingAtDestination { break }
+                ancestor = layout.placingLayout
+            }
         }
         let moved = placed != place
         if nativeSafeBarOwner == nil { placed = place }
@@ -2004,6 +2019,7 @@ class WinUIView {
         placingLayout = nil
         placed = nil
         committedFrame = nil
+        arrivingAtDestination = false
         departureFrame = nil
         departureSeat = nil
         placementBottom = nil

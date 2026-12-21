@@ -51,11 +51,6 @@ extension WinUIElement {
         element.fadeIn(view, room: room, under: animation)
     }
 
-    /// The room its view last stood at, which a removal `move` measures by.
-    var departingRoom: Rect? {
-        view?.placedFrame
-    }
-
     /// Crosses a change of visibility by the host layer's rule; as a fade out ends, the layout closes over it.
     func crossVisibility() {
         guard let view else { return }

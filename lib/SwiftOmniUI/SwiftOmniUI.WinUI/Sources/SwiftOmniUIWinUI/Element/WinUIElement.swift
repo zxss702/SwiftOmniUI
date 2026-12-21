@@ -794,20 +794,34 @@ final class WinUIElement: NativeElement {
         _ = layoutMotion.recordMatchedGeometrySource(frame, for: key)
     }
 
+    private var pendingDepartureFrame: Rect?
+
+    private var departureLayoutFrame: Rect? {
+        guard var frame = view?.placedFrame else { return nil }
+        var ancestor = element.parent
+        while let parent = ancestor {
+            if let view = parent.winUI.view {
+                frame.x += view.placedFrame.x
+                frame.y += view.placedFrame.y
+            }
+            ancestor = parent.parent
+        }
+        return frame
+    }
+
+    // MountedElement asks before sibling patches can move our ancestors.
+    var departingRoom: Rect? {
+        pendingDepartureFrame = departureLayoutFrame
+        return view?.placedFrame
+    }
+
     func departureChanged() {
         if let view {
             if element.isDeparting {
                 recordMatchedGeometrySourceIfNeeded()
-                var frame = view.placedFrame
-                var ancestor = element.parent
-                while let parent = ancestor {
-                    if let view = parent.winUI.view {
-                        frame.x += view.placedFrame.x
-                        frame.y += view.placedFrame.y
-                    }
-                    ancestor = parent.parent
-                }
-                view.departureFrame = frame
+                view.arrivingAtDestination = false
+                view.departureFrame = pendingDepartureFrame ?? departureLayoutFrame
+                pendingDepartureFrame = nil
                 // Capture the seat while a flattened row is still mounted in
                 // the lazy host. Promoting it first detaches the native handle
                 // and loses the scroll-end departure anchor.
