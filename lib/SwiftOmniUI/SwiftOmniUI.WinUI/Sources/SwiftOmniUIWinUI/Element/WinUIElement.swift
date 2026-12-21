@@ -35,6 +35,13 @@ final class WinUIElement: NativeElement {
     }
     var scrollGeometryReportPending = false
     var hasActiveCompositorAnimation = false
+    /// Transform standing before this patch committed its resting target.
+    /// Compositor translation and scale animate from here as one 2D vector.
+    var compositorStandingTransform: HostDrawingTransform?
+    var compositorTranslationFrom: (x: Double, y: Double)?
+    var compositorTranslationTo: (x: Double, y: Double)?
+    var compositorScaleFrom: (x: Double, y: Double)?
+    var compositorScaleTo: (x: Double, y: Double)?
     var lastReportedLayoutGen: UInt64 = .max
     private var isFollowingFrame = false
     private var subtreeBlocksFlattening = false
@@ -398,6 +405,11 @@ final class WinUIElement: NativeElement {
     /// Direct flat `SlotArena` delta application for WinUI — avoids `Set<Prop>`, dictionary
     /// lookups, and `Registry.apply` on initial mount and hot transform/visual/layout updates.
     func appliedSlot(dirty: SlotDirtyMask, in arena: SlotArena, for element: MountedElement, wasDescribed: Bool) {
+        compositorStandingTransform = view?.drawing ?? element.drawingTransform
+        compositorTranslationFrom = nil
+        compositorTranslationTo = nil
+        compositorScaleFrom = nil
+        compositorScaleTo = nil
         if !wasDescribed {
             appliedInitial(for: element)
             return

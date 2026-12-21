@@ -139,13 +139,23 @@ extension WinUIElement {
             }
             return true
         case .translationX, .translationY:
-            let cur = element.drawingTransform
-            let fromX = property == .translationX ? (standing?.number ?? 0) : cur.translationX
-            let fromY = property == .translationY ? (standing?.number ?? 0) : cur.translationY
-            let toX = property == .translationX ? (target?.number ?? 0) : cur.translationX
-            let toY = property == .translationY ? (target?.number ?? 0) : cur.translationY
-            let deltaX = fromX - toX
-            let deltaY = fromY - toY
+            // DirectComposition owns one Translation vector. Starting X and Y
+            // as separate animations lets the later axis replace the earlier
+            // one, so a diagonal offset travels on only one axis.
+            let standingTransform = compositorStandingTransform ?? element.drawingTransform
+            var from = compositorTranslationFrom ?? (standingTransform.translationX, standingTransform.translationY)
+            var to = compositorTranslationTo ?? (element.drawingTransform.translationX, element.drawingTransform.translationY)
+            if property == .translationX {
+                from.x = standing?.number ?? from.x
+                to.x = target?.number ?? to.x
+            } else {
+                from.y = standing?.number ?? from.y
+                to.y = target?.number ?? to.y
+            }
+            compositorTranslationFrom = from
+            compositorTranslationTo = to
+            let deltaX = from.x - to.x
+            let deltaY = from.y - to.y
             if abs(deltaX) < 1e-3 && abs(deltaY) < 1e-3 { return true }
             if isSpring {
                 swiftomniui_winui_compositor_spring_translation(handle, deltaX, deltaY, 0, 0, damping, durationMs)
@@ -154,14 +164,26 @@ extension WinUIElement {
             }
             return true
         case .scale, .scaleX, .scaleY:
-            let cur = element.drawingTransform
-            let fromX = (property == .scale || property == .scaleX) ? (standing?.number ?? 1) : cur.scaleX
-            let fromY = (property == .scale || property == .scaleY) ? (standing?.number ?? 1) : cur.scaleY
-            let toX = (property == .scale || property == .scaleX) ? (target?.number ?? 1) : cur.scaleX
-            let toY = (property == .scale || property == .scaleY) ? (target?.number ?? 1) : cur.scaleY
-            guard abs(toX) > 1e-4, abs(toY) > 1e-4 else { return false }
-            let ratioX = fromX / toX
-            let ratioY = fromY / toY
+            let standingTransform = compositorStandingTransform ?? element.drawingTransform
+            var from = compositorScaleFrom ?? (standingTransform.scaleX, standingTransform.scaleY)
+            var to = compositorScaleTo ?? (element.drawingTransform.scaleX, element.drawingTransform.scaleY)
+            if property == .scale {
+                from.x = standing?.number ?? from.x
+                from.y = standing?.number ?? from.y
+                to.x = target?.number ?? to.x
+                to.y = target?.number ?? to.y
+            } else if property == .scaleX {
+                from.x = standing?.number ?? from.x
+                to.x = target?.number ?? to.x
+            } else {
+                from.y = standing?.number ?? from.y
+                to.y = target?.number ?? to.y
+            }
+            compositorScaleFrom = from
+            compositorScaleTo = to
+            guard abs(to.x) > 1e-4, abs(to.y) > 1e-4 else { return false }
+            let ratioX = from.x / to.x
+            let ratioY = from.y / to.y
             if abs(ratioX - 1) < 1e-4 && abs(ratioY - 1) < 1e-4 { return true }
             if isSpring {
                 swiftomniui_winui_compositor_spring_scale(handle, ratioX, ratioY, 1, 1, centerX, centerY, damping, durationMs)
