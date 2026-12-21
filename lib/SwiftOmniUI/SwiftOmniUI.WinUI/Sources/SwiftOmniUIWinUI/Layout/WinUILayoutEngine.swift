@@ -127,7 +127,7 @@ final class WinUILayoutEngine {
         activeRootHost = window.rootHost
         activeRootWindow = window
         currentWindowOrigin = Point(x: 0, y: chromeY)
-        currentWindowClip = Rect(x: 0, y: chromeY, width: width, height: height)
+        currentWindowClip = nil
         currentOpacity = 1.0
         insideScrollSurface = false
         nextZOrder = 10
@@ -172,7 +172,7 @@ final class WinUILayoutEngine {
         activeRootHost = nil // Subtree-only pass does not collapse unrelated window Platform Views.
         activeRootWindow = owningWindow
         currentWindowOrigin = savedOrigin
-        currentWindowClip = Rect(x: savedOrigin.x, y: savedOrigin.y, width: targetW, height: targetH)
+        currentWindowClip = nil
         currentOpacity = 1.0
         insideScrollSurface = root is WinUIScrollView || root is WinUIScrollDocument
         nextZOrder = 10

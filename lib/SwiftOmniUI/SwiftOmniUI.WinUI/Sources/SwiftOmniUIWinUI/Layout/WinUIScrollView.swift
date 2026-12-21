@@ -118,6 +118,29 @@ final class WinUIScrollView: WinUILayoutView {
         viewportTiledPanels.append(WeakTiledPanel(panel: panel))
     }
 
+    /// Slides already-painted tile windows. Live scrolling does this once a
+    /// display frame, not on every native offset sample.
+    private func refreshTiledDisplayWindows() {
+        for item in document.items {
+            if let panel = item.view as? WinUILayoutView, panel.lastDisplayViewport != nil {
+                panel.updateScrollDisplayViewport(in: self)
+            }
+        }
+        if !viewportTiledPanels.isEmpty {
+            var hasDead = false
+            for entry in viewportTiledPanels {
+                if let panel = entry.panel {
+                    if panel.lastDisplayViewport != nil {
+                        panel.updateScrollDisplayViewport(in: self)
+                    }
+                } else {
+                    hasDead = true
+                }
+            }
+            if hasDead { viewportTiledPanels.removeAll { $0.panel == nil } }
+        }
+    }
+
     private var bars = (vertical: ScrollIndicatorVisibility.automatic, horizontal: ScrollIndicatorVisibility.automatic)
 
     override init() {
@@ -567,23 +590,8 @@ final class WinUIScrollView: WinUILayoutView {
         subtreeInvalidationGen &+= 1
         let previous = offset
         offset = standing
-        for item in document.items {
-            if let panel = item.view as? WinUILayoutView, panel.lastDisplayViewport != nil {
-                panel.updateScrollDisplayViewport(in: self)
-            }
-        }
-        if !viewportTiledPanels.isEmpty {
-            var hasDead = false
-            for entry in viewportTiledPanels {
-                if let panel = entry.panel {
-                    if panel.lastDisplayViewport != nil {
-                        panel.updateScrollDisplayViewport(in: self)
-                    }
-                } else {
-                    hasDead = true
-                }
-            }
-            if hasDead { viewportTiledPanels.removeAll { $0.panel == nil } }
+        if !held {
+            refreshTiledDisplayWindows()
         }
         onGeometryChanged?()
         if waitingForInitialEdge { schedulePositionResolution() }
@@ -735,6 +743,7 @@ final class WinUIScrollView: WinUILayoutView {
         scroller.ears.removeAll { $0.owner == nil }
         inFrameTick = true
         defer { inFrameTick = false }
+        if held { refreshTiledDisplayWindows() }
         for ear in scroller.ears {
             if let frame = ear.frame { frame() }
             else { ear.moved() }
