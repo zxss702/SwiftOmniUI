@@ -1592,6 +1592,8 @@ void swiftomniui_winui_compositor_spring_rotation(
     SwiftOmniUIObjectRef handle, double fromDeg, double toDeg,
     double centerX, double centerY, double dampingRatio, double periodMs);
 void swiftomniui_winui_compositor_stop_animations(SwiftOmniUIObjectRef handle);
+void swiftomniui_winui_compositor_read_translation(SwiftOmniUIObjectRef handle, double *xy);
+void swiftomniui_winui_compositor_read_scale(SwiftOmniUIObjectRef handle, double *xy);
 
 #ifdef __cplusplus
 }

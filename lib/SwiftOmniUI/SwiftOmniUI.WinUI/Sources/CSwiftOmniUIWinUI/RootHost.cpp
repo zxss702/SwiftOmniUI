@@ -533,3 +533,30 @@ extern "C" void swiftomniui_winui_compositor_stop_animations(SwiftOmniUIObjectRe
         report("stopping DirectComposition animations");
     }
 }
+
+extern "C" void swiftomniui_winui_compositor_read_translation(SwiftOmniUIObjectRef handle, double *xy) {
+    xy[0] = xy[1] = 0;
+    try {
+        auto el = as<xaml::UIElement>(handle);
+        auto visual = hosting::ElementCompositionPreview::GetElementVisual(el);
+        winrt::Windows::Foundation::Numerics::float3 value{};
+        visual.Properties().TryGetVector3(L"Translation", value);
+        xy[0] = value.x;
+        xy[1] = value.y;
+    } catch (...) {
+        report("reading DirectComposition translation");
+    }
+}
+
+extern "C" void swiftomniui_winui_compositor_read_scale(SwiftOmniUIObjectRef handle, double *xy) {
+    xy[0] = xy[1] = 1;
+    try {
+        auto el = as<xaml::UIElement>(handle);
+        auto visual = hosting::ElementCompositionPreview::GetElementVisual(el);
+        auto value = visual.Scale();
+        xy[0] = value.x;
+        xy[1] = value.y;
+    } catch (...) {
+        report("reading DirectComposition scale");
+    }
+}
