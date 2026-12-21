@@ -32,6 +32,10 @@ final class WinUIScrollerView: WinUIView {
     /// Says the user took hold of the scroller, or let go of it.
     var onHeld: ((Bool) -> Void)?
 
+    /// A live gesture or throw. Scroll samples only record the offset; the
+    /// display frame realizes the window once.
+    private(set) var holding = false
+
     /// Besides `onScrolled`, what each move of the view also tells - a lazy
     /// run whose window it is. Weakly held: a dead ear hears nothing and is
     /// dropped.
@@ -141,6 +145,7 @@ final class WinUIScrollerView: WinUIView {
     }
 
     override func held(_ holding: Bool) {
+        self.holding = holding
         onHeld?(holding)
     }
 

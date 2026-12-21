@@ -189,7 +189,12 @@ enum WinUICallbacks {
                     // this native callback, before waiting another display frame.
                     scroller.onScrolled?(Point(x: x, y: y))
                     scroller.ears.removeAll { $0.owner == nil }
-                    for ear in scroller.ears { ear.moved() }
+                    // Live scrolling reports many samples per refresh. Doing
+                    // viewport COM and lazy realization on each sample stalls
+                    // the UI thread and drops the frames the compositor is moving.
+                    if !scroller.holding {
+                        for ear in scroller.ears { ear.moved() }
+                    }
                     WinUIRenderer.shared?.runtime.frames.scrolled()
                 }
             },

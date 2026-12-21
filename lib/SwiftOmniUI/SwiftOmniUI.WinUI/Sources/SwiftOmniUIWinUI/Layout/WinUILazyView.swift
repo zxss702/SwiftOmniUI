@@ -752,6 +752,12 @@ class WinUILazyView: WinUITravellingLayout {
         // EffectiveViewportChanged can arrive inside XAML's own layout. Fill
         // visible demand from the coalesced turn, never mutate children there.
         watchClip()
+        // EffectiveViewportChanged fires as the compositor translates content.
+        // During a live scroll the display frame already samples that window.
+        if watching?.held == true {
+            WinUIRenderer.shared?.runtime.displayCycle.hold()
+            return
+        }
         guard let current = currentNativeViewport() else { return }
         effectiveViewport = current
         announcedRect = current
@@ -1158,7 +1164,7 @@ class WinUILazyView: WinUITravellingLayout {
 
     /// The window `rect` shows of the run, clipped to its document extent.
     private func windowSpan(in rect: Rect, extent: Double? = nil) -> Range<Double>? {
-        guard !cells.orderedIdentities.isEmpty, rect.width > 0, rect.height > 0 else { return nil }
+        guard !cells.orderedIdentities.isEmpty, (axis == .vertical ? rect.height : rect.width) > 0 else { return nil }
         let start = axis == .vertical ? rect.y : rect.x
         let room = axis == .vertical ? rect.height : rect.width
         // The native scroller bounds its own offset. This run can be wholly
@@ -1700,6 +1706,16 @@ class WinUILazyView: WinUITravellingLayout {
             ear.controllerAnnounce = { [weak self] target in self?.prepareFor(target, fromController: true) }
             scroll.scroller.ears.append(ear)
             scrollEar = ear
+            // An outer scroll changes the visible intersection even without a
+            // XAML Clip. Its offset is not a jump target for the inner list.
+            var ancestor = scroll.sourceElement?.parent
+            while let element = ancestor {
+                if let outer = element.winUI.view as? WinUIScrollView, outer !== scroll {
+                    let observer = WinUIScrollEar(owner: ear) { [weak self] in self?.retell() }
+                    outer.scroller.ears.append(observer)
+                }
+                ancestor = element.parent
+            }
         }
     }
 
@@ -2138,6 +2154,7 @@ class WinUILazyView: WinUITravellingLayout {
         }
         let grid = self is WinUILazyGridView
         let perRun = cells.window?.perRun ?? 1
+        var growingRow = false
         for proposal in preparedLayoutPlan(in: bounds) {
             guard let view = proposal.view, let identity = identitiesByView[view.number],
                   var item = mounted[identity] else { continue }
@@ -2151,7 +2168,14 @@ class WinUILazyView: WinUITravellingLayout {
                 else { origin.x += direction == .rightToLeft ? -delta : delta }
                 arrivedFrom = origin
             }
-            place(item, at: proposal.place, arrivedFrom: arrivedFrom)
+            // Already mounted rows can reveal new paragraphs immediately. Move
+            // trailing rows with that growth, not through the newly visible ink.
+            if !grid, axis == .vertical, !inserted, let old = view.placed,
+               old.height > 0, proposal.place.height > old.height + 0.5 {
+                growingRow = true
+            }
+            place(item, at: proposal.place, arrivedFrom: arrivedFrom,
+                  immediateLanes: growingRow ? [.y, .height] : [])
         }
         if let before = anchorBefore, let scroll = watching,
            let anchorItem = mounted[before.identity], !anchorItem.departing,
