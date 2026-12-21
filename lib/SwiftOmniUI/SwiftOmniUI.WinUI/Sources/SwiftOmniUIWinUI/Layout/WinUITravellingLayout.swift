@@ -143,6 +143,10 @@ class WinUITravellingLayout: WinUILayoutView {
         let previous = placingPresentedChild
         placingPresentedChild = (item.view, arrangingLanes.union(arrangingItems[item.mount] ?? []))
         defer { placingPresentedChild = previous }
+        // Destination-sized children stay stacked while this layout's presented
+        // frame is still growing. Interpolating only the older siblings would
+        // slide a timestamp through newly inserted paragraphs.
+        if clipsTravellingOverflow { immediate.formUnion(.all) }
         places.place(item.view, mount: item.mount, at: place, values: item.values,
                      fadeIn: item.fadeIn, arrivedFrom: resolvedOrigin, immediateLanes: immediate,
                      childFramesRead: item.element?.framesRead)

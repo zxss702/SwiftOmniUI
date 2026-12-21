@@ -87,6 +87,9 @@ final class WinUIScrollView: WinUILayoutView {
     private var writtenOffset = WrittenScrollOffset()
     /// The edge to follow as the extent changes, until another move takes over.
     private var pinnedEdge: Edge?
+    /// Taking hold releases the destination, not the edge used to anchor reflow.
+    private var startedAtBottom: Bool?
+    var anchorsFromBottom: Bool { startedAtBottom ?? (defaultAnchor?.y == 1) }
     private var positionRequest: ScrollPositionRequest?
     private var appliedPositionRevision: String?
     private var resolvingPosition = false
@@ -211,6 +214,7 @@ final class WinUIScrollView: WinUILayoutView {
             finishReaderDestination()
             if let edge = position.edge {
                 if !anchoredOnce {
+                    startedAtBottom = edge == .bottom
                     // An explicit edge takes precedence over the default anchor.
                     anchoredOnce = true
                     let frame = scroller.laidOutFrame

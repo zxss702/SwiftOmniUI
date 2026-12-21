@@ -112,6 +112,7 @@ class WinUILayoutView: WinUIView {
         let revision: Int
         let hierarchy: Int
         let paintGen: UInt64
+        let clipsOverflow: Bool
         let items: [DisplayItem]
         let hits: [FlattenedHitTarget]
     }
@@ -1928,12 +1929,13 @@ class WinUILayoutView: WinUIView {
     /// nearest native host's Arrange pass, without any XAML ArrangeOverride.
     func arrangeFlattened(in bounds: Rect) {
         let bounds = Self.nativeRect(bounds)
+        allocatedBounds = bounds
         let origin = flattenedOriginInHost
         let canUseRowSnapshot = placingLayout is WinUILazyView && Self.activeDisplayList != nil
         if canUseRowSnapshot, let snap = cachedFlattenedSnapshot,
            snap.origin == origin, snap.width == bounds.width, snap.height == bounds.height,
            snap.revision == measurementRevision, snap.hierarchy == hierarchyRevision,
-           snap.paintGen == localPaintGeneration {
+           snap.paintGen == localPaintGeneration, snap.clipsOverflow == clipsTravellingOverflow {
             allocatedBounds = bounds
             Self.activeDisplayList!.items.append(contentsOf: snap.items)
             if !snap.hits.isEmpty {
@@ -1999,7 +2001,7 @@ class WinUILayoutView: WinUIView {
             let prevClip = engine.currentWindowClip
             let prevOpacity = engine.currentOpacity
             if engine.runningPass {
-                if box.clips {
+                if box.clips || clipsTravellingOverflow {
                     let ownClip = Rect(
                         x: engine.currentWindowOrigin.x + hostBounds.x,
                         y: engine.currentWindowOrigin.y + hostBounds.y,
@@ -2046,7 +2048,7 @@ class WinUILayoutView: WinUIView {
                 cachedFlattenedSnapshot = FlattenedRowSnapshot(
                     origin: origin, width: bounds.width, height: bounds.height,
                     revision: measurementRevision, hierarchy: hierarchyRevision,
-                    paintGen: localPaintGeneration,
+                    paintGen: localPaintGeneration, clipsOverflow: clipsTravellingOverflow,
                     items: items, hits: hits)
             } else {
                 cachedFlattenedSnapshot = nil
@@ -2056,6 +2058,17 @@ class WinUILayoutView: WinUIView {
 
     /// The size this layout is bound for while its own place travels.
     private(set) var arrangementRoom: LayoutSize?
+
+    /// Words and stacks stay laid out at the destination size while the place
+    /// travels. Clip that overflow to the presented frame so a growing reply
+    /// cannot paint through the timestamp and summary still moving below it.
+    var clipsTravellingOverflow: Bool {
+        guard let destination = arrangementRoom else { return false }
+        let presented = allocatedBounds
+        guard presented.width > 0, presented.height > 0 else { return false }
+        return destination.height > presented.height + 0.5
+            || destination.width > presented.width + 0.5
+    }
 
     /// A GeometryReader in the layout flow needs the room currently on screen.
     var usesPresentedRoom = false
@@ -2119,9 +2132,19 @@ class WinUILayoutView: WinUIView {
     }
 
     override func travels(to destination: Rect?) {
+        let previous = clipsTravellingOverflow
         arrangementRoom = destination.map {
             let room = Self.nativeRect($0)
             return LayoutSize(width: room.width, height: room.height)
+        }
+        if previous != clipsTravellingOverflow {
+            cachedFlattenedSnapshot = nil
+            if isLayoutOnly {
+                invalidateDisplayList()
+            } else if allocatedBounds.width > 0, allocatedBounds.height > 0 {
+                cut = nil
+                writeCut(width: allocatedBounds.width, height: allocatedBounds.height)
+            }
         }
     }
 
@@ -2144,7 +2167,8 @@ class WinUILayoutView: WinUIView {
         if let commands = clipCommands {
             return .path(rect: hostBounds, commands: commands, evenOdd: clipEvenOdd)
         }
-        guard box.clips else { return nil }
+        guard box.clips || clipsTravellingOverflow else { return nil }
+        if !box.clips { return .rect(hostBounds) }
         switch BoxArithmetic.outline(box.shape) {
         case .rectangle:
             return .rect(hostBounds)
@@ -2177,12 +2201,13 @@ class WinUILayoutView: WinUIView {
     /// Cuts what the layout shows to its outline at its size, written only where it differs.
     private func writeCut(width: Double, height: Double) {
         guard clipCommands == nil, !isLayoutOnly else { return }
-        let outline = BoxArithmetic.outline(box.shape)
-        let wanted = box.clips ? (outline, width, height) : nil
+        let outline = box.clips ? BoxArithmetic.outline(box.shape) : .rectangle
+        let clipping = box.clips || clipsTravellingOverflow
+        let wanted = clipping ? (outline, width, height) : nil
         guard wanted?.0 != cut?.outline || wanted?.1 != cut?.width || wanted?.2 != cut?.height else { return }
 
         cut = wanted
-        swiftomniui_winui_set_clip(handle, box.clips, outline.relay.outline, outline.relay.radius, width, height)
+        swiftomniui_winui_set_clip(handle, clipping, outline.relay.outline, outline.relay.radius, width, height)
     }
 
     /// The room the children take for the width offered, in DIPs.

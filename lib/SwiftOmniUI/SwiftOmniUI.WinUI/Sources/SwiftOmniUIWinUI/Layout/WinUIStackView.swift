@@ -69,6 +69,14 @@ final class WinUIStackView: WinUITravellingLayout {
 
     override var keepsDestinationWidth: Bool { true }
 
+    /// A departing child leaves the stack's arithmetic at once, so the
+    /// remaining children already take the destination size. Laying them out
+    /// in the still-tall presented height would centre that leftover room and
+    /// shove every surviving row down until the height lands.
+    override var shouldArrangeInDestinationRoom: Bool {
+        arrangementRoom != nil || super.shouldArrangeInDestinationRoom
+    }
+
     override var contentSizeDependsOnHeight: Bool {
         // Cross-axis fill (including a Spacer) consumes the finite
         // height StackArithmetic offers. That answer is not intrinsic.
