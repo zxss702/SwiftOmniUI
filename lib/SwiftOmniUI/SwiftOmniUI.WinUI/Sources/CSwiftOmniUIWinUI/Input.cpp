@@ -95,9 +95,19 @@ namespace {
 
     /// A tap, its place in a quick run: a tap soon after the last continues the run, and WinUI tells a second tap
     /// as a double tap in place of a tap.
-    void tap(int64_t view, Point point, bool second) {
+    template <typename Args>
+    void tap(int64_t view, IInspectable const &sender, Args const &args, bool second) {
         auto *entry = listener(view, SwiftOmniUIHearingTaps);
         if (!entry) return;
+        args.Handled(true);
+        // A nested native button or menu already owns this activation through Click.
+        // Its label can be the original source of the tap bubbling to a plain button.
+        auto host = sender.as<xaml::UIElement>();
+        for (auto at = args.OriginalSource().template try_as<xaml::DependencyObject>();
+             at && at != host; at = xaml::Media::VisualTreeHelper::GetParent(at)) {
+            if (at.template try_as<controls::Primitives::ButtonBase>()) return;
+        }
+        auto point = args.GetPosition(host);
         auto now = GetTickCount64();
         entry->run = second || now - entry->lastTap <= GetDoubleClickTime() ? entry->run + 1 : 1;
         entry->lastTap = now;
@@ -125,16 +135,12 @@ namespace {
     void listen(xaml::UIElement const &element, int64_t view, Listening &entry) {
         entry.tapped = element.Tapped(guarded("handling Tapped",
             [view](IInspectable const &sender, input::TappedRoutedEventArgs const &args) {
-            if (!listener(view, SwiftOmniUIHearingTaps)) return;
-            args.Handled(true);
-            tap(view, args.GetPosition(sender.as<xaml::UIElement>()), false);
+            tap(view, sender, args, false);
         }));
         entry.doubleTapped = element.DoubleTapped(
             guarded("handling DoubleTapped",
                 [view](IInspectable const &sender, input::DoubleTappedRoutedEventArgs const &args) {
-                if (!listener(view, SwiftOmniUIHearingTaps)) return;
-                args.Handled(true);
-                tap(view, args.GetPosition(sender.as<xaml::UIElement>()), true);
+                tap(view, sender, args, true);
             }));
         entry.entered = element.PointerEntered(guarded("handling PointerEntered",
             [view](IInspectable const &sender, input::PointerRoutedEventArgs const &args) {
