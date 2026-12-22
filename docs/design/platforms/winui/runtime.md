@@ -32,14 +32,15 @@ before WinUI terminates the process. They are not marked handled. Setting
 `SWIFTOMNIUI_LAYOUT_TRACE=1` enables WinUI's high-detail layout-cycle debug
 output for both application and embedded-test startup.
 
-The host pins Windows App SDK **2.7.0** (stable) in
+The host pins Windows App SDK **2.7.2** (stable) in
 `.scripts/WinUI/tools.ps1`. WinUI, Foundation, InteractiveExperiences and Base
-are each pinned to **2.7.0**, matching the aggregate release's dependency
+are each pinned to **2.7.2**, matching the aggregate release's dependency
 graph. Only the native components used by
 the host are deployed; the aggregate's AI, ML and other optional engines are
 not required. C++/WinRT inputs, the DirectX interop header and the generated
 servicing version header share one projection stamp, invalidated by either
 an aggregate or component version change.
+The projection uses C++/WinRT 3.1.261203.4.
 
 SwiftPM does not run the Windows App SDK's MSBuild initializers. After loading
 the runtime, the relay applies `RuntimeCompatibilityOptions.PatchLevel1` for
@@ -63,11 +64,11 @@ hidden visual tree is needed for measuring text or sizing symbols.
 ### Performance API review for 2.3–2.7
 
 The [stable release notes](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/release-notes/windows-app-sdk-2-0)
-and the 2.7.0 C++/WinRT projection agree on the four public XAML performance
+and the 2.7.2 C++/WinRT projection agree on the four public XAML performance
 opt-ins. The relay already enables all four at startup. Other 2.3.1
 improvements, such as the resource-dictionary, theme lookup and type-check
 fast paths, are WinUI implementation changes, not APIs SOUI needs to call.
-The 2.7.0 build also picks up fixes to optimized scrollbar templates and
+The 2.7.2 build includes the 2.7.0 fixes to optimized scrollbar templates and
 to dialog/menu behavior with deferred styles. 2.6's ItemsView recycling and
 WebView2 focus fixes also apply inside the native controls without new calls.
 
@@ -418,7 +419,7 @@ the same WinUI package. `.scripts/WinUI/tests/self-contained.tests.ps1`
 contains deployment-only regression fixtures for x64 and ARM64, including
 incremental upgrades and optional WebView payloads.
 
-The optional WebView backend pins [WebView2 SDK **1.0.4370.26**](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4370.26).
+The optional WebView backend pins [WebView2 SDK **1.0.4402.50**](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50).
 It deploys the matching native WinRT component and loader only when linked.
 It continues to use the system's Evergreen WebView2 Runtime; updating the SDK
 does not install or update that browser engine.

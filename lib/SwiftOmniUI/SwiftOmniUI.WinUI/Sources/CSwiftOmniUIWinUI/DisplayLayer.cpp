@@ -4,6 +4,7 @@
 #include "DisplayLayer.h"
 
 #include <algorithm>
+#include <ranges>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -3004,7 +3005,7 @@ std::vector<IndexedDrawCmd> buildIndexedCommands(
 void replayTileCommands(ID2D1DeviceContext *dc, EncodedDisplayCommands const &cmd,
                         std::vector<IndexedDrawCmd> const &indexed,
                         std::vector<IndexedClipNode> const &clips,
-                        std::vector<uint32_t> const &indices, bool isDark) {
+                        auto const &indices, bool isDark) {
     auto &dev = gpu();
     SolidBrushPool brushPool{dc};
     CmdReader r{cmd, &brushPool};
@@ -3063,6 +3064,7 @@ struct TileSlot {
     uint32_t deviceGen = 0;
     uint64_t paintedHash = 0;
     float paintedScale = 0.0f;
+    int32_t paintedWidthPx = 0;
     bool paintedDark = false;
     std::vector<uint64_t> lastCmdHashes;
     std::vector<D2D1_RECT_F> lastCmdBounds;
@@ -3201,7 +3203,7 @@ void preShapeUncachedTextCommands(
     GpuDevices &dev,
     EncodedDisplayCommands const &commands,
     std::vector<IndexedDrawCmd> const &indexed,
-    std::vector<uint32_t> const &indices
+    auto const &indices
 ) {
     if (indices.size() < 2) return;
     std::vector<TextLayoutKey> candidates;
@@ -3231,9 +3233,13 @@ void preShapeUncachedTextCommands(
         store.syncGeneration(dev.generation);
         uncached.reserve(candidates.size());
         for (auto &k : candidates) {
-            if (store.entries.find(k) == store.entries.end()) {
-                uncached.push_back(std::move(k));
-            }
+            if (store.entries.find(k) != store.entries.end()) continue;
+            // The normal paint path reflows shaped text at the requested width.
+            // Sending it to the worker pool first just takes the same cache lock
+            // and stalls the UI thread at the batch barrier on every resize.
+            if (k.vAlign == 0 && k.lineLimit != -2
+                && store.shapedLayouts.contains(makeNormalizedShapingKey(k))) continue;
+            uncached.push_back(std::move(k));
         }
     }
     if (uncached.size() >= 2) {
@@ -3466,6 +3472,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                         auto self = weakSelf.lock();
                         if (!self || self->destroyed) return;
                         self->queued = false;
+                        // Arrange may already have completed this viewport update.
+                        if (self->viewportTiled && !self->dirty) return;
                         if (auto strong = weak.get()) {
                             if (self->viewportTiled) {
                                 try { self->paintTiled(strong, false); } catch (...) {}
@@ -3627,6 +3635,12 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             ? rightPx
             : std::clamp(static_cast<int32_t>(std::lround(512.0f * nextScale)), 256, 2048);
 
+        // Paint through the end of the allocated width bucket. The visual
+        // still clips to the exact viewport. A one-pixel drag within a bucket
+        // can then reuse unchanged tiles and expose already painted pixels.
+        constexpr int32_t bucket = 256;
+        const int32_t rasterWidth = singleColX
+            ? (stepPxX + bucket - 1) / bucket * bucket : stepPxX;
         int32_t tx0 = singleColX
             ? 0
             : static_cast<int32_t>(std::floor((tileOriginX * nextScale) / static_cast<float>(stepPxX)));
@@ -3686,7 +3700,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 size_t rowBase = static_cast<size_t>((ty - ty0) * numCols);
                 for (int32_t tx = ctx0; tx <= ctx1; ++tx) {
                     float cellOriginX = singleColX ? 0.0f : static_cast<float>(tx * stepPxX) / nextScale;
-                    float cellRight = cellOriginX + static_cast<float>(stepPxX) / nextScale;
+                    float cellRight = cellOriginX + static_cast<float>(rasterWidth) / nextScale;
                     if (b.right > cellOriginX && b.left < cellRight) {
                         tileCmdBins[rowBase + static_cast<size_t>(tx - tx0)].push_back(ci);
                     }
@@ -3708,7 +3722,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 NeededTile nt;
                 nt.tx = tx;
                 nt.ty = ty;
-                nt.cellPxW = stepPxX;
+                nt.cellPxW = rasterWidth;
                 nt.cellPxH = stepPxY;
                 nt.originX = cellOriginX;
                 nt.originY = cellOriginY;
@@ -3724,7 +3738,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 cellHasher.addInt(tx);
                 cellHasher.addInt(ty);
                 cellHasher.addInt(singleColX ? 1 : 0);
-                cellHasher.addInt(stepPxX);
+                cellHasher.addInt(rasterWidth);
                 cellHasher.addInt(stepPxY);
                 cellHasher.addUInt32(scaleBits);
                 cellHasher.addInt(isDark ? 1 : 0);
@@ -3813,11 +3827,13 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         }
 
         float invScale = 1.0f / nextScale;
-        const int32_t bucket = 256;
 
-        // Parallel CPU DirectWrite pre-shaping across all dirty tiles before entering D2D BeginDraw.
-        {
+        // During width changes replay resolves text on demand. Avoid parsing
+        // every dirty tile twice and waiting for offscreen text before drawing.
+        const bool resizingWidth = paintedTileSingleColX && singleColX && paintedTileStepPxX != stepPxX;
+        if (!resizingWidth) {
             std::vector<uint32_t> dirtyTextCmds;
+            std::vector<bool> queuedText;
             for (size_t ni = 0; ni < needed.size(); ++ni) {
                 auto const &nt = needed[ni];
                 if (nt.assignedSlot < 0) continue;
@@ -3827,7 +3843,13 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     && slot.tx == nt.tx && slot.ty == nt.ty && slot.singleColX == singleColX
                     && slot.paintedHash == nt.hash;
                 if (!alreadyClean) {
-                    dirtyTextCmds.insert(dirtyTextCmds.end(), nt.cmdIndices.begin(), nt.cmdIndices.end());
+                    // A wrapped paragraph can intersect multiple tiles.
+                    if (queuedText.empty()) queuedText.resize(indexedCommands.size());
+                    for (auto ci : nt.cmdIndices) {
+                        if (queuedText[ci]) continue;
+                        queuedText[ci] = true;
+                        dirtyTextCmds.push_back(ci);
+                    }
                 }
             }
             if (dirtyTextCmds.size() >= 2) {
@@ -3877,7 +3899,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 bool canTryTilePartial = reuseSurface && slot.drawnOnce
                     && slot.tx == nt.tx && slot.ty == nt.ty && slot.singleColX == singleColX
                     && slot.paintedHash != 0 && slot.paintedScale == nextScale && slot.paintedDark == isDark
-                    && slot.arrangedW == nt.cellDipW
+                    && slot.paintedWidthPx == nt.cellPxW
                     && !slot.lastCmdHashes.empty() && nt.cellPxW > 64 && nt.cellPxH > 64;
                 if (canTryTilePartial) {
                     size_t prevN = slot.lastCmdHashes.size();
@@ -4017,6 +4039,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     slot.singleColX = singleColX;
                     slot.paintedHash = nt.hash;
                     slot.paintedScale = nextScale;
+                    slot.paintedWidthPx = nt.cellPxW;
                     slot.paintedDark = isDark;
                     slot.lastCmdHashes.resize(nt.cmdIndices.size());
                     slot.lastCmdBounds.resize(nt.cmdIndices.size());
@@ -4185,21 +4208,24 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             return;
         }
 
-        std::vector<IndexedClipNode> curClips;
-        std::vector<IndexedDrawCmd> curIndexed = buildIndexedCommands(commands, curClips);
+        // Bounds and clips depend on the command stream, not the surface size.
+        const bool reuseIndex = !dirty && hasPaintedSnapshot;
+        std::vector<IndexedDrawCmd> rebuilt;
+        if (!reuseIndex) rebuilt = buildIndexedCommands(commands, indexedClips);
+        auto const &curIndexed = reuseIndex ? lastPaintedIndexed : rebuilt;
+        auto allIndices = std::views::iota(uint32_t{0}, static_cast<uint32_t>(curIndexed.size()));
         bool usePartialDirty = false;
         RECT partialRect{0, 0, nextW, nextH};
         std::vector<uint32_t> partialCmdIndices;
 
         bool canTryPartial = reuseSurface && hasPaintedSnapshot
-            && singleVisual && singleBrush && singleDrawnOnce
-            && paintedW == nextW && paintedH == nextH
+            && singleVisual && singleBrush
             && scale == nextScale && lastIsDark == isDark
             && nextW > 64 && nextH > 64;
         if (canTryPartial) {
             size_t prevN = lastPaintedIndexed.size();
             size_t curN = curIndexed.size();
-            size_t prefix = 0;
+            size_t prefix = reuseIndex ? curN : 0;
             size_t minN = std::min(prevN, curN);
             while (prefix < minN && lastPaintedIndexed[prefix].hash == curIndexed[prefix].hash) {
                 ++prefix;
@@ -4235,7 +4261,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 singleVisual.IsVisible(true);
                 paintedW = nextW;
                 paintedH = nextH;
-                lastPaintedIndexed = std::move(curIndexed);
+                if (!reuseIndex) lastPaintedIndexed = std::move(rebuilt);
                 dirty = false;
                 return;
             }
@@ -4262,14 +4288,12 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             }
         }
 
-        // Parallel CPU DirectWrite pre-shaping before entering single-surface D2D BeginDraw.
-        {
+        // Keep parallel preparation for initial paint and stable-size updates.
+        if (!singleDrawnOnce || (paintedW == nextW && paintedH == nextH)) {
             if (usePartialDirty) {
                 preShapeUncachedTextCommands(dev, commands, curIndexed, partialCmdIndices);
             } else if (curIndexed.size() >= 2) {
-                std::vector<uint32_t> allIdx(curIndexed.size());
-                for (uint32_t ci = 0; ci < static_cast<uint32_t>(curIndexed.size()); ++ci) allIdx[ci] = ci;
-                preShapeUncachedTextCommands(dev, commands, curIndexed, allIdx);
+                preShapeUncachedTextCommands(dev, commands, curIndexed, allIndices);
             }
         }
 
@@ -4329,14 +4353,12 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     static_cast<float>(offset.x - update.left) / nextScale,
                     static_cast<float>(offset.y - update.top) / nextScale));
                 dc->Clear(D2D1::ColorF(0, 0, 0, 0));
-                replayTileCommands(dc.get(), commands, curIndexed, curClips, partialCmdIndices, isDark);
+                replayTileCommands(dc.get(), commands, curIndexed, indexedClips, partialCmdIndices, isDark);
             } else {
                 dc->SetTransform(D2D1::Matrix3x2F::Translation(offset.x / nextScale,
                                                                offset.y / nextScale));
                 dc->Clear(D2D1::ColorF(0, 0, 0, 0));
-                std::vector<uint32_t> allIndices(curIndexed.size());
-                for (uint32_t ci = 0; ci < static_cast<uint32_t>(curIndexed.size()); ++ci) allIndices[ci] = ci;
-                replayTileCommands(dc.get(), commands, curIndexed, curClips, allIndices, isDark);
+                replayTileCommands(dc.get(), commands, curIndexed, indexedClips, allIndices, isDark);
             }
             dc = nullptr;
             hr = interop->EndDraw();
@@ -4361,7 +4383,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             lastIsDark = isDark;
             dirty = false;
             if (nextW > 64 && nextH > 64) {
-                lastPaintedIndexed = std::move(curIndexed);
+                if (!reuseIndex) lastPaintedIndexed = std::move(rebuilt);
                 hasPaintedSnapshot = true;
             } else {
                 hasPaintedSnapshot = false;
@@ -4494,6 +4516,10 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
 DisplayLayer::DisplayLayer() : impl(std::make_shared<Impl>()) {}
 DisplayLayer::~DisplayLayer() {
     if (impl) impl->revokeAll();
+}
+
+void DisplayLayer::prepareVisualHost(controls::Panel const &owner) {
+    impl->ensureVisualHostAttached(owner);
 }
 
 void DisplayLayer::enableViewportTiling(controls::Panel const &owner) {
@@ -4658,12 +4684,10 @@ void DisplayLayer::arrange(controls::Panel const &owner, float width, float heig
             }
             return;
         }
-        // When the DirectComposition visual host is already attached and bounded,
-        // repaint synchronously into the CompositionDrawingSurface right inside Arrange
-        // so GPU visuals stay 100% frame-locked with sidebar/window resizes (zero lag/gaps!).
+        // Keep the visual and its pixels in the same arrange pass even when
+        // dragging a large window across the former area threshold.
         if (impl->rootVisual && !impl->commands.ints.empty()
-            && std::isfinite(width) && std::isfinite(height) && width > 0 && height > 0
-            && width * height <= 2560.0f * 1600.0f) {
+            && std::isfinite(width) && std::isfinite(height) && width > 0 && height > 0) {
             impl->paint(owner, width, height, true);
             return;
         }

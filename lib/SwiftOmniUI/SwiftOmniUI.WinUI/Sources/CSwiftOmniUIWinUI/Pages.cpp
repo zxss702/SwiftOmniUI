@@ -1283,52 +1283,6 @@ extern "C" void swiftomniui_winui_split_clear(SwiftOmniUIObjectRef handle) {
     } catch (...) { report("releasing split columns"); }
 }
 
-extern "C" bool swiftomniui_winui_split_column_rects(
-    SwiftOmniUIObjectRef handle, double width, double height, double *outRects
-) {
-    try {
-        if (!outRects || width <= 0.0 || height <= 0.0) return false;
-        auto *sp = trySplitPanel(as<xaml::DependencyObject>(handle));
-        if (!sp) return false;
-        auto [nextBeside, length] = sp->computeRoom(width);
-        bool alone = !sp->contentShown;
-        double paneLen = alone ? width : length;
-        double visTrack = (nextBeside && !alone)
-            ? std::clamp(sp->animating ? sp->trackWidth : (sp->isPaneOpen ? length : 0.0), 0.0, paneLen)
-            : 0.0;
-        double detailW = sp->contentShown ? std::max(0.0, width - visTrack) : 0.0;
-        if (sp->contentShown && std::isfinite(sp->maxContent) && detailW > sp->maxContent) {
-            detailW = sp->maxContent;
-        }
-        double paneX = 0.0;
-        double detailX = 0.0;
-        if (nextBeside) {
-            if (!sp->trailing) {
-                double visPaneW = alone ? (sp->isPaneOpen ? width : 0.0) : visTrack;
-                paneX = -std::max(0.0, paneLen - visPaneW);
-                detailX = visTrack;
-            } else {
-                detailX = 0.0;
-                paneX = detailW;
-            }
-        } else {
-            detailX = 0.0;
-            detailW = sp->contentShown ? width : 0.0;
-            paneX = sp->isPaneOpen ? (sp->trailing ? std::max(0.0, width - paneLen) : 0.0) : -paneLen;
-        }
-        outRects[0] = paneX;
-        outRects[1] = paneLen;
-        outRects[2] = detailX;
-        outRects[3] = detailW;
-        outRects[4] = nextBeside ? 1.0 : 0.0;
-        outRects[5] = visTrack;
-        return true;
-    } catch (...) {
-        report("reading split panel column rects");
-        return false;
-    }
-}
-
 extern "C" double swiftomniui_winui_split_minimum_width(SwiftOmniUIObjectRef handle) {
     try {
         auto *sp = requireSplitPanel(handle);

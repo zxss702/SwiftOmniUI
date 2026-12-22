@@ -733,7 +733,7 @@ class WinUIView {
 
     /// Prepare before insertion where a declared modifier or transition needs
     /// blur. Adding a modifier later creates the same retained native boundary.
-    func prepareBlur() {
+    func prepareBlur(forLazyRow: Bool = false) {
         if isLayoutOnly, self is WinUILayoutView { setLayoutOnly(false) }
         guard blurPresenter == nil, !isDetached else { return }
         guard Self.arranging == 0, Self.measuring == 0 else {
@@ -742,6 +742,13 @@ class WinUIView {
             return
         }
         pendingBlurPresenter = false
+        // The lazy host stops drawing a flattened row on the very next arrange.
+        // Attach its own drawing host now, while child mutations are legal, so
+        // the row can paint in that same pass instead of waiting for dispatch.
+        if let layout = self as? WinUILayoutView, layout.canHostDisplayList,
+           forLazyRow || placingLayout is WinUILazyView, !layout.usesViewportDisplayList {
+            swiftomniui_winui_panel_prepare_display_host(handle)
+        }
         blurPresenter = swiftomniui_winui_blur_make(nativeAllocation ?? handle)
         if let blurPresenter {
             nativeParentChanged()

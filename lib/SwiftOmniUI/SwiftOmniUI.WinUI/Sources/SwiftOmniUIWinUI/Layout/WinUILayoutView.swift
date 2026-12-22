@@ -1816,7 +1816,7 @@ class WinUILayoutView: WinUIView {
     /// Answers WinUI's arrange: places the box and every child in `width` by `height` DIPs, inside the pass.
     func arrange(width: Double, height: Double) {
         guard !isDetached, !isPooled else { return }
-        if WinUIView.arranging == 0 {
+        if WinUIView.arranging == 0, !WinUILayoutEngine.shared.runningPass {
             WinUILayoutEngine.shared.beginPass()
         }
         hasNativeArrangement = true

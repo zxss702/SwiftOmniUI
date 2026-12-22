@@ -34,6 +34,43 @@ private struct TitleBarBackgroundScrollPane: View {
 }
 
 final class WinUISafeBarColumnTests: XCTestCase {
+    func testSidebarBottomSearchFieldHasInitialAllocation() throws {
+        try onUIThread {
+            let search = State(wrappedValue: "")
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                NavigationSplitView(Binding(get: { true }, set: { _ in })) {
+                    ScrollView { Color.clear.frame(height: 1800) }
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            HStack {
+                                Button("Eye") {}.frame(width: 32, height: 32)
+                                HStack(spacing: 0) {
+                                    Text("Find").frame(width: 32, height: 32)
+                                    TextField("搜索文件名", text: search.projectedValue)
+                                        .textFieldStyle(.plain)
+                                        .pointerStyle(.horizontalText)
+                                        .frame(height: 32)
+                                }
+                                .frame(height: 32)
+                                .glassEffect(.regular, in: Capsule())
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.all, 8)
+                        }
+                        .navigationSplitViewColumnWidth(320)
+                } detail: { Text("Detail") }
+            }
+            let field = try XCTUnwrap(host.views(WinUITextFieldView.self).first)
+            host.settle { field.placedFrame.height > 0 }
+            XCTAssertGreaterThan(field.placedFrame.height, 0)
+            var frame = [0.0, 0.0, 0.0, 0.0]
+            swiftomniui_winui_frame(field.handle, &frame)
+            XCTAssertGreaterThan(frame[2], 100)
+            XCTAssertGreaterThan(frame[3], 0)
+            XCTAssertTrue(swiftomniui_winui_focus(field.handle, true))
+            XCTAssertTrue(swiftomniui_winui_focused(field.handle))
+        }
+    }
+
     func testClearTitleBarContinuesEachScrollBackgroundAtTheTop() throws {
         try onUIThread {
             let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
@@ -375,6 +412,52 @@ final class WinUISafeBarColumnTests: XCTestCase {
             }
             XCTAssertEqual(scroll.scroller.standing.offset.y, 0, accuracy: 0.5)
             XCTAssertTrue(swiftomniui_winui_window_material_covers(window.handle, bar.presentationHandle))
+        }
+    }
+
+    func testFastScrollKeepsSafeBarAndBodyOnTheSameFrame() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                NavigationStack {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Color("#FF0000").frame(height: 600)
+                            Color("#0000FF").frame(height: 1800)
+                        }
+                    }
+                    .id("frame-scroll")
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        Color.clear.frame(height: 48).id("frame-bar")
+                    }
+                    .frame(width: 240)
+                }
+            }
+            let window = try XCTUnwrap(host.window)
+            let scroll = try XCTUnwrap(host.view(id: .manual("frame-scroll")) as? WinUIScrollView)
+            let bar = try XCTUnwrap(host.view(id: .manual("frame-bar")))
+            host.settle {
+                scroll.scroller.standing.reach.y >= 900
+                    && swiftomniui_winui_window_material_covers(window.handle, bar.presentationHandle)
+            }
+            // Jump between solid bands. Bracket the bar read with body reads so a
+            // desktop refresh between GetPixel calls cannot look like a split frame.
+            for offset in [200.0, 900, 200, 900, 200, 900] {
+                scroll.scroller.move(to: Point(0, offset))
+                var arrived = false
+                for _ in 0..<12 {
+                    host.step()
+                    host.frame()
+                    let pixels = bar.presentedPixels(at: [(120, 100), (120, 24), (120, 100)], in: window)
+                    let colors = pixels.map { Int($0 & 255) - Int(($0 >> 16) & 255) }
+                    guard colors.count == 3, abs(colors[0]) > 100, colors[0] == colors[2] else { continue }
+                    XCTAssertGreaterThan(colors[0] * colors[1], 0, "Mixed scroll frames at \(offset): \(colors)")
+                    if (colors[0] > 0) == (offset == 900) {
+                        arrived = true
+                        break
+                    }
+                }
+                XCTAssertTrue(arrived, "The new band must reach the screen at \(offset)")
+            }
         }
     }
 

@@ -235,13 +235,14 @@ final class WinUIWindow {
         return LayoutSize(width: values[0], height: values[1])
     }
 
-    var chromeHeight: Double {
+    var chromeHeight: Double { chromeHeight(forWidth: clientSize.width) }
+
+    func chromeHeight(forWidth width: Double) -> Double {
         // TitleBar's template declares its row height. Before activation its
         // Measure can return zero even after ApplyTemplate; using that answer
         // undersizes the first window and a later navigation grows it to fit.
         // Read the declaration before sizing, without changing native styling
         // or flushing the page's pending layout.
-        let width = clientSize.width
         let caption = titleBarStands
             ? max(swiftomniui_winui_window_title_bar_height(handle), titleBar.layoutHeight)
             : 0

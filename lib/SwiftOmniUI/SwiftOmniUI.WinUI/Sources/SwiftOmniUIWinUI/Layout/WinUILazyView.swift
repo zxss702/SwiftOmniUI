@@ -587,7 +587,7 @@ class WinUILazyView: WinUITravellingLayout {
                 // Translation needs a native transform. Resolve ownership before
                 // setChildren, not inside the first insertion frame in Arrange.
                 if phase.blur != nil {
-                    item.item.view.prepareBlur()
+                    item.item.view.prepareBlur(forLazyRow: true)
                 } else if phase.offset != nil || phase.move != nil,
                           places.willAnimate(arrivalMotion: arrivalMotion) {
                     item.item.view.setLayoutOnly(false)

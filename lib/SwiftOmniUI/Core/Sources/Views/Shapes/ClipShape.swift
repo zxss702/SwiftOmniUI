@@ -248,7 +248,10 @@ extension View {
     ///
     /// The mask is laid out in the same room the view is, so a gradient fades
     /// an edge and a shape cuts a silhouette.
-    public func mask<Mask: View>(@ViewBuilder _ mask: () -> Mask) -> ModifiedContent {
+    public func mask<Mask: View>(
+        alignment: Alignment = .center,
+        @ViewBuilder _ mask: () -> Mask
+    ) -> ModifiedContent {
         var wrapper = Node(contract: MaskedContract.self)
         let content = node
         let maskNode = mask().node
@@ -261,9 +264,18 @@ extension View {
         var alpha = Node(contract: ZStackContract.self)
         alpha.key = "mask"
         alpha.props[.isLayoutDecoration] = true.propValue
-        alpha.producer = { maskNode.asChildren }
+        alpha.producer = {
+            var layers = maskNode.asChildren
+            layers.alignChildren(horizontal: alignment.horizontal.axis)
+            layers.alignChildren(vertical: alignment.vertical.axis)
+            return layers
+        }
         wrapper.producer = { [source, alpha] }
         return ModifiedContent(node: wrapper)
+    }
+
+    public func mask<Mask: View>(_ mask: Mask) -> ModifiedContent {
+        self.mask(alignment: .center) { mask }
     }
 }
 

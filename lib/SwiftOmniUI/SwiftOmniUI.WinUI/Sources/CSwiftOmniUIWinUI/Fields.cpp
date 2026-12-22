@@ -185,14 +185,15 @@ EditorLayoutPass::~EditorLayoutPass() {
     }
 }
 
-extern "C" SwiftOmniUIObjectRef swiftomniui_winui_field_make(int64_t view) {
+extern "C" SwiftOmniUIObjectRef swiftomniui_winui_field_make(int64_t view, void (*ready)(int64_t)) {
     try {
         controls::TextBox field;
         // The stock minimum is a useful preferred width, not a limit on a
         // direct SOUI cell or area. Keep the native input template and height.
         field.MinWidth(0);
-        field.Loaded(guarded("centering a field's words", [](IInspectable const &sender, xaml::RoutedEventArgs const &) {
+        field.Loaded(guarded("centering a field's words", [view, ready](IInspectable const &sender, xaml::RoutedEventArgs const &) {
             centerSingleLine(sender.as<controls::TextBox>());
+            if (ready) ready(view);
         }));
         hearWords(field, view);
         hearEnter(field, view);

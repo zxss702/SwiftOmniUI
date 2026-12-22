@@ -219,98 +219,10 @@ final class WinUISplitView: WinUILayoutView {
 
     override func arrange(in bounds: Rect) {
         adaptToFirstRoom(width: bounds.width)
+        // SplitSlotPanel arranges its pages synchronously at their actual sizes.
+        // Replaying estimated column frames here would lay out the same pages
+        // twice and revisit the unchanged sidebar on every width change.
         for proposal in preparedLayoutPlan(in: bounds) { proposal.view?.layout(proposal.place) }
-
-        // Pure-memory single-pass column arrangement inside WinUILayoutEngine:
-        // drives sidebar & detail page layouts directly with exact window-space origin
-        // without waiting for XAML SplitPanel -> MeasureOverride -> ArrangeOverride cascades.
-        let engine = WinUILayoutEngine.shared
-        guard engine.runningPass, !pages.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
-        let whole = layoutSafeArea(in: bounds).bounds
-        var rects = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        guard swiftomniui_winui_split_column_rects(sidebar.handle, bounds.width, whole.height, &rects) else { return }
-        let paneX = rects[0], paneW = rects[1], detailX = rects[2], detailW = rects[3]
-        let isBeside = rects[4] > 0.5, visTrack = rects[5]
-        let baseOrigin = engine.currentWindowOrigin
-        let rowH = detailRow?.laidOutFrame.height ?? 0
-
-        if let sidebarPage = pages.first?.view as? WinUILayoutView,
-           !sidebarPage.isDetached, !sidebarPage.isPooled,
-           paneW > 0.5, whole.height > 0.5 {
-            let visiblePaneW = isBeside ? visTrack : (isPresented ? paneW : 0)
-            if visiblePaneW > 0.5 {
-                let colOrigin = Point(x: baseOrigin.x + paneX, y: baseOrigin.y + whole.y)
-                let prevOrigin = engine.currentWindowOrigin
-                engine.currentWindowOrigin = colOrigin
-                engine.recordGeometry(
-                    viewNumber: sidebarPage.number,
-                    windowOrigin: colOrigin,
-                    frame: Rect(x: 0, y: 0, width: paneW, height: whole.height))
-                sidebarPage.arrange(width: paneW, height: whole.height)
-                if !(sidebarPage is WinUINavigationView) {
-                    engine.markArrangedInCurrentPass(sidebarPage.number, width: paneW, height: whole.height)
-                }
-                engine.currentWindowOrigin = prevOrigin
-            }
-        }
-
-        if pages.count == 2, let detailPage = pages[1].view as? WinUILayoutView,
-           !detailPage.isDetached, !detailPage.isPooled,
-           detailW > 0.5, whole.height > rowH + 0.5 {
-            let colH = max(0, whole.height - rowH)
-            let colOrigin = Point(x: baseOrigin.x + detailX, y: baseOrigin.y + whole.y + rowH)
-            let prevOrigin = engine.currentWindowOrigin
-            engine.currentWindowOrigin = colOrigin
-            engine.recordGeometry(
-                viewNumber: detailPage.number,
-                windowOrigin: colOrigin,
-                frame: Rect(x: 0, y: 0, width: detailW, height: colH))
-            detailPage.arrange(width: detailW, height: colH)
-            if !(detailPage is WinUINavigationView) {
-                engine.markArrangedInCurrentPass(detailPage.number, width: detailW, height: colH)
-            }
-            engine.currentWindowOrigin = prevOrigin
-        } else if pages.count > 2, detailW > 0.5, whole.height > rowH + 0.5 {
-            var midRects = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-            let midH = max(0, whole.height - rowH)
-            if swiftomniui_winui_split_column_rects(middle.handle, detailW, midH, &midRects) {
-                let midBaseX = baseOrigin.x + detailX
-                let midBaseY = baseOrigin.y + whole.y + rowH
-                // Inner trailing split: detail slot is content column (pages[1]), pane slot is auxiliary detail (pages[2]).
-                let contentX = midRects[2], contentW = midRects[3]
-                let auxX = midRects[0], auxW = midRects[1], auxVis = midRects[5]
-                if let contentPage = pages[1].view as? WinUILayoutView,
-                   !contentPage.isDetached, !contentPage.isPooled, contentW > 0.5 {
-                    let colOrigin = Point(x: midBaseX + contentX, y: midBaseY)
-                    let prevOrigin = engine.currentWindowOrigin
-                    engine.currentWindowOrigin = colOrigin
-                    engine.recordGeometry(
-                        viewNumber: contentPage.number,
-                        windowOrigin: colOrigin,
-                        frame: Rect(x: 0, y: 0, width: contentW, height: midH))
-                    contentPage.arrange(width: contentW, height: midH)
-                    if !(contentPage is WinUINavigationView) {
-                        engine.markArrangedInCurrentPass(contentPage.number, width: contentW, height: midH)
-                    }
-                    engine.currentWindowOrigin = prevOrigin
-                }
-                if let auxPage = pages[2].view as? WinUILayoutView,
-                   !auxPage.isDetached, !auxPage.isPooled, auxW > 0.5, auxVis > 0.5 {
-                    let colOrigin = Point(x: midBaseX + auxX, y: midBaseY)
-                    let prevOrigin = engine.currentWindowOrigin
-                    engine.currentWindowOrigin = colOrigin
-                    engine.recordGeometry(
-                        viewNumber: auxPage.number,
-                        windowOrigin: colOrigin,
-                        frame: Rect(x: 0, y: 0, width: auxW, height: midH))
-                    auxPage.arrange(width: auxW, height: midH)
-                    if !(auxPage is WinUINavigationView) {
-                        engine.markArrangedInCurrentPass(auxPage.number, width: auxW, height: midH)
-                    }
-                    engine.currentWindowOrigin = prevOrigin
-                }
-            }
-        }
     }
 
     /// A newly created window already knows its client width before activation.

@@ -66,8 +66,9 @@ namespace {
             sharp = controls::Grid();
             sharp.UseLayoutRounding(false);
             sharp.Children().Append(control);
-            Children().Append(surface);
+            // Keep scrolling content live. The overlay redirects the control, outside the grid clip.
             Children().Append(sharp);
+            Children().Append(surface);
             Loaded([this](auto const &, auto const &) {
                 material.requestsChanged = true;
                 markAcrylicMaterialDirty();
@@ -807,9 +808,10 @@ std::optional<std::pair<float, float>> swiftomniui::viewportMaterialTint(xaml::F
     if (!owner || winrt::unbox_value_or<winrt::hstring>(owner.Tag(), L"") != L"acrylicViewport") return std::nullopt;
     auto host = winrt::get_self<HostedViewport>(owner.as<xaml::IFrameworkElementOverrides>());
     auto const &material = host->material;
-    if (host->control != viewport || !material.output || !material.upper.tint || !material.lower.tint)
+    auto const &top = material.joinedEdge.tint ? material.joinedEdge : material.upper;
+    if (host->control != viewport || !material.output || !top.tint || !material.lower.tint)
         return std::nullopt;
-    return std::pair{material.upper.tint.Opacity(), material.lower.tint.Opacity()};
+    return std::pair{top.tint.Opacity(), material.lower.tint.Opacity()};
 }
 
 bool swiftomniui::setViewportMaterial(xaml::FrameworkElement const &viewport, void const *key,
@@ -832,14 +834,8 @@ bool swiftomniui::setViewportMaterial(xaml::FrameworkElement const &viewport, vo
         }
     }
     try {
-        if (!clearing) {
-            const auto extent = viewport.ActualSize();
-            // The host exists, but the viewport cannot sample yet. Keep the
-            // request and let the caller paint a fallback blur on this frame.
-            if (!viewport.XamlRoot() || extent.x <= 0 || extent.y <= 0) return false;
-        }
         host->material.paint(viewport, host->sharp, host->surface);
-        return true;
+        return host->material.output != nullptr;
     } catch (...) {
         report("setting the live scroll-edge material");
         requests.erase(key);
@@ -1132,6 +1128,18 @@ extern "C" void swiftomniui_winui_panel_hide_children(SwiftOmniUIObjectRef handl
         panel(as<xaml::UIElement>(handle))->childrenHidden = hidden;
     } catch (...) {
         report("hiding a panel's children from assistive technology");
+    }
+}
+
+extern "C" void swiftomniui_winui_panel_prepare_display_host(SwiftOmniUIObjectRef handle) {
+    try {
+        auto element = as<xaml::FrameworkElement>(handle);
+        auto owner = tryPanel(element);
+        if (!owner || owner->inArrange) return;
+        if (!owner->displayLayer) owner->displayLayer = std::make_unique<DisplayLayer>();
+        owner->displayLayer->prepareVisualHost(element.as<controls::Panel>());
+    } catch (...) {
+        report("preparing a transition row's display host");
     }
 }
 

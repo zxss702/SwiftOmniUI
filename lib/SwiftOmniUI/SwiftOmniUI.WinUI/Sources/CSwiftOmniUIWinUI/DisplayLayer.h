@@ -24,6 +24,7 @@ struct DisplayLayer {
     DisplayLayer();
     ~DisplayLayer();
 
+    void prepareVisualHost(controls::Panel const &owner);
     void enableViewportTiling(controls::Panel const &owner);
     bool hasPersistentTileContainer() const;
     void setCommands(EncodedDisplayCommands commands, controls::Panel const &owner, bool insideArrange);

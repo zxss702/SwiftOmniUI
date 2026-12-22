@@ -40,7 +40,7 @@ namespace swiftomniui {
         xaml::FrameworkElement viewport{nullptr};
         bool spansViewport = false;
         AcrylicEdge edge = AcrylicEdge::fixed;
-        std::optional<bool> toolbarUnderTop;
+        xaml::FrameworkElement toolbarOwner{nullptr};
     };
     std::vector<winrt::Windows::Foundation::Rect> acrylicMaterialRegions(std::vector<AcrylicBand> const &bands);
     std::vector<AcrylicBand> acrylicColumnInsets(std::shared_ptr<AcrylicScene> const &scene);

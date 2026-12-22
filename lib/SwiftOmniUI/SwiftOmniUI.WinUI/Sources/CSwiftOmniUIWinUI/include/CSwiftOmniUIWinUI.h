@@ -896,7 +896,7 @@ void swiftomniui_winui_value_move(SwiftOmniUIObjectRef control, double value);
 
 /// The words the user types, each change told through `textChanged`: a field on one line, whose Enter is
 /// `submitted`; an editor of several lines, whose Enter starts a new one; a search box, whose query is `submitted`.
-SwiftOmniUIObjectRef swiftomniui_winui_field_make(int64_t view);
+SwiftOmniUIObjectRef swiftomniui_winui_field_make(int64_t view, void (*ready)(int64_t));
 
 /// A field's logical style kind: 1 takes the chrome away, 3 unrounds it, the rest the platform's own look.
 void swiftomniui_winui_field_set_style(SwiftOmniUIObjectRef field, int kind);
@@ -1207,8 +1207,6 @@ void swiftomniui_winui_split_clear(SwiftOmniUIObjectRef split);
 /// Releases one changed slot while leaving the other columns attached.
 void swiftomniui_winui_split_remove(SwiftOmniUIObjectRef split, SwiftOmniUIObjectRef child);
 double swiftomniui_winui_split_minimum_width(SwiftOmniUIObjectRef split);
-bool swiftomniui_winui_split_column_rects(
-    SwiftOmniUIObjectRef split, double width, double height, double *outRects);
 
 /// Width bounds apply to the pane and remaining content. The native drag handle retains the user's width.
 void swiftomniui_winui_split_set(SwiftOmniUIObjectRef split, SwiftOmniUIObjectRef pane, SwiftOmniUIObjectRef content,
@@ -1494,6 +1492,7 @@ void swiftomniui_winui_copy_image(uint8_t const *png, int64_t count);
 void swiftomniui_winui_copy_html(char const *html, char const *plainText);
 
 /// GPU DisplayLayer on a SwiftOmniUIPanel's Background (Direct2D + DirectWrite + WIC).
+void swiftomniui_winui_panel_prepare_display_host(SwiftOmniUIObjectRef panel);
 void swiftomniui_winui_panel_enable_viewport_tiles(SwiftOmniUIObjectRef panel);
 void swiftomniui_winui_panel_set_display_list(
     SwiftOmniUIObjectRef panel,

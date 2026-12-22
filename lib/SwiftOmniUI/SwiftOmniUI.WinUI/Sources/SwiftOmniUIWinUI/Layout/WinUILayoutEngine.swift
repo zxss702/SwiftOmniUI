@@ -75,9 +75,31 @@ final class WinUILayoutEngine {
         return abs(entry.width - width) < 0.5 && abs(entry.height - height) < 0.5
     }
 
+    /// Native split slots choose the column size. Enter the column's coordinate
+    /// space only for its actual callback, including nested three-column layouts.
+    func arrangeNative(_ layout: WinUILayoutView, width: Double, height: Double) {
+        guard !consumeArrangedInCurrentPass(layout.number, width: width, height: height) else { return }
+        let previous = currentWindowOrigin
+        if runningPass, let split = layout.nativeLayoutOwner as? WinUISplitView,
+           let offset = layout.layoutOffset(relativeTo: split) {
+            currentWindowOrigin = Point(x: previous.x + offset.x, y: previous.y + offset.y)
+            recordGeometry(viewNumber: layout.number, windowOrigin: currentWindowOrigin,
+                           frame: Rect(0, 0, width, height))
+        }
+        defer { currentWindowOrigin = previous }
+        layout.arrange(width: width, height: height)
+    }
+
     func recordGeometry(viewNumber: Int64, windowOrigin: Point, frame: Rect) {
-        originsByView[viewNumber] = OriginEntry(generation: originGeneration, windowOrigin: windowOrigin)
-        framesByView[viewNumber] = FrameEntry(generation: passGeneration, frame: frame)
+        // Only a Swift-driven pass walks the window-origin stack. Native
+        // Arrange callbacks can run after a resize with the last root's chrome
+        // offset still on that stack. Keep the local frame, never that origin.
+        if runningPass {
+            recordWindowOrigin(viewNumber: viewNumber, windowOrigin: windowOrigin)
+        } else {
+            originsByView.removeValue(forKey: viewNumber)
+        }
+        recordFrame(viewNumber: viewNumber, frame: frame)
     }
 
     func recordWindowOrigin(viewNumber: Int64, windowOrigin: Point) {
@@ -122,7 +144,9 @@ final class WinUILayoutEngine {
     func runRootPass(root: WinUILayoutView, width: Double, height: Double, window: WinUIWindow) {
         guard !runningPass, !root.isDetached, !root.isPooled, width > 0, height > 0 else { return }
         runningPass = true
-        let chromeY = window.chromeHeight
+        // The native client can already be at the next drag position.
+        // Measure the chrome and content against the same root allocation.
+        let chromeY = window.chromeHeight(forWidth: width)
         rootChromeOffsetY = chromeY
         activeRootHost = window.rootHost
         activeRootWindow = window
@@ -139,6 +163,9 @@ final class WinUILayoutEngine {
             currentWindowClip = nil
             insideScrollSurface = false
         }
+        // This pass satisfies pending work for this root. Keep invalidations
+        // raised during arrange for the next pass.
+        dirtyRoots.removeValue(forKey: ObjectIdentifier(root))
         beginPass()
         root.arrange(width: width, height: height)
         markArrangedInCurrentPass(root.number, width: width, height: height)
@@ -166,9 +193,10 @@ final class WinUILayoutEngine {
                 return false
             }
         }
+        // Resolve the attached root before enabling this pass's geometry cache.
+        let savedOrigin = root.origin
         runningPass = true
         let owningWindow = root.sourceElement?.winUI.owningWindow
-        let savedOrigin = cachedWindowOrigin(for: root.number) ?? root.origin
         activeRootHost = nil // Subtree-only pass does not collapse unrelated window Platform Views.
         activeRootWindow = owningWindow
         currentWindowOrigin = savedOrigin

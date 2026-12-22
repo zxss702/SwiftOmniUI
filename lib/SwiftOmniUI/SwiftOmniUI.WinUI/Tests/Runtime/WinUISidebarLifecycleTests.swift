@@ -521,6 +521,29 @@ final class WinUISidebarLifecycleTests: XCTestCase {
             XCTAssertEqual(settledT1.blur, 0.0, accuracy: 0.05)
             XCTAssertGreaterThan(settledPill.origin.x, beforeOriginX + 60)
             XCTAssertEqual(settledPill.placedFrame.x, 0, accuracy: 0.5)
+
+            // A native resize must not add the title bar height to the new
+            // button's origin when matching it to the previous selection.
+            var bounds = RECT()
+            XCTAssertTrue(GetWindowRect(hwnd, &bounds))
+            XCTAssertTrue(SetWindowPos(hwnd, nil, 0, 0,
+                bounds.right - bounds.left - 48, bounds.bottom - bounds.top - 32,
+                UINT(SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)))
+            for _ in 0..<12 { host.step(); host.frame() }
+            let rowY = settledPill.origin.y
+            let startX = settledPill.origin.x
+            withAnimation(.bouncy) { tab.wrappedValue = 0 }
+            host.runtime.pump.turn()
+            for _ in 0..<16 {
+                clock.now += 16
+                host.step()
+                host.frame()
+                let pill = try XCTUnwrap(host.view(id: .manual("pill-0")))
+                XCTAssertEqual(pill.origin.y, rowY, accuracy: 1,
+                               "the selection must stay in the tab row after resizing")
+            }
+            let returningPill = try XCTUnwrap(host.view(id: .manual("pill-0")))
+            XCTAssertLessThan(returningPill.origin.x, startX - 10)
         }
     }
 }

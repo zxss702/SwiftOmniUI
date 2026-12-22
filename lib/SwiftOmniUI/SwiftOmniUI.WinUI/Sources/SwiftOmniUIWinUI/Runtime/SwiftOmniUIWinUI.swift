@@ -128,9 +128,7 @@ enum WinUICallbacks {
                         return
                     }
                     if let layout = WinUIView.find(view) as? WinUILayoutView {
-                        if !WinUILayoutEngine.shared.consumeArrangedInCurrentPass(layout.number, width: width, height: height) {
-                            layout.arrange(width: width, height: height)
-                        }
+                        WinUILayoutEngine.shared.arrangeNative(layout, width: width, height: height)
                     } else {
                         WinUIView.find(view)?.commitNativeAllocation(width: width, height: height)
                     }

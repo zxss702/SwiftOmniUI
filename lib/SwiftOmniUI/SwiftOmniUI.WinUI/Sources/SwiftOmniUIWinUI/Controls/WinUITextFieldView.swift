@@ -14,7 +14,20 @@ import CSwiftOmniUIWinUI
 @MainActor
 final class WinUITextFieldView: WinUIInputView {
     init() {
-        super.init { number in swiftomniui_winui_field_make(number) }
+        super.init { number in
+            swiftomniui_winui_field_make(number) { number in
+                MainActor.assumeIsolated {
+                    guard let field = WinUIView.find(number) as? WinUITextFieldView else { return }
+                    WinUIDoorbell.afterPass { [weak field] in
+                        guard let field, !field.isDetached, field.isAttached else { return }
+                        // The plain TextBox can measure zero before its template loads.
+                        if field.refreshMeasurementsAfterAttachment() {
+                            WinUILayoutView.commitAttachedTextMeasurements([field])
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override func measure(width: Double?, height: Double?) -> LayoutSize {

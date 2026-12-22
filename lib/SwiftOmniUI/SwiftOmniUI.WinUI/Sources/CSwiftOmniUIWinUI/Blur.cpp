@@ -196,6 +196,8 @@ namespace {
         composition::CompositionSurfaceBrush sourceBrush{nullptr};
         composition::CompositionEffectBrush brush{nullptr}, blurBrush{nullptr}, multiplyBrush{nullptr};
         composition::SpriteVisual output{nullptr};
+        composition::LayerVisual liveLayer{nullptr};
+        composition::RedirectVisual liveContent{nullptr};
         float writtenRadius = -1;
         float extent = 0;
         Size size{0, 0};
@@ -224,26 +226,40 @@ namespace {
             return final;
         }
 
-        void ensureSurface() {
-            if (output) return;
-            sourceVisual = xaml::Hosting::ElementCompositionPreview::GetElementVisual(source);
+        void ensureOutput(bool multiply) {
+            if (!sourceVisual) sourceVisual = xaml::Hosting::ElementCompositionPreview::GetElementVisual(source);
             auto compositor = sourceVisual.Compositor();
-            surface = compositor.CreateVisualSurface();
-            surface.SourceVisual(sourceVisual);
-            sourceBrush = compositor.CreateSurfaceBrush(surface);
-            sourceBrush.Stretch(composition::CompositionStretch::None);
-            sourceBrush.HorizontalAlignmentRatio(0);
-            sourceBrush.VerticalAlignmentRatio(0);
-            output = compositor.CreateSpriteVisual();
-            output.IsVisible(false);
-            output.IsHitTestVisible(false);
-            IInspectable self = *this;
-            xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(self.as<xaml::UIElement>(), output);
+            if (multiply && !output) {
+                // Multiply needs both the foreground texture and the backdrop.
+                surface = compositor.CreateVisualSurface();
+                sourceBrush = compositor.CreateSurfaceBrush(surface);
+                sourceBrush.Stretch(composition::CompositionStretch::None);
+                sourceBrush.HorizontalAlignmentRatio(0);
+                sourceBrush.VerticalAlignmentRatio(0);
+                multiplyBrush = multiplyFactory(compositor).CreateBrush();
+                multiplyBrush.SetSourceParameter(L"Source", sourceBrush);
+                multiplyBrush.SetSourceParameter(L"Backdrop", compositor.CreateBackdropBrush());
+                output = compositor.CreateSpriteVisual();
+                output.Brush(multiplyBrush);
+                output.IsHitTestVisible(false);
+            }
+            if (!multiply && !liveLayer) {
+                // A departing row has no previous texture on its first frame.
+                // Redirect the child, leaving its Grid free to hide the sharp copy.
+                auto child = source.Children().GetAt(0);
+                auto visual = xaml::Hosting::ElementCompositionPreview::GetElementVisual(child);
+                liveContent = compositor.CreateRedirectVisual(visual);
+                blurBrush = blurFactory(compositor).CreateBrush();
+                liveLayer = compositor.CreateLayerVisual();
+                liveLayer.IsHitTestVisible(false);
+                liveLayer.Children().InsertAtTop(liveContent);
+                liveLayer.Effect(blurBrush);
+            }
         }
 
         Rect captureRoom() {
             auto root = XamlRoot();
-            if (brush != multiplyBrush || !root) return Rect(0, 0, size.Width, size.Height);
+            if (!root) return Rect(0, 0, size.Width, size.Height);
             // Markdown selection can span a whole scroll document. Like the
             // native Canvas tiles, capture only the visible region of a large view.
             auto limit = static_cast<float>(8192 / std::max(root.RasterizationScale(), 1.0));
@@ -275,7 +291,25 @@ namespace {
         }
 
         void resizeSurface() {
-            if (!surface || !active) return;
+            if (!active) return;
+            if (brush == blurBrush) {
+                auto child = source.Children().GetAt(0).as<xaml::FrameworkElement>();
+                auto offset = child.ActualOffset();
+                auto actual = child.ActualSize();
+                const bool ready = actual.x > 0 && actual.y > 0 && size.Width > 0 && size.Height > 0;
+                if (!ready) {
+                    liveLayer.IsVisible(false);
+                    sourceVisual.Opacity(1);
+                    return;
+                }
+                liveContent.Size(actual);
+                liveContent.Offset({extent + offset.x, extent + offset.y, 0});
+                liveLayer.Offset({-extent, -extent, 0});
+                liveLayer.Size({size.Width + 2 * extent, size.Height + 2 * extent});
+                liveLayer.IsVisible(true);
+                sourceVisual.Opacity(0);
+                return;
+            }
             auto room = captureRoom();
             // Soft borders spread alpha beyond the layout frame. Reserve the
             // Gaussian's native three-sigma extent without changing that frame.
@@ -300,50 +334,40 @@ namespace {
             }
             // Keep one surface window for the whole transition. Changing a
             // Gaussian's radius must not reallocate its source texture per frame.
+            const auto previousExtent = extent;
             extent = std::max(extent, std::ceil(3 * std::max(next, reach)));
-            if (nowActive) {
-                ensureSurface();
-                auto &selectedBrush = multiply ? multiplyBrush : blurBrush;
-                if (!selectedBrush) {
-                    auto compositor = sourceVisual.Compositor();
-                    auto made = (multiply ? multiplyFactory(compositor) : blurFactory(compositor)).CreateBrush();
-                    made.SetSourceParameter(L"Source", sourceBrush);
-                    if (multiply) made.SetSourceParameter(L"Backdrop", compositor.CreateBackdropBrush());
-                    selectedBrush = made;
-                }
-                if (brush != selectedBrush) {
-                    output.Brush(selectedBrush);
-                    brush = selectedBrush;
-                    writtenRadius = -1;
-                }
-                if (!active) {
-                    surface.SourceVisual(sourceVisual);
-                    writtenBounds = Rect(0, 0, -1, -1);
-                }
-                if (writtenRadius < 0 || std::abs(next - writtenRadius) >= 0.01f) {
-                    brush.Properties().InsertScalar(L"Blur.StandardDeviation", next);
-                    writtenRadius = next;
-                }
-                if (!active) {
-                    active = true;
-                    resizeSurface();
-                    output.IsVisible(true);
-                    // As in Gallery's OpacityMaskView, VisualSurface omits only its
-                    // source root's opacity. Descendant opacity and input stay intact.
-                    sourceVisual.Opacity(0);
-                } else {
-                    resizeSurface();
-                }
-            } else {
+            IInspectable self = *this;
+            auto host = self.as<xaml::UIElement>();
+            using Preview = xaml::Hosting::ElementCompositionPreview;
+            if (!nowActive) {
+                sourceVisual.Opacity(1);
+                Preview::SetElementChildVisual(host, nullptr);
+                if (surface) surface.SourceVisual(nullptr);
                 active = false;
                 writtenRadius = -1;
-                if (output) output.IsVisible(false);
-                if (sourceVisual) sourceVisual.Opacity(1);
-                if (surface) {
-                    surface.SourceVisual(nullptr);
-                    surface.SourceSize({0, 0});
-                }
+                return;
+            }
+            ensureOutput(multiply);
+            auto selected = multiply ? multiplyBrush : blurBrush;
+            const bool switching = !active || brush != selected;
+            if (switching) {
+                brush = selected;
+                writtenRadius = -1;
                 writtenBounds = Rect(0, 0, -1, -1);
+                if (multiply) surface.SourceVisual(sourceVisual);
+                else if (surface) surface.SourceVisual(nullptr);
+            }
+            if (writtenRadius < 0 || std::abs(next - writtenRadius) >= 0.01f) {
+                brush.Properties().InsertScalar(L"Blur.StandardDeviation", next);
+                writtenRadius = next;
+            }
+            active = true;
+            if (switching || previousExtent != extent) resizeSurface();
+            if (switching && multiply) {
+                Preview::SetElementChildVisual(host, output);
+                sourceVisual.Opacity(0);
+            } else if (switching) {
+                Preview::SetElementChildVisual(host, liveLayer);
             }
         }
 
@@ -353,13 +377,15 @@ namespace {
             if (active) {
                 active = false;
             }
-            if (!surface) return;
+            if (!sourceVisual) return;
             IInspectable self = *this;
             xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(self.as<xaml::UIElement>(), nullptr);
             sourceVisual.Opacity(1);
-            surface.SourceVisual(nullptr);
-            sourceBrush.Surface(nullptr);
-            output.Brush(nullptr);
+            if (surface) surface.SourceVisual(nullptr);
+            if (sourceBrush) sourceBrush.Surface(nullptr);
+            if (output) output.Brush(nullptr);
+            liveContent = nullptr;
+            liveLayer = nullptr;
             output = nullptr;
             brush = nullptr;
             blurBrush = nullptr;
@@ -411,24 +437,9 @@ namespace {
 }
 
 namespace swiftomniui {
-    composition::CompositionEffectBrush materialBlur(composition::Compositor const &compositor,
-        composition::CompositionBrush const &content) {
-        // A viewport supplies just its scroll pixels. Column backdrops already include them.
-        static composition::CompositionEffectFactory combinedFactory{nullptr};
-        if (content && (!combinedFactory || combinedFactory.Compositor() != compositor)) {
-            using winrt::Windows::Foundation::IPropertyValue;
-            auto combined = winrt::make<FixedEffect>(CLSID_D2D1Composite,
-                std::vector<IPropertyValue>{winrt::Windows::Foundation::PropertyValue::CreateUInt32(
-                    D2D1_COMPOSITE_MODE_SOURCE_OVER).as<IPropertyValue>()},
-                std::vector<effects::IGraphicsEffectSource>{composition::CompositionEffectSourceParameter(L"Source"),
-                    composition::CompositionEffectSourceParameter(L"Viewport")});
-            auto gaussian = winrt::make_self<GaussianBlur>(D2D1_BORDER_MODE_HARD);
-            gaussian->source = combined.as<effects::IGraphicsEffectSource>();
-            combinedFactory = compositor.CreateEffectFactory(gaussian.as<effects::IGraphicsEffect>(), {L"Blur.StandardDeviation"});
-        }
-        auto brush = (content ? combinedFactory : blurFactory(compositor, D2D1_BORDER_MODE_HARD)).CreateBrush();
-        if (content) brush.SetSourceParameter(L"Viewport", content);
-        brush.SetSourceParameter(L"Source", compositor.CreateBackdropBrush());
+    composition::CompositionEffectBrush materialBlur(composition::Compositor const &compositor) {
+        auto brush = blurFactory(compositor, D2D1_BORDER_MODE_HARD).CreateBrush();
+        // LayerVisual supplies its own live children to the unbound input.
         brush.Properties().InsertScalar(L"Blur.StandardDeviation", materialSigma);
         return brush;
     }

@@ -76,11 +76,8 @@ namespace swiftomniui {
 
         void observeNativeScroller(Scroller &state, Element const &element) {
             auto weak = winrt::make_weak(element);
-            if (isDirectScrollPanel(element)) {
-                directScrollObserveChanged(element, [weak] {
-                    if (auto el = weak.get()) updateAcrylicScroller(el);
-                });
-            } else if (auto scroller = element.try_as<controls::ScrollView>()) {
+            // Direct scroll panels already call updateAcrylicScroller in notifyObservers.
+            if (auto scroller = element.try_as<controls::ScrollView>()) {
                 state.viewChanged = scroller.ViewChanged([weak](auto const &, auto const &) {
                     if (auto element = weak.get()) updateAcrylicScroller(element);
                 });
@@ -403,12 +400,9 @@ namespace swiftomniui {
     }
     namespace {
         std::vector<AcrylicBand> scrollBands(Element const &source, Element const &root,
-                                             Rect const &bounds, AcrylicEdge edge, bool allowsFixed = true,
-                                             bool insetBar = false, bool spansViewport = false, bool titleBar = false) {
-            if (bounds.Width <= 0 || bounds.Height <= 0) return {};
-            if (edge == AcrylicEdge::fixed) return {{bounds}};
-            const bool top = edge == AcrylicEdge::top;
-            bool owned = false;
+                                             Rect const &bounds, AcrylicEdge edge,
+                                             bool spansViewport = false, bool titleBar = false) {
+            if (bounds.Width <= 0 || bounds.Height <= 0 || edge == AcrylicEdge::fixed) return {};
             std::vector<AcrylicBand> result;
             std::vector<Scroller const *> toolbar;
             for (auto const &entry : scrollers) {
@@ -427,8 +421,8 @@ namespace swiftomniui {
                 }
                 if (inner) continue;
                 if (isDirectScrollPanel(scroller)) {
-                if (auto mode = readDirectScrollPanel(scroller, "verticalMode"); mode && *mode == "0") continue;
-            } else if (auto native = scroller.try_as<controls::ScrollView>()) {
+                    if (auto mode = readDirectScrollPanel(scroller, "verticalMode"); mode && *mode == "0") continue;
+                } else if (auto native = scroller.try_as<controls::ScrollView>()) {
                     if (native.VerticalScrollMode() == controls::ScrollingScrollMode::Disabled) continue;
                 } else if (auto native = scroller.try_as<controls::ScrollViewer>()) {
                     if (native.VerticalScrollMode() == controls::ScrollMode::Disabled) continue;
@@ -441,45 +435,14 @@ namespace swiftomniui {
                 })) continue;
                 auto viewport = acrylicVisibleBounds(scroller, root);
                 if (viewport.Height <= 0 || (!spansViewport && viewport.Width <= 0)) continue;
-                auto size = scroller.ActualSize();
-                const float inset = static_cast<float>(top ? entry.insets.Top : entry.insets.Bottom);
-                const float depth = std::clamp(inset, 0.0f, size.y);
-                auto transform = scroller.TransformToVisual(root);
-                auto edgePoint = transform.TransformPoint({0, top ? depth : size.y - depth});
-                const auto end = viewport.Y + viewport.Height;
-                const float boundary = std::clamp(edgePoint.Y, viewport.Y, end);
-                auto strip = top ? Rect{viewport.X, viewport.Y, viewport.Width, boundary - viewport.Y}
-                                 : Rect{viewport.X, boundary, viewport.Width, end - boundary};
-                // The safe geometry and native inset writes commit separately.
-                // The viewport itself still identifies a bar flush to its edge.
-                if (insetBar || spansViewport) {
-                    // The marker already gives the reserved bar rectangle.
-                    // Its viewport can extend above several nested bars before
-                    // the accumulated scrollbar insets have reached WinUI.
-                    strip = viewport;
-                } else if (depth <= edgeTolerance) {
-                    const auto viewportEdge = top ? viewport.Y : end;
-                    if (viewportEdge < bounds.Y - edgeTolerance
-                        || viewportEdge > bounds.Y + bounds.Height + edgeTolerance) continue;
-                    strip = viewport;
-                }
-                auto rect = intersect(bounds, strip);
-                if (!spansViewport && rect.Width <= edgeTolerance) continue;
-                if (rect.Height <= edgeTolerance) {
-                    if (depth <= edgeTolerance && rect.Width > edgeTolerance) owned = true;
-                    continue;
-                }
-                if (rect.Width > edgeTolerance) owned = true;
-                // The blur is a live backdrop for the edge area. It must stay
-                // present at the resting edge too. Toggling this bit while
-                // scrolling races the native offset and leaves a transparent
-                // frame during pane transitions.
+                auto rect = intersect(bounds, viewport);
+                if (rect.Height <= edgeTolerance || (!spansViewport && rect.Width <= edgeTolerance)) continue;
                 result.push_back({rect, true, scroller, spansViewport, edge});
                 if (titleBar) toolbar.push_back(&entry);
             }
             // During replacement both rail widths can coexist while the document
             // moves between them. Match the nearest independent edge in this
-            // column using the original slots, not the growing merged band.
+            // column using the original layout slots.
             if (std::any_of(toolbar.begin(), toolbar.end(), [](auto entry) { return entry->toolbarPartitionDisabled; })) {
                 std::vector<Rect> slots;
                 for (auto const &band : result) slots.push_back(intersect(bounds, acrylicLayoutBounds(band.viewport, root)));
@@ -500,19 +463,11 @@ namespace swiftomniui {
                         owner = j;
                     }
                     if (owner == toolbar.size()) continue;
-                    auto &peer = result[owner];
-                    if (peer.viewport) peer.rect = slots[owner];
-                    auto &rect = peer.rect;
-                    const float right = std::max(rect.X + rect.Width, lane.X + lane.Width);
-                    rect.X = std::min(rect.X, lane.X);
-                    rect.Width = right - rect.X;
-                    peer.viewport = nullptr;
-                    peer.toolbarUnderTop = toolbar[owner]->underTop;
-                    result[i].active = false;
+                    // One owner paints the whole joined toolbar, including its tint.
+                    result[owner].toolbarOwner = result[owner].viewport;
+                    result[i].toolbarOwner = result[owner].viewport;
                 }
-                std::erase_if(result, [](auto const &band) { return !band.active; });
             }
-            if (!owned && allowsFixed) result.push_back({bounds});
             return result;
         }
     }
@@ -540,21 +495,14 @@ namespace swiftomniui {
         // slice, so checking against the window width would disable this
         // during sidebar transitions.
         const bool fullWidth = mode != AcrylicChromeMode::safeBar;
-        // Keep a joined top edge on its viewport. Redirecting just the toolbar
-        // to the column backdrop would filter the same edge twice.
+        // Joined safe bars already define the top edge for their viewport.
         const bool joined = std::any_of(insets.begin(), insets.end(), [&](auto const &band) {
             return band.edge == AcrylicEdge::top && band.viewport && !band.spansViewport
                 && band.rect.Y <= bounds.Y + bounds.Height + edgeTolerance
                 && band.rect.Y + band.rect.Height >= bounds.Y - edgeTolerance
                 && band.rect.X < bounds.X + bounds.Width && band.rect.X + band.rect.Width > bounds.X;
         });
-        auto bands = scrollBands(scene->content.get(), root, bounds,
-            AcrylicEdge::top, mode != AcrylicChromeMode::automatic, mode == AcrylicChromeMode::safeBar, fullWidth, fullWidth && !joined);
-        if (mode == AcrylicChromeMode::visible) {
-            if (bands.empty()) return {{bounds}};
-            for (auto &band : bands) band.active = true;
-        }
-        return bands;
+        return scrollBands(scene->content.get(), root, bounds, AcrylicEdge::top, fullWidth, fullWidth && !joined);
     }
     std::vector<AcrylicBand> acrylicColumnInsets(std::shared_ptr<AcrylicScene> const &scene) {
         std::vector<AcrylicBand> result;
@@ -577,7 +525,7 @@ namespace swiftomniui {
                 strip.X = lane.X;
                 strip.Width = lane.Width;
             }
-            for (auto band : scrollBands(owner, root, strip, inset.edge, false, true)) {
+            for (auto band : scrollBands(owner, root, strip, inset.edge)) {
                 // Only submit to the shared viewport. Independent backgrounds are
                 // drawn locally, in their own stacking order.
                 if (!band.viewport || !descendant(band.viewport, column)) continue;
@@ -600,13 +548,9 @@ namespace swiftomniui {
             auto inverse = transform.Inverse();
             std::vector<AcrylicBand> bands;
             if (inverse) {
-                bands = scrollBands(owner, owner, transform.TransformBounds(bounds), entry.edge, true, true);
+                bands = scrollBands(owner, owner, transform.TransformBounds(bounds), entry.edge);
                 for (auto &band : bands) band.rect = inverse.TransformBounds(band.rect);
             }
-            // The bar is registered and arranged. A missing scroller or a
-            // transform that is not ready yet must still keep the blur on
-            // this frame; tint and the separator can follow the scroll.
-            if (bands.empty() && bounds.Width > 0 && bounds.Height > 0) bands.push_back({bounds});
             return bands;
         }
         return {};
