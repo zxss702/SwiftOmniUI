@@ -166,12 +166,6 @@ class WinUILazyView: WinUITravellingLayout {
             maxY = max(maxY, place.y + place.height)
         }
         guard minX.isFinite, minY.isFinite, maxX > minX, maxY > minY else {
-            if hasNativeDisplayList, let previous = lastCommittedGPUContentBounds,
-               !cells.orderedIdentities.isEmpty {
-                lastMountedGPUContentBounds = previous
-                return clampedTileWindow(within: previous,
-                                         liveViewport: jumpViewport ?? announcedRect ?? lastTargetViewport ?? effectiveViewport)
-            }
             lastMountedGPUContentBounds = nil
             return nil
         }
@@ -385,7 +379,6 @@ class WinUILazyView: WinUITravellingLayout {
     /// ScrollTo without animation is still asynchronous. Keep its prepared
     /// window until that native operation completes or is cancelled.
     fileprivate var jumpViewport: Rect?
-    private var jumpNeedsNeighbours = true
     /// ScrollTo is asynchronous. Keep already placed rows covering the old
     /// viewport until the native request completes; never build the gap between
     /// that viewport and a distant destination.
@@ -708,7 +701,6 @@ class WinUILazyView: WinUITravellingLayout {
 
     private var includesNeighbours: Bool {
         initialStackEdge == nil || motionDirection != nil || readerTarget != nil
-            || (jumpViewport != nil && jumpNeedsNeighbours && initialStackEdge == nil)
     }
 
     fileprivate var motionDirection: FloatingPointSign? {
@@ -1767,23 +1759,10 @@ class WinUILazyView: WinUITravellingLayout {
                 scrollVelocity = 0
                 scrollAcceleration = 0
                 scrollObservationLead = 0
-            } else if onFrame {
-                observeScroll()
-                scrollObservationLead = scroll.observationLead(on: axis)
             } else {
                 observeScroll()
+                if onFrame { scrollObservationLead = scroll.observationLead(on: axis) }
             }
-        }
-        // Replenish physical travel for optional trailing/extra prefetch.
-        let viewportLength = axis == .vertical ? rect.height : rect.width
-        if motionDirection != nil {
-            let frameSpan = max(displayInterval, min(preparationDuration, 48.0))
-            let desiredStep = max(abs(scrollVelocity) * frameSpan * 3.0, 480.0)
-            cells.prefetchStepDistance = min(desiredStep, max(min(viewportLength * 2.5, 1920.0), 480.0))
-        } else if placedFirstWindow, initialStackEdge == nil, viewportLength > 0 {
-            cells.prefetchStepDistance = min(viewportLength * 0.35, 280.0)
-        } else {
-            cells.prefetchStepDistance = 0
         }
         // A native scroll notification records position only. Coalesce row
         // realization outside the ScrollPresenter's callback/layout stack.
@@ -1793,12 +1772,6 @@ class WinUILazyView: WinUITravellingLayout {
             pendingScrollTarget = nil
             prepareFor(target)
         }
-        // On a CompositionTarget.Rendering frame tick, initial viewport ready, or
-        // whenever a fast compositor-thread scroll exposes unbuilt visible rows,
-        // realize incoming rows synchronously on this frame so the viewport never flashes white.
-        // A live thumb drag or fling reports every pointer/scroll sample on the
-        // UI thread. Building the incoming window inside that callback stalls
-        // the thumb; the display frame fills it while the previous paint stays up.
         let visibleStart = axis == .vertical ? rect.y : rect.x
         let visibleEnd = visibleStart + (axis == .vertical ? rect.height : rect.width)
         let visibleSpan = visibleStart..<visibleEnd
@@ -1817,51 +1790,14 @@ class WinUILazyView: WinUITravellingLayout {
         }
     }
 
-    /// Keep the last committed viewport paint when this arrange has not yet
-    /// placed a window that covers what the compositor is showing.
     override func commitViewportDisplayList(_ list: DisplayList, viewport: Rect?) {
-        if shouldHoldPreviousViewportPaint(list: list, viewport: viewport) {
-            // displayListViewport already recorded the partial window. The
-            // compositor is still showing the last committed bounds.
-            lastMountedGPUContentBounds = lastCommittedGPUContentBounds
+        // A nonempty batch belongs to the same arrangement as native rows.
+        // The scroller still reports the pre-compensation viewport here.
+        if hasNativeDisplayList, !cells.orderedIdentities.isEmpty, viewport == nil {
             return
         }
         super.commitViewportDisplayList(list, viewport: viewport)
         lastCommittedGPUContentBounds = hasNativeDisplayList ? lastMountedGPUContentBounds : nil
-    }
-
-    private func shouldHoldPreviousViewportPaint(list: DisplayList, viewport: Rect?) -> Bool {
-        guard hasNativeDisplayList, !cells.orderedIdentities.isEmpty else { return false }
-        let live = jumpViewport ?? announcedRect ?? currentNativeViewport() ?? lastTargetViewport ?? effectiveViewport
-        let replacementReady = !list.isEmpty
-            && viewport.map { $0.width > 0 && $0.height > 0 } == true
-            && placedRowsCover(live)
-        if replacementReady { return false }
-        if list.isEmpty || viewport == nil { return true }
-        guard let live, let previous = lastCommittedGPUContentBounds else { return false }
-        return intersects(previous, live)
-    }
-
-    private func placedRowsCover(_ live: Rect?) -> Bool {
-        guard let live else { return false }
-        var low = Double.infinity
-        var high = -Double.infinity
-        for item in mounted.values {
-            guard item.isShown, !item.departing, item.view.isLayoutOnly, let place = item.view.placed else { continue }
-            if axis == .vertical {
-                low = min(low, place.y)
-                high = max(high, place.y + place.height)
-            } else {
-                low = min(low, place.x)
-                high = max(high, place.x + place.width)
-            }
-        }
-        guard low.isFinite, high > low else { return false }
-        return covers(Rect(x: axis == .vertical ? live.x : low,
-                           y: axis == .vertical ? low : live.y,
-                           width: axis == .vertical ? live.width : high - low,
-                           height: axis == .vertical ? high - low : live.height),
-                      live)
     }
 
     private func covers(_ content: Rect, _ viewport: Rect) -> Bool {
@@ -1988,13 +1924,6 @@ class WinUILazyView: WinUITravellingLayout {
             let runs = cells.runs.places(in: span, overscan: 0, count: cells.runs.count(items: count, perRun: perRun))
             return cells.runs.items(in: runs, count: count)
         }
-        func intersects(_ frame: Rect, _ viewport: Rect) -> Bool {
-            let start = axis == .vertical ? frame.y : frame.x
-            let end = start + (axis == .vertical ? frame.height : frame.width)
-            let leading = axis == .vertical ? viewport.y : viewport.x
-            let trailing = leading + (axis == .vertical ? viewport.height : viewport.width)
-            return start < trailing && end > leading
-        }
         // Dragging the bar's thumb, or a step of its track, moves the view a
         // little at a time: one continuous user scroll. Realize the incoming
         // strip before the presenter shows it, but keep the visible row as the
@@ -2021,22 +1950,6 @@ class WinUILazyView: WinUITravellingLayout {
         let standing = scroll.scroller.standing.offset
         if axis == .vertical { rect.y += target.y - standing.y }
         else { rect.x += target.x - standing.x }
-        jumpNeedsNeighbours = true
-        if self is WinUILazyStackView, let displayedSpan = windowSpan(in: displayed),
-           let previousSpan = windowSpan(in: previousLanding), let destinationSpan = windowSpan(in: rect),
-           hasMountedWindow(in: displayedSpan), hasMountedWindow(in: previousSpan) {
-            let previous = cells.places(in: previousSpan, overscan: 0)
-            let destination = cells.places(in: destinationSpan, overscan: 0)
-            let retained = previous.clamped(to: destination)
-            let incoming = destination.count - retained.count
-            if !retained.isEmpty, incoming <= 1,
-               cells.orderedIdentities[destination].allSatisfy({ cells.extents.hasMeasurement(for: $0) }) {
-                // Move within an arranged window, or replace only its one
-                // newly visible measured row. The existing native coverage
-                // needs no speculative neighbour to prepare this landing.
-                jumpNeedsNeighbours = false
-            }
-        }
         jumpViewport = rect
         viewportChanged(rect, effective: false, target: rect, completingJump: true)
     }

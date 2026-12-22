@@ -60,7 +60,82 @@ private struct QueryOverlay: View {
     }
 }
 
+private struct DialogueRows: View {
+    var commands: [OverlayCommand]
+
+    var body: some View {
+        ForEach(commands, id: \.persistentModelID) { command in
+            switch command.kind {
+            case .user:
+                Text(command.name).frame(maxWidth: .infinity, alignment: .trailing)
+                    .transition(.blur.combined(with: .offset(x: 48, y: 80)))
+                Text("Time").frame(maxWidth: .infinity, alignment: .trailing)
+                    .transition(.blur.combined(with: .offset(x: 48, y: 80)))
+            case .agent:
+                Text(command.name)
+            }
+        }
+    }
+}
+
+private struct DialogueQuery: View {
+    @Query(sort: [SortDescriptor<OverlayCommand>(\.name)], animation: .snappy) var commands: [OverlayCommand]
+    @State var position = ScrollPosition(edge: .bottom)
+
+    var body: some View {
+        GeometryReader { _ in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    DialogueRows(commands: commands)
+                    Color.clear.frame(height: 128)
+                }
+                .onLazyVisibleItemsChange { _ in }
+                .padding([.vertical, .trailing], 16)
+            }
+            .scrollPosition($position)
+        }
+    }
+}
+
 final class WinUIAgentDialogueCommandTests: XCTestCase {
+    func testDialogueQueryInsertionTravelsFromDeclaredOffset() throws {
+        try onUIThread {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SOUI-dialogue-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let container = try ModelContainer(
+                for: Schema([OverlayCommand.self]),
+                configurations: [ModelConfiguration(url: directory.appendingPathComponent("commands.sqlite"))])
+            let context = container.mainContext
+            for index in 0..<20 { context.insert(OverlayCommand(name: "A\(index)", kind: .agent)) }
+            try context.save()
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: LayoutSize(width: 320, height: 300)) {
+                DialogueQuery().modelContainer(container)
+            }
+            for _ in 0..<16 { host.step(); host.frame() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            XCTAssertEqual(lazy.cells.orderedIdentities.count, 21)
+            context.insert(OverlayCommand(name: "B", kind: .user))
+            try context.save()
+            for _ in 0..<100 where lazy.cells.orderedIdentities.count != 22 {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+                host.step(); host.frame()
+            }
+            for _ in 0..<8 { host.step(); host.frame() }
+            XCTAssertEqual(lazy.cells.orderedIdentities.count, 22)
+            let row = try XCTUnwrap(lazy.mounted[lazy.cells.orderedIdentities[20]]?.view)
+            clock.now = 50
+            for _ in 0..<4 { host.frame(); host.step() }
+            XCTAssertGreaterThan(row.drawing.translationX, 1)
+            XCTAssertEqual(row.drawing.translationY, row.drawing.translationX * 80 / 48, accuracy: 1)
+            clock.now = 1000
+            for _ in 0..<8 { host.frame(); host.step() }
+            XCTAssertEqual(row.drawing.translationX, 0, accuracy: 0.5)
+            XCTAssertEqual(row.drawing.translationY, 0, accuracy: 0.5)
+        }
+    }
+
     func testQueryContentPaintsInsideAScrollOverlay() throws {
         try onUIThread {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SOUI-command-query-\(UUID().uuidString)")
@@ -263,6 +338,48 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
         }
     }
 
+    func testCommandHoverEndsAcrossColumnsWithoutNativeExit() throws {
+        try onUIThread {
+            let expanded = State(wrappedValue: false)
+            var edges: [Bool] = []
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 720, height: 480)) {
+                HStack {
+                    if expanded.wrappedValue {
+                        ScrollView { Text("Command") }.frame(width: 304)
+                    } else {
+                        ScrollView { Circle().frame(width: 7, height: 7) }.frame(width: 24)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    edges.append(inside)
+                    expanded.wrappedValue = inside
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            host.settle { !host.views(WinUILayoutView.self).isEmpty }
+            let shell = try XCTUnwrap(host.views(WinUILayoutView.self).first {
+                $0.sourceElement?.events[.pointerEntered] != nil
+            })
+            let window = try XCTUnwrap(shell.sourceElement?.winUI.owningWindow?.number)
+            shell.heard(.pointer(.pointerEntered, Point(12, 20)))
+            host.settle { shell.laidOutFrame.width == 304 }
+            XCTAssertEqual(shell.laidOutFrame.width, 304)
+            let origin = shell.origin
+            WinUIHover.update(at: Point(origin.x + 150, origin.y + 20), inWindow: window)
+            XCTAssertEqual(edges, [true])
+            WinUIHover.update(at: Point(origin.x - 40, origin.y + 20), inWindow: window)
+            XCTAssertFalse(expanded.wrappedValue)
+            shell.heard(.pointer(.pointerExited, .zero))
+            XCTAssertEqual(edges, [true, false])
+            host.settle { shell.laidOutFrame.width == 24 }
+            XCTAssertEqual(shell.laidOutFrame.width, 24)
+            shell.heard(.pointer(.pointerEntered, Point(12, 20)))
+            WinUIHover.update(at: nil, inWindow: window)
+            XCTAssertEqual(edges, [true, false, true, false])
+        }
+    }
+
     func testFullWidthPassiveOnHoverOverlayDoesNotBlockUnderlyingScrollView() throws {
         try onUIThread {
             let hovered = State(wrappedValue: false)
@@ -331,7 +448,7 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
             let frame = overlayPanel.laidOutFrame
 
             // Enter inside overlay and expand via inner dot stack hover.
-            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + 12, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            WinUIHover.update(at: Point(x: origin.x + 12, y: origin.y + frame.height / 2), inWindow: windowNumber)
             innerDotStack.heard(.pointer(.pointerEntered, .zero))
             XCTAssertTrue(hovered.wrappedValue)
             host.frame()
@@ -339,19 +456,19 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
 
             // Move across the expanded column and into the transparent right half of the overlay:
             // hovered must stay true without oscillating.
-            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + 150, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            WinUIHover.update(at: Point(x: origin.x + 150, y: origin.y + frame.height / 2), inWindow: windowNumber)
             XCTAssertTrue(hovered.wrappedValue, "moving inside expanded command column must not drop passive hover")
-            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + frame.width - 20, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            WinUIHover.update(at: Point(x: origin.x + frame.width - 20, y: origin.y + frame.height / 2), inWindow: windowNumber)
             XCTAssertTrue(hovered.wrappedValue, "moving across transparent area inside passive overlay bounds must not drop passive hover")
 
             // Leaving the overlay bounds or the window must deliver pointerExited cleanly.
-            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + frame.width + 20, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            WinUIHover.update(at: Point(x: origin.x + frame.width + 20, y: origin.y + frame.height / 2), inWindow: windowNumber)
             XCTAssertFalse(hovered.wrappedValue, "moving outside passive overlay bounds must end hover")
 
             // Re-enter and verify window exit also ends passive hover.
-            WinUIPassiveHover.pointerMoved(to: Point(x: origin.x + 12, y: origin.y + frame.height / 2), inWindow: windowNumber)
+            WinUIHover.update(at: Point(x: origin.x + 12, y: origin.y + frame.height / 2), inWindow: windowNumber)
             hovered.wrappedValue = true
-            WinUIPassiveHover.pointerExited(window: windowNumber)
+            WinUIHover.update(at: nil, inWindow: windowNumber)
             XCTAssertFalse(hovered.wrappedValue, "pointer leaving window must end passive hover")
         }
     }

@@ -149,6 +149,105 @@ private struct ProbeSelectableContainer: ViewModifier {
 }
 
 final class WinUIMarkdownSelectionTests: XCTestCase {
+    func testAnimatedDialogueReplyPaintsBeforeManualScroll() throws {
+        try onUIThread {
+            struct Reply: View {
+                var body: some View {
+                    ForEach(0..<6) { index in
+                        Text("Paragraph \(index) of the final reply")
+                            .modifier(ProbeSelectableText(id: "reply-\(index)"))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            enum Follow { case off, immediate, deferred }
+            for mode in [Follow.off, .immediate, .deferred] {
+                var pending = false
+                var away = false
+                var jumps = 0
+                let probe = SelectionProbe()
+                let phase = State(wrappedValue: 0)
+                let position = State(wrappedValue: ScrollPosition(edge: .bottom))
+                let transition = AnyTransition.blur.combined(with: .offset(x: -48, y: 80))
+                let host = WinUIRenderer.running(room: LayoutSize(width: 540, height: 620)) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(-60..<phase.wrappedValue, id: \.self) { event in
+                                switch event {
+                                case 0:
+                                    VStack(alignment: .leading, spacing: 12) { Reply() }
+                                    .padding(.trailing, 48)
+                                    .transition(transition)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text("21:34").transition(transition)
+                                case 1:
+                                    Text("Updated 6 files\nUndo changes").transition(transition)
+                                default:
+                                    Text("Tool \(event) completed")
+                                }
+                            }
+                            // Leave room for all six paragraphs even without following the insertion.
+                            Color.clear.frame(height: 248)
+                        }
+                        .modifier(ProbeSelectableContainer(probe: probe))
+                        .padding(.all, 16)
+                        .lineSpacing(12)
+                        .animation(.snappy, value: phase.wrappedValue)
+                    }
+                    .scrollPosition(position.projectedValue)
+                    .onScrollGeometryChange(for: CGPoint.self) { geometry in
+                        CGPoint(x: ceil(geometry.contentSize.height),
+                                y: ceil(geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY))
+                    } action: { old, new in
+                        away = new.y > 1
+                        guard phase.wrappedValue > 0, old.x != new.x, away, !pending, mode != .off else { return }
+                        pending = true
+                        let jump = {
+                            pending = false
+                            guard away else { return }
+                            jumps += 1
+                            var transaction = Transaction()
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) { position.wrappedValue.scrollTo(edge: .bottom) }
+                        }
+                        if mode == .immediate { jump() }
+                        else { Task { @MainActor in jump() } }
+                    }
+                }
+                let window = try XCTUnwrap(host.window)
+                let restore = try WinUITestHost.raiseForPresentedPixels(window)
+                defer { restore() }
+                for _ in 0..<20 { host.step(); host.frame() }
+                let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+                // Release the native edge pin while staying within the dialogue's follow threshold.
+                position.wrappedValue.scrollTo(y: scroll.scroller.standing.reach.y - 24)
+                for _ in 0..<10 { host.step(); host.frame() }
+                for frame in 0..<52 {
+                    if frame == 0 || frame == 2 { phase.wrappedValue += 1 }
+                    host.step(); host.frame()
+                }
+                let standing = scroll.scroller.standing
+                XCTAssertEqual(jumps > 0, mode != .off, "\(mode)")
+                XCTAssertEqual(standing.reach.y - standing.offset.y <= 1, mode != .off, "\(mode)")
+                let labels = host.views(WinUILabelView.self).filter { $0.text.hasPrefix("Paragraph ") }
+                XCTAssertEqual(labels.count, 6)
+                for label in labels {
+                    var points: [(Double, Double)] = []
+                    for y in 2..<max(2, Int(label.laidOutFrame.height)) {
+                        for x in stride(from: 2, to: 108, by: 3) { points.append((Double(x), Double(y))) }
+                    }
+                    let origin = try XCTUnwrap(label.layoutOffset(relativeTo: scroll))
+                    let top = origin.y - scroll.scroller.standing.offset.y
+                    XCTAssertGreaterThanOrEqual(top, 0)
+                    XCTAssertLessThanOrEqual(top + label.laidOutFrame.height, scroll.laidOutFrame.height)
+                    let samples = points.map { ($0.0 + origin.x, $0.1 + top) }
+                    let pixels = scroll.presentedPixels(at: samples, in: window)
+                    XCTAssertGreaterThan(Set(pixels).count, 2, label.text)
+                }
+            }
+        }
+    }
+
     func testSelectableModifierPipelineProducesLayoutAndDrag() throws {
         try onUIThread {
             let probe = SelectionProbe()

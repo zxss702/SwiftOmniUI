@@ -554,14 +554,14 @@ final class WinUIMotionTests: XCTestCase {
             dotsStack.heard(.pointer(.pointerEntered, Point(x: 4, y: 10)))
             let winNum = try XCTUnwrap(dotsStack.sourceElement?.winUI.owningWindow?.number)
             for i in 0..<10 {
-                WinUIPassiveHover.pointerMoved(to: Point(x: 10 + Double(i % 2), y: 200), inWindow: winNum)
+                WinUIHover.update(at: Point(x: 10 + Double(i % 2), y: 200), inWindow: winNum)
                 host.step()
             }
             host.settle { host.views(WinUILabelView.self).contains { $0.text.hasPrefix("Event message") } }
             XCTAssertTrue(host.views(WinUILabelView.self).contains { $0.text.hasPrefix("Event message") },
                           "expanded dialogue command cards should appear on hover without hanging")
             // Now move pointer outside to (400, 200) -> should collapse back cleanly
-            WinUIPassiveHover.pointerMoved(to: Point(x: 400, y: 200), inWindow: winNum)
+            WinUIHover.update(at: Point(x: 400, y: 200), inWindow: winNum)
             host.settle { !host.views(WinUILabelView.self).contains { $0.text.hasPrefix("Event message") } }
             XCTAssertFalse(host.views(WinUILabelView.self).contains { $0.text.hasPrefix("Event message") },
                            "expanded dialogue command cards should collapse when pointer exits")

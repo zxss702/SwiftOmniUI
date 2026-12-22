@@ -21,15 +21,9 @@ namespace swiftomniui {
         void resolve(xaml::FrameworkElement const &target);
     };
 
-    winrt::Microsoft::UI::Composition::CompositionEffectBrush contentBlur(
-        winrt::Microsoft::UI::Composition::Compositor const &compositor,
-        winrt::Microsoft::UI::Composition::CompositionBrush const &source, float sigma);
-
     using MaterialRect = winrt::Windows::Foundation::Rect;
     namespace composition = winrt::Microsoft::UI::Composition;
 
-    // The sharp subtree and the backdrop output are siblings. Only the original
-    // scroller feeds the surface; neither the output nor the bar controls can feed it.
     struct MaterialSection {
         MaterialRect rect;
         AcrylicEdge edge;
@@ -43,15 +37,14 @@ namespace swiftomniui {
             std::vector<MaterialRect> next, bool upper, bool show, float lineHeight, bool scaleChanged);
     };
     struct ViewportAcrylic {
-        struct BandSurface {
-            composition::CompositionVisualSurface source{nullptr};
-            composition::CompositionSurfaceBrush input{nullptr};
-            composition::SpriteVisual sprite{nullptr};
-        };
         std::map<void const *, std::vector<MaterialSection>> requests;
         std::vector<MaterialRect> displayed;
         winrt::Windows::Foundation::Numerics::float2 size{};
-        std::vector<BandSurface> bandSurfaces;
+        struct Strip {
+            composition::CompositionVisualSurface source{nullptr};
+            composition::SpriteVisual sprite{nullptr};
+        };
+        std::vector<Strip> strips;
         composition::ContainerVisual output{nullptr};
         composition::LayerVisual tints{nullptr};
         composition::ContainerVisual lines{nullptr};
@@ -63,8 +56,9 @@ namespace swiftomniui {
         void paint(xaml::FrameworkElement const &scroller, controls::Grid const &sharp, controls::Border const &surface);
         void clear(controls::Grid const &sharp, controls::Border const &surface);
     };
-    composition::CompositionEffectBrush viewportBlur(composition::Compositor const &compositor,
-        composition::CompositionBrush const &content);
+    inline constexpr float materialSigma = 2.0f;
+    composition::CompositionEffectBrush materialBlur(composition::Compositor const &compositor,
+        composition::CompositionBrush const &content = nullptr);
     // The native compositor's tint targets, distinct from its maintained blur coverage.
     std::optional<std::pair<float, float>> viewportMaterialTint(xaml::FrameworkElement const &viewport);
 
@@ -84,6 +78,7 @@ namespace swiftomniui {
                 if (auto viewport = entry.get()) setViewportMaterial(viewport, this, {});
             viewports.clear();
             fallbackRegions.clear();
+            toolbarEdges.clear();
             if (visual) {
                 visual.Brush(nullptr);
                 visual.Clip(nullptr);
@@ -127,9 +122,29 @@ namespace swiftomniui {
             viewports = std::move(nextViewports);
             regions = acrylicMaterialRegions(bands);
             paintFallback(owner, acrylicMaterialRegions(fallback));
+            size_t index = 0;
+            for (auto const &band : fallback) {
+                if (!band.toolbarUnderTop) continue;
+                if (index == toolbarEdges.size()) toolbarEdges.emplace_back();
+                auto &edge = toolbarEdges[index++];
+                auto rect = band.rect;
+                rect.X -= visual.Offset().x;
+                rect.Y -= visual.Offset().y;
+                const float height = static_cast<float>(1.0 / owner.XamlRoot().RasterizationScale());
+                edge.update(visual, visual, {rect}, true, *band.toolbarUnderTop, height, true);
+                const bool dark = owner.ActualTheme() == xaml::ElementTheme::Dark;
+                const uint8_t alpha = dark ? 16 : 64, ink = dark ? 255 : 0;
+                edge.tint.Brush().as<composition::CompositionColorBrush>().Color({alpha, 255, 255, 255});
+                edge.line.Brush().as<composition::CompositionColorBrush>().Color({15, ink, ink, ink});
+            }
+            while (toolbarEdges.size() > index) {
+                toolbarEdges.back().update(visual, visual, {}, true, false, 0, false);
+                toolbarEdges.pop_back();
+            }
         }
     private:
         std::vector<Rect> fallbackRegions;
+        std::vector<AcrylicEdgeOverlay> toolbarEdges;
         void paintFallback(xaml::FrameworkElement const &owner, std::vector<Rect> next) {
             if (next == fallbackRegions) return;
             if (next.empty()) {
@@ -142,7 +157,7 @@ namespace swiftomniui {
                 auto sprite = compositor.CreateSpriteVisual();
                 sprite.IsHitTestVisible(false);
                 sprite.IsVisible(false);
-                sprite.Brush(contentBlur(compositor, compositor.CreateBackdropBrush(), 4.0f));
+                sprite.Brush(materialBlur(compositor));
                 xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(owner, sprite);
                 visual = sprite;
             }
@@ -155,6 +170,9 @@ namespace swiftomniui {
                 right = std::max(right, rect.X + rect.Width);
                 bottom = std::max(bottom, rect.Y + rect.Height);
             }
+            // Sample past the toolbar before clipping. Otherwise the hard Gaussian
+            // border repeats the last glyph row as it scrolls through the edge.
+            const float pad = 3 * materialSigma;
             if (next.size() > 1) {
                 std::vector<double> commands;
                 for (auto const &rect : next) {
@@ -165,11 +183,11 @@ namespace swiftomniui {
                 auto path = compositionPath(pathGeometry(commands.data(), static_cast<int32_t>(commands.size()),
                     false).as<ID2D1Geometry>(), false);
                 visual.Clip(compositor.CreateGeometricClip(compositor.CreatePathGeometry(path)));
-            } else if (visual.Clip()) {
-                visual.Clip(nullptr);
+            } else {
+                visual.Clip(compositor.CreateInsetClip(0, 0, 0, pad));
             }
             visual.Offset({left, top, 0});
-            visual.Size({right - left, bottom - top});
+            visual.Size({right - left, bottom - top + pad});
             visual.IsVisible(true);
             fallbackRegions = std::move(next);
         }

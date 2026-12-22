@@ -208,6 +208,8 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     // Anchor displacement reported directly by lazy rows during content Arrange
     double pendingAnchorShiftX = 0.0;
     double pendingAnchorShiftY = 0.0;
+    double anchorOverflowX = 0.0;
+    double anchorOverflowY = 0.0;
 
     // Content & DirectComposition objects
     xaml::UIElement content{nullptr};
@@ -1733,11 +1735,19 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         pendingAnchorShiftY = 0.0;
 
         if (hasArrangedOnce && pendingJump < 0 && !programmaticAnimating) {
-            if ((orientation == 1 || orientation == 2) && scrollX > 0.5) anchorDx += priorDx;
-            if ((orientation == 0 || orientation == 2) && scrollY > 0.5) anchorDy += priorDy;
+            // Only newly published extent can absorb the previous pass's overflow.
+            // Space opened by another wheel tick belongs to the user.
+            if ((orientation == 1 || orientation == 2) && scrollX > 0.5)
+                anchorDx += priorDx + std::min(anchorOverflowX, std::max(0.0, docW - extentW));
+            if ((orientation == 0 || orientation == 2) && scrollY > 0.5)
+                anchorDy += priorDy + std::min(anchorOverflowY, std::max(0.0, docH - extentH));
             anchorShifted = std::abs(anchorDx) > 0.1 || std::abs(anchorDy) > 0.1;
         }
-        bool extentChanged = std::abs(docW - extentW) > 0.1 || std::abs(docH - extentH) > 0.1;
+        anchorOverflowX = 0.0;
+        anchorOverflowY = 0.0;
+        bool widthChanged = std::abs(docW - extentW) > 0.1;
+        bool heightChanged = std::abs(docH - extentH) > 0.1;
+        bool extentChanged = widthChanged || heightChanged;
         double baseX = scrollX;
         double baseY = scrollY;
         if (anchorShifted || extentChanged || viewportChanged) displayedScroll(baseX, baseY);
@@ -1751,13 +1761,12 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         // Only reflow moves the origin. Range changes belong to tracker bounds,
         // not to the displacement of the anchored row.
         if (anchorShifted && tracker) {
-            // At the old end a taller row can be arranged one pass before
-            // DesiredSize publishes the extra room. Carry just the unconsumed
-            // part of this pass's movement into that extent update.
-            if (anchorDx > 0 && !extentChanged && baseX >= scrollableW() - 0.5 && priorDx == 0)
-                pendingAnchorShiftX = std::max(0.0, anchorDx - (scrollableW() - baseX));
-            if (anchorDy > 0 && !extentChanged && baseY >= scrollableH() - 0.5 && priorDy == 0)
-                pendingAnchorShiftY = std::max(0.0, anchorDy - (scrollableH() - baseY));
+            // A cold row can grow by more than the distance already scrolled
+            // from the end, one Arrange before DesiredSize publishes that growth.
+            if (!widthChanged && anchorDx > 0)
+                anchorOverflowX = std::max(0.0, anchorDx - (scrollableW() - baseX));
+            if (!heightChanged && anchorDy > 0)
+                anchorOverflowY = std::max(0.0, anchorDy - (scrollableH() - baseY));
             anchorDx = std::clamp(anchorDx, -baseX, std::max(0.0, scrollableW() - baseX));
             anchorDy = std::clamp(anchorDy, -baseY, std::max(0.0, scrollableH() - baseY));
             anchorOffsetX += anchorDx;

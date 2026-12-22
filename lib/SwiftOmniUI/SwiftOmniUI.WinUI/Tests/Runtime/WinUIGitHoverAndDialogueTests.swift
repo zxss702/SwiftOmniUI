@@ -96,6 +96,49 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
         }
     }
 
+    func testFlattenedHoverTracksHostsIndependentlyAcrossScroll() throws {
+        try onUIThread {
+            let entered = State(wrappedValue: 0)
+            let exited = State(wrappedValue: 0)
+            let host = WinUIRenderer.running(room: WinUITestHost.wideRoom) {
+                HStack {
+                    ForEach(0..<2) { index in
+                        ScrollView {
+                            LazyVStack {
+                                Button {} label: {
+                                    Text("Command \(index)").frame(width: 120, height: 40)
+                                }
+                                .buttonStyle(.plain)
+                                .onHover { inside in
+                                    if inside { entered.wrappedValue += 1 }
+                                    else { exited.wrappedValue += 1 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for _ in 0..<10 { host.step() }
+            let panels = host.views(WinUILazyView.self)
+            XCTAssertEqual(panels.count, 2)
+            for panel in panels {
+                let hit = try XCTUnwrap(panel.flattenedHitTargets.first { $0.hearing.contains(.pointer) })
+                let point = Point(hit.rect.x + hit.rect.width / 2, hit.rect.y + hit.rect.height / 2)
+                panel.heard(.pointer(.pointerMoved, point))
+            }
+            XCTAssertEqual(entered.wrappedValue, 2)
+            XCTAssertEqual(exited.wrappedValue, 0, "Routing the same move to another host must not evict the first")
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            WinUILayoutView.scrollFlattenedHover(in: scroll.document, by: Point(0, 1))
+            XCTAssertEqual(exited.wrappedValue, 0)
+            XCTAssertEqual(entered.wrappedValue, 2)
+            WinUILayoutView.scrollFlattenedHover(in: scroll.document, by: Point(0, 80))
+            XCTAssertEqual(exited.wrappedValue, 1, "Only the document that moved past the pointer loses hover")
+            for panel in panels { panel.heard(.pointer(.pointerExited, .zero)) }
+            XCTAssertEqual(exited.wrappedValue, 2)
+        }
+    }
+
     func testDialogueBottomAnchoredLazyOpenBuildsBoundedBottomWindow() throws {
         try onUIThread {
             let path = State(wrappedValue: [Int]())
@@ -471,6 +514,13 @@ final class WinUIGitHoverAndDialogueTests: XCTestCase {
             for button in buttons {
                 XCTAssertTrue(button.isLayoutOnly && !button.hasNativeHandle, "Plain tool popover buttons in LazyVStack must stay Zero-COM")
             }
+
+            buttons[0].setIgnoresInput(true)
+            host.step()
+            XCTAssertFalse(lazy.flattenedHitTargets.contains { $0.view === buttons[0] })
+            buttons[0].setIgnoresInput(false)
+            host.step()
+            XCTAssertTrue(lazy.flattenedHitTargets.contains { $0.view === buttons[0] })
 
             for i in [0, 0, 1, 2, 0] {
                 let center = Point(

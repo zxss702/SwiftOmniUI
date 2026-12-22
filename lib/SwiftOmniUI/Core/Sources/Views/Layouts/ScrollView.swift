@@ -90,7 +90,8 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement{
     public init(@ViewBuilder content: @escaping () -> any View) {
         node = Node(contract: ScrollViewContract.self)
         node.wrapsFragmentChildren = true
-        node.producer = { [content().node] }
+        let document = ScrollContent(make: content)
+        node.producer = { [document.node] }
     }
 
     /// A scroller along `axes` - `.horizontal`, `.vertical` or both - around
@@ -137,3 +138,11 @@ public struct ScrollView: VisualElement, PaddingElement, BorderElement{
     }
 }
 
+/// Position writes reuse this builder. A new ScrollView supplies a fresh stamp,
+/// and state read by the document still invalidates it independently.
+private struct ScrollContent: View, ModifierContentCarrier {
+    let contentStamp = ModifierContentStamp()
+    let make: () -> any View
+
+    var body: some View { ModifiedContent(node: make().node) }
+}

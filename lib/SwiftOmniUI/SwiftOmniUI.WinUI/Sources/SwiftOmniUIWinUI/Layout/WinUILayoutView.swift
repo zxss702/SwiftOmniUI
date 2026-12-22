@@ -534,20 +534,24 @@ class WinUILayoutView: WinUIView {
         super.heard(heard)
     }
 
-    private static weak var activeFlattenedHoverHost: WinUILayoutView?
+    // A pointer can be inside several nested panels at once. Only a panel's own
+    // exit or a change to its hit geometry ends hover on its flattened children.
+    private struct WeakHoverHost { weak var panel: WinUILayoutView? }
+    private static var hoverHosts: [WeakHoverHost] = []
 
-    static func clearActiveFlattenedHover() {
-        activeFlattenedHoverHost?.clearFlattenedHover()
-        activeFlattenedHoverHost = nil
-    }
-
-    func clearFlattenedHover() {
-        guard !hoveredFlattenedTargets.isEmpty else { return }
-        let prev = hoveredFlattenedTargets
-        hoveredFlattenedTargets.removeAll(keepingCapacity: true)
-        let exitPt = lastFlattenedPointerPoint ?? Point(x: -1, y: -1)
-        for view in prev.values where !view.isDetached && !view.isPooled && view.isLayoutOnly {
-            view.heard(.pointer(.pointerExited, exitPt))
+    static func scrollFlattenedHover(in document: WinUIScrollDocument, by delta: Point) {
+        hoverHosts.removeAll { $0.panel?.hoveredFlattenedTargets.isEmpty != false }
+        for entry in hoverHosts {
+            guard let panel = entry.panel, let point = panel.lastFlattenedPointerPoint else { continue }
+            var ancestor: WinUILayoutView? = panel
+            while let layout = ancestor {
+                if layout === document {
+                    // Reconcile membership without synthesizing continuous pointer motion.
+                    panel.routeFlattenedInput(.pointer(.pointerEntered, Point(point.x + delta.x, point.y + delta.y)))
+                    break
+                }
+                ancestor = (layout as? WinUIScrollDocument)?.scrollView ?? layout.placingLayout
+            }
         }
     }
 
@@ -555,15 +559,7 @@ class WinUILayoutView: WinUIView {
     private func routeFlattenedInput(_ heard: HeardInput) -> Bool {
         switch heard {
         case .pointer(let event, let point):
-            if event != .pointerExited {
-                lastFlattenedPointerPoint = point
-                if Self.activeFlattenedHoverHost !== self {
-                    Self.activeFlattenedHoverHost?.clearFlattenedHover()
-                    Self.activeFlattenedHoverHost = self
-                }
-            } else if Self.activeFlattenedHoverHost === self {
-                Self.activeFlattenedHoverHost = nil
-            }
+            if event != .pointerExited { lastFlattenedPointerPoint = point }
             switch event {
             case .pointerEntered, .pointerMoved:
                 var nowInside: [ObjectIdentifier: (WinUIView, Rect)] = [:]
@@ -572,6 +568,10 @@ class WinUILayoutView: WinUIView {
                           target.hearing.contains(.pointer),
                           target.contains(point) else { continue }
                     nowInside[ObjectIdentifier(view)] = (view, target.rect)
+                }
+                if hoveredFlattenedTargets.isEmpty && !nowInside.isEmpty {
+                    Self.hoverHosts.removeAll { $0.panel?.hoveredFlattenedTargets.isEmpty != false }
+                    Self.hoverHosts.append(WeakHoverHost(panel: self))
                 }
                 for (id, prev) in hoveredFlattenedTargets where nowInside[id] == nil {
                     hoveredFlattenedTargets.removeValue(forKey: id)
@@ -2180,7 +2180,7 @@ class WinUILayoutView: WinUIView {
     }
 
     /// Cuts what the layout shows to its outline at its size, written only where it differs.
-    private func writeCut(width: Double, height: Double) {
+    func writeCut(width: Double, height: Double) {
         guard clipCommands == nil, !isLayoutOnly else { return }
         let outline = box.clips ? BoxArithmetic.outline(box.shape) : .rectangle
         let clipping = box.clips
@@ -2273,6 +2273,12 @@ class WinUILayoutView: WinUIView {
                 }
             }
         }
+        // A parent placing its children is about to call Arrange with a possibly
+        // unchanged rectangle. Invalidate that child's cached slot now, not after
+        // the pass, so nested insets reach the viewport in this presentation frame.
+        let placing = isReceivingLayoutContext && placingLayout?.isNativeArranging == true
+            && !isNativeArranging && !isLayoutOnly && hasNativeArrangement && WinUIView.measuring == 0
+        if placing { swiftomniui_winui_invalidate_arrange(layoutHandle) }
         if !usesSafeAreaForLayout, hasNativeArrangement,
            allocatedBounds.width > 0 || allocatedBounds.height > 0 {
             // Intrinsic sizes and stack/grid child plans do not depend on safe
@@ -2280,7 +2286,7 @@ class WinUILayoutView: WinUIView {
             // ArrangeOverride when the parent reuses the same bounds. Mark this
             // panel arrange-dirty so the updated safeAreaContext propagates to
             // descendants (e.g. ScrollView) without wiping measurement caches.
-            if !isNativeArranging {
+            if !placing, !isNativeArranging {
                 invalidateArrange()
             }
             return
@@ -2296,7 +2302,7 @@ class WinUILayoutView: WinUIView {
             // The native parent can reuse this exact Arrange rectangle after
             // the inherited safe region changes. Its cache cannot see Swift's
             // new child plan, so request placement without changing Measure.
-            if allocatedBounds.width > 0 || allocatedBounds.height > 0 { invalidateArrange() }
+            if !placing, allocatedBounds.width > 0 || allocatedBounds.height > 0 { invalidateArrange() }
             return
         }
         invalidateMeasure()

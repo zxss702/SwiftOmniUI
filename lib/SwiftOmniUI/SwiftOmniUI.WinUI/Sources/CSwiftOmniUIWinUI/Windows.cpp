@@ -36,6 +36,12 @@ using winrt::Windows::System::VirtualKeyModifiers;
 
 namespace windowing = winrt::Microsoft::UI::Windowing;
 
+static bool trackingHover = false;
+
+extern "C" void swiftomniui_winui_track_hover(bool enabled) {
+    trackingHover = enabled;
+}
+
 namespace {
     controls::Grid root(xaml::Window const &window) {
         return window.Content().as<controls::Grid>();
@@ -58,7 +64,7 @@ namespace {
             xaml::UIElement::PointerMovedEvent(),
             winrt::box_value(xaml::Input::PointerEventHandler(guarded("handling root PointerMoved",
                 [chrome](IInspectable const &sender, xaml::Input::PointerRoutedEventArgs const &args) {
-                    if (!hasPassiveHoverViews()) return;
+                    if (!trackingHover) return;
                     auto pt = args.GetCurrentPoint(sender.as<xaml::UIElement>()).Position();
                     callbacks.heard(chrome, SwiftOmniUIHeardPointerMoved, 1, pt.X, pt.Y, 0);
                 }))),
@@ -67,7 +73,7 @@ namespace {
             xaml::UIElement::PointerExitedEvent(),
             winrt::box_value(xaml::Input::PointerEventHandler(guarded("handling root PointerExited",
                 [chrome](IInspectable const &, xaml::Input::PointerRoutedEventArgs const &) {
-                    if (!hasPassiveHoverViews()) return;
+                    if (!trackingHover) return;
                     callbacks.heard(chrome, SwiftOmniUIHeardPointerExited, 1, 0, 0, 0);
                 }))),
             true);

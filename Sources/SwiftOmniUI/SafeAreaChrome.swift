@@ -29,7 +29,12 @@ extension View {
         #endif
     }
 
-    #if !canImport(SwiftUI)
+    #if canImport(SwiftUI)
+    /// SwiftUI manages toolbar background partitions itself.
+    public func toolbarBackgroundPartitionDisabled(_ disabled: Bool = true) -> some View {
+        self
+    }
+    #else
     /// Controls the native toolbar background without hiding its items.
     public func toolbarBackgroundVisibility(
         _ visibility: Visibility, for bars: ToolbarPlacement = .automatic

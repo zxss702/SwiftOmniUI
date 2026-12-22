@@ -23,6 +23,7 @@ final class WinUIViewportClippingTests: XCTestCase {
             }
             let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
             let lazy = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            XCTAssertEqual(WinUIStrings.read { swiftomniui_winui_read(scroll.scroller.layoutHandle, "clipped", $0, $1) }, "1")
             let nativeSize = scroll.scroller.laidOutFrame
             @MainActor func viewport() -> [Double] {
                 var value = [Double](repeating: .nan, count: 6)
@@ -44,6 +45,41 @@ final class WinUIViewportClippingTests: XCTestCase {
             }
             swiftomniui_winui_set_native_clip_for_testing(scroll.scroller.handle, false, 0, 0, 0, 0, 0, 0)
             XCTAssertEqual(viewport(), full)
+        }
+    }
+
+    func testScrollClipFollowsTheViewportUnderBothBars() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running(reducesMotion: true) {
+                NavigationStack {
+                    ScrollView { Text("Document").frame(height: 1600) }
+                        .safeAreaInset(edge: .top, spacing: 0) { Text("Header").frame(height: 40) }
+                        .safeAreaInset(edge: .bottom, spacing: 0) { Text("Footer").frame(height: 32) }
+                }
+            }
+            for _ in 0..<8 { host.step(); host.frame() }
+            let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            XCTAssertEqual(WinUIStrings.read { swiftomniui_winui_read(scroll.handle, "clipped", $0, $1) }, "0")
+            XCTAssertEqual(WinUIStrings.read { swiftomniui_winui_read(scroll.scroller.layoutHandle, "clipped", $0, $1) }, "1")
+            let context = scroll.layoutSafeArea(in: Rect(0, 0, scroll.laidOutFrame.width, scroll.laidOutFrame.height))
+            let insets = SafeAreaContext.insets(of: context.safe, in: context.bounds)
+            XCTAssertGreaterThanOrEqual(insets.top, 40)
+            XCTAssertGreaterThanOrEqual(insets.bottom, 32)
+            XCTAssertEqual(scroll.scroller.laidOutFrame.height, context.bounds.height, accuracy: 1)
+        }
+    }
+
+    func testOnlyScrollViewportsClipByDefault() throws {
+        try onUIThread {
+            for disabled in [false, true] {
+                let host = WinUIRenderer.running {
+                    ScrollView { Text("Document").frame(height: 800) }
+                        .scrollClipDisabled(disabled)
+                        .frame(width: 200, height: 100)
+                }
+                let scroll = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+                XCTAssertEqual(WinUIStrings.read { swiftomniui_winui_read(scroll.scroller.layoutHandle, "clipped", $0, $1) }, disabled ? "0" : "1")
+            }
         }
     }
 

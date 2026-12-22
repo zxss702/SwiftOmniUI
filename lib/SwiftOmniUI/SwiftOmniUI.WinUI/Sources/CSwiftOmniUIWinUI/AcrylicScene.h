@@ -40,6 +40,7 @@ namespace swiftomniui {
         xaml::FrameworkElement viewport{nullptr};
         bool spansViewport = false;
         AcrylicEdge edge = AcrylicEdge::fixed;
+        std::optional<bool> toolbarUnderTop;
     };
     std::vector<winrt::Windows::Foundation::Rect> acrylicMaterialRegions(std::vector<AcrylicBand> const &bands);
     std::vector<AcrylicBand> acrylicColumnInsets(std::shared_ptr<AcrylicScene> const &scene);
@@ -48,7 +49,7 @@ namespace swiftomniui {
     AcrylicChromeMode acrylicTitleBarMode(xaml::FrameworkElement const &titleBar);
     void setAcrylicTitleBarMode(xaml::FrameworkElement const &titleBar, AcrylicChromeMode mode);
     std::vector<AcrylicBand> acrylicChromeRegions(std::shared_ptr<AcrylicScene> const &scene,
-        winrt::Windows::Foundation::Rect const &bounds, AcrylicChromeMode mode);
+        winrt::Windows::Foundation::Rect const &bounds, AcrylicChromeMode mode, std::vector<AcrylicBand> const &insets);
     void observeAcrylicScene(std::shared_ptr<AcrylicScene> const &scene, std::function<bool()> observer);
     void registerAcrylicScroller(xaml::FrameworkElement const &scroller);
     void updateAcrylicScroller(xaml::FrameworkElement const &scroller, std::optional<xaml::Thickness> insets = {});

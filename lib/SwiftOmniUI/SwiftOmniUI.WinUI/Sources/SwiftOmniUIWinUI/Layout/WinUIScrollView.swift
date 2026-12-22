@@ -28,6 +28,11 @@ final class WinUIScrollView: WinUILayoutView {
 
     private(set) var orientation = Axis.vertical
 
+    // The viewport cut is independent of a shaped box and its safe-area layout.
+    var clipsViewport = true {
+        didSet { if clipsViewport != oldValue { invalidateArrange() } }
+    }
+
     /// Where the scroller stands, in DIPs, as it last said.
     private(set) var offset = Point(x: 0, y: 0)
 
@@ -310,6 +315,19 @@ final class WinUIScrollView: WinUILayoutView {
         _ = resolve(in: bounds)
     }
 
+    private var viewportCut: Rect?
+
+    override func writeCut(width: Double, height: Double) {
+        super.writeCut(width: width, height: height)
+        // Clip in the scroller's local coordinates, including both safe-area strips.
+        let viewport = backgroundBounds(in: Rect(0, 0, width, height))
+        let wanted = clipsViewport ? viewport : nil
+        guard wanted != viewportCut else { return }
+        viewportCut = wanted
+        swiftomniui_winui_set_clip(scroller.layoutHandle, clipsViewport, SwiftOmniUIOutlineRectangle, 0,
+                                   viewport.width, viewport.height)
+    }
+
     override func backgroundBounds(in bounds: Rect) -> Rect {
         box.clips ? bounds : layoutSafeArea(in: bounds).viewport(in: bounds, axes: orientation)
     }
@@ -586,10 +604,10 @@ final class WinUIScrollView: WinUILayoutView {
     /// the display's next frame.
     private func scrolled(to standing: Point) {
         guard standing != offset else { return }
-        WinUILayoutView.clearActiveFlattenedHover()
         subtreeInvalidationGen &+= 1
         let previous = offset
         offset = standing
+        WinUILayoutView.scrollFlattenedHover(in: document, by: Point(standing.x - previous.x, standing.y - previous.y))
         if !held {
             refreshTiledDisplayWindows()
         }

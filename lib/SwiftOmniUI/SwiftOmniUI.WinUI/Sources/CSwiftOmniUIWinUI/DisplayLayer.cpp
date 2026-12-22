@@ -1103,6 +1103,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     }
 
     auto entry = std::make_shared<CachedTextLayoutEntry>();
+    std::vector<InlineDrawItem> inlineItems;
     entry->utf16Length = static_cast<uint32_t>(fullText.size());
     {
         uint32_t explicitBreaks = 0;
@@ -1142,7 +1143,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
             item.baselineOffset = baselineOffset;
             item.hasColor = (spec.flags & 1) != 0;
             item.color = spec.color;
-            entry->inlineDraws.push_back(std::move(item));
+            inlineItems.push_back(std::move(item));
         } else if ((spec.flags & 1024) != 0) {
             float iw = std::max(1.0f, bitsToFloat(spec.inlineWBits));
             float ih = std::max(1.0f, bitsToFloat(spec.inlineHBits));
@@ -1159,7 +1160,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
             item.weight = runWeight;
             item.hasColor = (spec.flags & 1) != 0;
             item.color = spec.color;
-            entry->inlineDraws.push_back(std::move(item));
+            inlineItems.push_back(std::move(item));
         } else if ((spec.flags & 256) != 0 && baselineOffset != 0.0f) {
             auto subFmt = dev.makeTextFormat(runFamily, runSize, runWeight, runItalic, 0, true, false);
             winrt::com_ptr<IDWriteTextLayout> subLayout;
@@ -1197,7 +1198,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                 item.hasColor = (spec.flags & 1) != 0;
                 item.color = spec.color;
                 item.subLayout = std::move(subLayout);
-                entry->inlineDraws.push_back(std::move(item));
+                inlineItems.push_back(std::move(item));
             }
         } else {
             if ((spec.flags & 4) != 0) layout->SetFontSize(runSize, range);
@@ -1252,7 +1253,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     std::shared_ptr<CachedHeadMiddleBase> newHeadMiddleBase;
     uint32_t newKeepPrefixEnd = UINT32_MAX;
     uint32_t newKeepSuffixStart = UINT32_MAX;
-    if (customHeadOrMiddle && entry->inlineDraws.empty()) {
+    if (customHeadOrMiddle && inlineItems.empty()) {
         UINT32 clusterCount = 0;
         layout->GetClusterMetrics(nullptr, 0, &clusterCount);
         if (clusterCount > 0) {
@@ -1410,7 +1411,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     double measuredW = std::ceil(metrics.widthIncludingTrailingWhitespace);
     double measuredH = std::ceil(effectiveHeight);
 
-    bool needEagerLines = (key.lineLimit > 0 || isSingleLine || !entry->inlineDraws.empty());
+    bool needEagerLines = (key.lineLimit > 0 || isSingleLine || !inlineItems.empty());
     if (needEagerLines) {
         UINT32 lineCount = 0;
         layout->GetLineMetrics(nullptr, 0, &lineCount);
@@ -1450,11 +1451,12 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
     }
 
     // Precompute layout-relative (relX, relY) for every inline image/symbol/shifted run.
-    if (!entry->inlineDraws.empty()) {
-        for (auto &item : entry->inlineDraws) {
+    if (!inlineItems.empty()) {
+        for (auto &item : inlineItems) {
             float hx = 0.0f, hy = 0.0f;
             DWRITE_HIT_TEST_METRICS hm{};
-            if (SUCCEEDED(layout->HitTestTextPosition(item.textPos, FALSE, &hx, &hy, &hm))) {
+            // Hidden positions hit the trimming sign, not a visible inline object.
+            if (SUCCEEDED(layout->HitTestTextPosition(item.textPos, FALSE, &hx, &hy, &hm)) && !hm.isTrimmed) {
                 item.relX = hm.left;
                 float lineTop = hm.top;
                 float lineBaseline = hm.height * 0.8f;
@@ -1470,6 +1472,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
                     yCursor += ln.height;
                 }
                 item.relY = (lineTop + lineBaseline) - (item.height + item.baselineOffset);
+                entry->inlineDraws.push_back(std::move(item));
             }
         }
     }
@@ -1527,7 +1530,7 @@ std::shared_ptr<CachedTextLayoutEntry> getOrCreateTextLayout(GpuDevices &dev, Te
         return entry;
     }
 
-    if (useShapedCache && entry->inlineDraws.empty() && entry->bgRects.empty()) {
+    if (useShapedCache && inlineItems.empty() && entry->bgRects.empty()) {
         if (store.shapedLayouts.size() >= 2048) {
             store.shapedLayouts.clear();
         }
@@ -3059,6 +3062,8 @@ struct TileSlot {
     int32_t ty = INT32_MIN;
     uint32_t deviceGen = 0;
     uint64_t paintedHash = 0;
+    float paintedScale = 0.0f;
+    bool paintedDark = false;
     std::vector<uint64_t> lastCmdHashes;
     std::vector<D2D1_RECT_F> lastCmdBounds;
     float arrangedX = 0.0f;
@@ -3297,6 +3302,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     bool dirty = false;
     bool subscribed = false;
     bool viewportTiled = false;
+    bool pendingViewportCommands = false;
     bool persistentTileContainer = false;
     bool queued = false;
     bool destroyed = false;
@@ -3487,6 +3493,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     }
 
     void collapseAllTiles() {
+        pendingViewportCommands = false;
         hasPaintedTileGrid = false;
         for (auto &slot : tileSlots) {
             if (slot.rasterGen) slot.rasterGen->fetch_add(1, std::memory_order_acq_rel);
@@ -3736,7 +3743,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     if (slot.visible && slot.drawnOnce) { showing = true; break; }
                 }
             }
-            if (showing) {
+            if (showing && !pendingViewportCommands) {
                 dirty = true;
                 return false;
             }
@@ -3869,7 +3876,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 std::vector<uint32_t> partialTileCmds;
                 bool canTryTilePartial = reuseSurface && slot.drawnOnce
                     && slot.tx == nt.tx && slot.ty == nt.ty && slot.singleColX == singleColX
-                    && scale == nextScale && lastIsDark == isDark
+                    && slot.paintedHash != 0 && slot.paintedScale == nextScale && slot.paintedDark == isDark
+                    && slot.arrangedW == nt.cellDipW
                     && !slot.lastCmdHashes.empty() && nt.cellPxW > 64 && nt.cellPxH > 64;
                 if (canTryTilePartial) {
                     size_t prevN = slot.lastCmdHashes.size();
@@ -4008,6 +4016,8 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     slot.ty = nt.ty;
                     slot.singleColX = singleColX;
                     slot.paintedHash = nt.hash;
+                    slot.paintedScale = nextScale;
+                    slot.paintedDark = isDark;
                     slot.lastCmdHashes.resize(nt.cmdIndices.size());
                     slot.lastCmdBounds.resize(nt.cmdIndices.size());
                     for (size_t k = 0; k < nt.cmdIndices.size(); ++k) {
@@ -4077,6 +4087,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
         lastIsDark = isDark;
         dirty = anyFailed || deferredOverscan;
         if (!dirty) {
+            pendingViewportCommands = false;
             paintedTileTx0 = tx0;
             paintedTileTx1 = tx1;
             paintedTileTy0 = ty0;
@@ -4527,6 +4538,7 @@ void DisplayLayer::setViewportCommands(EncodedDisplayCommands commands,
     impl->tileHeight = tileH;
     impl->commands = std::move(commands);
     impl->indexedCommands = buildIndexedCommands(impl->commands, impl->indexedClips);
+    impl->pendingViewportCommands = true;
     impl->dirty = true;
     if (insideArrange) return;
     impl->paintTiled(owner, false);

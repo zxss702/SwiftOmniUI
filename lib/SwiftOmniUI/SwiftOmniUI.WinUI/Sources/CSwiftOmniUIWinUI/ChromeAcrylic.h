@@ -89,7 +89,7 @@ namespace swiftomniui {
                         auto right = std::min(rect.X + rect.Width, bounds.X + bounds.Width);
                         auto bottom = std::min(rect.Y + rect.Height, bounds.Y + bounds.Height);
                         if (right <= x || bottom <= y) continue;
-                        auto bands = acrylicChromeRegions(scope, {x, y, right - x, bottom - y}, region.mode);
+                        auto bands = acrylicChromeRegions(scope, {x, y, right - x, bottom - y}, region.mode, regions);
                         regions.insert(regions.end(), bands.begin(), bands.end());
                     }
                 }

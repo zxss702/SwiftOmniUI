@@ -459,8 +459,10 @@ final class WinUISafeBarColumnTests: XCTestCase {
                     // Subtract the local background to tolerate a gradient in the native Mica.
                     let relativeContrast = Double(pixels[3] - pixels[0]) / Double(base[3] - base[0])
                     XCTAssertTrue((0.71...0.79).contains(relativeContrast) || (0.90...0.97).contains(relativeContrast),
-                                  "Joined bars should apply one translucent white tint")
-                    XCTAssertLessThan(pixels[2] - pixels[1], base[2] - base[1] - 4)
+                                  "Joined bars should apply one translucent white tint, contrast \(relativeContrast), samples \(pixels), base \(base)")
+                    // A tint alone reduces contrast too. Compare the 4-DIP transition
+                    // with the flat patches in the same bar to isolate the blur.
+                    XCTAssertLessThan(3 * (pixels[2] - pixels[1]), pixels[3] - pixels[0])
                 }
             }
         }
@@ -747,6 +749,112 @@ final class WinUISafeBarColumnTests: XCTestCase {
                 XCTAssertEqual(first.origin.y, initialY - offset, accuracy: 1)
                 XCTAssertEqual(header.origin.y, window.chromeHeight, accuracy: 1)
             }
+        }
+    }
+
+    func testToolbarPartitionOptOutFollowsAdjacentScrollView() throws {
+        try onUIThread {
+            let shared = State(wrappedValue: true)
+            let replacing = State(wrappedValue: false)
+            let shift = State(wrappedValue: 0.0)
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                NavigationStack {
+                    HStack(spacing: 0) {
+                        ZStack(alignment: .leading) {
+                            ScrollView { Color("#FF0000").frame(height: 1800) }
+                                .toolbarBackgroundPartitionDisabled(shared.wrappedValue)
+                                .id("rail")
+                                .frame(width: 24)
+                                .offset(x: shift.wrappedValue)
+                            if replacing.wrappedValue {
+                                ScrollView { Color("#FF0000").frame(height: 1800) }
+                                    .frame(width: 304)
+                                    .toolbarBackgroundPartitionDisabled()
+                                    .offset(x: -192)
+                            }
+                        }
+                        .frame(width: replacing.wrappedValue ? 112 : 24, alignment: .leading)
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                Color("#0000FF").frame(height: 400)
+                                Color("#00FFFF").frame(height: 1400).id("cyan-edge")
+                            }
+                        }
+                        .id("body")
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        Text("Footer").frame(height: 40)
+                    }
+                }
+            }
+            let window = try XCTUnwrap(host.window)
+            let title = "SOUI shared toolbar regression"
+            window.setTitle(title)
+            let nativeTitle = Array(title.utf16) + [0]
+            let hwnd = try XCTUnwrap(nativeTitle.withUnsafeBufferPointer { FindWindowW(nil, $0.baseAddress) })
+            XCTAssertTrue(SetWindowPos(hwnd, HWND(bitPattern: -1), 32, 32, 0, 0, UINT(SWP_NOACTIVATE | SWP_NOSIZE)))
+            defer { _ = SetWindowPos(hwnd, HWND(bitPattern: -2), 32, 32, 0, 0, UINT(SWP_NOACTIVATE | SWP_NOSIZE)) }
+            for _ in 0..<12 { host.step(); host.frame() }
+            XCTAssertTrue(swiftomniui_winui_window_material_covers(window.handle, window.titleBar.handle))
+            let points: [(Double, Double)] = [(10, 15), (23, 15), (25, 15), (40, 15)]
+            @MainActor func matches(shared: Bool) -> Bool {
+                let pixels = window.titleBar.presentedPixels(at: points, in: window)
+                guard pixels.count == 4 else { return false }
+                let red = pixels.map { Int(($0 >> 16) & 255) }
+                let blue = pixels.map { Int($0 & 255) }
+                let green = pixels.map { Int(($0 >> 8) & 255) }
+                guard red[0] > 240, blue[3] > 240, green[3] > 5, green[0] > 5 else { return false }
+                // Both sides must sample across the seam, not just share the tint.
+                if shared { return blue[1] > blue[0] + 15 && red[2] > red[3] + 15 }
+                return blue[1] == blue[0] && red[2] == red[3]
+            }
+            let rail = try XCTUnwrap(host.views(WinUIScrollView.self).first)
+            let body = try XCTUnwrap(host.views(WinUIScrollView.self).last)
+            rail.scroller.move(to: Point(0, 200))
+            // The rail alone must not trigger the shared tint.
+            @MainActor func untintedRail() -> Bool {
+                let pixel = window.titleBar.presentedPixels(at: [(10, 15)], in: window).first
+                return pixel == 0xFFFF_0000
+            }
+            host.settle { untintedRail() }
+            XCTAssertTrue(untintedRail())
+            // Freeze a presentation sample of the entering rail. A separate
+            // viewport would apply the scrolled rail's own white tint here.
+            shift.wrappedValue = -4
+            for _ in 0..<12 { host.step(); host.frame() }
+            let shifted = try XCTUnwrap(window.titleBar.presentedPixels(at: [(4, 15)], in: window).first)
+            XCTAssertLessThan(Int((shifted >> 8) & 255), 20)
+            // Both replacement branches are present. Neither 24 nor 304
+            // meets the document's intermediate leading edge at 112.
+            replacing.wrappedValue = true
+            for _ in 0..<12 { host.step(); host.frame() }
+            let seam = window.titleBar.presentedPixels(at: [(110, 15), (114, 15)], in: window)
+            XCTAssertEqual(seam.count, 2)
+            if seam.count == 2 {
+                XCTAssertGreaterThan(Int(seam[0] & 255), 30)
+                XCTAssertGreaterThan(Int((seam[1] >> 16) & 255), 30)
+            }
+            replacing.wrappedValue = false
+            shift.wrappedValue = 0
+            body.scroller.move(to: Point(0, 200))
+            host.settle { matches(shared: true) }
+            XCTAssertTrue(matches(shared: true))
+            // Cyan just below the toolbar must contribute before crossing the clip.
+            let cyan = try XCTUnwrap(host.view(id: .manual("cyan-edge")))
+            let edge = window.chromeHeight
+            let target = body.scroller.standing.offset.y + cyan.origin.y - edge - 2
+            body.scroller.move(to: Point(0, target))
+            host.settle { abs(cyan.origin.y - edge - 2) < 1 }
+            XCTAssertEqual(cyan.origin.y, edge + 2, accuracy: 1)
+            WinUITestHost.pump(0.30)
+            let samples = window.titleBar.presentedPixels(at: [(120, 8), (120, edge - 2)], in: window)
+            let green = samples.map { Int(($0 >> 8) & 255) }
+            XCTAssertEqual(green.count, 2)
+            if green.count == 2 { XCTAssertGreaterThan(green[1] - green[0], 20) }
+            body.scroller.move(to: Point(0, 200))
+            shared.wrappedValue = false
+            host.settle { matches(shared: false) }
+            XCTAssertTrue(matches(shared: false))
         }
     }
 

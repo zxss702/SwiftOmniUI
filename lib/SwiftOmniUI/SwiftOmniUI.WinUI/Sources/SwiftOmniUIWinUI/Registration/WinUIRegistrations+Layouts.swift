@@ -195,10 +195,16 @@ extension WinUIRegistrations {
                     shape: values[BorderElementContract.shape]?.propValue,
                     clips: values[BorderElementContract.shape] != nil)
             }
+            scroll.property(LayoutContract.clipsContent) { view, clips in
+                view.clipsViewport = clips ?? true
+            }
             scroll.property(ScrollViewContract.repeatedSnapStride) { view, stride in
                 view.scroller.setSnapStride(stride ?? Point(x: 0, y: 0))
             }
 
+            scroll.property(ScrollViewContract.toolbarBackgroundPartitionDisabled) { view, disabled in
+                swiftomniui_winui_toolbar_partition_disabled(view.scroller.handle, disabled ?? false)
+            }
             scroll.property(ScrollViewContract.scrollChrome) { view, id in
                 if let id {
                     id.withCString { swiftomniui_winui_scroll_chrome(view.scroller.handle, $0, 0) }

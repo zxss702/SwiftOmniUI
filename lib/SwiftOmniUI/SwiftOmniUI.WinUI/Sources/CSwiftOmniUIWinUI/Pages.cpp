@@ -235,6 +235,10 @@ namespace {
         }
 
         winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size final) {
+            // The split already spans the safe-area outsets above and below the page.
+            if (auto clip = Clip().try_as<media::RectangleGeometry>()) {
+                clip.Rect({0.0f, 0.0f, final.Width, final.Height});
+            }
             float rowH = 0.0f;
             if (row && row.Visibility() == xaml::Visibility::Visible) {
                 rowH = std::min(final.Height, std::max(0.0f, row.DesiredSize().Height));
@@ -1093,6 +1097,7 @@ extern "C" SwiftOmniUIObjectRef swiftomniui_winui_split_make(int64_t view, doubl
         impl->detailSlotImpl = winrt::make_self<SplitSlotPanel>();
         impl->detailSlot = impl->detailSlotImpl.as<controls::Panel>();
         impl->detailSlot.UseLayoutRounding(false);
+        impl->detailSlot.Clip(media::RectangleGeometry{});
 
         impl->dismissBackdrop = controls::Border();
         impl->dismissBackdrop.Background(media::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));

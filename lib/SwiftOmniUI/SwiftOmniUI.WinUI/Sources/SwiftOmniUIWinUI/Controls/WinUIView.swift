@@ -203,7 +203,7 @@ class WinUIView {
         discardMeasurementResults()
         layoutOnlyChanged()
         if layoutOnly {
-            WinUIPassiveHover.setTracked(false, for: self)
+            WinUIHover.setPassive(false, for: self)
             if hasNativeHandle && (!writtenNativeHearing.isEmpty || writtenNativeContextMenuHearing || writtenNativePassivePointer) {
                 writtenNativeHearing = []
                 writtenNativeContextMenuHearing = false
@@ -215,6 +215,7 @@ class WinUIView {
                 flattenedContextMenu = nil
                 setContextMenu(pendingMenu)
             }
+            updateHitTesting()
             swiftomniui_winui_set_opacity(presentationHandle, writtenOpacity)
             if writtenTransform != nil || !transform.isIdentity || placedDrawing != nil {
                 writtenTransform = nil
@@ -826,7 +827,11 @@ class WinUIView {
     func setIgnoresInput(_ ignores: Bool) {
         guard ignores != ignoresInput else { return }
         ignoresInput = ignores
-        updateHitTesting()
+        if isLayoutOnly {
+            invalidateHostDisplayList()
+        } else {
+            updateHitTesting()
+        }
     }
 
     private(set) var enabled = true
@@ -1845,7 +1850,7 @@ class WinUIView {
 
     /// Synchronizes `effectiveNativeHearing` to the native WinUI handle if materialized.
     var isPassivePointerHost: Bool { false }
-    private var writtenNativePassivePointer = false
+    private(set) var writtenNativePassivePointer = false
 
     func syncNativeHearing() {
         guard !isLayoutOnly || hasNativeHandle else { return }
@@ -1857,7 +1862,7 @@ class WinUIView {
         writtenNativeHearing = target
         writtenNativeContextMenuHearing = targetContext
         writtenNativePassivePointer = targetPassive
-        WinUIPassiveHover.setTracked(targetPassive, for: self)
+        WinUIHover.setPassive(targetPassive, for: self)
         let bits = target.rawValue
             | (targetContext ? UInt32(SwiftOmniUIHearingContextMenu.rawValue) : 0)
             | (targetPassive ? UInt32(SwiftOmniUIHearingPassivePointer.rawValue) : 0)
@@ -1873,6 +1878,7 @@ class WinUIView {
         onHeard = hearing.isEmpty ? nil : heard
         guard hearing != self.hearing else { return }
 
+        if !hearing.contains(.pointer) { WinUIHover.forget(self) }
         self.hearing = hearing
         if isLayoutOnly && !hasNativeHandle {
             invalidateHostDisplayList()
@@ -1901,10 +1907,8 @@ class WinUIView {
         case .pointer(let event, _):
             if event == .pointerPressed {
                 WinUITextView.flushDeferredScrollTextLayouts(force: true)
-            } else if event == .pointerEntered {
-                WinUIHoverHold.resumed(self)
-            } else if event == .pointerExited, WinUIHoverHold.standsOver(self) {
-                WinUIHoverHold.withhold(heard, for: self)
+            } else if event == .pointerEntered || event == .pointerExited {
+                heardHover(heard)
                 return
             }
         case .tap:
@@ -1915,8 +1919,20 @@ class WinUIView {
         deliver(heard)
     }
 
+    func heardHover(_ heard: HeardInput) {
+        if case .pointer(.pointerEntered, _) = heard {
+            WinUIHoverHold.resumed(self)
+        } else if WinUIHoverHold.standsOver(self) {
+            WinUIHoverHold.withhold(heard, for: self)
+            return
+        }
+        deliver(heard)
+    }
+
     /// What the view heard, past the hold above - what the hold itself uses when a popup's going settles it.
     func deliver(_ heard: HeardInput) {
+        if case .pointer(let event, _) = heard, event == .pointerEntered || event == .pointerExited,
+           hearing.contains(.pointer), !WinUIHover.changed(to: event == .pointerEntered, for: self) { return }
         if case .drag(let phase, let x, let y, let at, let from) = heard {
             func local(_ point: Point) -> Point {
                 var output = [Double](repeating: 0, count: 2)
@@ -1960,7 +1976,7 @@ class WinUIView {
         selectionInput = nil
         isDetached = true
         WinUIHoverHold.letGo(of: self)
-        WinUIPassiveHover.setTracked(false, for: self)
+        WinUIHover.forget(self)
         // The popups it presented stood with it, and their going settles what they held.
         WinUIHoverHold.ended(self)
         if let blurPresenter { swiftomniui_winui_blur_clear(blurPresenter) }
@@ -2010,7 +2026,7 @@ class WinUIView {
         }
         WinUILayoutUpdates.forget(self)
         WinUILayoutEngine.shared.forgetGeometry(for: number)
-        WinUIPassiveHover.setTracked(false, for: self)
+        WinUIHover.forget(self)
         writtenNativePassivePointer = false
         if hasNativeHandle {
             swiftomniui_winui_detach_from_parent(presentationHandle)

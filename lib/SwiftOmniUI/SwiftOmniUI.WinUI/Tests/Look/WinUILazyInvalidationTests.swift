@@ -337,6 +337,39 @@ final class WinUILazyInvalidationTests: XCTestCase {
         }
     }
 
+    func testInsertedMessageAndTimestampTravelFromTheirDeclaredOffset() throws {
+        try onUIThread {
+            let rows = State(wrappedValue: [0])
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: LayoutSize(width: 320, height: 300)) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(rows.wrappedValue, id: \.self) { index in
+                            Text("Message \(index)").frame(maxWidth: .infinity, alignment: .trailing)
+                                .transition(.blur.combined(with: .offset(x: 48, y: 80)))
+                            Text("Time \(index)").frame(maxWidth: .infinity, alignment: .trailing)
+                                .transition(.blur.combined(with: .offset(x: 48, y: 80)))
+                        }
+                        Color.clear.frame(height: 128)
+                    }
+                }
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let lazy = try XCTUnwrap(host.views(WinUILazyStackView.self).first)
+            withAnimation(.eased(200, .linear)) { rows.wrappedValue.append(1) }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let row = try XCTUnwrap(lazy.mounted[lazy.cells.orderedIdentities[1]]?.view)
+            clock.now = 100
+            for _ in 0..<4 { host.frame(); host.step() }
+            XCTAssertEqual(row.drawing.translationX, 24, accuracy: 1)
+            XCTAssertEqual(row.drawing.translationY, 40, accuracy: 1)
+            clock.now = 200
+            for _ in 0..<8 { host.frame(); host.step() }
+            XCTAssertEqual(row.drawing.translationX, 0, accuracy: 0.5)
+            XCTAssertEqual(row.drawing.translationY, 0, accuracy: 0.5)
+        }
+    }
+
     func testPaddedLazyBatchSharesOneTransitionAndCommitsVariableRowOffsets() throws {
         try onUIThread {
             let rows = State(wrappedValue: [0, 9])

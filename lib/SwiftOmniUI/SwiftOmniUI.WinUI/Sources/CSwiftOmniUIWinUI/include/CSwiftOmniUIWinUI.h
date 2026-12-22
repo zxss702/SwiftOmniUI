@@ -315,6 +315,7 @@ SwiftOmniUIObjectRef swiftomniui_winui_safe_area_background_make(void);
 void swiftomniui_winui_safe_area_background_source(SwiftOmniUIObjectRef background, SwiftOmniUIObjectRef source);
 void swiftomniui_winui_safe_area_register(SwiftOmniUIObjectRef owner, SwiftOmniUIObjectRef bar,
     SwiftOmniUIObjectRef material, int32_t verticalEdge, bool localMaterial);
+void swiftomniui_winui_toolbar_partition_disabled(SwiftOmniUIObjectRef scroller, bool disabled);
 void swiftomniui_winui_material_columns(SwiftOmniUIObjectRef owner, SwiftOmniUIObjectRef const *columns, int32_t count);
 void swiftomniui_winui_safe_area_host_set_background(SwiftOmniUIObjectRef host, bool shown);
 /// Commit material/control presentation with the host's existing animation sample.
@@ -1228,6 +1229,9 @@ void swiftomniui_winui_facts(SwiftOmniUIFacts kind, SwiftOmniUIObjectRef window,
 /// Watches the theme, the power and the network, `environmentChanged` called in the UI thread's turn after each
 /// change; once.
 void swiftomniui_winui_watch_environment(void);
+
+/// Forward window motion and exit while a view needs hover tracking.
+void swiftomniui_winui_track_hover(bool enabled);
 
 /// Listens on `element`, which the view `view` shows, for what `hearing` names, each heard through `heard`; 0
 /// stops. A panel that listens is hit where it draws nothing, and one that hears taps assistive technology presses.

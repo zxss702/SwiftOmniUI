@@ -1650,6 +1650,42 @@ final class WinUILayoutMotionTests: XCTestCase {
         }
     }
 
+    func testSendingReplacesTallEditorWithActionBarWithoutRevertingTheInset() throws {
+        try onUIThread {
+            let sent = State(wrappedValue: false)
+            let clock = TestClock()
+            let host = WinUIRenderer.running(clock: clock, room: WinUITestHost.wideRoom) {
+                ScrollView { Color.blue.frame(height: 1800) }.id("conversation")
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if sent.wrappedValue {
+                            Text("Working").frame(maxWidth: .infinity).frame(height: 32)
+                                .transition(.blur.combined(with: .offset(y: 200)).animation(.snappy))
+                        }
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        Color.white.frame(height: sent.wrappedValue ? 72 : 160).id("sending-editor")
+                    }
+                    .hiddenSafeBarBackground()
+            }
+            host.runtime.animator.anchorsNewAnimationsToFirstFrame = true
+            for _ in 0..<12 { host.step(); host.frame() }
+            let scroll = try XCTUnwrap(host.view(id: .manual("conversation")) as? WinUIScrollView)
+            let start = clock.now
+            let editor = try XCTUnwrap(host.view(id: .manual("sending-editor")))
+            XCTAssertEqual(scroll.document.layoutPadding.bottom, 160, accuracy: 1)
+            withAnimation(.snappy) { sent.wrappedValue = true }
+            for ms in stride(from: 0, through: 800, by: 16) {
+                clock.now = start + Double(ms)
+                host.step(); host.frame()
+                // The action row reserves its 32 points immediately. The remainder
+                // must follow the presented editor, even while its target is 72.
+                XCTAssertEqual(scroll.document.layoutPadding.bottom, editor.laidOutFrame.height + 32,
+                               accuracy: 1, "inset and editor diverged at \(ms) ms")
+            }
+            XCTAssertEqual(scroll.document.layoutPadding.bottom, 104, accuracy: 1)
+        }
+    }
+
     func testGitGraphNestedBottomSafeAreaResizeDoesNotCycleOrDrift() throws {
         try onUIThread {
             struct MockGitControlView: View {

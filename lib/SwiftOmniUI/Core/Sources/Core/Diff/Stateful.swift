@@ -766,6 +766,7 @@ extension Node {
                 }
                 node.type = isHorizontal ? .hStack : .vStack
                 node.children = children
+                node.adoptLazyRowTransition()
                 if stack.count > 2 { node.write(StackBaseContract.spacing, stack[2]) }
             }
             for (property, member) in written.inheritedMembers {

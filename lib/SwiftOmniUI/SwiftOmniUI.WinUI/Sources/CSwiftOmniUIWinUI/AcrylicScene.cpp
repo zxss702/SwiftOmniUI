@@ -31,6 +31,7 @@ namespace swiftomniui {
             xaml::Thickness insets{};
             winrt::event_token viewChanged{};
             bool underTop = false, underBottom = false;
+            bool toolbarPartitionDisabled = false;
         };
         std::vector<Scroller> scrollers;
         std::vector<std::weak_ptr<AcrylicScene>> scenes;
@@ -403,12 +404,13 @@ namespace swiftomniui {
     namespace {
         std::vector<AcrylicBand> scrollBands(Element const &source, Element const &root,
                                              Rect const &bounds, AcrylicEdge edge, bool allowsFixed = true,
-                                             bool insetBar = false, bool spansViewport = false) {
+                                             bool insetBar = false, bool spansViewport = false, bool titleBar = false) {
             if (bounds.Width <= 0 || bounds.Height <= 0) return {};
             if (edge == AcrylicEdge::fixed) return {{bounds}};
             const bool top = edge == AcrylicEdge::top;
             bool owned = false;
             std::vector<AcrylicBand> result;
+            std::vector<Scroller const *> toolbar;
             for (auto const &entry : scrollers) {
                 auto scroller = entry.element.get();
                 if (!scroller || !descendant(scroller, source) || insideScroller(scroller, source)) continue;
@@ -473,6 +475,42 @@ namespace swiftomniui {
                 // scrolling races the native offset and leaves a transparent
                 // frame during pane transitions.
                 result.push_back({rect, true, scroller, spansViewport, edge});
+                if (titleBar) toolbar.push_back(&entry);
+            }
+            // During replacement both rail widths can coexist while the document
+            // moves between them. Match the nearest independent edge in this
+            // column using the original slots, not the growing merged band.
+            if (std::any_of(toolbar.begin(), toolbar.end(), [](auto entry) { return entry->toolbarPartitionDisabled; })) {
+                std::vector<Rect> slots;
+                for (auto const &band : result) slots.push_back(intersect(bounds, acrylicLayoutBounds(band.viewport, root)));
+                for (size_t i = 0; i < toolbar.size(); ++i) {
+                    auto const &lane = slots[i];
+                    if (!toolbar[i]->toolbarPartitionDisabled || lane.Width <= edgeTolerance) continue;
+                    size_t owner = toolbar.size();
+                    float nearest = bounds.Width;
+                    for (size_t j = 0; j < toolbar.size(); ++j) {
+                        auto const &slot = slots[j];
+                        if (toolbar[j]->toolbarPartitionDisabled || slot.Width <= edgeTolerance
+                            || std::abs(slot.Y - lane.Y) > edgeTolerance
+                            || std::abs(slot.Height - lane.Height) > edgeTolerance) continue;
+                        const float distance = std::abs(std::max(slot.X - lane.X - lane.Width,
+                                                                 lane.X - slot.X - slot.Width));
+                        if (distance >= nearest) continue;
+                        nearest = distance;
+                        owner = j;
+                    }
+                    if (owner == toolbar.size()) continue;
+                    auto &peer = result[owner];
+                    if (peer.viewport) peer.rect = slots[owner];
+                    auto &rect = peer.rect;
+                    const float right = std::max(rect.X + rect.Width, lane.X + lane.Width);
+                    rect.X = std::min(rect.X, lane.X);
+                    rect.Width = right - rect.X;
+                    peer.viewport = nullptr;
+                    peer.toolbarUnderTop = toolbar[owner]->underTop;
+                    result[i].active = false;
+                }
+                std::erase_if(result, [](auto const &band) { return !band.active; });
             }
             if (!owned && allowsFixed) result.push_back({bounds});
             return result;
@@ -493,7 +531,7 @@ namespace swiftomniui {
         queueMaterialCommit(titleBar);
     }
     std::vector<AcrylicBand> acrylicChromeRegions(std::shared_ptr<AcrylicScene> const &scene, Rect const &bounds,
-                                                  AcrylicChromeMode mode) {
+                                                  AcrylicChromeMode mode, std::vector<AcrylicBand> const &insets) {
         if (mode == AcrylicChromeMode::hidden) return {};
         auto root = scene->root.get();
         if (!root) return {};
@@ -502,8 +540,16 @@ namespace swiftomniui {
         // slice, so checking against the window width would disable this
         // during sidebar transitions.
         const bool fullWidth = mode != AcrylicChromeMode::safeBar;
+        // Keep a joined top edge on its viewport. Redirecting just the toolbar
+        // to the column backdrop would filter the same edge twice.
+        const bool joined = std::any_of(insets.begin(), insets.end(), [&](auto const &band) {
+            return band.edge == AcrylicEdge::top && band.viewport && !band.spansViewport
+                && band.rect.Y <= bounds.Y + bounds.Height + edgeTolerance
+                && band.rect.Y + band.rect.Height >= bounds.Y - edgeTolerance
+                && band.rect.X < bounds.X + bounds.Width && band.rect.X + band.rect.Width > bounds.X;
+        });
         auto bands = scrollBands(scene->content.get(), root, bounds,
-            AcrylicEdge::top, mode != AcrylicChromeMode::automatic, mode == AcrylicChromeMode::safeBar, fullWidth);
+            AcrylicEdge::top, mode != AcrylicChromeMode::automatic, mode == AcrylicChromeMode::safeBar, fullWidth, fullWidth && !joined);
         if (mode == AcrylicChromeMode::visible) {
             if (bands.empty()) return {{bounds}};
             for (auto &band : bands) band.active = true;
@@ -519,20 +565,17 @@ namespace swiftomniui {
             if (!inset.localMaterial || inset.edge == AcrylicEdge::fixed || !owner || !bar
                 || (!descendant(owner, column) && !descendant(column, owner))
                 || !descendant(bar, owner) || insideScroller(owner, column)) continue;
-            // The controls already have their final layout even when the optional
-            // background marker hasn't been arranged. Include its padding when available.
-            auto strip = acrylicVisibleBounds(bar, root);
-            if (strip.Width <= 0 || strip.Height <= 0) continue;
-            auto lane = acrylicVisibleBounds(owner, root);
-            strip.X = lane.X;
-            strip.Width = lane.Width;
-            if (auto marker = inset.material.get(); marker && marker.IsLoaded()) {
-                auto bounds = acrylicVisibleBounds(marker, root);
-                if (bounds.Width > 0 && bounds.Height > 0) {
-                    const float end = std::max(strip.Y + strip.Height, bounds.Y + bounds.Height);
-                    strip.Y = std::min(strip.Y, bounds.Y);
-                    strip.Height = end - strip.Y;
-                }
+            // The arranged marker includes spacing and follows the presented bar.
+            // Do not union it with a control still reporting its previous height.
+            Rect strip{};
+            if (auto marker = inset.material.get(); marker && marker.IsLoaded())
+                strip = acrylicVisibleBounds(marker, root);
+            if (strip.Width <= 0 || strip.Height <= 0) {
+                strip = acrylicVisibleBounds(bar, root);
+                if (strip.Width <= 0 || strip.Height <= 0) continue;
+                auto lane = acrylicVisibleBounds(owner, root);
+                strip.X = lane.X;
+                strip.Width = lane.Width;
             }
             for (auto band : scrollBands(owner, root, strip, inset.edge, false, true)) {
                 // Only submit to the shared viewport. Independent backgrounds are
@@ -592,7 +635,7 @@ namespace swiftomniui {
             const auto start = regions.size();
             for (auto const &rect : active) {
                 if (rect.X > left || rect.X + rect.Width < right) continue;
-                if (regions.size() > start && rect.Y <= regions.back().Y + regions.back().Height) {
+                if (regions.size() > start && rect.Y <= regions.back().Y + regions.back().Height + edgeTolerance) {
                     auto &last = regions.back();
                     last.Height = std::max(last.Y + last.Height, rect.Y + rect.Height) - last.Y;
                 } else {
@@ -666,6 +709,19 @@ namespace swiftomniui {
         ++generation;
         queueMaterialCommit(root);
     }
+}
+
+extern "C" void swiftomniui_winui_toolbar_partition_disabled(SwiftOmniUIObjectRef scroller, bool disabled) {
+    using namespace swiftomniui;
+    try {
+        auto element = as<xaml::FrameworkElement>(scroller);
+        for (auto &entry : scrollers) if (entry.element.get() == element) {
+            if (entry.toolbarPartitionDisabled == disabled) return;
+            entry.toolbarPartitionDisabled = disabled;
+            queueMaterialCommit(element);
+            return;
+        }
+    } catch (...) { report("setting a toolbar background partition"); }
 }
 
 extern "C" void swiftomniui_winui_material_columns(

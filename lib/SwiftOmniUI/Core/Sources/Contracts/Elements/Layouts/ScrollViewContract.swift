@@ -87,10 +87,15 @@ public enum ScrollViewContract: ElementContract {
     public static let verticalScrollIndicators = ElementProperty<Self, ScrollIndicatorVisibility>(
         "verticalScrollIndicators", layer: .adaptive)
 
+    /// Shares the adjacent viewport's toolbar edge without sharing its content.
+    public static let toolbarBackgroundPartitionDisabled = ElementProperty<Self, Bool>(
+        "toolbarBackgroundPartitionDisabled", layer: .adaptive, travels: false)
+
     /// The element's own members.
     public static let members: [any ContractMember] = [
         defaultScrollAnchor, horizontalScrollIndicators, isScrollDisabled, orientation, scrollBounceAxes,
         scrollBounceBehavior, scrollGeometryChanged, scrollOffset, scrollStopped, scrollTargetBehavior,
         scrollToDescendant, scrollXChanged, scrollYChanged, verticalScrollIndicators, positionRequest, repeatedSnapStride, scrollChrome,
+        toolbarBackgroundPartitionDisabled,
     ]
 }

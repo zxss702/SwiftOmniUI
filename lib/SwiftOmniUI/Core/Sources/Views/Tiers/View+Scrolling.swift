@@ -24,34 +24,8 @@ extension View {
 
     /// Positions the scroll view by an edge, a content offset, or a child ID.
     public func scrollPosition(_ position: Binding<ScrollPosition>, anchor: UnitPoint? = nil) -> ModifiedContent {
-        let request = position.wrappedValue.request(anchor: anchor)
-        return revised { node in
-            func positionScrollView(_ node: inout Node) {
-                node.materialize()
-                // A ViewModifier's `content` (and composed views wrapping a ScrollView)
-                // is still a `.composed` placeholder here; `Stateful.expand` merges
-                // properties and event handlers onto its expanded ScrollView root.
-                if node.type == ScrollViewContract.nodeType || node.type == .composed {
-                    if let request { node.write(ScrollViewContract.positionRequest, request) }
-                    if request?.edge == .bottom { node.write(ScrollViewContract.defaultScrollAnchor, .bottom) }
-                    if request?.edge == .top { node.write(ScrollViewContract.defaultScrollAnchor, .top) }
-                    for event in [ScrollViewContract.scrollXChanged.token, ScrollViewContract.scrollYChanged.token] {
-                        node.addHandler(event) {
-                            if !position.wrappedValue.isPositionedByUser
-                                || position.wrappedValue.edge != nil
-                                || position.wrappedValue.viewID != nil
-                                || position.wrappedValue.x != nil
-                                || position.wrappedValue.y != nil {
-                                position.wrappedValue.userScrolled()
-                            }
-                        }
-                    }
-                    return
-                }
-                for index in node.children.indices { positionScrollView(&node.children[index]) }
-            }
-            positionScrollView(&node)
-        }
+        ModifiedContent(node: PositionedScroll(content: ModifiedContent(node: node),
+                                                position: position, anchor: anchor).node)
     }
 
     /// Whether a scroll view inside answers the hand - a scroller that takes
@@ -153,6 +127,12 @@ extension View {
                 $0.writeInherited(ScrollViewContract.horizontalScrollIndicators, visibility)
             }
         }
+    }
+
+    /// On Windows, shares the toolbar blur, tint and separator with an
+    /// adjacent independent scroll view in the same column.
+    public func toolbarBackgroundPartitionDisabled(_ disabled: Bool = true) -> ModifiedContent {
+        revised { $0.writeInherited(ScrollViewContract.toolbarBackgroundPartitionDisabled, disabled) }
     }
 
     /// Where a scroll view inside rests before anything is written - a chat
@@ -339,4 +319,42 @@ private struct ScrollPhaseObservation<Base: View>: View {
 private final class ScrollPhaseBox: @unchecked Sendable {
     var phase: ScrollPhase = .idle
     var geometry = ScrollGeometry()
+}
+
+/// Observe the binding here, not in the body that constructed the scroller.
+private struct PositionedScroll: View {
+    let content: ModifiedContent
+    let position: Binding<ScrollPosition>
+    let anchor: UnitPoint?
+
+    var body: some View {
+        let request = position.wrappedValue.request(anchor: anchor)
+        return content.revised { node in
+            func positionScrollView(_ node: inout Node) {
+                // A ViewModifier's `content` (and composed views wrapping a ScrollView)
+                // is still a `.composed` placeholder here; `Stateful.expand` merges
+                // properties and event handlers onto its expanded ScrollView root.
+                if node.type == ScrollViewContract.nodeType || node.type == .composed {
+                    if let request { node.write(ScrollViewContract.positionRequest, request) }
+                    if request?.edge == .bottom { node.write(ScrollViewContract.defaultScrollAnchor, .bottom) }
+                    if request?.edge == .top { node.write(ScrollViewContract.defaultScrollAnchor, .top) }
+                    for event in [ScrollViewContract.scrollXChanged.token, ScrollViewContract.scrollYChanged.token] {
+                        node.addHandler(event) {
+                            if !position.wrappedValue.isPositionedByUser
+                                || position.wrappedValue.edge != nil
+                                || position.wrappedValue.viewID != nil
+                                || position.wrappedValue.x != nil
+                                || position.wrappedValue.y != nil {
+                                position.wrappedValue.userScrolled()
+                            }
+                        }
+                    }
+                    return
+                }
+                node.materialize()
+                for index in node.children.indices { positionScrollView(&node.children[index]) }
+            }
+            positionScrollView(&node)
+        }
+    }
 }

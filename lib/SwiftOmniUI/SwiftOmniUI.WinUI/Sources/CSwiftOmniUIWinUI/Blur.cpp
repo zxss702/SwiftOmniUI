@@ -411,36 +411,25 @@ namespace {
 }
 
 namespace swiftomniui {
-    composition::CompositionEffectBrush viewportBlur(composition::Compositor const &compositor,
+    composition::CompositionEffectBrush materialBlur(composition::Compositor const &compositor,
         composition::CompositionBrush const &content) {
-        // Sample the page below the viewport, then place its live scroll pixels
-        // over that input. The normal scroller and the fixed controls draw later.
-        static composition::CompositionEffectFactory factory{nullptr};
-        if (!factory || factory.Compositor() != compositor) {
+        // A viewport supplies just its scroll pixels. Column backdrops already include them.
+        static composition::CompositionEffectFactory combinedFactory{nullptr};
+        if (content && (!combinedFactory || combinedFactory.Compositor() != compositor)) {
             using winrt::Windows::Foundation::IPropertyValue;
             auto combined = winrt::make<FixedEffect>(CLSID_D2D1Composite,
                 std::vector<IPropertyValue>{winrt::Windows::Foundation::PropertyValue::CreateUInt32(
                     D2D1_COMPOSITE_MODE_SOURCE_OVER).as<IPropertyValue>()},
-                std::vector<effects::IGraphicsEffectSource>{composition::CompositionEffectSourceParameter(L"Page"),
+                std::vector<effects::IGraphicsEffectSource>{composition::CompositionEffectSourceParameter(L"Source"),
                     composition::CompositionEffectSourceParameter(L"Viewport")});
             auto gaussian = winrt::make_self<GaussianBlur>(D2D1_BORDER_MODE_HARD);
             gaussian->source = combined.as<effects::IGraphicsEffectSource>();
-            factory = compositor.CreateEffectFactory(gaussian.as<effects::IGraphicsEffect>(), {L"Blur.StandardDeviation"});
+            combinedFactory = compositor.CreateEffectFactory(gaussian.as<effects::IGraphicsEffect>(), {L"Blur.StandardDeviation"});
         }
-        auto brush = factory.CreateBrush();
-        brush.SetSourceParameter(L"Viewport", content);
-        brush.SetSourceParameter(L"Page", compositor.CreateBackdropBrush());
-        brush.Properties().InsertScalar(L"Blur.StandardDeviation", 4.0f);
-        return brush;
-    }
-
-    composition::CompositionEffectBrush contentBlur(composition::Compositor const &compositor,
-        composition::CompositionBrush const &source, float sigma) {
-        // Mirror the pixels at the viewport boundary. Sampling transparent
-        // black here would wash out the sides of narrow columns.
-        auto brush = blurFactory(compositor, D2D1_BORDER_MODE_HARD).CreateBrush();
-        brush.SetSourceParameter(L"Source", source);
-        brush.Properties().InsertScalar(L"Blur.StandardDeviation", sigma);
+        auto brush = (content ? combinedFactory : blurFactory(compositor, D2D1_BORDER_MODE_HARD)).CreateBrush();
+        if (content) brush.SetSourceParameter(L"Viewport", content);
+        brush.SetSourceParameter(L"Source", compositor.CreateBackdropBrush());
+        brush.Properties().InsertScalar(L"Blur.StandardDeviation", materialSigma);
         return brush;
     }
 }

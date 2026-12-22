@@ -12,6 +12,35 @@ import CSwiftOmniUIWinUI
 import XCTest
 
 final class WinUITextSpacingTests: XCTestCase {
+    func testTrimmedInlineImageDoesNotPaintOverTheEllipsis() throws {
+        try onUIThread {
+            let host = WinUIRenderer.running {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        (Text("      ") + Text(Image("test_halves.svg"))
+                            + Text(" first\nsecond line that wraps well beyond the two visible rows ").foregroundStyle(.black)
+                            + Text(Image("test_halves.svg")))
+                            .font(.system(size: 20)).lineLimit(2)
+                            .frame(width: 140, height: 72).background(Color.black)
+                    }
+                }.frame(width: 140, height: 72)
+            }
+            let window = try XCTUnwrap(host.window)
+            let restore = try WinUITestHost.raiseForPresentedPixels(window)
+            defer { restore() }
+            let root = try XCTUnwrap(host.views(WinUILazyView.self).first)
+            var points: [(Double, Double)] = []
+            for y in stride(from: 1, to: Int(root.laidOutFrame.height), by: 3) {
+                for x in stride(from: 1, to: Int(root.laidOutFrame.width), by: 3) { points.append((Double(x), Double(y))) }
+            }
+            for _ in 0..<12 { host.step(); host.frame() }
+            let pixels = root.presentedPixels(at: points, in: window)
+            let ink = zip(points, pixels).filter { ($0.1 & 0xff) > 128 || (($0.1 >> 16) & 0xff) > 128 }
+            XCTAssertFalse(ink.isEmpty, "The first attachment should still draw")
+            XCTAssertTrue(ink.allSatisfy { $0.0.0 > 20 && $0.0.1 < 38 }, "Only the first line should contain an attachment")
+        }
+    }
+
     func testLeadingCaretReuseMatchesNativeAffinitiesAcrossWrapsAndDirections() throws {
         try onUIThread {
             let host = WinUIRenderer.running {

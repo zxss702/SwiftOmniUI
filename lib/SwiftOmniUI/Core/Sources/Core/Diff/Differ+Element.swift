@@ -270,7 +270,7 @@ extension Differ {
                         let wrote = rendered.placeholder,
                         sameWriting(node, as: wrote),
                         Input.same(stateful.inputs, kept.inputs) {
-                        if rendered.reads.isDisjoint(with: changed) {
+                        if rendered.reads.isDisjoint(with: changed) || onlyLazyWindowChanged(rendered) {
                             if Inspection.recording {
                                 inspected = Inspection.enter(
                                     stateful.viewType, .carried, element: id)
@@ -401,6 +401,7 @@ extension Differ {
                         return child
                     }
                 }
+                node.adoptLazyRowTransition()
                 if row.count > 2 { node.write(StackBaseContract.spacing, row[2]) }
             }
         } else {
@@ -429,6 +430,7 @@ extension Differ {
                                 return child
                             }
                         }
+                        made.adoptLazyRowTransition()
                         if row.count > 2 { made.write(StackBaseContract.spacing, row[2]) }
                     }
                     return made
@@ -686,6 +688,7 @@ extension Differ {
                 return child
             }
             var row = Node(type: isHorizontal ? .hStack : .vStack, children: alignedChildren)
+            row.adoptLazyRowTransition()
             if stack.count > 2 { row.write(StackBaseContract.spacing, stack[2]) }
             row.id = outerId
             row.isForEachIdentity = outerForEachId

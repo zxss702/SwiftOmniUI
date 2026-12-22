@@ -906,6 +906,21 @@ public struct Node {
     var node: Node { get }
 }
 
+extension Node {
+    /// A lazy layout inserts the synthesized stack as one item. Only share
+    /// effects that do not depend on each child's bounds or pivot.
+    mutating func adoptLazyRowTransition() {
+        guard props[.transition] == nil, let value = children.first?.props[.transition],
+              children.dropFirst().allSatisfy({ $0.props[.transition] == value }),
+              let transition = AnyTransition(propValue: value) else { return }
+        for phase in [transition.insertion, transition.removal] {
+            if phase.move != nil || phase.scaleX != nil || phase.scaleY != nil
+                || phase.rotation != nil || phase.rotationX != nil || phase.rotationY != nil { return }
+        }
+        write(VisualElementContract.transition, transition)
+    }
+}
+
 /// A `Node` is an `Element`, so raw nodes and controls mix in one builder.
 extension Node: Element {
     /// Itself - a node already is what a view describes.

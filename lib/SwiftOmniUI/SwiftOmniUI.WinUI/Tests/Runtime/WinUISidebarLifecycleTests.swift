@@ -278,6 +278,29 @@ final class WinUISidebarLifecycleTests: XCTestCase {
         }
     }
 
+    func testDetailOverflowStopsAtTheSidebarEdge() throws {
+        try onUIThread {
+            let shown = State(wrappedValue: true)
+            let host = WinUIRenderer.running(reducesMotion: true, room: WinUITestHost.wideRoom) {
+                NavigationSplitView(shown.projectedValue) {
+                    Color.clear.navigationSplitViewColumnWidth(256)
+                } detail: {
+                    Color.black.offset(x: -64)
+                }
+            }
+            let split = try XCTUnwrap(host.views(WinUISplitView.self).first).sidebar
+            let points = [(224.0, 100.0), (288.0, 100.0)]
+            for open in [true, false, true] {
+                shown.wrappedValue = open
+                host.step()
+                host.layOut()
+                let pixels = split.pixels(at: points)
+                XCTAssertEqual(pixels.last, 0xFF00_0000)
+                XCTAssertEqual(pixels.first == 0xFF00_0000, !open)
+            }
+        }
+    }
+
     func testInlineSidebarKeepsTheDetailTrailingEdgeFixedThroughoutOpenAndClose() throws {
         try onUIThread {
             try XCTSkipUnless(swiftomniui_winui_animations_enabled())

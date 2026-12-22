@@ -52,7 +52,6 @@ namespace {
     /// How many sets of handlers hang on elements: each listening view's, and a view's that stopped listening, until
     /// they come off.
     int32_t hung = 0;
-    int32_t passiveHoverCount = 0;
 
     Listening *listener(int64_t view, uint32_t what) {
         auto found = listening.find(view);
@@ -166,9 +165,16 @@ namespace {
         }));
         entry.pressed = element.PointerPressed(guarded("handling PointerPressed",
             [view](IInspectable const &sender, input::PointerRoutedEventArgs const &args) {
+            // Pressed bubbles from the tap host to a surrounding drag gesture.
+            // Keep the release on that host until a drag is actually recognized.
+            static thread_local std::optional<uint64_t> tapPress;
+            auto point = args.GetCurrentPoint(nullptr);
+            auto press = (uint64_t{point.FrameId()} << 32) | point.PointerId();
+            bool childHandlesTap = tapPress == press;
+            if (listener(view, SwiftOmniUIHearingTaps)) tapPress = press;
             pointer(view, SwiftOmniUIHeardPointerPressed, sender, args);
             auto *entry = listener(view, SwiftOmniUIHearingDrags);
-            if (!entry || !args.GetCurrentPoint(sender.as<xaml::UIElement>()).Properties().IsLeftButtonPressed()) return;
+            if (!entry || !point.Properties().IsLeftButtonPressed()) return;
             if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Touch
                 && hasSelectionInteraction(view)) return;
             entry->pointer = args.Pointer().PointerId();
@@ -179,7 +185,7 @@ namespace {
             // threshold is crossed. Capture mouse presses immediately, before
             // Swift callbacks can resize/move the grip. Touch still waits for
             // drag recognition so the surrounding scroller keeps its gesture.
-            if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+            if (!childHandlesTap && args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
                 auto captured = sender.as<xaml::UIElement>().CapturePointer(args.Pointer());
                 entry = listener(view, SwiftOmniUIHearingDrags);
                 if (!entry || entry->pointer != args.Pointer().PointerId()) return;
@@ -335,10 +341,6 @@ namespace swiftomniui {
         if (wanted && !background) panel.Background(clear());
         else if (!wanted && background == clear()) panel.Background(nullptr);
     }
-
-    bool hasPassiveHoverViews() {
-        return passiveHoverCount > 0;
-    }
 }
 
 extern "C" void swiftomniui_winui_hear(SwiftOmniUIObjectRef handle, int64_t view, uint32_t hearing) {
@@ -347,7 +349,6 @@ extern "C" void swiftomniui_winui_hear(SwiftOmniUIObjectRef handle, int64_t view
         auto found = listening.find(view);
         if (!hearing) {
             if (found == listening.end()) return;
-            if (found->second.hearing & SwiftOmniUIHearingPassivePointer) --passiveHoverCount;
             unhookLater(element, found->second);
             listening.erase(found);
             holdHitArea(element, view);
@@ -358,9 +359,6 @@ extern "C" void swiftomniui_winui_hear(SwiftOmniUIObjectRef handle, int64_t view
             listen(element, view, found->second);
         }
         auto &entry = found->second;
-        bool wasPassive = (entry.hearing & SwiftOmniUIHearingPassivePointer) != 0;
-        bool nowPassive = (hearing & SwiftOmniUIHearingPassivePointer) != 0;
-        if (wasPassive != nowPassive) passiveHoverCount += nowPassive ? 1 : -1;
         entry.hearing = hearing;
         element.ManipulationMode(
             hearing & SwiftOmniUIHearingPinches ? input::ManipulationModes::Scale : input::ManipulationModes::System);

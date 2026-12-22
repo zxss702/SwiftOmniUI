@@ -231,6 +231,18 @@ final class Differ {
     /// The root the last walk answered, so a dispatched handler can ask its tree.
     private(set) var lastRendered: RenderedNode?
 
+    /// A parent update and a viewport request can arrive together. When the
+    /// inputs match, carry existing rows just as on a window-only clean walk.
+    func onlyLazyWindowChanged(_ rendered: RenderedNode) -> Bool {
+        guard let source = rendered.lazySource, let window = source.lazyWindow else {
+            return false
+        }
+        let ownChanges = rendered.reads.intersection(changed)
+        var allowed: Set<ObjectIdentifier> = [window]
+        if let request = source.lazyRequestWindow { allowed.insert(request) }
+        return !ownChanges.isEmpty && ownChanges.isSubset(of: allowed)
+    }
+
     /// One kept element: built again from its placeholder when its reads moved - from the outermost of its views
     /// whose own body read what moved, those outside it standing as they were - walked for changed descendants when
     /// they did not.
@@ -242,15 +254,7 @@ final class Differ {
         if walkEpoch >= 0, rendered.dirtyEpoch != walkEpoch {
             return DiffResult(node: rendered, changed: false, layoutTransition: nil)
         }
-        let windowOnly: Bool = {
-            guard let source = rendered.lazySource, let window = source.lazyWindow else {
-                return false
-            }
-            let ownChanges = rendered.reads.intersection(changed)
-            var allowed: Set<ObjectIdentifier> = [window]
-            if let request = source.lazyRequestWindow { allowed.insert(request) }
-            return !ownChanges.isEmpty && ownChanges.isSubset(of: allowed)
-        }()
+        let windowOnly = onlyLazyWindowChanged(rendered)
         let drawingOnly = (rendered.canvas != nil || rendered.shapePath != nil)
             && rendered.drawingBodyReads.isDisjoint(with: changed)
         if let placeholder = rendered.placeholder,
