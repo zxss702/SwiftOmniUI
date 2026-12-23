@@ -146,9 +146,10 @@ class WinUILazyView: WinUITravellingLayout {
         let needsShiftX = (liveViewport.x - current.x < margin && current.x > content.x + 0.5)
             || ((current.x + current.width) - (liveViewport.x + liveViewport.width) < margin
                 && current.x + current.width < content.x + content.width - 0.5)
-        if needsShiftX || needsShiftY {
-            updateViewportDisplayWindow(clampedTileWindow(within: content, liveViewport: liveViewport))
-        }
+        visibleDisplayRect = liveViewport
+        let coverage = needsShiftX || needsShiftY
+            ? clampedTileWindow(within: content, liveViewport: liveViewport) : current
+        updateViewportDisplayWindow(coverage)
     }
 
     override func displayListViewport(in bounds: Rect) -> Rect? {
@@ -195,8 +196,16 @@ class WinUILazyView: WinUITravellingLayout {
         }
         let content = Rect(x: x, y: y, width: w, height: h)
         lastMountedGPUContentBounds = content
-        return clampedTileWindow(within: content,
-                                 liveViewport: jumpViewport ?? announcedRect ?? lastTargetViewport ?? effectiveViewport)
+        let live = jumpViewport ?? announcedRect ?? lastTargetViewport ?? effectiveViewport
+        let coverage = clampedTileWindow(within: content, liveViewport: live)
+        // Before the first allocation a zero-sized report cannot identify
+        // which mounted rows may safely wait for a later frame.
+        if !hasNativeDisplayList, let live, live.width <= 0 || live.height <= 0 {
+            visibleDisplayRect = coverage
+        } else {
+            visibleDisplayRect = live
+        }
+        return coverage
     }
     /// The direction the children stack in.
     let axis: StackArithmetic.Axis
@@ -1586,6 +1595,11 @@ class WinUILazyView: WinUITravellingLayout {
             }
         }
         arrangeVisibleRowsIfNeeded()
+        // The first native viewport can arrive after the rows were placed.
+        // Even when no row needs another Arrange, promote visible tiles now.
+        if knownViewport == nil, jumpViewport == nil, let rect = announcedRect, rect.width > 0, rect.height > 0 {
+            refreshDisplayViewportWindowIfNeeded(for: rect)
+        }
     }
 
     /// First-time visible rows are measured in the fill, but `placeWhileMeasuring`
