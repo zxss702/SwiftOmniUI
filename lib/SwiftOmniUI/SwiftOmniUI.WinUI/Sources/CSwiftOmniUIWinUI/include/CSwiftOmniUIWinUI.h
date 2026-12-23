@@ -1502,12 +1502,14 @@ void swiftomniui_winui_panel_set_display_list(
 void swiftomniui_winui_panel_set_viewport_display_list(
     SwiftOmniUIObjectRef panel,
     double originX, double originY, double tileWidth, double tileHeight,
+    double visibleX, double visibleY, double visibleWidth, double visibleHeight,
     int32_t const *ints, int32_t intCount,
     double const *doubles, int32_t doubleCount,
     char const *const *strings, int32_t stringCount);
 void swiftomniui_winui_panel_update_viewport_display_window(
     SwiftOmniUIObjectRef panel,
-    double originX, double originY, double tileWidth, double tileHeight);
+    double originX, double originY, double tileWidth, double tileHeight,
+    double visibleX, double visibleY, double visibleWidth, double visibleHeight);
 void swiftomniui_winui_panel_clear_display_list(SwiftOmniUIObjectRef panel);
 void swiftomniui_winui_panel_set_display_visual_offset(SwiftOmniUIObjectRef panel, double x, double y);
 void swiftomniui_winui_panel_set_display_visual_clip(

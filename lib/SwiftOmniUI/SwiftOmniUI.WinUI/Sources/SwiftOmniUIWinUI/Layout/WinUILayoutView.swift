@@ -391,6 +391,7 @@ class WinUILayoutView: WinUIView {
         var anyOverflow = lastDisplayViewport != nil
         var minX = 0.0, minY = 0.0
         var maxX = bounds.width, maxY = bounds.height
+        var left = 0.0, top = 0.0, right = bounds.width, bottom = bounds.height
         var validCount = 0
         for scroll in scrolls {
             let vp = scroll.laidOutFrame.width > 0 && scroll.laidOutFrame.height > 0
@@ -403,6 +404,10 @@ class WinUILayoutView: WinUIView {
             if overflowsY || overflowsX { anyOverflow = true }
             let origin = originInScrollDocument(of: scroll)
             let offset = scroll.scroller.standing.offset
+            left = max(left, offset.x - origin.x)
+            top = max(top, offset.y - origin.y)
+            right = min(right, offset.x - origin.x + vp.width)
+            bottom = min(bottom, offset.y - origin.y + vp.height)
             let overscanX: Double = overflowsX ? (scroll.held ? max(768.0, vp.width * 1.5) : max(384.0, vp.width * 0.6)) : 0
             let overscanY: Double = overflowsY ? (scroll.held ? max(768.0, vp.height * 1.5) : max(384.0, vp.height * 0.6)) : 0
             if overflowsX {
@@ -435,6 +440,7 @@ class WinUILayoutView: WinUIView {
             }
         }
         guard validCount > 0, anyOverflow else { return nil }
+        visibleDisplayRect = Rect(x: left, y: top, width: max(0, right - left), height: max(0, bottom - top))
         let clampedMinX = max(0, min(bounds.width - 1, minX))
         let clampedMinY = max(0, min(bounds.height - 1, minY))
         let clampedMaxX = max(clampedMinX + 1, min(bounds.width, maxX))
@@ -447,12 +453,13 @@ class WinUILayoutView: WinUIView {
     func updateScrollDisplayViewport(in scroll: WinUIScrollView) {
         guard !isLayoutOnly, hasNativeDisplayList, lastDisplayViewport != nil, !usesViewportDisplayList else { return }
         let scrolls = enclosingScrollViews
-        guard let viewport = scrollDisplayViewport(in: allocatedBounds, scrolls: scrolls),
-              viewport != lastDisplayViewport else { return }
-        lastDisplayViewport = viewport
-        swiftomniui_winui_panel_update_viewport_display_window(
-            handle, viewport.x, viewport.y, viewport.width, viewport.height)
+        if let viewport = scrollDisplayViewport(in: allocatedBounds, scrolls: scrolls) {
+            updateViewportDisplayWindow(viewport)
+        }
     }
+
+    var visibleDisplayRect: Rect?
+    private var lastVisibleDisplayRect: Rect?
 
     /// Active GPU DisplayList being collected by the currently arranging host panel.
     static var activeDisplayList: DisplayList?
@@ -676,7 +683,7 @@ class WinUILayoutView: WinUIView {
             syncNativeHearing()
             return
         }
-        guard list != lastDisplayList else { return }
+        guard lastDisplayViewport != nil || list != lastDisplayList else { return }
         let wasNative = hasNativeDisplayList
         lastDisplayList = list
         lastDisplayViewport = nil
@@ -717,14 +724,12 @@ class WinUILayoutView: WinUIView {
             syncNativeHearing()
             return
         }
-        if hasNativeDisplayList, list == lastDisplayList {
-            if viewport != lastDisplayViewport {
-                lastDisplayViewport = viewport
-                swiftomniui_winui_panel_update_viewport_display_window(
-                    handle, viewport.x, viewport.y, viewport.width, viewport.height)
-            }
+        if hasNativeDisplayList, lastDisplayViewport != nil, list == lastDisplayList {
+            updateViewportDisplayWindow(viewport)
             return
         }
+        let visible = visibleDisplayRect ?? viewport
+        lastVisibleDisplayRect = visible
         let wasNative = hasNativeDisplayList
         lastDisplayList = list
         lastDisplayViewport = viewport
@@ -743,6 +748,7 @@ class WinUILayoutView: WinUIView {
                     swiftomniui_winui_panel_set_viewport_display_list(
                         handle,
                         viewport.x, viewport.y, viewport.width, viewport.height,
+                        visible.x, visible.y, visible.width, visible.height,
                         ints.baseAddress, Int32(ints.count),
                         doubles.baseAddress, Int32(doubles.count),
                         strings, Int32(encoded.strings.count))
@@ -758,11 +764,14 @@ class WinUILayoutView: WinUIView {
     /// without re-running layout or re-encoding commands (used when scrolling across
     /// an oversized mounted span > 12,288 DIP).
     func updateViewportDisplayWindow(_ viewport: Rect) {
+        let visible = visibleDisplayRect ?? viewport
         guard hasNativeDisplayList, viewport.width > 0, viewport.height > 0,
-              viewport != lastDisplayViewport else { return }
+              viewport != lastDisplayViewport || visible != lastVisibleDisplayRect else { return }
         lastDisplayViewport = viewport
+        lastVisibleDisplayRect = visible
         swiftomniui_winui_panel_update_viewport_display_window(
-            handle, viewport.x, viewport.y, viewport.width, viewport.height)
+            handle, viewport.x, viewport.y, viewport.width, viewport.height,
+            visible.x, visible.y, visible.width, visible.height)
     }
 
     private func emitBoxIntoDisplayList(_ list: inout DisplayList, bounds: Rect) {

@@ -1203,6 +1203,7 @@ extern "C" void swiftomniui_winui_panel_set_display_list(
 extern "C" void swiftomniui_winui_panel_set_viewport_display_list(
     SwiftOmniUIObjectRef handle,
     double originX, double originY, double tileWidth, double tileHeight,
+    double visibleX, double visibleY, double visibleWidth, double visibleHeight,
     int32_t const *ints, int32_t intCount,
     double const *doubles, int32_t doubleCount,
     char const *const *strings, int32_t stringCount
@@ -1236,7 +1237,9 @@ extern "C" void swiftomniui_winui_panel_set_viewport_display_list(
             std::move(cmds),
             static_cast<float>(originX), static_cast<float>(originY),
             static_cast<float>(tileWidth), static_cast<float>(tileHeight),
-            held, owner->inArrange);
+            held, owner->inArrange,
+            {static_cast<float>(visibleX), static_cast<float>(visibleY),
+             static_cast<float>(visibleWidth), static_cast<float>(visibleHeight)});
     } catch (...) {
         report("setting a panel's viewport GPU display list");
     }
@@ -1244,7 +1247,8 @@ extern "C" void swiftomniui_winui_panel_set_viewport_display_list(
 
 extern "C" void swiftomniui_winui_panel_update_viewport_display_window(
     SwiftOmniUIObjectRef handle,
-    double originX, double originY, double tileWidth, double tileHeight
+    double originX, double originY, double tileWidth, double tileHeight,
+    double visibleX, double visibleY, double visibleWidth, double visibleHeight
 ) {
     try {
         auto held = as<controls::Panel>(handle);
@@ -1253,7 +1257,9 @@ extern "C" void swiftomniui_winui_panel_update_viewport_display_window(
         owner->displayLayer->updateViewportWindow(
             static_cast<float>(originX), static_cast<float>(originY),
             static_cast<float>(tileWidth), static_cast<float>(tileHeight),
-            held, owner->inArrange);
+            held, owner->inArrange,
+            {static_cast<float>(visibleX), static_cast<float>(visibleY),
+             static_cast<float>(visibleWidth), static_cast<float>(visibleHeight)});
     } catch (...) {
         report("updating a panel's viewport GPU display window");
     }
