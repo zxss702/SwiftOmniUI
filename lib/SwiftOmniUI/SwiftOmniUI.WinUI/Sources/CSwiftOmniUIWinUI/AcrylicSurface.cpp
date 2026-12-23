@@ -57,10 +57,24 @@ namespace swiftomniui {
                 const float height = std::min(rect.Height, lineHeight);
                 if (upper) rect.Y += rect.Height - height;
                 rect.Height = height;
-                appendRect(linePath, rect);
+                if (next.size() == 1) {
+                    // Draw a single hairline directly, inside the rounded bar boundary.
+                    rect.Y = std::round(rect.Y / lineHeight) * lineHeight;
+                    line.Clip(nullptr);
+                    line.RelativeSizeAdjustment({0, 0});
+                    line.Offset({rect.X, rect.Y, 0});
+                    line.Size({rect.Width, height});
+                } else {
+                    appendRect(linePath, rect);
+                }
             }
             tint.Clip(materialClip(compositor, fillPath));
-            line.Clip(materialClip(compositor, linePath));
+            if (!linePath.empty()) {
+                line.Offset({0, 0, 0});
+                line.Size({0, 0});
+                line.RelativeSizeAdjustment({1, 1});
+                line.Clip(materialClip(compositor, linePath));
+            }
             regions = std::move(next);
         }
         if (visible == show) return;
