@@ -118,21 +118,17 @@ namespace {
         return bar.LeftHeader().as<controls::StackPanel>();
     }
 
-    void fadeCommand(controls::TitleBar const &bar, xaml::UIElement const &element, bool entering) {
+    // A removed command no longer owns its slot. Only animate the incoming
+    // command so the previous icon never paints over the new label.
+    void fadeInCommand(controls::TitleBar const &bar, xaml::UIElement const &element) {
         try {
             using Preview = xaml::Hosting::ElementCompositionPreview;
             auto fade = Preview::GetElementVisual(bar).Compositor().CreateScalarKeyFrameAnimation();
             fade.Target(L"Opacity");
             fade.Duration(navigationSlideDuration / 2);
-            fade.InsertKeyFrame(0, entering ? 0 : 1);
-            fade.InsertKeyFrame(1, entering ? 1 : 0);
-            if (entering) {
-                Preview::SetImplicitHideAnimation(element, nullptr);
-                Preview::SetImplicitShowAnimation(element, fade);
-            } else {
-                Preview::SetImplicitShowAnimation(element, nullptr);
-                Preview::SetImplicitHideAnimation(element, fade);
-            }
+            fade.InsertKeyFrame(0, 0.0f);
+            fade.InsertKeyFrame(1, 1.0f);
+            Preview::SetImplicitShowAnimation(element, fade);
         } catch (...) { report("animating a toolbar command"); }
     }
 
@@ -1040,7 +1036,6 @@ extern "C" void swiftomniui_winui_title_bar_set_actions(
             for (uint32_t at = 0; at < commands.Size();) {
                 auto current = commands.GetAt(at);
                 if (std::find(next.begin(), next.end(), current) == next.end()) {
-                    if (animate) fadeCommand(bar, current.as<xaml::UIElement>(), false);
                     commands.RemoveAt(at);
                 } else ++at;
             }
@@ -1053,7 +1048,7 @@ extern "C" void swiftomniui_winui_title_bar_set_actions(
                 uint32_t old;
                 if (commands.IndexOf(next[at], old)) commands.RemoveAt(old);
                 if (animate && std::find(previous.begin(), previous.end(), next[at]) == previous.end()) {
-                    fadeCommand(bar, next[at].as<xaml::UIElement>(), true);
+                    fadeInCommand(bar, next[at].as<xaml::UIElement>());
                 }
                 commands.InsertAt(at, next[at]);
             }

@@ -41,6 +41,20 @@ final class WinUIStackView: WinUITravellingLayout {
         super.prepareForRecycle()
     }
 
+    @discardableResult
+    override func setItems(_ items: [WinUILayoutItem]) -> Bool {
+        // A stack inside a lazy row can insert several children in one patch.
+        // Install their blur hosts before Arrange, while reparenting is legal.
+        if !self.items.isEmpty, places.willAnimate(arrivalMotion: arrivalMotion) {
+            for item in items where !item.isFlatSlot && !item.departing {
+                guard item.element?.transition?.insertion.blur != nil,
+                      places.layoutMotion?.hasSeat(for: item.mount) == false else { continue }
+                item.view.prepareBlur(forLazyRow: true)
+            }
+        }
+        return super.setItems(items)
+    }
+
     override func heldViews() -> [WinUIView] {
         let views = super.heldViews()
         guard !attachedChildren.isEmpty, items.contains(where: \.departing) else { return views }

@@ -2082,7 +2082,7 @@ class WinUILazyView: WinUITravellingLayout {
                      consumingPatch: true,
                      followingPresentation: takePresentationFrame(),
                      presentedLanes: takePresentedLanes(),
-                     presentedItems: takePresentedItems())
+                     presentedItems: takePresentedItems(), inheritedStart: inheritedArrangementStart)
         pendingDepartingShift = Point(axis == .horizontal ? cells.anchorShift : 0,
                                       axis == .vertical ? cells.anchorShift : 0)
         // Snapshot the nominated anchor row's previous origin (both flattened and native)
@@ -2096,6 +2096,11 @@ class WinUILazyView: WinUITravellingLayout {
         }
         let grid = self is WinUILazyGridView
         let perRun = cells.window?.perRun ?? 1
+        // During a batch edit each sibling needs the same placement clock.
+        // Snap growth only for live content updates outside a transition.
+        let animatingEdit = places.arrangementStartedAt != nil
+            && (!cells.inserting.isEmpty || mounted.values.contains(where: \.departing))
+        let snapGrowth = !grid && axis == .vertical && !animatingEdit
         var growingRow = false
         for proposal in preparedLayoutPlan(in: bounds) {
             guard let view = proposal.view, let identity = identitiesByView[view.number],
@@ -2112,7 +2117,7 @@ class WinUILazyView: WinUITravellingLayout {
             }
             // Already mounted rows can reveal new paragraphs immediately. Move
             // trailing rows with that growth, not through the newly visible ink.
-            if !grid, axis == .vertical, !inserted, let old = view.placed,
+            if snapGrowth, !inserted, let old = view.placed,
                old.height > 0, proposal.place.height > old.height + 0.5 {
                 growingRow = true
             }

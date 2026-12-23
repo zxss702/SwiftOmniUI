@@ -29,6 +29,7 @@ class WinUITravellingLayout: WinUILayoutView {
     private var pendingPresentationFrame = false
     private var pendingPresentedLanes: AnimationLanes = []
     private var pendingPresentedItems: [UInt64: AnimationLanes] = [:]
+    private var animatingStackEdit = false
     private var arrangingLanes: AnimationLanes = []
     private var arrangingItems: [UInt64: AnimationLanes] = [:]
     private var placingPresentedChild: (view: WinUIView, lanes: AnimationLanes)?
@@ -103,10 +104,18 @@ class WinUITravellingLayout: WinUILayoutView {
         places.begin(width: bounds.width, animating: !followsViewport, refining: true, height: bounds.height,
                      followingPresentation: followsPresentation, presentedLanes: arrangingLanes,
                      presentedItems: arrangingItems, inheritedStart: inheritedArrangementStart)
+        // An inserted sibling changes layout. Streaming more text into the
+        // same row still needs its timestamp to follow the new height immediately.
+        animatingStackEdit = places.arrangementStartedAt != nil && self is WinUIStackView
+            && items.contains { item in
+                !item.isFlatSlot && (item.departing || (item.element?.transition != nil
+                    && places.layoutMotion?.hasSeat(for: item.mount) == false))
+            }
     }
 
-    private var inheritedArrangementStart: Double? {
-        guard let parent = placingLayout as? WinUITravellingLayout, parent.isNativeArranging else { return nil }
+    var inheritedArrangementStart: Double? {
+        guard let parent = placingLayout as? WinUITravellingLayout,
+              parent.isNativeArranging || parent.placingPresentedChild?.view === self else { return nil }
         return parent.places.arrangementStartedAt ?? parent.inheritedArrangementStart
     }
 
@@ -146,7 +155,7 @@ class WinUITravellingLayout: WinUILayoutView {
         // Destination-sized children stay stacked while this layout's presented
         // frame is still growing. Interpolating only the older siblings would
         // slide a timestamp through newly inserted paragraphs.
-        if let stack = self as? WinUIStackView, stack.axis == .vertical,
+        if !animatingStackEdit, let stack = self as? WinUIStackView, stack.axis == .vertical,
            allocatedBounds.width > 0, allocatedBounds.height > 0,
            (arrangementRoom?.height ?? 0) > allocatedBounds.height + 0.5
             || (placingLayout is WinUILazyView && place.y > item.view.placedFrame.y + 0.5) {
