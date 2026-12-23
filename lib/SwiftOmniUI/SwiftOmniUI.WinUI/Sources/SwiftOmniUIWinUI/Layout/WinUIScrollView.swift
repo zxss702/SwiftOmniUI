@@ -833,7 +833,7 @@ final class WinUIScrollView: WinUILayoutView {
 
     private func finishReaderDestination() {
         guard readerDestination != nil else { return }
-        readerLazy?.readerTarget = nil
+        readerLazy?.finishReaderTarget()
         readerLazy = nil
         readerIdentity = nil
         readerRoot = nil

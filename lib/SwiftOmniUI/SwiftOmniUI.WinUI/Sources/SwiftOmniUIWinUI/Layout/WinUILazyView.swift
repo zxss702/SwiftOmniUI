@@ -217,7 +217,17 @@ class WinUILazyView: WinUITravellingLayout {
     private(set) var mounted: [String: WinUILayoutItem] = [:]
     /// A reader can name a row outside the native window. Keep that destination
     /// requested until its real layout has satisfied the scroll operation.
-    var readerTarget: String?
+    private(set) var readerTarget: String?
+
+    func finishReaderTarget() {
+        guard readerTarget != nil else { return }
+        readerTarget = nil
+        readerAnchor = nil
+        // Reconcile even when the presenter was already at its limit and
+        // therefore sends no further scroll notification.
+        retell()
+    }
+
     private var readerAnchor: Double?
 
     func requestReaderTarget(_ identity: String, anchor: Double?) {
@@ -836,15 +846,20 @@ class WinUILazyView: WinUITravellingLayout {
                 }
             }
         }
-        if override == nil, jumpViewport != nil {
+        let finishingJump = override == nil && jumpViewport != nil
+        if finishingJump {
             if watching.map({ swiftomniui_winui_scroller_jump_pending($0.scroller.handle) }) == true {
                 return
             }
+            preparedViewport = nil
             jumpViewport = nil
             jumpRetained.removeAll(keepingCapacity: true)
         }
         guard var target = override ?? preparedViewport ?? jumpViewport ?? announcedRect ?? viewport else { return }
-        if let identity = readerTarget, let place = cells.position(of: identity) {
+        // A resolved jump already accounts for the document's scroll limits.
+        // Near the end, aligning the row again would skip the rows above it.
+        if override == nil, preparedViewport == nil, !finishingJump,
+           let identity = readerTarget, let place = cells.position(of: identity) {
             let perRun = self is WinUILazyGridView ? max(1, cells.window?.perRun ?? 1) : 1
             let run = cells.runs.location(of: place).run
             let count = cells.runs.count(items: cells.orderedIdentities.count, perRun: perRun)
