@@ -52,6 +52,25 @@ private struct SingleBubbleChildStub: View {
 }
 
 @MainActor final class FragmentDistributionTests: XCTestCase {
+    func testForEachModelRowsKeepTheirKeysAfterRemovingASibling() {
+        final class Model: Hashable, Identifiable {
+            let id: Int
+            init(_ id: Int) { self.id = id }
+            static func == (lhs: Model, rhs: Model) -> Bool { lhs.id == rhs.id }
+            func hash(into hasher: inout Hasher) { hasher.combine(id) }
+        }
+        func keys(_ models: [Model]) -> [String] {
+            ForEach(Array(models.enumerated()), id: \.element) { index, model in
+                if index != 0 { Divider() }
+                Text(String(model.id))
+            }.lazyChildren.filter { $0.type == .text }.compactMap { $0.key ?? $0.id }
+        }
+        let original = keys([Model(1), Model(2), Model(3)])
+        guard original.count == 3 else { return XCTFail("Expected three model rows") }
+        XCTAssertEqual(Set(original).count, 3)
+        XCTAssertEqual(keys([Model(1), Model(3)]), [original[0], original[2]])
+    }
+
     func testForEachDistributesFrameBackgroundOverlayAndClipShapePerChild() {
         let patch = Renders().render(VStack {
             ForEach(["One", "Two", "Three"], id: \.self) { item in

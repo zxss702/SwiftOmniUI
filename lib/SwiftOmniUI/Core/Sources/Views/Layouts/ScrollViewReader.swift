@@ -64,7 +64,7 @@ public struct ScrollViewProxy: Sendable {
     ///     `UnitPoint` of the author's own; `nil` moves only to make it
     ///     wholly visible.
     public func scrollTo(_ id: some Hashable, anchor: UnitPoint? = nil) {
-        let name = String(describing: id)
+        let name = viewIdentityName(id)
         let (x, y) = (anchor?.x, anchor?.y)
         Task {
             try? await aim.call(ScrollViewContract.scrollToDescendant, name, x, y)

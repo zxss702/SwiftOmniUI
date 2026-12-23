@@ -605,7 +605,7 @@ extension View {
     ///   the same across renders.
     @_disfavoredOverload
     public func id(_ value: some Hashable) -> ModifiedContent {
-        revised { $0.id = String(describing: value) }
+        revised { $0.id = viewIdentityName(value) }
     }
 
     /// Provides an object to this view and everything under it, resolved by

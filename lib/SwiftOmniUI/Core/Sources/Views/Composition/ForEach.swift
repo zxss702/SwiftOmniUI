@@ -90,6 +90,16 @@ public struct ForEach<Items: RandomAccessCollection, Id: Hashable, Content: View
 
 extension ForEach: LazyRowStateBoundary {}
 
+/// Default class descriptions contain only the type name. Use the model's
+/// stable ID so sibling instances keep their own views across a reorder.
+func viewIdentityName<ID: Hashable>(_ value: ID) -> String {
+    if ID.self is AnyClass, let model = value as? any Identifiable,
+       !(value is any CustomStringConvertible), !(value is any CustomDebugStringConvertible) {
+        return "\(String(reflecting: ID.self)):\(model.id)"
+    }
+    return String(describing: value)
+}
+
 extension ForEach where Items.Element: Identifiable, Items.Element.ID == Id {
     /// One view per item, each wearing its own `id` - the `Identifiable`
     /// spelling:
@@ -108,14 +118,14 @@ extension ForEach where Items.Element: Identifiable, Items.Element.ID == Id {
 extension ForEach: LazyRows {
     var lazyChildren: [Node] {
         items.flatMap { item in
-            Identified(identity: String(describing: item[keyPath: identity]), element: content(item)).node.asChildren
+            Identified(identity: viewIdentityName(item[keyPath: identity]), element: content(item)).node.asChildren
         }
     }
 
     var lazyRowCount: Int { items.count }
 
     func lazyRowIdentity(at index: Int) -> String? {
-        String(describing: items[self.items.index(items.startIndex, offsetBy: index)][keyPath: identity])
+        viewIdentityName(items[self.items.index(items.startIndex, offsetBy: index)][keyPath: identity])
     }
 
     func lazyRowID(at index: Int) -> AnyHashable? {
@@ -161,7 +171,7 @@ extension ForEach: LazyRows {
 
     func lazyRow(at index: Int) -> any Element {
         let item = items[items.index(items.startIndex, offsetBy: index)]
-        return KeyedRow(identity: String(describing: item[keyPath: identity]), element: content(item))
+        return KeyedRow(identity: viewIdentityName(item[keyPath: identity]), element: content(item))
     }
 }
 

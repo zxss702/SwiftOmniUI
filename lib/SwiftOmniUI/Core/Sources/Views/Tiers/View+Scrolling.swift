@@ -200,7 +200,7 @@ extension View {
         return revised { $0.aim = aim.box }
             .onChange(of: id.wrappedValue) { _, newID in
                 guard let newID else { return }
-                let name = String(describing: newID)
+                let name = viewIdentityName(newID)
                 let (x, y) = (anchor?.x, anchor?.y)
                 Task { try? await aim.call(ScrollViewContract.scrollToDescendant, name, x, y) }
             }

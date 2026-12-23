@@ -100,7 +100,7 @@ public struct ScrollPosition: Equatable, Sendable {
     func request(anchor: UnitPoint?) -> ScrollPositionRequest? {
         guard !isPositionedByUser, edge != nil || viewID != nil || x != nil || y != nil else { return nil }
         return ScrollPositionRequest(
-            revision: revision.uuidString, edge: edge, id: viewID.map { String(describing: $0) },
+            revision: revision.uuidString, edge: edge, id: viewID.map { viewIdentityName($0) },
             x: x.map(Double.init), y: y.map(Double.init), anchor: self.anchor ?? anchor)
     }
 }

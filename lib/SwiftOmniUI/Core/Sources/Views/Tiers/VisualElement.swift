@@ -23,7 +23,7 @@ extension VisualElement {
     ///   the same across renders.
     public func id(_ value: some Hashable) -> Modified {
         modified {
-            $0.id = String(describing: value)
+            $0.id = viewIdentityName(value)
             $0.isForEachIdentity = false
         }
     }
