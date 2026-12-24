@@ -617,7 +617,7 @@ namespace swiftomniui {
         } else if (auto viewer = scroller.try_as<controls::ScrollViewer>()) {
             offset = viewer.VerticalOffset(); range = viewer.ScrollableHeight();
         }
-        const bool top = offset > 0.5, bottom = range - offset > 0.5;
+        const auto [top, bottom] = acrylicScrollEdges(offset, range);
         if (found->insets == insets && found->underTop == top && found->underBottom == bottom) return;
         found->underTop = top;
         found->underBottom = bottom;
