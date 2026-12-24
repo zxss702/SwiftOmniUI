@@ -137,6 +137,10 @@ class WinUITravellingLayout: WinUILayoutView {
             }
         }
         var immediate = immediateLanes
+        if let mask = (item.view as? WinUIMaskedView) ?? (self as? WinUIMaskedView)
+            ?? (placingLayout as? WinUIMaskedView) {
+            immediate.formUnion(mask.movingContentLanes)
+        }
         // A short row can expose another batch after the first window was placed.
         // Align each estimate correction immediately, without moving the rows twice.
         if let lazy = item.view as? WinUILazyView,

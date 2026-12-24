@@ -43,6 +43,27 @@ final class WinUIMaskedView: WinUIZStackView {
                               padding: padding, width: width)
     }
 
+    // The source is centred inside the mask. When a branch slides in, animating
+    // the mask from the old width would add a second, opposite translation.
+    var movingContentLanes: AnimationLanes {
+        var node = sourceElement
+        while let current = node {
+            var next: MountedElement?
+            for child in current.children where child.bool(.isLayoutDecoration) != true {
+                if let transition = child.transition,
+                   let edge = (child.isDeparting ? transition.removal : transition.insertion).move {
+                    return edge == .leading || edge == .trailing ? [.x, .width] : [.y, .height]
+                }
+                if child.isDeparting { continue }
+                if next != nil { return [] }
+                next = child
+            }
+            guard next?.type != .scrollView, next?.type != .list else { break }
+            node = next
+        }
+        return []
+    }
+
     override func detach() {
         super.detach()
         swiftomniui_winui_masked_panel_clear(handle)
