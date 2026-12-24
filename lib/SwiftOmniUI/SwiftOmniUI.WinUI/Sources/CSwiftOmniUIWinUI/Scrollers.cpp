@@ -318,7 +318,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             registerAcrylicScroller(selfEl);
             updateAcrylicScroller(selfEl, insets);
             flushPendingViewports();
-            notifyObservers();
+            notifyObservers(false);
         }));
         Unloaded(guarded("detaching masked scroll input", [this](auto const &, auto const &) {
             // XAML can deliver an old Unloaded after reparenting and Loaded.
@@ -770,11 +770,13 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         double clampedX = std::clamp(nextX, 0.0, scrollableW());
         double clampedY = std::clamp(nextY, 0.0, scrollableH());
         bool changed = std::abs(clampedX - scrollX) > 1e-4 || std::abs(clampedY - scrollY) > 1e-4;
+        const double previousY = scrollY;
         scrollX = clampedX;
         scrollY = clampedY;
         if (changed) {
             showBarsTemporarily();
-            notifyObservers();
+            const double range = scrollableH();
+            notifyObservers(acrylicScrollEdges(previousY, range) != acrylicScrollEdges(scrollY, range));
             double fx = hasFlight ? std::clamp(flightX, 0.0, scrollableW()) : scrollX;
             double fy = hasFlight ? std::clamp(flightY, 0.0, scrollableH()) : scrollY;
             callbacks.scrolling(view, scrollX, scrollY, fx, fy);
@@ -1172,6 +1174,8 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
     }
 
     void scheduleBarAutoHide() {
+        // Idle starts the countdown once for the entire gesture, including inertia.
+        if (reportedHeld) return;
         if (verticalBar == 1 || horizontalBar == 1 || draggingV || draggingH || trackerInteracting) return;
         auto dq = DispatcherQueue();
         if (!dq) return;
@@ -1183,7 +1187,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             hideTimer.Tick([weak](auto const &, auto const &) {
                 if (auto self = weak.get()) {
                     if (!self->barsHoveringV && !self->barsHoveringH
-                        && !self->draggingV && !self->draggingH && !self->trackerInteracting) {
+                        && !self->draggingV && !self->draggingH && !self->reportedHeld) {
                         self->barsVisible = false;
                         self->updateScrollbars();
                     }
@@ -1194,9 +1198,11 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         hideTimer.Start();
     }
 
-    void notifyObservers() {
-        IInspectable projected = *this;
-        updateAcrylicScroller(projected.as<xaml::FrameworkElement>());
+    void notifyObservers(bool checkChrome = true) {
+        if (checkChrome) {
+            IInspectable projected = *this;
+            updateAcrylicScroller(projected.as<xaml::FrameworkElement>());
+        }
         for (auto &fn : changeObservers) {
             if (fn) fn();
         }
@@ -1227,6 +1233,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         if (reportedHeld && !trackerInteracting && !trackerInInertia) {
             reportedHeld = false;
             callbacks.held(view, false);
+            if (!showBars || !changed) scheduleBarAutoHide();
         }
 
         if (tracker) {
