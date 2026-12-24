@@ -287,7 +287,7 @@ final class WinUIScrollView: WinUILayoutView {
                 // Keep a transitioning scroll view visible from frame 0 so its
                 // insertion transition (e.g. .transition(.offset(...))) is not
                 // hidden behind opacity 0 while the initial scroll anchor settles.
-                if sourceElement?.transition == nil {
+                if !hasInsertionTransition {
                     document.setOpacity(0)
                 }
                 refreshLayoutWatch()
@@ -468,6 +468,21 @@ final class WinUIScrollView: WinUILayoutView {
 
     /// The allocation can occur before the scroller publishes its range.
     /// Use its existing extent/layout notification before consuming the anchor.
+    // A frame or GeometryReader can own the slide instead of the scroll view.
+    // Stop at a sibling group or outer viewport so its transition stays independent.
+    private var hasInsertionTransition: Bool {
+        var current = sourceElement
+        while let element = current {
+            if element.transition != nil { return true }
+            guard let parent = element.parent, parent.type != .scrollView, parent.type != .list,
+                  !parent.children.contains(where: {
+                      $0 !== element && !$0.isDeparting && $0.bool(.isLayoutDecoration) != true
+                  }) else { break }
+            current = parent
+        }
+        return false
+    }
+
     /// Keep the document covered until the first native jump lands.
     private func resolveDefaultAnchor() {
         guard waitingForDefaultAnchor, !detached, !held,
