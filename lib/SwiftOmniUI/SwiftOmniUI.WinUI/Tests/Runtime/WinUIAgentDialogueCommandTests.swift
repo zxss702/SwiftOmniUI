@@ -380,6 +380,89 @@ final class WinUIAgentDialogueCommandTests: XCTestCase {
         }
     }
 
+    func testMaskedCommandWheelTarget() throws {
+        try onUIThread {
+            let expanded = State(wrappedValue: false)
+            let position = State(wrappedValue: ScrollPosition(edge: .bottom))
+            let host = WinUIRenderer.running(reducesMotion: true, room: LayoutSize(width: 720, height: 480)) {
+                ScrollView {
+                    LazyVStack {
+                        ForEach(0..<60, id: \.self) { row in Text("Dialogue \(row)").frame(height: 44) }
+                    }
+                }
+                .scrollPosition(position.projectedValue)
+                .overlay(alignment: .leading) {
+                    HStack {
+                        if expanded.wrappedValue {
+                            GeometryReader { geometry in
+                                ScrollView {
+                                    LazyVStack(alignment: .leading, spacing: 12) {
+                                        ForEach(0..<30, id: \.self) { row in
+                                            Text("Command \(row)").frame(width: 256, height: 50)
+                                                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+                                                .contentShape(Rectangle()).onTapGesture {}
+                                        }
+                                    }
+                                    .padding(16)
+                                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                                }
+                            }
+                            .frame(width: 304)
+                            .scrollIndicators(.hidden)
+                            .defaultScrollAnchor(.bottom)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                        } else {
+                            ScrollView { Circle().frame(width: 7, height: 7) }.frame(width: 32)
+                        }
+                    }
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                        }
+                    }
+                    .onHover { _ in }
+                }
+                .safeAreaInset(edge: .bottom) { Text("Input").frame(height: 50) }
+                .hiddenSafeBarBackground(true)
+                .navigationTitle("Dialogue")
+            }
+            host.frame()
+            host.step()
+            withAnimation(.snappy.speed(2)) { expanded.wrappedValue = true }
+            host.settle {
+                host.views(WinUIScrollView.self).contains {
+                    $0.laidOutFrame.width == 304 && $0.scroller.standing.reach.y > 0
+                }
+            }
+            host.frame()
+            host.step()
+            let scrolls = host.views(WinUIScrollView.self)
+            let base = try XCTUnwrap(scrolls.first { $0.laidOutFrame.width > 500 })
+            let rail = try XCTUnwrap(scrolls.first { $0.laidOutFrame.width == 304 })
+            host.step()
+            XCTAssertTrue(swiftomniui_winui_reaches(rail.scroller.handle, 120, 180))
+            XCTAssertFalse(swiftomniui_winui_reaches(base.scroller.handle, 120, 180))
+            XCTAssertTrue(swiftomniui_winui_reaches(base.scroller.handle, 520, 180))
+            XCTAssertGreaterThan(rail.scroller.standing.reach.y, 0)
+            @MainActor func usesMaskInput(_ scroll: WinUIScrollView) -> String {
+                WinUIStrings.read { swiftomniui_winui_read(scroll.scroller.handle, "scrollMaskInput", $0, $1) }
+            }
+            host.step()
+            XCTAssertEqual(usesMaskInput(rail), "1")
+            XCTAssertEqual(usesMaskInput(base), "0")
+            expanded.wrappedValue = false
+            host.settle { host.views(WinUIScrollView.self).contains { $0.laidOutFrame.width == 32 } }
+            host.frame()
+            host.step()
+            let dots = try XCTUnwrap(host.views(WinUIScrollView.self).first { $0.laidOutFrame.width == 32 })
+            host.step()
+            XCTAssertEqual(usesMaskInput(dots), "1")
+            XCTAssertTrue(swiftomniui_winui_reaches(base.scroller.handle, 120, 180))
+        }
+    }
+
     func testFullWidthPassiveOnHoverOverlayDoesNotBlockUnderlyingScrollView() throws {
         try onUIThread {
             let hovered = State(wrappedValue: false)
