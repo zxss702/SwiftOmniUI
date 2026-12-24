@@ -126,11 +126,7 @@ final class WinUIScrollView: WinUILayoutView {
     /// Slides already-painted tile windows. Live scrolling does this once a
     /// display frame, not on every native offset sample.
     private func refreshTiledDisplayWindows() {
-        for item in document.items {
-            if let panel = item.view as? WinUILayoutView, panel.lastDisplayViewport != nil {
-                panel.updateScrollDisplayViewport(in: self)
-            }
-        }
+        // Direct children register alongside nested panels when their tiles are committed.
         if !viewportTiledPanels.isEmpty {
             var hasDead = false
             for entry in viewportTiledPanels {
