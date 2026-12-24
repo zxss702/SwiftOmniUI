@@ -309,6 +309,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
 
         Loaded(guarded("loading direct scroll panel", [this](auto const &, auto const &) {
             ensureComposition();
+            attachMaskInput();
             bindContentVisual();
             syncTrackerBounds();
             updateScrollbars();
@@ -318,6 +319,15 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             updateAcrylicScroller(selfEl, insets);
             flushPendingViewports();
             notifyObservers();
+        }));
+        Unloaded(guarded("detaching masked scroll input", [this](auto const &, auto const &) {
+            // XAML can deliver an old Unloaded after reparenting and Loaded.
+            // Only the final detach owns the current input source.
+            if (!maskInput || IsLoaded()) return;
+            if (auto parent = maskInput.Parent()) parent.Children().Remove(maskInput);
+            maskInput = nullptr;
+            IInspectable projected = *this;
+            connectInput(hosting::ElementCompositionPreview::GetElementVisual(projected.as<xaml::UIElement>()));
         }));
         ActualThemeChanged(guarded("theming direct scrollbars", [this](auto const &, auto const &) {
             updateScrollbarColors();
@@ -432,6 +442,63 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         }
     }
 
+    composition::SpriteVisual maskInput{nullptr};
+
+    void connectInput(composition::Visual const &visual) {
+        if (interactionSource) tracker.InteractionSources().Remove(interactionSource);
+        interactionSource = interactions::VisualInteractionSource::Create(visual);
+        interactionSource.ManipulationRedirectionMode(
+            interactions::VisualInteractionSourceRedirectionMode::CapableTouchpadAndPointerWheel);
+        interactionSource.ScaleSourceMode(interactions::InteractionSourceMode::Disabled);
+        interactionSource.ScaleChainingMode(interactions::InteractionChainingMode::Auto);
+        interactionSource.IsPositionXRailsEnabled(true);
+        interactionSource.IsPositionYRailsEnabled(true);
+        tracker.InteractionSources().Add(interactionSource);
+        interactionModesInitialized = false;
+        syncInteractionModes();
+    }
+
+    // The alpha mask displays a surface sampled from an opacity-zero branch.
+    // Mount the same tracker's interaction source on the visible side instead.
+    // Keep the rectangle local to this viewport, even when the mask is wider.
+    void attachMaskInput() {
+        if (maskInput) return;
+        IInspectable projected = *this;
+        auto self = projected.as<xaml::FrameworkElement>();
+        for (auto node = media::VisualTreeHelper::GetParent(self); node; node = media::VisualTreeHelper::GetParent(node)) {
+            if (isDirectScrollPanel(node)) return;
+            auto panel = node.try_as<controls::Panel>();
+            if (!panel || winrt::unbox_value_or<winrt::hstring>(panel.Tag(), L"") != L"maskSource") continue;
+            auto owner = media::VisualTreeHelper::GetParent(panel).try_as<xaml::UIElement>();
+            if (!owner || !panel.IsHitTestVisible()) return;
+            auto layer = hosting::ElementCompositionPreview::GetElementChildVisual(owner).try_as<composition::ContainerVisual>();
+            if (!layer) return;
+            maskInput = compositor.CreateSpriteVisual();
+            maskInput.Brush(compositor.CreateColorBrush({0, 0, 0, 0}));
+            layer.Children().InsertAtTop(maskInput);
+            updateMaskInput();
+            connectInput(maskInput);
+            return;
+        }
+    }
+
+    void updateMaskInput() {
+        if (!maskInput) return;
+        IInspectable projected = *this;
+        float x = 0, y = 0;
+        for (auto node = projected.as<xaml::DependencyObject>(); node; node = media::VisualTreeHelper::GetParent(node)) {
+            auto element = node.try_as<xaml::FrameworkElement>();
+            if (!element) continue;
+            if (winrt::unbox_value_or<winrt::hstring>(element.Tag(), L"") == L"maskSource") break;
+            auto slot = controls::Primitives::LayoutInformation::GetLayoutSlot(element);
+            x += slot.X;
+            y += slot.Y;
+        }
+        maskInput.Offset({x, y, 0});
+        maskInput.Size({float(viewportW), float(viewportH)});
+        maskInput.IsHitTestVisible(IsHitTestVisible() && !inputDisabled);
+    }
+
     void ensureComposition() {
         if (compositor) return;
         IInspectable projected = *this;
@@ -447,15 +514,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
             tracker.MinScale(1.0f);
             tracker.MaxScale(1.0f);
 
-            interactionSource = interactions::VisualInteractionSource::Create(selfVisual);
-            interactionSource.ManipulationRedirectionMode(
-                interactions::VisualInteractionSourceRedirectionMode::CapableTouchpadAndPointerWheel);
-            interactionSource.ScaleSourceMode(interactions::InteractionSourceMode::Disabled);
-            interactionSource.ScaleChainingMode(interactions::InteractionChainingMode::Auto);
-            interactionSource.IsPositionXRailsEnabled(true);
-            interactionSource.IsPositionYRailsEnabled(true);
-            tracker.InteractionSources().Add(interactionSource);
-            syncInteractionModes();
+            connectInput(selfVisual);
             syncSnapModifiers();
         }
 
@@ -1623,6 +1682,7 @@ struct DirectScrollPanel : controls::PanelT<DirectScrollPanel> {
         bool viewportChanged = std::abs(viewportW - w) > 0.1 || std::abs(viewportH - h) > 0.1;
         viewportW = w;
         viewportH = h;
+        if (maskInput && viewportChanged) updateMaskInput();
 
         // Capture active scroll anchor (CanBeScrollAnchor) before re-arranging content.
         // Run even during wheel animations, touch drag, and inertia so lazy rows realizing
@@ -2091,6 +2151,11 @@ std::optional<std::string> swiftomniui::readDirectScrollPanel(xaml::DependencyOb
     }
     if (what == "verticalMode") return num(sp->verticalMode);
     if (what == "horizontalMode") return num(sp->horizontalMode);
+    if (what == "scrollMaskInput") {
+        return flag(sp->maskInput && sp->maskInput.Parent() && sp->interactionSource
+            && sp->interactionSource.Source() == sp->maskInput && sp->maskInput.IsHitTestVisible()
+            && sp->maskInput.Size().x == float(sp->viewportW) && sp->maskInput.Size().y == float(sp->viewportH));
+    }
     if (what == "scrollInputDisabled") return flag(sp->inputDisabled);
     if (what == "scrollComputedModes") {
         return flag(sp->canScrollHorizontal()) + flag(sp->canScrollVertical());
@@ -2153,6 +2218,7 @@ extern "C" void swiftomniui_winui_scroller_modes(
         sp->verticalMode = verticalMode;
         sp->horizontalMode = horizontalMode;
         sp->inputDisabled = inputDisabled;
+        if (sp->maskInput) sp->maskInput.IsHitTestVisible(!inputDisabled && sp->IsHitTestVisible());
         sp->syncInteractionModes();
     } catch (...) {
         report("setting direct scroll modes");
