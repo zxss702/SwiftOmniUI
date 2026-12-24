@@ -9,6 +9,19 @@
 import XCTest
 
 final class WinUILazyPrefetchTests: XCTestCase {
+    func testTravelUsesWholeFramesAndBoundsLateSamples() {
+        func predict(_ speed: Double, _ sample: Double, _ cost: Double) -> Double {
+            WinUILazyPrefetch.projectedTravel(velocity: speed, acceleration: 0, refresh: 8,
+                                              sample: sample, preparation: cost, extent: 600)
+        }
+        XCTAssertEqual(predict(4, 8, 0), 64)
+        XCTAssertEqual(predict(4, 8, 17), 160)
+        XCTAssertEqual(predict(-4, 24, 17), -224)
+        XCTAssertEqual(predict(4, 500, 17), 224)
+        XCTAssertEqual(predict(100, 500, 500), 1800)
+        XCTAssertEqual(predict(0, 500, 500), 0)
+    }
+
     func testIncreasingSpeedPredictsTravelFromTheCurrentFrameInBothDirections() {
         for direction in [-1.0, 1.0] {
             var samples = WinUILazyPrefetch.MotionSamples()

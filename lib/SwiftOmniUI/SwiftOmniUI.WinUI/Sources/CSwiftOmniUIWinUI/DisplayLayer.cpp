@@ -3442,6 +3442,19 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
     };
 
     std::vector<NeededTile> deferredTiles;
+    double tileCostMs = 0;
+    float directionX = 0, directionY = 0;
+
+    void trackViewport(winrt::Windows::Foundation::Rect const &next) {
+        if (visibleRect.Width != next.Width || visibleRect.Height != next.Height) {
+            directionX = directionY = 0;
+        } else if (visibleRect.X != next.X || visibleRect.Y != next.Y) {
+            directionX = next.X - visibleRect.X;
+            directionY = next.Y - visibleRect.Y;
+        }
+        visibleRect = next;
+    }
+
     uint32_t deferredGeneration = 0;
     bool limitedGrid = false;
 
@@ -3868,7 +3881,6 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     nt.originY = cellOriginY;
                     nt.cellDipW = cellDipW;
                     nt.cellDipH = cellDipH;
-                    nt.onscreen = intersectsVisible(nt.bounds());
 
                     FnvHasher cellHasher;
                     for (uint32_t ci : bin) {
@@ -3910,8 +3922,24 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
             return true;
         }
 
+        // A deferred strip can become visible before the next rendering callback.
+        for (auto &tile : needed) tile.onscreen = intersectsVisible(tile.bounds());
+        auto endVisible = std::partition(needed.begin(), needed.end(), [](auto const &nt) { return nt.onscreen; });
+        const bool promoted = continuing && endVisible != needed.begin();
+        // Spend the remaining budget on the nearest strips on either side.
+        if (visibleRect.Width > 0 && visibleRect.Height > 0) {
+            auto distance = [&](NeededTile const &tile) {
+                auto b = tile.bounds();
+                const float dx = std::max(0.f, b.left - (visibleRect.X + visibleRect.Width))
+                               - std::max(0.f, visibleRect.X - b.right);
+                const float dy = std::max(0.f, b.top - (visibleRect.Y + visibleRect.Height))
+                               - std::max(0.f, visibleRect.Y - b.bottom);
+                const bool behind = dx * directionX + dy * directionY < 0;
+                return std::max(std::abs(dx), std::abs(dy)) + (behind ? 512.f : 0.f);
+            };
+            std::sort(endVisible, needed.end(), [&](auto const &a, auto const &b) { return distance(a) < distance(b); });
+        }
         if (!continuing) {
-            auto endVisible = std::stable_partition(needed.begin(), needed.end(), [](auto const &nt) { return nt.onscreen; });
             const size_t limit = std::max<size_t>(48, endVisible - needed.begin());
             limitedGrid = needed.size() > limit;
             if (limitedGrid) needed.resize(limit);
@@ -4012,7 +4040,7 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
 
         deferredTiles.clear();
         deferredGeneration = dev.generation;
-        bool madeProgress = false;
+        bool madeProgress = promoted;
         for (size_t ni = 0; ni < needed.size(); ++ni) {
             auto &nt = needed[ni];
             if (nt.assignedSlot < 0) continue;
@@ -4033,8 +4061,9 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                 && slot.paintedHash == nt.hash;
 
             // An idle continuation must finish at least one tile even on a slow machine.
+            const double tileStart = clean ? 0 : perfNowMs();
             if (!clean && !nt.onscreen) {
-                if ((!continuing || madeProgress) && perfNowMs() >= deadline) {
+                if ((!continuing || madeProgress) && tileStart + tileCostMs >= deadline) {
                     slotUsed[static_cast<size_t>(nt.assignedSlot)] = false;
                     nt.assignedSlot = -1;
                     deferredTiles.push_back(std::move(nt));
@@ -4129,10 +4158,11 @@ struct DisplayLayer::Impl : std::enable_shared_from_this<DisplayLayer::Impl> {
                     anyFailed = true;
                     continue;
                 }
-            }
-
-            if (slot.brush) {
-                slot.brush.Scale({invScale, invScale});
+                // Predict the next strip from recent successful paints. Visible
+                // tiles never wait, even if one strip exceeds the spare time.
+                const double elapsed = perfNowMs() - tileStart;
+                tileCostMs = tileCostMs > 0 ? tileCostMs * 0.75 + elapsed * 0.25 : elapsed;
+                if (slot.brush) slot.brush.Scale({invScale, invScale});
             }
             slot.active = true;
             float nextW = nt.cellDipW;
@@ -4570,7 +4600,7 @@ void DisplayLayer::setViewportCommands(EncodedDisplayCommands commands,
     impl->tileWidth = tileW;
     impl->tileHeight = tileH;
     impl->commands = std::move(commands);
-    impl->visibleRect = visible;
+    impl->trackViewport(visible);
     impl->needsTileIndex = true;
     impl->pendingViewportCommands = true;
     impl->dirty = true;
@@ -4583,19 +4613,19 @@ void DisplayLayer::updateViewportWindow(float originX, float originY, float tile
                                        winrt::Windows::Foundation::Rect visible) {
     if (!impl->viewportTiled) return;
     if (impl->limitedGrid && impl->visibleRect != visible) impl->dirty = true;
-    impl->visibleRect = visible;
-    for (auto const &tile : impl->deferredTiles) {
-        if (impl->intersectsVisible(tile.bounds())) {
-            impl->dirty = true;
-            break;
-        }
-    }
+    impl->trackViewport(visible);
+    // A viewport change within the grid leaves the deferred command bins valid.
+    auto finishVisible = [&] {
+        if (!std::any_of(impl->deferredTiles.begin(), impl->deferredTiles.end(),
+                         [&](auto const &tile) { return impl->intersectsVisible(tile.bounds()); })) return;
+        if (insideArrange) impl->dirty = true;
+        else if (!impl->paintTiled(owner, false)) impl->schedulePaint(owner);
+    };
     if (impl->tileOriginX == originX && impl->tileOriginY == originY
         && impl->tileWidth == tileW && impl->tileHeight == tileH && !impl->dirty) {
+        finishVisible();
         return;
     }
-    // Zero-work fast path: when scrolling smoothly within the already-painted 512px tile grid
-    // (no new tile indices entering or leaving), skip paintTiled, binning, and hashing completely!
     if (!impl->dirty && impl->hasPaintedTileGrid && impl->scale > 0.0f && tileW > 0.0f && tileH > 0.0f) {
         const float nextScale = impl->scale;
         const int32_t stepPxY = std::clamp(static_cast<int32_t>(std::lround(512.0f * nextScale)), 512, 1024);
@@ -4618,6 +4648,7 @@ void DisplayLayer::updateViewportWindow(float originX, float originY, float tile
             impl->tileOriginY = originY;
             impl->tileWidth = tileW;
             impl->tileHeight = tileH;
+            finishVisible();
             return;
         }
     }

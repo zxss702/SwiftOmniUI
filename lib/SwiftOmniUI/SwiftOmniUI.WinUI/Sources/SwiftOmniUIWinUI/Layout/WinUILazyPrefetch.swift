@@ -127,6 +127,18 @@ enum WinUILazyPrefetch {
         }
     }
 
+    // Motion is in DIPs/ms. Reserve one sample and one presentation after
+    // preparation. A late callback can add up to two more refresh periods.
+    static func projectedTravel(velocity: Double, acceleration: Double, refresh: Double,
+                                sample: Double, preparation: Double, extent: Double) -> Double {
+        guard velocity != 0, extent > 0, refresh > 0 else { return 0 }
+        let delay = min(max(0, sample - refresh), 2 * refresh)
+        let frames = ((min(max(0, preparation), 160) + delay) / refresh).rounded(.up)
+        let travel = distance(velocity: velocity, interval: refresh,
+                              readiness: (frames + 1) * refresh, neighbour: 0, acceleration: acceleration)
+        return min(max(travel, -3 * extent), 3 * extent)
+    }
+
     static func distance(velocity: Double, interval: Double, readiness: Double,
                          neighbour: Double, observationLead: Double = 0, acceleration: Double = 0) -> Double {
         guard velocity != 0 else { return 0 }

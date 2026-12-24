@@ -95,12 +95,19 @@ class WinUILazyView: WinUITravellingLayout {
         var h = content.height
         if let live = liveViewport, live.width > 0, live.height > 0 {
             let axisExtent = axis == .vertical ? live.height : live.width
-            let paintMargin = (motionDirection != nil || jumpViewport != nil)
+            let travel = predictedTravel(for: axisExtent)
+            let base = (motionDirection != nil || jumpViewport != nil)
                 ? max(768.0, axisExtent * 1.25)
                 : max(512.0, axisExtent * 0.75)
+            // Leave headroom beyond the refill threshold so small deltas reuse the grid.
+            let spare = max(0, Self.maxTileCoverageSpan - axisExtent)
+            let back = min(base, spare / 2)
+            let front = min(max(base, abs(travel) + 512), spare - back)
+            let before = travel < 0 ? front : back
+            let after = travel < 0 ? back : front
             if axis == .vertical {
-                let minY = max(content.y, (live.y - paintMargin).rounded(.down))
-                let maxY = min(content.y + content.height, (live.y + live.height + paintMargin).rounded(.up))
+                let minY = max(content.y, (live.y - before).rounded(.down))
+                let maxY = min(content.y + content.height, (live.y + live.height + after).rounded(.up))
                 if maxY > minY {
                     y = minY
                     h = min(Self.maxTileCoverageSpan, maxY - minY)
@@ -113,8 +120,8 @@ class WinUILazyView: WinUITravellingLayout {
                     w = Self.maxTileCoverageSpan
                 }
             } else {
-                let minX = max(content.x, (live.x - paintMargin).rounded(.down))
-                let maxX = min(content.x + content.width, (live.x + live.width + paintMargin).rounded(.up))
+                let minX = max(content.x, (live.x - before).rounded(.down))
+                let maxX = min(content.x + content.width, (live.x + live.width + after).rounded(.up))
                 if maxX > minX {
                     x = minX
                     w = min(Self.maxTileCoverageSpan, maxX - minX)
@@ -140,11 +147,14 @@ class WinUILazyView: WinUITravellingLayout {
               let current = lastDisplayViewport else { return }
         let axisExtent = axis == .vertical ? liveViewport.height : liveViewport.width
         let margin = max(256.0, axisExtent * 0.4)
-        let needsShiftY = (liveViewport.y - current.y < margin && current.y > content.y + 0.5)
-            || ((current.y + current.height) - (liveViewport.y + liveViewport.height) < margin
+        let travel = predictedTravel(for: axisExtent)
+        let dx = axis == .horizontal ? travel : 0
+        let dy = axis == .vertical ? travel : 0
+        let needsShiftY = (liveViewport.y - current.y < max(margin, -dy) && current.y > content.y + 0.5)
+            || ((current.y + current.height) - (liveViewport.y + liveViewport.height) < max(margin, dy)
                 && current.y + current.height < content.y + content.height - 0.5)
-        let needsShiftX = (liveViewport.x - current.x < margin && current.x > content.x + 0.5)
-            || ((current.x + current.width) - (liveViewport.x + liveViewport.width) < margin
+        let needsShiftX = (liveViewport.x - current.x < max(margin, -dx) && current.x > content.x + 0.5)
+            || ((current.x + current.width) - (liveViewport.x + liveViewport.width) < max(margin, dx)
                 && current.x + current.width < content.x + content.width - 0.5)
         visibleDisplayRect = liveViewport
         let coverage = needsShiftX || needsShiftY
@@ -1202,19 +1212,13 @@ class WinUILazyView: WinUITravellingLayout {
         return low..<high
     }
 
-    private var predictedTravel: Double {
-        guard scrollVelocity != 0 else { return 0 }
-        let leadInterval = displayInterval
-        let readiness = preparationDuration > 0 ? preparationDuration : (watching?.preparationTime(on: axis) ?? 0)
-        // Cap readiness so one slow frame cannot trigger a runaway multi-screen
-        // synchronous burst, while still covering genuinely heavy rows (tables/Markdown).
-        let boundedReadiness = min(readiness, 160.0)
-        // currentNativeViewport() already applies the live compositor lead, so
-        // observationLead is 0 here to avoid double-counting.
-        return WinUILazyPrefetch.distance(
-            velocity: scrollVelocity, interval: leadInterval,
-            readiness: boundedReadiness + displayInterval, neighbour: 0,
-            observationLead: 0, acceleration: scrollAcceleration)
+    private func predictedTravel(for extent: Double) -> Double {
+        guard scrollVelocity != 0, jumpViewport == nil else { return 0 }
+        let measured = preparationDuration
+        return WinUILazyPrefetch.projectedTravel(
+            velocity: scrollVelocity, acceleration: scrollAcceleration, refresh: displayInterval,
+            sample: scrollInterval, preparation: measured > 0 ? measured : (watching?.preparationTime(on: axis) ?? 0),
+            extent: extent)
     }
 
     /// Single definition of the immediate span that must be discovered and
@@ -1269,7 +1273,7 @@ class WinUILazyView: WinUITravellingLayout {
             return windowSpan(in: expanded)
         }
         let baseBuffer = max(room * 0.75, 480.0)
-        let travel = min(abs(predictedTravel), room * 3.0)
+        let travel = abs(predictedTravel(for: room))
         let leadingExtra = max(baseBuffer, travel)
         let trailingExtra = max(room * 0.5, 360.0)
         var expanded = rect
@@ -1701,6 +1705,7 @@ class WinUILazyView: WinUITravellingLayout {
         let scroll = clip
         guard scroll !== watching else { return }
         registerViewportAnchor(nil)
+        stopWatchingScroll()
         watching = scroll
         effectiveViewport = nil
         lastTargetViewport = nil
@@ -1715,7 +1720,6 @@ class WinUILazyView: WinUITravellingLayout {
         scrollObservationLead = 0
         isWaitingForViewport = false
         placedFirstWindow = false
-        scrollEar = nil
         if let scroll {
             let motion = scroll.lazyMotion(on: axis)
             scrollVelocity = scroll.held ? motion.velocity : 0
@@ -1801,22 +1805,26 @@ class WinUILazyView: WinUITravellingLayout {
             pendingScrollTarget = nil
             prepareFor(target)
         }
-        let visibleStart = axis == .vertical ? rect.y : rect.x
-        let visibleEnd = visibleStart + (axis == .vertical ? rect.height : rect.width)
-        let visibleSpan = visibleStart..<visibleEnd
-        let hasUnbuiltVisible = visibleEnd > visibleStart
-            && (!hasBuiltVisibleWindow(in: visibleSpan) || !hasMountedWindow(in: visibleSpan))
-        let holding = watching?.held == true
-        let paintCoversLive = lastCommittedGPUContentBounds.map { covers($0, rect) } ?? false
-        // While the compositor still shows painted rows, a held thumb or fling
-        // must not build the next window inside the pointer callback. Fill as
-        // soon as that paint no longer covers the live viewport.
-        if (onFrame || !placedFirstWindow || (hasUnbuiltVisible && (!holding || !paintCoversLive))),
-           WinUIView.arranging == 0, WinUIView.measuring == 0, !inViewportChange {
+        guard WinUIView.arranging == 0, WinUIView.measuring == 0, !inViewportChange else {
+            retell()
+            return
+        }
+        // Frame and first-layout passes already check row readiness in runRetell.
+        if onFrame || !placedFirstWindow || needsImmediateFill(in: rect) {
             runRetell(knownViewport: rect)
         } else {
             retell()
         }
+    }
+
+    private func needsImmediateFill(in rect: Rect) -> Bool {
+        if watching?.held == true, let painted = lastCommittedGPUContentBounds, covers(painted, rect) {
+            return false
+        }
+        let start = axis == .vertical ? rect.y : rect.x
+        let end = start + (axis == .vertical ? rect.height : rect.width)
+        guard end > start else { return false }
+        return !hasBuiltVisibleWindow(in: start..<end) || !hasMountedWindow(in: start..<end)
     }
 
     override func commitViewportDisplayList(_ list: DisplayList, viewport: Rect?) {
@@ -2345,8 +2353,14 @@ class WinUILazyView: WinUITravellingLayout {
         jumpViewport = nil
         jumpRetained.removeAll()
         isWaitingForViewport = false
-        watching = nil
+        stopWatchingScroll()
+    }
+
+    private func stopWatchingScroll() {
+        // A recycled list can outlive its old scroller subscription.
+        if let scrollEar { watching?.scroller.ears.removeAll { $0 === scrollEar } }
         scrollEar = nil
+        watching = nil
     }
 }
 
